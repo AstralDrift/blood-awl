@@ -1,0 +1,899 @@
+/// Differential test of awl.undo against the Zig code: `scenarios` is run by both on real
+/// temporary trees. scripts/zigref-undo.zig reads the scenarios out of THIS file, runs them through
+/// src/undo.zig and prints what `expected` holds (its header says how). Change both together.
+///
+/// One step per line, D the scenario's folder, @D its path (in the steps and in what is printed):
+///   == name    a fresh folder with tracking set up       sh CMD     run CMD in D, no turn's command
+///   turn       a new turn                                cmd CMD    CMD as a command of the turn
+///   write P T  snapshot(D/P), then T and a newline there (fake_write)     snap P    snapshot(D/P) alone
+///   note CMD   CMD between two note_snap, the change note (read_a)
+///   undo       undo(); its number and text               from N     undo_from(N)
+///   nogit      git is /nonexistent/git                   off WHY    stop_shell(WHY)
+///   guard      the project is guarded (sandbox.enforce, sandbox.root)
+///   race       the race hook: folder n becomes a link to D.out at the next open
+///   tree       what D holds: name, type, mode, link target; then the bytes of its small files
+///   state      what the shadow repository holds, this session's excludes and left-out list
+namespace awl.undo
+
+priv const scenarios: str = r##"
+== modes
+sh umask 022; printf 'a\n' >plain; printf 'x\n' >run; chmod 750 run; printf 's\n' >secret; chmod 600 secret; : >empty; ln -s plain link; ln -s /nowhere dangling; printf 'f\n' >was_file; mkdir was_dir; printf 'in\n' >was_dir/in; printf 'g\n' >grown
+turn
+cmd printf 'b\n' >plain; chmod 777 plain; chmod 644 run; printf 't\n' >secret; rm empty link dangling; printf 'now file\n' >link; rm was_file; mkdir was_file; printf 'n\n' >was_file/n; rm -r was_dir; printf 'd\n' >was_dir; mkdir -p p/q/r; printf '1\n' >p/q/r/1; printf '2\n' >p/2; rm grown; ln -s @D.nothing grown
+state
+undo
+tree
+state
+undo
+== names
+sh umask 022; printf '1\n' >'sp ace'; printf '1\n' >'gl*b[x]?'; printf '1\n' >'back\slash'; printf '1\n' >"$(printf 'new\nline')"; printf '1\n' >"$(printf 'hi\377\200')"; printf '1\n' >é; printf '1\n' >-dash; printf '1\n' >'"q"'
+turn
+cmd for f in * ; do printf '2\n' >"./$f"; done; printf 'n\n' >"$(printf 'created\nhere')"; printf 'n\n' >' lead'; printf 'n\n' >Z; printf 'n\n' >"$(printf '\377')"
+undo
+tree
+== excludes
+sh umask 022; truncate -s 17M 'b*g [1]'; mkdir 'n e'; (cd 'n e' && git init -q); mkdir e1 ign; printf 'i\n' >ign/i; printf 'ign/\n' >.gitignore; printf 's\n' >grows
+turn
+cmd truncate -s 17M grows; printf 'x\n' >'b*g [1]'; printf 'y\n' >'n e/y'; printf 'z\n' >e1/z
+state
+undo
+tree
+undo
+== bigline
+sh truncate -s 17M "$(printf 'a\nb')"
+turn
+cmd printf 'x\n' >x
+undo
+tree
+== edits
+sh umask 022; printf 'one\n' >a; mkdir sub; printf 'one\n' >sub/b
+turn
+write a two
+write a three
+write sub/../a four
+write made yes
+write gone yes
+write dir yes
+write sub/b two
+sh rm gone dir; mkdir dir; rm -r sub
+undo
+tree
+undo
+== mixed
+sh umask 022; printf '0\n' >cw; printf '0\n' >wc; printf '0\n' >cwc; printf '0\n' >c
+turn
+cmd printf '1\n' >cw; printf '1\n' >cwc; printf '1\n' >new1
+write cw 2
+write wc 1
+write cwc 2
+write new2 1
+cmd printf '2\n' >wc; printf '3\n' >cwc; printf '2\n' >c; printf '2\n' >new2
+undo
+tree
+== leftalone
+sh umask 022; printf '0\n' >since; printf '0\n' >between; printf '0\n' >gone; printf '0\n' >same; printf '*.o\n' >.gitignore; printf 'o\n' >old.o
+turn
+cmd printf '1\n' >since; printf '1\n' >between; printf '1\n' >gone; printf '1\n' >same; printf '1\n' >made; printf '1\n' >made2
+sh printf 'user\n' >between; printf 'user\n' >note
+cmd printf '2\n' >more; rm .gitignore
+sh printf 'user\n' >since; rm gone made; printf 'user\n' >made2
+undo
+tree
+== guarded
+sh umask 022; printf 'good\n' >AGENTS.md; printf '0\n' >b
+guard
+turn
+cmd printf 'bad\n' >AGENTS.md; printf 'bad\n' >b.awl-refused; printf '1\n' >b
+undo
+tree
+== links
+sh umask 022; mkdir -p d/e @D.out/e; printf 'in\n' >d/e/f; printf 'outside\n' >@D.out/e/f; printf 'outside\n' >@D.out/new
+turn
+cmd rm -r d; ln -s @D.out d; printf 'n\n' >new
+undo
+tree
+sh ls -R @D.out >listed; cat @D.out/e/f @D.out/new >>listed; rm -r @D.out
+tree
+== linkedsince
+sh umask 022; mkdir -p d @D.out; printf 'in\n' >d/f; printf 'outside\n' >@D.out/f; printf 'outside\n' >@D.out/new
+turn
+cmd printf '1\n' >d/f; printf '1\n' >d/new
+sh rm -r d; ln -s @D.out d
+undo
+sh cat @D.out/f @D.out/new >listed; rm -r @D.out
+tree
+== raceremove
+sh umask 022; mkdir @D.out; printf 'outside\n' >@D.out/a; printf 'outside\n' >@D.out/b; printf 'outside\n' >@D.out/k
+turn
+cmd mkdir n; printf '1\n' >n/a; printf '1\n' >n/b; printf '1\n' >z
+race
+undo
+sh cat @D.out/a @D.out/b @D.out/k >listed; rm -r @D.out
+tree
+== racerestore
+sh umask 022; mkdir n @D.out; printf '0\n' >n/a; printf '0\n' >n/b; printf '0\n' >z; printf 'outside\n' >@D.out/a; printf 'outside\n' >@D.out/b
+turn
+cmd printf '1\n' >n/a; printf '1\n' >n/b; printf '1\n' >z
+race
+undo
+sh cat @D.out/a @D.out/b >listed; rm -r @D.out
+tree
+== nested
+sh umask 022; mkdir vend; cd vend; git init -q; printf 'v\n' >v; git add v; git -c user.name=t -c user.email=t@t commit -qm m
+turn
+cmd printf 'w\n' >vend/v; mkdir made; cd made; git init -q; printf 'm\n' >m
+undo
+sh rm -rf vend/.git made/.git
+tree
+== nestedgone
+sh umask 022; mkdir vend; cd vend; git init -q; printf 'v\n' >v
+turn
+cmd rm -rf vend/.git; printf 'w\n' >vend/w; printf 't\n' >top
+undo
+tree
+== x4
+sh umask 022; echo v1 >a; echo v1 >b
+turn
+cmd chmod 000 a; echo v2 >b; chmod 000 b
+sh chmod 644 a; echo user-after-turn >a
+undo
+tree
+== many
+sh umask 022; printf '*.log\n' >.gitignore
+turn
+cmd i=100; while [ $i -lt 203 ]; do printf '1\n' >n$i; printf '1\n' >h$i.tmp; i=$((i+1)); done; mkdir hid; printf '1\n' >hid/x.tmp; printf '*.tmp\n' >>.gitignore
+undo
+sh rm -r *.tmp hid
+tree
+== fails
+sh umask 022; printf '0\n' >a; printf '0\n' >w
+turn
+write w 1
+turn
+write w 2
+cmd printf '1\n' >a; printf '1\n' >b
+nogit
+undo
+undo
+undo
+undo
+tree
+== rewind
+sh umask 022; printf '0\n' >a
+turn
+write a 1
+turn
+cmd printf '2\n' >a; printf '2\n' >b
+turn
+write c 3
+cmd printf '3\n' >a
+from 2
+tree
+from 1
+tree
+from 0
+== off
+turn
+off the reason (why)
+write a 1
+undo
+undo
+== notes
+sh umask 022; printf 'one\n' >a.txt; printf 'keep keep keep\n' >old; mkdir src; printf 'x\n' >src/a.py; printf 'run\n' >run
+note printf 'two\n' >a.txt; printf 'n\n' >"$(printf 'nl\nin\rit')"; chmod +x run; mv old new; rm src/a.py; ln -s a.txt l
+note mv a.txt b.txt; mv new src
+note i=10; while [ $i -lt 31 ]; do printf '%s\n' $i >f$i; i=$((i+1)); done
+note i=10; while [ $i -lt 30 ]; do printf 'x%s\n' $i >f$i; i=$((i+1)); done
+note :
+nogit
+note printf 'q\n' >q
+"##
+
+priv const expected: str = r##"894c0d8ef65dd720
+== modes
+HEAD
+config
+empty
+info
+lock
+objects
+refs
+s-P-exclu
+s-P-exclude
+s-P-left-1
+info/attributes
+* -text -eol -ident -filter -working-tree-encoding -diff -merge
+
+undo 13
+removed p/2 (created by that turn)
+removed p/q/r/1 (created by that turn)
+removed was_dir (created by that turn)
+removed was_file/n (created by that turn)
+restored dangling
+restored empty
+restored grown
+restored link
+restored plain
+restored run
+restored secret
+restored was_dir/in
+restored was_file
+dangling|l|777|/nowhere
+empty|f|644|
+grown|f|644|
+link|l|777|plain
+plain|f|666|
+run|f|755|
+secret|f|600|
+was_dir/in|f|644|
+was_dir|d|755|
+was_file|f|644|
+[./empty]
+[./grown]
+g
+[./plain]
+a
+[./run]
+x
+[./secret]
+s
+[./was_dir/in]
+in
+[./was_file]
+f
+HEAD
+config
+empty
+info
+lock
+objects
+refs
+s-P-exclu
+s-P-exclude
+s-P-in
+info/attributes
+refs/undo/T-P-1-b0
+refs/undo/T-P-1-now
+* -text -eol -ident -filter -working-tree-encoding -diff -merge
+
+undo 0
+== names
+undo 12
+removed  lead (created by that turn)
+removed Z (created by that turn)
+removed created
+here (created by that turn)
+removed <ff> (created by that turn)
+restored "q"
+restored -dash
+restored back\slash
+restored gl*b[x]?
+restored hi<ff><80>
+restored new
+line
+restored sp ace
+restored <c3><a9>
+"q"|f|644|
+-dash|f|644|
+back\slash|f|644|
+gl*b[x]?|f|644|
+hi<ff><80>|f|644|
+line|f|644|
+new
+sp ace|f|644|
+<c3><a9>|f|644|
+[./"q"]
+1
+[./-dash]
+1
+[./back\slash]
+1
+[./gl*b[x]?]
+1
+[./hi<ff><80>]
+1
+[./sp ace]
+1
+[./<c3><a9>]
+1
+== excludes
+HEAD
+config
+empty
+info
+lock
+objects
+refs
+s-P-exclu
+s-P-exclude
+s-P-in
+s-P-left-1
+info/attributes
+/b\*g\ \[1]
+/n\ e/
+/grows
+* -text -eol -ident -filter -working-tree-encoding -diff -merge
+b*g [1]|e1|ign/|n e/|
+undo 1
+not tracked (over 16 MB): b*g [1]
+not tracked (over 16 MB): grows
+removed e1/z (created by that turn)
+left alone (over 16 MB, not tracked): grows
+.gitignore|f|644|
+b*g [1]|f|644|
+e1|d|755|
+grows|f|644|
+ign/i|f|644|
+ign|d|755|
+n e/y|f|644|
+n e|d|755|
+[./.gitignore]
+ign/
+[./b*g [1]]
+x
+[./ign/i]
+i
+[./n e/y]
+y
+undo 0
+== bigline
+undo 0
+(changes made by commands are not tracked in this session: git could not snapshot the working directory)
+not tracked (over 16 MB): a
+b
+a
+b|f|644|
+x|f|644|
+[./x]
+x
+== edits
+undo 3
+restored @D/a
+removed @D/made (created by that turn)
+@D/gone (created by that turn) was already gone
+could not remove @D/dir
+could not restore @D/sub/b: 
+a|f|644|
+dir|d|755|
+[./a]
+one
+undo 0
+== mixed
+undo 6
+removed new1 (created by that turn)
+restored c
+restored cw
+restored cwc
+restored @D/wc
+removed @D/new2 (created by that turn)
+cwc|f|644|
+cw|f|644|
+c|f|644|
+wc|f|644|
+[./c]
+0
+[./cw]
+0
+[./cwc]
+0
+[./wc]
+0
+== leftalone
+undo 3
+left alone (changed between that turn's commands, not by them): between
+left alone (changed since that turn): gone
+left alone (changed since that turn): made
+left alone (changed since that turn): made2
+removed more (created by that turn)
+left alone (it was there before that turn, untracked): old.o
+left alone (changed since that turn): since
+restored .gitignore
+restored same
+.gitignore|f|644|
+between|f|644|
+made2|f|644|
+note|f|644|
+old.o|f|644|
+same|f|644|
+since|f|644|
+[./.gitignore]
+*.o
+[./between]
+user
+[./made2]
+user
+[./note]
+user
+[./old.o]
+o
+[./same]
+0
+[./since]
+user
+== guarded
+undo 1
+left alone (guarded): AGENTS.md
+left alone (guarded): b.awl-refused
+restored b
+AGENTS.md|f|644|
+b.awl-refused|f|644|
+b|f|644|
+[./AGENTS.md]
+bad
+[./b]
+0
+[./b.awl-refused]
+bad
+== links
+undo 3
+removed d (created by that turn)
+removed new (created by that turn)
+restored d/e/f
+d/e/f|f|644|
+d/e|d|755|
+d|d|755|
+[./d/e/f]
+in
+d/e/f|f|644|
+d/e|d|755|
+d|d|755|
+listed|f|644|
+[./d/e/f]
+in
+[./listed]
+@D.out:
+e
+new
+
+@D.out/e:
+f
+outside
+outside
+== linkedsince
+undo 0
+left alone (changed since that turn): d/f
+left alone (changed since that turn): d/new
+d|l|777|@D.out
+listed|f|644|
+[./listed]
+outside
+outside
+== raceremove
+undo 2
+removed n/a (created by that turn)
+could not remove n/b
+removed z (created by that turn)
+listed|f|644|
+n.old/b|f|644|
+n.old|d|755|
+n|l|777|@D.out
+[./listed]
+outside
+outside
+outside
+[./n.old/b]
+1
+== racerestore
+undo 2
+restored n/a
+could not restore n/b
+restored z
+listed|f|644|
+n.old/a|f|644|
+n.old/b|f|644|
+n.old|d|755|
+n|l|777|@D.out
+z|f|644|
+[./listed]
+outside
+outside
+[./n.old/a]
+0
+[./n.old/b]
+1
+[./z]
+0
+== nested
+undo 0
+made/m|f|644|
+made|d|755|
+vend/v|f|644|
+vend|d|755|
+[./made/m]
+m
+[./vend/v]
+w
+== nestedgone
+undo 1
+removed top (created by that turn)
+vend/v|f|644|
+vend/w|f|644|
+vend|d|755|
+[./vend/v]
+v
+[./vend/w]
+w
+== x4
+undo 1
+restored b
+a|f|644|
+b|f|0|
+[./a]
+user-after-turn
+[./b]
+v1
+== many
+undo 104
+removed n100 (created by that turn)
+removed n101 (created by that turn)
+removed n102 (created by that turn)
+removed n103 (created by that turn)
+removed n104 (created by that turn)
+removed n105 (created by that turn)
+removed n106 (created by that turn)
+removed n107 (created by that turn)
+removed n108 (created by that turn)
+removed n109 (created by that turn)
+removed n110 (created by that turn)
+removed n111 (created by that turn)
+removed n112 (created by that turn)
+removed n113 (created by that turn)
+removed n114 (created by that turn)
+removed n115 (created by that turn)
+removed n116 (created by that turn)
+removed n117 (created by that turn)
+removed n118 (created by that turn)
+removed n119 (created by that turn)
+removed n120 (created by that turn)
+removed n121 (created by that turn)
+removed n122 (created by that turn)
+removed n123 (created by that turn)
+removed n124 (created by that turn)
+removed n125 (created by that turn)
+removed n126 (created by that turn)
+removed n127 (created by that turn)
+removed n128 (created by that turn)
+removed n129 (created by that turn)
+removed n130 (created by that turn)
+removed n131 (created by that turn)
+removed n132 (created by that turn)
+removed n133 (created by that turn)
+removed n134 (created by that turn)
+removed n135 (created by that turn)
+removed n136 (created by that turn)
+removed n137 (created by that turn)
+removed n138 (created by that turn)
+removed n139 (created by that turn)
+removed n140 (created by that turn)
+removed n141 (created by that turn)
+removed n142 (created by that turn)
+removed n143 (created by that turn)
+removed n144 (created by that turn)
+removed n145 (created by that turn)
+removed n146 (created by that turn)
+removed n147 (created by that turn)
+removed n148 (created by that turn)
+removed n149 (created by that turn)
+removed n150 (created by that turn)
+removed n151 (created by that turn)
+removed n152 (created by that turn)
+removed n153 (created by that turn)
+removed n154 (created by that turn)
+removed n155 (created by that turn)
+removed n156 (created by that turn)
+removed n157 (created by that turn)
+removed n158 (created by that turn)
+removed n159 (created by that turn)
+removed n160 (created by that turn)
+removed n161 (created by that turn)
+removed n162 (created by that turn)
+removed n163 (created by that turn)
+removed n164 (created by that turn)
+removed n165 (created by that turn)
+removed n166 (created by that turn)
+removed n167 (created by that turn)
+removed n168 (created by that turn)
+removed n169 (created by that turn)
+removed n170 (created by that turn)
+removed n171 (created by that turn)
+removed n172 (created by that turn)
+removed n173 (created by that turn)
+removed n174 (created by that turn)
+removed n175 (created by that turn)
+removed n176 (created by that turn)
+removed n177 (created by that turn)
+removed n178 (created by that turn)
+removed n179 (created by that turn)
+removed n180 (created by that turn)
+removed n181 (created by that turn)
+removed n182 (created by that turn)
+removed n183 (created by that turn)
+removed n184 (created by that turn)
+removed n185 (created by that turn)
+removed n186 (created by that turn)
+removed n187 (created by that turn)
+removed n188 (created by that turn)
+removed n189 (created by that turn)
+removed n190 (created by that turn)
+removed n191 (created by that turn)
+removed n192 (created by that turn)
+removed n193 (created by that turn)
+removed n194 (created by that turn)
+removed n195 (created by that turn)
+removed n196 (created by that turn)
+removed n197 (created by that turn)
+removed n198 (created by that turn)
+removed n199 (created by that turn)
+and 4 more
+left in place (new since that turn's command changed a .gitignore that ignores it): h100.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h101.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h102.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h103.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h104.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h105.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h106.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h107.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h108.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h109.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h110.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h111.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h112.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h113.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h114.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h115.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h116.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h117.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h118.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h119.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h120.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h121.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h122.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h123.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h124.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h125.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h126.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h127.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h128.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h129.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h130.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h131.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h132.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h133.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h134.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h135.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h136.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h137.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h138.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h139.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h140.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h141.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h142.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h143.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h144.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h145.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h146.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h147.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h148.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h149.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h150.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h151.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h152.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h153.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h154.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h155.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h156.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h157.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h158.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h159.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h160.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h161.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h162.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h163.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h164.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h165.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h166.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h167.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h168.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h169.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h170.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h171.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h172.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h173.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h174.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h175.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h176.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h177.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h178.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h179.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h180.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h181.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h182.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h183.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h184.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h185.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h186.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h187.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h188.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h189.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h190.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h191.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h192.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h193.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h194.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h195.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h196.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h197.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h198.tmp
+left in place (new since that turn's command changed a .gitignore that ignores it): h199.tmp
+and 4 more left in place
+.gitignore|f|644|
+[./.gitignore]
+*.log
+== fails
+undo 0
+could not undo what commands changed in that turn (git could not snapshot the working directory); nothing was changed. /undo again to undo the rest of that turn without it
+undo 1
+(changes made by commands are not tracked in this session: git could not snapshot the working directory)
+restored @D/w
+undo 1
+restored @D/w
+undo 0
+a|f|644|
+b|f|644|
+w|f|644|
+[./a]
+1
+[./b]
+1
+[./w]
+0
+== rewind
+from 2 4
+restored a
+removed @D/c (created by that turn)
+removed b (created by that turn)
+restored a
+a|f|644|
+[./a]
+1
+from 1 1
+restored @D/a
+a|f|644|
+[./a]
+0
+from 0 0
+== off
+undo 1
+(changes made by commands are not tracked in this session: the reason (why))
+removed @D/a (created by that turn)
+undo 0
+== notes
+note true:
+[changed while it ran: ~a.txt (you read it), +l, old -> new, +nl in it, ~run, -src/a.py (you read it)]
+note true:
+[changed while it ran: a.txt -> b.txt (you read it), new -> src/new]
+note true:
+[changed while it ran: +f10, +f11, +f12, +f13, +f14, +f15, +f16, +f17, +f18, +f19, +f20, +f21, +f22, +f23, +f24, +f25, +f26, +f27, +f28, +f29, and 1 more]
+note true:
+[changed while it ran: ~f10, ~f11, ~f12, ~f13, ~f14, ~f15, ~f16, ~f17, ~f18, ~f19, ~f20, ~f21, ~f22, ~f23, ~f24, ~f25, ~f26, ~f27, ~f28, ~f29]
+note true:
+note false:
+"##
+
+// `s` with @D for the folder's path (`in_`: the other way), into `o`.
+priv fn put(mut o: awl.buf.Buf, d: [u8], s: [u8], in_: bool) {
+    let from: [u8] = if in_ { "@D" } else { d }
+    let to: [u8] = if in_ { d } else { "@D" }
+    let i: u64 = 0
+    while i < s.len() {
+        if awl.zig.starts_with(s[i..], from) {
+            o.add(to)
+            i += from.len()
+        } else {
+            o.byte(s[i])
+            i += 1
+        }
+    }
+}
+// Bytes that are not ASCII text as <hh>, so that `expected` can be a literal.
+priv fn visible(s: [u8]) -> Vec<u8> {
+    let o = awl.buf.Buf.init(16777216)
+    for c in s { if c >= 0x80 || (c < 0x20 && c != '\n') { o.print("<{x:0>2}>", [.U(c.to_u64())]) } else { o.byte(c) } }
+    o.items().to_vec()
+}
+priv fn step_sh(f: Fix, cmd: [u8]) needs { awl.os.Os } {
+    let c = awl.buf.Buf.init(65536)
+    put(mut c, f.d, cmd, true)
+    f.sh(c.items())
+}
+// The output of `cmd` in the folder.
+priv fn step_show(f: Fix, mut out: awl.buf.Buf, cmd: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+    step_sh(f, awl.zig.concat(["{ ", cmd, "\n} >@D.list 2>&1"]))
+    let rb: Vec<u8> = Vec.filled(65536, 0)
+    let n = awl.sys.read_file(awl.zig.concat([f.d, ".list"]), mut rb)?
+    put(mut out, f.d, rb[0..n], false)
+    step_sh(f, "rm -f @D.list")
+}
+priv fn step_end(f: Fix, mut a: awl.app.App) needs { awl.os.Os } {
+    if f.d.len() == 0 { return }
+    f.deinit(mut a)
+    sh_test(awl.buf.format("rm -rf {s}.out", [.S(f.d)]))
+}
+
+const tree_cmd: str = r#"find . -name .git -prune -o -mindepth 1 -printf '%P|%y|%m|%l\n' | sort; find . -name .git -prune -o -type f -size -2 -print | sort | while IFS= read -r f; do if [ -f "$f" ]; then echo "[$f]"; cat "$f"; fi; done"#
+const state_cmd: str = r#"cd @D.state/undo/*; for f in * info/* refs/undo/*; do [ ! -e $f ] || echo $f; done | sed -E 's/^s-[0-9]+/s-P/; s/[0-9]+-[0-9]+-([0-9]+-)/T-P-\1/'; cat s-*-exclude info/attributes; for f in s-*-left-*; do [ ! -e $f ] || tr '\0' '|' <$f; done; echo"#
+
+test "zig 0.16: what undo says, restores, removes and leaves alone, on real trees" {
+    provide { awl.os.Os } {
+        let out = awl.buf.Buf.init(16777216)
+        out.print("{x:0>16}\n", [.U(awl.zig.wyhash(0, "/home/u/p"))])
+        let a = awl.app.App.new()
+        let f = Fix.new()
+        let text = std.bytes.of_str(scenarios)
+        let lines = awl.zig.split_scalar('\n')
+        while lines.next(text) is .Some(sp) {
+            let l = text[sp.a..sp.b]
+            if l.len() == 0 { continue }
+            let k = awl.zig.index_of_scalar(l, ' ') ?? l.len()
+            let op = l[0..k]
+            let arg = if k < l.len() { l[k + 1..] } else { l[k..] }
+            let o = awl.buf.Buf.init(1048576)
+            if awl.zig.eql(op, "==") {
+                step_end(f, mut a)
+                out.print("== {s}\n", [.S(arg)])
+                a = awl.app.App.new()
+                f = Fix.new()
+                if !f.init(mut a, arg)? { return }
+            } else if awl.zig.eql(op, "sh") {
+                step_sh(f, arg)
+            } else if awl.zig.eql(op, "turn") {
+                new_turn(mut a)
+            } else if awl.zig.eql(op, "cmd") {
+                shell_before(mut a)
+                step_sh(f, arg)
+                shell_after(mut a)
+            } else if awl.zig.eql(op, "write") {
+                let s = awl.zig.index_of_scalar(arg, ' ') ?? awl.zig.never()
+                let p = f.path(arg[0..s])
+                if !snapshot(mut a, p) { out.add("not saved\n") }
+                let _ = fake_write(mut a, p, [arg[s + 1..], "\n"], mut o)
+            } else if awl.zig.eql(op, "note") {
+                let before: [u8; 40] = [0; 40]
+                note_snap(mut a)
+                let ok = copy_last(a, mut before)
+                step_sh(f, arg)
+                note_snap(mut a)
+                let after: [u8; 40] = [0; 40]
+                if ok && copy_last(a, mut after) { append_changes(mut a, mut o, before, after, read_a) }
+                out.print("note {s}:{s}\n", [.S(if ok { "true" } else { "false" }), .S(o.items())])
+            } else if awl.zig.eql(op, "undo") || awl.zig.eql(op, "from") {
+                let n: u64 = 0
+                if awl.zig.eql(op, "undo") {
+                    n = undo(mut a, fake_write, mut o)
+                } else {
+                    n = undo_from(mut a, awl.zig.parse_u64(arg, 10)?.to_u32(), fake_write, mut o)
+                }
+                out.print("{s} {d}\n", [.S(l), .U(n)])
+                put(mut out, f.d, o.items(), false)
+            } else if awl.zig.eql(op, "nogit") {
+                a.undo.git = b"/nonexistent/git".to_vec()
+            } else if awl.zig.eql(op, "off") {
+                stop_shell(mut a, arg)
+            } else if awl.zig.eql(op, "guard") {
+                a.sandbox.enforce = true
+                a.sandbox.root = a.undo.work.clone()
+            } else if awl.zig.eql(op, "race") {
+                a.undo.race_dir = f.d.clone()
+                a.undo.race_hook = .SwapForLink
+            } else if awl.zig.eql(op, "tree") {
+                step_show(f, mut out, tree_cmd)?
+            } else if awl.zig.eql(op, "state") {
+                step_show(f, mut out, state_cmd)?
+            } else {
+                assert false
+            }
+        }
+        step_end(f, mut a)
+        assert awl.zig.eql(visible(out.items()), expected)
+    }
+}

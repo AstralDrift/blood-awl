@@ -1,82 +1,460 @@
 /// awl.undo, unit 2: undo.zig:744-809 and 841-1195. Change notes (AWL_CHANGES), putting files
 /// back inside the working directory, and the plan of what a turn's commands changed
-/// (shell_undo). SKELETON: bodies are stubs (each names its Zig lines). `State`, the types
-/// (`Plan`, `Info`, `Item`, `Action`, `Name`, `Raw`) and the header notes are in src/undo.blood.
+/// (shell_undo). `State`, the types (`Plan`, `Info`, `Item`, `Action`, `Name`, `Raw`) and the
+/// header notes are in src/undo.blood.
+///
+/// Changed from Zig: `lefts` is as long as the turn has shell records, not 4096; a path of a diff
+/// is copied before `Plan.at` (which writes the plan the path is a view of).
 ///
 /// Also here, because awl.hooks must reach it outside the tests: `swap_for_link`, the one target
 /// of `race_hook` (undo.zig:1451-1456).
 namespace awl.undo
 
 // zig: undo.zig:746-786. `had_read(a, path)` is awl.tools.had_read.
+/// Append `[changed while it ran: +new, ~mod (you read it), -gone, old -> new]` for the
+/// trees `before` and `after`. Nothing is appended when the trees match or git cannot diff.
 pub fn append_changes(mut a: awl.app.App, mut out: awl.buf.Buf, before: [u8; 40], after: [u8; 40], had_read: (awl.app.App, [u8]) -> bool) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if before == after || a.undo.shell != .on { return }
+    let d = awl.buf.Buf.init(16777216)
+    let until = awl.sys.now_ns() + next_ms * awl.sys.ns_per_ms
+    if run_git(mut a, ["diff-tree", "-r", "-z", "--name-status", "-M", before[0..], after[0..]], .None, mut d, true, until) != .Some(0) { return }
+    let n: u64 = 0
+    let shown: u64 = 0
+    let pos: u64 = 0
+    let start = out.len()
+    out.add("\n[changed while it ran: ")
+    while next_name(d.items(), mut pos) is .Some(e) {
+        n += 1
+        if shown == note_max { continue }
+        if shown > 0 { out.add(", ") }
+        match e.st {
+            'A' => out.byte('+'),
+            'D' => out.byte('-'),
+            'R' | 'C' => {},
+            _ => out.byte('~'),
+        }
+        if e.st == 'R' || e.st == 'C' {
+            add_path(mut out, e.path)
+            out.add(" -> ")
+            add_path(mut out, e.path2)
+        } else {
+            add_path(mut out, e.path)
+        }
+        if had_read(a, e.path) || (e.path2.len() > 0 && had_read(a, e.path2)) { out.add(" (you read it)") }
+        shown += 1
+    }
+    if n == 0 {
+        out.truncate(start)
+        return
+    }
+    if n > note_max { out.print(", and {d} more", [.U(n - note_max)]) }
+    out.byte(']')
 }
 
 // zig: undo.zig:788-790
-priv fn add_path(mut out: awl.buf.Buf, p: [u8]) { awl.zig.never() }
+priv fn add_path(mut out: awl.buf.Buf, p: [u8]) {
+    for c in p { out.byte(if c == '\n' || c == '\r' { ' ' } else { c }) }
+}
 
 // zig: undo.zig:792-808
-priv fn next_name(d: [u8], mut pos: u64) -> Option<Name> { awl.zig.never() }
+/// `git diff-tree -z --name-status` entries: `A\0path\0`, `R100\0old\0new\0`.
+priv fn next_name(d: [u8], mut pos: u64) -> Option<Name> {
+    if pos >= d.len() { return .None }
+    let s_end = awl.zig.index_of_scalar_pos(d, pos, 0) ?? return .None
+    if s_end == pos { return .None }
+    let st = d[pos]
+    pos = s_end + 1
+    let p_end = awl.zig.index_of_scalar_pos(d, pos, 0) ?? return .None
+    let path = d[pos..p_end]
+    pos = p_end + 1
+    let path2: [u8] = ""
+    if st == 'R' || st == 'C' {
+        let q_end = awl.zig.index_of_scalar_pos(d, pos, 0) ?? return .None
+        path2 = d[pos..q_end]
+        pos = q_end + 1
+    }
+    return .Some(Name { st: st, path: path, path2: path2 })
+}
 
-// zig: undo.zig:842-864. The fd of the folder that holds `path`. Runs `race_hook`.
+// zig: undo.zig:842-864. Runs `race_hook`.
+/// The folder that holds `path`, opened one part at a time from the working directory and never
+/// through a link, so what follows acts in that folder even if a link is swapped in on the way
+/// meanwhile. `make`: create missing folders.
 priv fn open_parent(mut a: awl.app.App, path: [u8], make: bool) -> Option<i32> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    if !plain_path(path) { return .None }
+    let fd = awl.sys.open(a.undo.work, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return .None
+    let it = awl.zig.split_scalar('/')
+    let part = it.first(path)
+    let flags = awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC
+    let cb: [u8; 256] = [0; 256]
+    while it.next(path) is .Some(next) {
+        let _ = awl.sys.z(mut cb, path[part.a..part.b])
+        let rc = awl.os.L.openat(fd, cb, flags, 0)
+        if make && awl.os.e32(rc) == awl.os.ENOENT {
+            let _ = awl.os.L.mkdirat(fd, cb, 493)
+            rc = awl.os.L.openat(fd, cb, flags, 0)
+        }
+        awl.sys.close(fd)
+        if rc < 0 { return .None }
+        fd = rc
+        part = next
+    }
+    let h = a.undo.race_hook
+    awl.hooks.undo_race(mut a, h)
+    return .Some(fd)
 }
 
 // zig: undo.zig:866-868. The last part of `path` into `buf` (NUL after it); the length.
-priv fn leaf_of(path: [u8], mut buf: [u8]) -> u64 { awl.zig.never() }
+priv fn leaf_of(path: [u8], mut buf: [u8]) -> u64 {
+    let from = if awl.zig.last_index_of_scalar(path, '/') is .Some(k) { k + 1 } else { 0 }
+    awl.sys.z(mut buf, path[from..])
+}
 
 // zig: undo.zig:870-903
+/// Write `bytes` at `path` as git mode `mode` (100644, 100755, 120000: a link), whole: a new
+/// file renamed over the old. Keeps an existing file's permissions but for the executable bits.
 priv fn put_back(mut a: awl.app.App, path: [u8], mode: [u8], bytes: [u8]) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let dfd = open_parent(mut a, path, true) ?? return false
+    defer awl.sys.close(dfd)
+    let leaf: [u8; 256] = [0; 256]
+    let _ = leaf_of(path, mut leaf)
+    let tmp: [u8; 64] = [0; 64]
+    let _ = awl.buf.buf_print_z(mut tmp, ".awl-undo-{d}", [.I(awl.os.L.getpid().to_i64())]) ?? return false
+    let _ = awl.os.L.unlinkat(dfd, tmp, 0)
+    if awl.zig.eql(mode, "120000") {
+        if bytes.len() >= 4096 || awl.os.L.symlinkat(awl.sys.zs(bytes), dfd, tmp) != 0 { return false }
+    } else {
+        let perm: u32 = 420
+        let st = awl.os.Statx.zero()
+        if awl.os.L.statx(dfd, leaf, awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_MODE | awl.os.STATX_TYPE, mut st) == 0 && awl.os.S_ISREG(st.mode) { perm = st.mode.to_u32() & 511 }
+        // 0o444 is 292, 0o111 is 73
+        perm = if awl.zig.eql(mode, "100755") { perm | ((perm & 292) >> 2) } else { perm & ~73u32 }
+        let fd = awl.os.L.openat(dfd, tmp, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 384)
+        if fd < 0 { return false }
+        let wrote = try awl.sys.write_all(fd, bytes)
+        let ok = !wrote.is_err()
+        let _ = awl.os.L.fchmod(fd, perm)
+        awl.sys.close(fd)
+        if !ok {
+            let _ = awl.os.L.unlinkat(dfd, tmp, 0)
+            return false
+        }
+    }
+    if awl.os.L.renameat(dfd, tmp, dfd, leaf) == 0 { return true }
+    let _ = awl.os.L.unlinkat(dfd, tmp, 0)
+    false
 }
 
 // zig: undo.zig:905-911
+/// Remove `path` (a file or link) in its folder, opened as open_parent does. False if it is not there.
 priv fn remove_at(mut a: awl.app.App, path: [u8], dir: bool) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let dfd = open_parent(mut a, path, false) ?? return false
+    defer awl.sys.close(dfd)
+    let leaf: [u8; 256] = [0; 256]
+    let _ = leaf_of(path, mut leaf)
+    awl.os.L.unlinkat(dfd, leaf, if dir { awl.os.AT_REMOVEDIR } else { 0 }) == 0
 }
 
 // zig: undo.zig:935-943
-priv fn next_raw(d: [u8], mut pos: u64) -> Option<Raw> { awl.zig.never() }
+/// `git diff-tree -r -z --raw` entries: ":<mode> <mode> <sha> <sha> <status>\0<path>\0".
+priv fn next_raw(d: [u8], mut pos: u64) -> Option<Raw> {
+    let h_end = awl.zig.index_of_scalar_pos(d, pos, 0) ?? return .None
+    let p_end = awl.zig.index_of_scalar_pos(d, h_end + 1, 0) ?? return .None
+    let h = d[pos..h_end]
+    pos = p_end + 1
+    if h.len() < 1 + 7 + 7 + 41 { return .None }
+    return .Some(Raw { mode: h[1..7], sha: h[15..55], path: d[h_end + 1..p_end] })
+}
 
 // zig: undo.zig:945-950. Diff two trees into `into` (appended); false if git failed.
 priv fn diff_into(mut a: awl.app.App, mut into: awl.buf.Buf, a_: [u8], b: [u8], deadline: u64) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    run_git(mut a, ["diff-tree", "-r", "-z", "--no-renames", "--raw", a_, b], .None, mut into, true, deadline) == .Some(0)
 }
 
 // zig: undo.zig:952-954
-priv fn deadline_for(s: u64) -> u64 needs { awl.os.Os } { awl.zig.never() }
+priv fn deadline_for(s: u64) -> u64 needs { awl.os.Os } { awl.sys.now_ns() + s * awl.sys.ns_per_s }
+
+// 40 hex digits of the shell record at `off`: its first tree (`last` false) or its last.
+priv fn rec_tree(s: State, off: u64, last: bool) -> [u8; 40] {
+    let t: [u8; 40] = [0; 40]
+    let b = at(s.log.items(), off).bytes
+    awl.zig.copy(mut t, if last { b[40..80] } else { b[0..40] })
+    t
+}
+
+// What the first tree of the shell record at `off` left out (Zig: readAll(a, leftFile(&lb, at(rec)))).
+priv fn read_left(s: State, off: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let lb: [u8; 700] = [0; 700]
+    let n = left_file(s, mut lb, at(s.log.items(), off))
+    read_all(lb[0..n])
+}
 
 // zig: undo.zig:956-1146
+/// Put back what the turn's commands changed: each path one of its commands changed goes back as
+/// it was before the first command that changed it, except:
+/// - a write or edit saved it before that command (that record is older);
+/// - it also changed between the turn's commands, or since the turn, and not by a write or edit
+///   of the turn (someone else's: an editor, a background job, another session): left alone;
+/// - it is new, and the command's first tree left it out (it was there: ignored, a nested
+///   repository): left alone;
+/// - a guarded file (AGENTS.md, .agents, the git folder) or one the guard moved aside.
+/// All git work happens before any file changes: if git fails, nothing changes and the turn's
+/// commands are passed over on the next /undo (.None). What it removes or overwrites stays in the
+/// shadow repository for `keep_days` (refs/undo/<time>-<pid>-<turn>-now, the tree at undo; -b<n>,
+/// each command's tree before).
 priv fn shell_undo(mut a: awl.app.App, first: u64, tn: u32, mut plan: Plan, mut out: awl.buf.Buf) -> Option<u64> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let recs: Vec<u64> = Vec.new() // the turn's shell records, oldest first (at most 4096)
+    let o = first
+    while o < a.undo.log.len() && recs.len() < 4096 {
+        let r = at(a.undo.log.items(), o)
+        if r.turn == tn && r.shell { recs.push(o) }
+        o = r.end
+    }
+    let nr = recs.len()
+    let nb: [u8; 40] = [0; 40]
+    if !tree(mut a, mut nb) { return give_up(mut a, first, tn, mut out) }
+    // the turn's writes and edits, by path as git names it
+    o = first
+    while o < a.undo.log.len() {
+        let r = at(a.undo.log.items(), o)
+        if r.turn == tn && !r.shell {
+            let i = plan.at(rel_path(a.undo, r.path)) ?? awl.zig.never()
+            if plan.infos[i].write == .None { plan.infos[i].write = .Some(o) }
+        }
+        o = r.end
+    }
+    // what each command changed, what changed between them, and what changed since
+    let ign_ri: Option<u64> = .None // the first command that changed a .gitignore
+    for i in 0..nr + 1 {
+        let to = if i < nr { rec_tree(a.undo, recs[i], false) } else { nb }
+        if i > 0 {
+            let from = rec_tree(a.undo, recs[i - 1], true)
+            let pos = plan.d.len()
+            if !diff_into(mut a, mut plan.d, from, to, deadline_for(60)) { return give_up(mut a, first, tn, mut out) }
+            while next_raw(plan.d.items(), mut pos) is .Some(e) {
+                let p = e.path.to_vec()
+                let x = plan.at(p) ?? awl.zig.never()
+                if i < nr { plan.infos[x].between = true } else { plan.infos[x].since = true }
+            }
+        }
+        if i == nr { break }
+        let pos = plan.d.len()
+        if !diff_into(mut a, mut plan.d, to, rec_tree(a.undo, recs[i], true), deadline_for(60)) { return give_up(mut a, first, tn, mut out) }
+        while next_raw(plan.d.items(), mut pos) is .Some(e) {
+            if ign_ri == .None && (awl.zig.eql(e.path, ".gitignore") || awl.zig.ends_with(e.path, "/.gitignore")) { ign_ri = .Some(i) }
+            let p = e.path.to_vec()
+            let new = Info { rec: .Some(recs[i]), ri: i }
+            awl.zig.copy(mut new.mode, e.mode)
+            awl.zig.copy(mut new.sha, e.sha)
+            let x = plan.at(p) ?? awl.zig.never()
+            if plan.infos[x].rec == .None {
+                new.write = plan.infos[x].write
+                new.between = plan.infos[x].between
+                plan.infos[x] = new
+            }
+        }
+    }
+    let have_left: Vec<bool> = Vec.filled(nr, false)
+    let lefts: Vec<Vec<u8>> = Vec.new()
+    for i in 0..nr { lefts.push(Vec.new()) }
+    // decide once per path, in path order
+    let items: Vec<Item> = Vec.new()
+    for i in 0..plan.paths.len() {
+        let p: [u8] = plan.paths[i]
+        let e = plan.infos[i]
+        let rec = e.rec ?? continue
+        let act: Action = .restore
+        if (e.write ?? rec) < rec {
+            act = .skip
+        } else if awl.zig.index_of(p, ".awl-refused") != .None || guarded(a, p) {
+            act = .guarded
+        } else if in_list(a.undo.skipped.items(), p) {
+            act = .big
+        } else if in_list(a.undo.unread.items(), p) {
+            act = .unreadable
+        } else if e.write == .None && e.between {
+            act = .between
+        } else if e.write == .None && e.since {
+            act = .changed
+        } else if awl.zig.all_equal(e.sha, '0') {
+            if !have_left[e.ri] {
+                lefts[e.ri] = read_left(a.undo, rec) ?? return give_up(mut a, first, tn, mut out)
+                have_left[e.ri] = true
+            }
+            act = if covered(lefts[e.ri], p) { .existed } else { .remove }
+        }
+        items.push(Item { path: p, act: act, mode: e.mode, sha: e.sha, ri: e.ri })
+    }
+    items.sort_by(|x: Item, y: Item| -> std.Ordering { std.slice.cmp(x.path, y.path) })
+    // the objects to write back: their sizes first, so the buffer is just big enough
+    let want = awl.buf.Buf.init(67108864)
+    for x in items {
+        if x.act == .restore {
+            want.add(x.sha)
+            want.byte('\n')
+        }
+    }
+    let none = awl.buf.Buf.init(0)
+    // a .gitignore the turn changed hides what it then made from the trees: those files are named
+    // (not removed: they may be someone else's since)
+    let ignored = awl.buf.Buf.init(67108864)
+    if ign_ri is .Some(ri) {
+        if run_git(mut a, ["ls-files", "-z", "-o", "-i", "--exclude-standard"], .None, mut ignored, true, deadline_for(60)) != .Some(0) { return give_up(mut a, first, tn, mut out) }
+        if !have_left[ri] {
+            lefts[ri] = read_left(a.undo, recs[ri]) ?? return give_up(mut a, first, tn, mut out)
+            have_left[ri] = true
+        }
+    }
+    let ib: [u8; 700] = [0; 700]
+    let ilen = own(a.undo, mut ib, "in")
+    let in_: [u8] = ib[0..ilen]
+    let blobs = awl.buf.Buf.init(4096)
+    // kept: the tree now (what undo overwrites) and each command's tree before (what it writes back)
+    let refs = awl.buf.Buf.init(1048576)
+    let sec = awl.sys.wall_sec()
+    let pid = awl.os.L.getpid().to_i64()
+    refs.print("update refs/undo/{d}-{d}-{d}-now {s}\n", [.I(sec), .I(pid), .U(tn.to_u64()), .S(nb)])
+    for i in 0..nr {
+        refs.print("update refs/undo/{d}-{d}-{d}-b{d} {s}\n", [.I(sec), .I(pid), .U(tn.to_u64()), .U(i), .S(rec_tree(a.undo, recs[i], false))])
+    }
+    if refs.full() || !write_file(in_, refs.items(), false) ||
+        run_git(mut a, ["update-ref", "--stdin"], .Some(in_), mut none, false, deadline_for(60)) != .Some(0) { return give_up(mut a, first, tn, mut out) }
+    if want.len() > 0 {
+        let sizes = awl.buf.Buf.init(67108864)
+        if want.full() || !write_file(in_, want.items(), false) ||
+            run_git(mut a, ["cat-file", "--batch-check"], .Some(in_), mut sizes, true, deadline_for(60)) != .Some(0) { return give_up(mut a, first, tn, mut out) }
+        let total: u64 = 0
+        let lines = awl.zig.split_scalar('\n')
+        while lines.next(sizes.items()) is .Some(sp) {
+            let l = sizes.items()[sp.a..sp.b]
+            if l.len() == 0 { continue }
+            // "<sha> missing": the shadow repository lost it; nothing changes
+            let size = awl.zig.parse_u64(l[(awl.zig.last_index_of_scalar(l, ' ') ?? l.len() - 1) + 1..], 10) ?? return give_up(mut a, first, tn, mut out)
+            total += 70 + size
+        }
+        if total > restore_max {
+            out.print("more than {d} MB to put back at once\n", [.U(restore_max >> 20)])
+            return give_up(mut a, first, tn, mut out)
+        }
+        blobs = awl.buf.Buf.init(total + 4096)
+        if run_git(mut a, ["cat-file", "--batch"], .Some(in_), mut blobs, true, deadline_for(120)) != .Some(0) { return give_up(mut a, first, tn, mut out) }
+    }
+    // removals first: a folder that became a file (or a link) frees its place
+    let n: u64 = 0
+    for x in items {
+        match x.act {
+            .remove => {
+                if !remove_at(mut a, x.path, false) {
+                    out.print("could not remove {s}\n", [.S(x.path)])
+                    continue
+                }
+                if n < list_max { out.print("removed {s} (created by that turn)\n", [.S(x.path)]) }
+                n += 1
+                // and the folders that held only it, unless they were there (empty: in the left-out list)
+                let dp = x.path
+                while awl.zig.last_index_of_scalar(dp, '/') is .Some(k) {
+                    dp = dp[0..k]
+                    if covered(lefts[x.ri], dp) || !remove_at(mut a, dp, true) { break }
+                }
+            },
+            .changed => out.print("left alone (changed since that turn): {s}\n", [.S(x.path)]),
+            .between => out.print("left alone (changed between that turn's commands, not by them): {s}\n", [.S(x.path)]),
+            .existed => out.print("left alone (it was there before that turn, untracked): {s}\n", [.S(x.path)]),
+            .big => out.print("left alone (over 16 MB, not tracked): {s}\n", [.S(x.path)]),
+            .unreadable => out.print("left alone (unreadable during the session, not tracked): {s}\n", [.S(x.path)]),
+            .guarded => out.print("left alone (guarded): {s}\n", [.S(x.path)]),
+            .restore | .skip => {},
+        }
+    }
+    let bpos: u64 = 0
+    for x in items {
+        if x.act != .restore { continue }
+        let body = next_blob(blobs.items(), mut bpos) ?? {
+            out.print("could not restore {s}\n", [.S(x.path)])
+            break
+        }
+        if put_back(mut a, x.path, x.mode, body) {
+            if n < list_max { out.print("restored {s}\n", [.S(x.path)]) }
+            n += 1
+        } else {
+            out.print("could not restore {s}\n", [.S(x.path)])
+        }
+    }
+    if n > list_max { out.print("and {d} more\n", [.U(n - list_max)]) }
+    let named: u64 = 0
+    let ig = awl.zig.split_scalar(0)
+    while ig.next(ignored.items()) is .Some(sp) {
+        let p = ignored.items()[sp.a..sp.b]
+        if p.len() == 0 || covered(lefts[ign_ri ?? awl.zig.never()], p) { continue }
+        if named < list_max { out.print("left in place (new since that turn's command changed a .gitignore that ignores it): {s}\n", [.S(p)]) }
+        named += 1
+    }
+    if named > list_max { out.print("and {d} more left in place\n", [.U(named - list_max)]) }
+    return .Some(n)
 }
 
 // zig: undo.zig:1150-1154
-priv fn guarded(a: awl.app.App, rel: [u8]) -> bool needs { awl.os.Os } { awl.zig.never() }
-
-// zig: undo.zig:1156-1170 (no allocator: an owner)
-priv fn read_all(path: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } { awl.zig.never() }
-
-// zig: undo.zig:1172-1183
-priv fn give_up(mut a: awl.app.App, first: u64, tn: u32, mut out: awl.buf.Buf) -> Option<u64> {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+priv fn guarded(a: awl.app.App, rel: [u8]) -> bool needs { awl.os.Os } {
+    let ab: [u8; 4200] = [0; 4200]
+    let n = awl.buf.buf_print(mut ab, "{s}/{s}", [.S(a.undo.work), .S(rel)]) ?? return true
+    awl.sandbox.guarded_path(a, ab[0..n]) || awl.sandbox.user_hidden(a, ab[0..n]) // never written or removed by undo
 }
 
-// zig: undo.zig:1185-1195. The next object of `cat-file --batch` output.
-priv fn next_blob(b: [u8], mut pos: u64) -> Option<[u8]> { awl.zig.never() }
+// zig: undo.zig:1156-1170 (no allocator: an owner)
+priv fn read_all(path: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return .None
+    defer awl.sys.close(fd)
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_SIZE, mut st) != 0 { return .None }
+    let b: Vec<u8> = Vec.filled(st.size, 0)
+    let got: u64 = 0
+    while got < b.len() {
+        let k = awl.sys.read(fd, mut b[got..]) ?? return .None
+        if k == 0 { return .None }
+        got += k
+    }
+    return .Some(b)
+}
+
+// zig: undo.zig:1172-1183
+/// git failed before any file changed: say so, and let the next /undo pass over the commands'
+/// part of that turn (its trees made equal) rather than block every older turn.
+priv fn give_up(mut a: awl.app.App, first: u64, tn: u32, mut out: awl.buf.Buf) -> Option<u64> {
+    let why: [u8] = if a.undo.shell == .off { a.undo.shell_why.clone() } else { b"git failed".to_vec() }
+    out.print("could not undo what commands changed in that turn ({s}); nothing was changed. /undo again to undo the rest of that turn without it\n", [.S(why)])
+    let o = first
+    while o < a.undo.log.len() {
+        let r = at(a.undo.log.items(), o)
+        let hit = r.turn == tn && r.shell
+        let end = r.end
+        if hit {
+            let before = rec_tree(a.undo, o, false)
+            set_last(mut a.undo.log, o, before)
+        }
+        o = end
+    }
+    return .None
+}
+
+// zig: undo.zig:1185-1195
+/// The next object of `cat-file --batch` output: "<sha> blob <size>\n<bytes>\n".
+priv fn next_blob(b: [u8], mut pos: u64) -> Option<[u8]> {
+    let nl = awl.zig.index_of_scalar_pos(b, pos, '\n') ?? return .None
+    let head = b[pos..nl]
+    let sp = awl.zig.last_index_of_scalar(head, ' ') ?? return .None
+    if awl.zig.index_of(head, " blob ") == .None { return .None }
+    let size = awl.zig.parse_u64(head[sp + 1..], 10) ?? return .None
+    if nl + 1 + size + 1 > b.len() { return .None }
+    pos = nl + 1 + size + 1
+    return .Some(b[nl + 1..nl + 1 + size])
+}
 
 // ---- test support that awl.hooks reaches ----
 
 // zig: undo.zig:1451-1456. The target of `a.undo.race_hook = .SwapForLink`: a folder on the way
 // becomes a link to elsewhere (works in `a.undo.race_dir`, then clears the hook).
 pub fn swap_for_link(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let d = a.undo.race_dir.clone()
+    sh_test(awl.buf.format("cd {s} && mv n n.old && ln -s {s}.out n", [.S(d), .S(d)]))
+    a.undo.race_hook = .None
 }
