@@ -2,14 +2,9 @@
 /// time (awl never has two model requests in flight), so the session and its buffers are state.
 /// Server certificates are checked against the system CA bundle (or AWL_CA_FILE).
 ///
-/// SKELETON (sk-net): State and signatures are final, function bodies are STUBS (`// zig:` names
-/// the lines to port). One unit: this file + src/tls_tests.blood (tls.zig:1-186).
-///
 /// tls.zig drives Zig's std.crypto.tls.Client; this port drives the vendored sans-I/O package
-/// `tls` (src/xtls_*.blood): CONVENTIONS.md section 5.6 says how, and the critic's trial port that
-/// did a real HTTPS GET is /tmp/claude-0/s/888852506525/scratchpad/work/crit-sys/src/tls.blood
-/// (there `connect` RETURNED the session; here it stays in `a.tls.sess`, taken out and put back
-/// around each use: section 4.6).
+/// `tls` (src/xtls_*.blood; CONVENTIONS.md section 5.6). The session lives in `a.tls.sess`, taken
+/// out and put back around each use (section 4.6).
 ///
 /// Parameter style: `mut a: awl.app.App` (every wait is awl.http.wait, which runs the hooks).
 ///
@@ -28,11 +23,36 @@
 ///   one piece of ciphertext onto `a.tls.rx` (0: end of stream), and `drain_out(mut a)` sends
 ///   `a.tls.tx`.
 /// - `write_all` and `flush` take `mut a` and need the OS (Zig's writer may drain to the socket).
-/// - `detail` is an owner (`Vec<u8>`); Zig's `@errorName(e)` of std.crypto becomes the nearest Zig
-///   name for the package's fault (`tls.Error.Cert { fault: .UnknownIssuer }` ->
-///   "TlsCertificateNotVerified": tests/e2e.sh greps for it). List the mapping here when porting.
+/// - `detail` is an owner (`Vec<u8>`). Zig's `@errorName(e)` of std.crypto becomes the nearest Zig
+///   name for the package's fault (`error_name`; tests/e2e.sh greps for the first one):
+///     TlsCertificateNotVerified      UnknownIssuer; and the rules Zig does not have: NotCa, CaAsLeaf,
+///                                    PathLenExceeded, ChainTooDeep, KeyUsage, ExtendedKeyUsage,
+///                                    UnknownCriticalExtension, NameConstraints, the two budgets
+///     CertificateHostMismatch        NameMismatch; a host no certificate can name
+///     CertificateExpired, CertificateNotYetValid, CertificateSignatureInvalid (BadSignature)
+///     CertificateSignatureAlgorithmUnsupported (UnsupportedSignature)
+///     CertificatePublicKeyInvalid (UnsupportedKey)
+///     CertificateFieldHasInvalidLength (BadEncoding), UnsupportedCertificateVersion (NotVersion3)
+///     TlsAlert                       the server's alert (a server without TLS 1.3 sends one)
+///     UnsupportedTlsVersion          VersionDowngrade: a server without TLS 1.3 that answers all the same
+///     TlsConnectionTruncated         the server hung up during the handshake
+///     ReadFailed, WriteFailed        the socket failed; no byte for idle_ms (Zig: the same names)
+///     TlsUnexpectedMessage           UnexpectedMessage, BadRecord, KeyBoundary, SecondHelloRetry, Renegotiation
+///     TlsIllegalParameter            IllegalParameter, BadChangeCipherSpec, UnsupportedPsk, the extension
+///                                    and the NoCommon rules, the server-side ones
+///     TlsRecordOverflow              RecordOverflow, ChainTooLarge, and BadRecord when the length is over the
+///                                    limit too (Zig looks at that first): a plain-HTTP server's answer
+///     TlsBadRecordMac, TlsDecodeError (Decode)
+///     TlsDecryptFailure (BadKeyShare), TlsBadSignatureScheme, TlsDecryptError (BadFinished)
+///     SignatureVerificationFailed (BadCertificateVerify), TlsInitializationFailed (the rest)
 /// - Errors are `awl.err.Err`: .Tls, .Closed, .Cancel, .Timeout; load_bundle: .NoBundle, .Decode.
 /// - TLS 1.3 only (Zig's client also speaks 1.2).
+/// - The package's certificate rules are stricter than Zig's (the list above), it checks the dates
+///   before the name, it takes the address of an https://a.b.c.d URL from the certificate's
+///   iPAddress names (Zig: only dNSName names count) and never reads the common name (Zig does when
+///   there is no subjectAltName).
+/// - load_bundle: a root the package cannot use (v1, RSA under 2048 bits, an unknown curve) is
+///   left out; Zig keeps some of those.
 namespace awl.tls
 
 pub struct State {
@@ -77,35 +97,173 @@ pub const bundle_paths: [[u8]; 4] = [
 /// the bytes read, 0 at the end of the stream. Sets `cancelled` / `timed_out` as Zig does.
 // zig: tls.zig:43-59
 priv fn stream_in(mut a: awl.app.App) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .ReadFailed }
+    let fd = a.tls.fd
+    awl.sys.quick_ack(fd)
+    let idle = a.http.idle_ms
+    let r = try awl.http.wait(mut a, fd, idle)
+    match r {
+        .Ok(ready) => {
+            if !ready {
+                a.tls.timed_out = true
+                fail awl.err.Err { e: .ReadFailed }
+            }
+        },
+        .Err(x) => {
+            if x.e == .Cancel { a.tls.cancelled = true }
+            fail awl.err.Err { e: .ReadFailed }
+        },
+    }
+    let dest: [u8; 16645] = [0; 16645] // the longest record and its header
+    let n = awl.sys.read(fd, mut dest) ?? fail awl.err.Err { e: .ReadFailed }
+    a.tls.rx.push_bytes(dest[0..n])
+    return n
 }
 
 /// Send what is in `a.tls.tx` to the socket.
 // zig: tls.zig:61-73
 priv fn drain_out(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .WriteFailed }
+    if a.tls.tx.len() == 0 { return }
+    let r = try awl.sys.write_all(a.tls.fd, a.tls.tx.view_of())
+    a.tls.tx.clear() // also when it failed: the connection is over
+    if r.is_err() { fail awl.err.Err { e: .WriteFailed } }
 }
 
 /// Handshake on the connected socket `s` as a client for `host`. `a.tls.detail` says why on failure.
 // zig: tls.zig:75-106
 pub fn connect(mut a: awl.app.App, s: i32, host: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Tls }
+    a.tls.fd = s
+    a.tls.epoch = a.tls.epoch.wrapping_add(1)
+    a.tls.cancelled = false
+    a.tls.timed_out = false
+    let b = try load_bundle(mut a)
+    if b is .Err(x) {
+        a.tls.detail = std.bytes.of_str(if x.e == .NoBundle { "no CA bundle found (set AWL_CA_FILE)" } else { "the CA bundle could not be read" })
+        fail awl.err.Err { e: .Tls }
+    }
+    if std.mem.replace(mut a.tls.sess, .None) is .Some(old) { old.abort() } // the connection before this one
+    a.tls.rx.clear()
+    a.tls.tx.clear()
+    a.tls.plain.clear()
+    a.tls.plain_at = 0
+    a.tls.out.clear()
+    let r = try shake(mut a, host)
+    if r is .Err(why) {
+        if a.tls.cancelled { fail awl.err.Err { e: .Cancel } }
+        a.tls.detail = std.bytes.of_str(why.name)
+        fail awl.err.Err { e: .Tls }
+    }
 }
+
+/// Why a handshake failed, as `a.tls.detail` names it.
+priv struct Why { name: str }
+
+/// Zig: `Client.init`. The session ends up in `a.tls.sess`.
+// zig: tls.zig:92-106
+priv fn shake(mut a: awl.app.App, host: [u8]) needs { awl.os.Os } fails { Why } {
+    let server_name = tls.ServerName.parse(std.bytes.to_str(host) ?? "") catch { _ => fail Why { name: "CertificateHostMismatch" } }
+    let roots: tls.TrustStore = if a.tls.roots is .Some(t) { t.clone() } else { tls.TrustStore.new() }
+    let entropy: [u8; 32] = [0; 32]
+    let _ = awl.os.L.getrandom(mut entropy, 0)
+    let now = std.time.Timestamp { ns: awl.sys.wall_sec() * 1000000000 }
+    let hs = tls.TlsHandshake.client(tls.ClientConfig { server_name, roots }, entropy, now)
+    loop {
+        let long = a.tls.rx.len() >= 5 && std.bytes.load_u16_be(a.tls.rx.view_of(), 3) > 16640
+        let st = try hs.step(mut a.tls.rx, mut a.tls.tx)
+        let sent = try drain_out(mut a) // after a failed step too: it holds the alert
+        match move st {
+            .Err(x) => {
+                let over = long && x is tls.Error.Protocol { rule: .BadRecord, .. }
+                fail Why { name: if over { "TlsRecordOverflow" } else { error_name(x) } }
+            },
+            .Ok(pr) => match move pr {
+                tls.Progress.Established { session, peer } => {
+                    if sent.is_err() {
+                        session.abort()
+                        fail Why { name: "WriteFailed" }
+                    }
+                    a.tls.sess = .Some(move session)
+                    return
+                },
+                tls.Progress.NeedMore { hs: more } => {
+                    if sent.is_err() {
+                        let _ = more.abort()
+                        fail Why { name: "WriteFailed" }
+                    }
+                    let got = try stream_in(mut a)
+                    let n: u64 = if got is .Ok(k) { k } else { 0 }
+                    if n == 0 {
+                        let _ = more.abort()
+                        fail Why { name: if got.is_err() { "ReadFailed" } else { "TlsConnectionTruncated" } }
+                    }
+                    hs = move more
+                },
+            },
+        }
+    }
+}
+
+/// Zig's name for a failure of the package (the list is in the header).
+priv fn error_name(x: tls.Error) -> str {
+    match x {
+        tls.Error.Cert { fault, .. } => match fault {
+            .BadEncoding => "CertificateFieldHasInvalidLength",
+            .NotVersion3 => "UnsupportedCertificateVersion",
+            .UnsupportedKey => "CertificatePublicKeyInvalid",
+            .UnsupportedSignature => "CertificateSignatureAlgorithmUnsupported",
+            .BadSignature => "CertificateSignatureInvalid",
+            .NotYetValid => "CertificateNotYetValid",
+            .Expired => "CertificateExpired",
+            .NameMismatch => "CertificateHostMismatch",
+            _ => "TlsCertificateNotVerified",
+        },
+        tls.Error.Alert { .. } => "TlsAlert",
+        tls.Error.Protocol { rule, .. } => match rule {
+            .BadRecord | .UnexpectedMessage | .KeyBoundary | .SecondHelloRetry | .Renegotiation => "TlsUnexpectedMessage",
+            .RecordOverflow | .ChainTooLarge => "TlsRecordOverflow",
+            .BadRecordMac => "TlsBadRecordMac",
+            .Decode => "TlsDecodeError",
+            .VersionDowngrade => "UnsupportedTlsVersion",
+            .BadKeyShare => "TlsDecryptFailure",
+            .BadSignatureScheme => "TlsBadSignatureScheme",
+            .BadCertificateVerify => "SignatureVerificationFailed",
+            .BadFinished => "TlsDecryptError",
+            .SeqOverflow | .InternalError => "TlsInitializationFailed",
+            _ => "TlsIllegalParameter",
+        },
+        tls.Error.Truncated { .. } => "TlsConnectionTruncated",
+        tls.Error.Io { .. } => "ReadFailed",
+    }
+}
+
+/// Seal `a.tls.out` onto `a.tls.tx` and send that.
+priv fn seal_out(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
+    let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail awl.err.Err { e: .Closed } }
+    a.tls.tx.reserve(tls.sealed_len(a.tls.out.len()))
+    let r = s.seal(a.tls.out.view_of(), mut a.tls.tx)
+    a.tls.sess = .Some(move s)
+    a.tls.out.clear()
+    if r.is_err() { fail awl.err.Err { e: .Closed } }
+    drain_out(mut a) ?? fail awl.err.Err { e: .Closed }
+}
+
+/// A full record's plaintext: `write_all` seals and sends when this much is buffered.
+priv const record_len: u64 = 16384
 
 // zig: tls.zig:108-110
 pub fn write_all(mut a: awl.app.App, data: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    let at: u64 = 0
+    while at < data.len() {
+        let k = std.num.min(record_len - a.tls.out.len(), data.len() - at)
+        a.tls.out.push_bytes(data[at..at + k])
+        at += k
+        if a.tls.out.len() == record_len { seal_out(mut a)? }
+    }
 }
 
 /// Encrypt what is buffered and send it.
 // zig: tls.zig:112-116
 pub fn flush(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    seal_out(mut a)?
 }
 
 /// Decrypted bytes read from the socket and not yet taken.
@@ -117,13 +275,140 @@ pub fn pending(a: awl.app.App) -> u64 {
 /// Some decrypted bytes into `dest` (at least one, blocking for the next record); 0 at the end of the stream.
 // zig: tls.zig:123-135
 pub fn read(mut a: awl.app.App, mut dest: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    if pending(a) == 0 {
+        a.tls.plain.clear()
+        a.tls.plain_at = 0
+        let r = try fill(mut a)
+        match r {
+            .Ok(more) => { if !more { return 0 } },
+            .Err(_) => { fail awl.err.Err { e: if a.tls.cancelled { .Cancel } else if a.tls.timed_out { .Timeout } else { .Closed } } },
+        }
+    }
+    let n = std.num.min(pending(a), dest.len())
+    let from = a.tls.plain_at
+    awl.zig.copy(mut dest[0..n], a.tls.plain.view_of()[from..from + n])
+    a.tls.plain_at += n
+    return n
+}
+
+/// Zig: `client.reader.fill(1)`. Open records until one holds data: true; false at the end of the
+/// stream, which is the server's close_notify or, HTTP framing the body itself, a socket that ends
+/// between two records.
+priv fn fill(mut a: awl.app.App) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    loop {
+        let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail awl.err.Err { e: .ReadFailed } }
+        let r = try s.open(mut a.tls.rx, mut a.tls.plain, mut a.tls.tx)
+        a.tls.sess = .Some(move s)
+        let _ = try drain_out(mut a) // an answer to a key update, or the alert; what was read stands
+        match r {
+            .Err(_) => { fail awl.err.Err { e: .ReadFailed } },
+            .Ok(what) => match what {
+                .Data | .Handled => {},
+                .PeerClosed => return false,
+                .NeedMore => {
+                    if stream_in(mut a)? == 0 {
+                        if a.tls.rx.len() < 5 { return false } // not even a record's header
+                        fail awl.err.Err { e: .ReadFailed }
+                    }
+                },
+            },
+        }
+        if a.tls.plain.len() > 0 { return true }
+    }
 }
 
 /// The CA bundle, once per process: AWL_CA_FILE, else the first well-known path.
 // zig: tls.zig:154-190
 pub fn load_bundle(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .NoBundle }
+    if a.tls.bundle_loaded { return }
+    let path: Vec<u8> = []
+    if awl.sys.getenv_in(a.sys.envp, "AWL_CA_FILE") is .Some(p) { path = p.to_vec() } else {
+        let found = false
+        for p in bundle_paths {
+            if awl.sys.exists(p) {
+                path = p.to_vec()
+                found = true
+                break
+            }
+        }
+        if !found { fail awl.err.Err { e: .NoBundle } }
+    }
+    let pem = awl.buf.Buf.init(8 << 20)
+    let f = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? fail awl.err.Err { e: .NoBundle }
+    defer awl.sys.close(f)
+    loop {
+        let got = awl.sys.read_into(mut pem, f, 1 << 16) ?? fail awl.err.Err { e: .NoBundle }
+        if got == 0 { break }
+    }
+    let now = awl.sys.wall_sec()
+    let text = pem.items()
+    let store = tls.TrustStore.new()
+    let subjects: Vec<Vec<u8>> = [] // Zig's map is by subject: the first certificate of a name stays
+    let count: u64 = 0
+    while awl.zig.index_of(text, BEGIN) is .Some(b) {
+        let body_start = b + BEGIN.len()
+        let e = awl.zig.index_of_pos(text, body_start, END) ?? break
+        let b64 = text[body_start..e]
+        text = text[e + END.len()..]
+        let der = decode(b64) ?? fail awl.err.Err { e: .Decode }
+        if add_cert(mut store, mut subjects, der, now) { count += 1 } // one unparsable certificate does not spoil the bundle
+    }
+    if count == 0 { fail awl.err.Err { e: .NoBundle } }
+    a.tls.roots = .Some(move store)
+    a.tls.bundle_loaded = true
+}
+
+priv const BEGIN: str = "-----BEGIN CERTIFICATE-----"
+priv const END: str = "-----END CERTIFICATE-----"
+
+/// Zig: std's `Bundle.parseCert`. False when the certificate does not parse; true also for one that
+/// is dropped: expired, of a name already there, or with a key or a signature that is not known.
+priv fn add_cert(mut store: tls.TrustStore, mut subjects: Vec<Vec<u8>>, der: [u8], now: i64) -> bool {
+    let cert = tls.Cert.parse_anchor(der) catch { tls.CertRejected { fault, .. } => return fault == .UnsupportedKey || fault == .UnsupportedSignature }
+    if now > cert.not_after { return true }
+    let at = cert.subject.off.to_u64()
+    let subject = der[at..at + cert.subject.len.to_u64()]
+    for x in subjects { if awl.zig.eql(x, subject) { return true } }
+    subjects.push(subject.to_vec())
+    let _ = try store.insert_der(der) // parsed just above
+    true
+}
+
+priv fn b64_digit(c: u8) -> Option<u32> {
+    let v: Option<u32> = if c >= 'A' && c <= 'Z' { .Some((c - 'A').to_u32()) } else if c >= 'a' && c <= 'z' { .Some((c - 'a').to_u32() + 26) } else if c >= '0' && c <= '9' { .Some((c - '0').to_u32() + 52) } else if c == '+' { .Some(62) } else if c == '/' { .Some(63) } else { .None }
+    v
+}
+/// Zig: `std.base64.standard.decoderWithIgnore(" \t\r\n").decode`; null for any of its errors.
+priv fn decode(source: [u8]) -> Option<Vec<u8>> {
+    let dest: Vec<u8> = Vec.with_capacity(source.len() / 4 * 3)
+    let acc: u32 = 0
+    let acc_len: u32 = 0
+    let i: u64 = 0
+    while i < source.len() {
+        let c = source[i]
+        if awl.zig.contains_byte(" \t\r\n", c) {
+            i += 1
+            continue
+        }
+        if c == '=' { break }
+        let d = b64_digit(c) ?? return .None
+        acc = ((acc << 6) + d) & 0xfff
+        acc_len += 6
+        if acc_len >= 8 {
+            acc_len -= 8
+            dest.push((acc >> acc_len).to_u8())
+        }
+        i += 1
+    }
+    if acc_len > 4 || acc & ((1u32 << acc_len) - 1) != 0 { return .None }
+    let padding: u32 = 0
+    while i < source.len() {
+        let c = source[i]
+        i += 1
+        if awl.zig.contains_byte(" \t\r\n", c) { continue }
+        if c != '=' { return .None }
+        padding += 1
+    }
+    if padding != acc_len / 2 { return .None }
+    return .Some(move dest)
 }

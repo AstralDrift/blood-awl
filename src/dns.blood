@@ -2,9 +2,6 @@
 /// query over UDP to each nameserver in /etc/resolv.conf (2 s each). IPv4 only, like the rest of
 /// awl.http.
 ///
-/// SKELETON (sk-net): signatures are final, function bodies are STUBS (`// zig:` names the lines
-/// to port). One unit: this file + src/dns_tests.blood (dns.zig:1-138).
-///
 /// Parameter style: no state at all (`awl.dns.State` is empty; no function takes the App).
 /// `resolve` and `query` reach the OS, the rest is pure.
 ///
@@ -20,39 +17,123 @@ pub fn new_state() -> State { State {} }
 /// The IPv4 address of `name`, or null when nothing answers.
 // zig: dns.zig:7-25
 pub fn resolve(name: [u8]) -> Option<[u8; 4]> needs { awl.os.Os } {
-    .None
+    if name.len() == 0 || name.len() > 253 { return .None }
+    let fb: Vec<u8> = Vec.filled(64 * 1024, 0)
+    let h = try awl.sys.read_file("/etc/hosts", mut fb)
+    if h is .Ok(n) {
+        if from_hosts(fb[0..n], name) is .Some(ip) { return .Some(ip) }
+    }
+    let conf_n = awl.sys.read_file("/etc/resolv.conf", mut fb) ?? return .None
+    let conf = fb[0..conf_n]
+    let it = awl.zig.split_scalar('\n')
+    let tried: u64 = 0
+    while it.next(conf) is .Some(r) {
+        let line = conf[r.a..r.b]
+        if !awl.zig.starts_with(line, "nameserver") { continue }
+        let ns = parse_ip(awl.zig.trim(line["nameserver".len()..], " \t\r")) ?? continue
+        tried += 1
+        if query(ns, name) is .Some(ip) { return .Some(ip) }
+        if tried == 3 { break }
+    }
+    return .None
 }
 
 /// "a.b.c.d" as bytes, else null.
 // zig: dns.zig:27-34
 pub fn parse_ip(s: [u8]) -> Option<[u8; 4]> {
-    .None
+    let ip: [u8; 4] = [0; 4]
+    let it = awl.zig.split_scalar('.')
+    for i in 0..4 {
+        let r = it.next(s) ?? return .None
+        let v = awl.zig.parse_uint(s[r.a..r.b], 10, 255) ?? return .None
+        ip[i] = v.to_u8()
+    }
+    if it.next(s) is .Some(_) { return .None }
+    return .Some(ip)
 }
 
 // zig: dns.zig:36-45
 priv fn from_hosts(text: [u8], name: [u8]) -> Option<[u8; 4]> {
-    .None
+    let lines = awl.zig.split_scalar('\n')
+    while lines.next(text) is .Some(r) {
+        let l0 = text[r.a..r.b]
+        let l = l0[0..awl.zig.index_of_scalar(l0, '#') ?? l0.len()]
+        let w = awl.zig.tokenize_any(" \t\r")
+        let first = w.next(l) ?? continue
+        let ip = parse_ip(l[first.a..first.b]) ?? continue
+        while w.next(l) is .Some(h) {
+            if awl.zig.eql_ignore_case(l[h.a..h.b], name) { return .Some(ip) }
+        }
+    }
+    return .None
 }
 
 // zig: dns.zig:47-62  (socket AF_INET/SOCK_DGRAM|SOCK_CLOEXEC, sendto_in port 53, poll 2000 ms, recv 1024)
 priv fn query(ns: [u8; 4], name: [u8]) -> Option<[u8; 4]> needs { awl.os.Os } {
-    .None
+    let pkt: [u8; 512] = [0; 512]
+    let id: [u8; 2] = [0; 2]
+    let _ = awl.os.L.getrandom(mut id, 0)
+    let n = build_query(mut pkt, id, name) ?? return .None
+    let fd = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_DGRAM | awl.os.SOCK_CLOEXEC, 0)) ?? return .None
+    defer awl.sys.close(fd)
+    let addr = awl.os.SockAddrIn.v4(ns, 53)
+    let _ = awl.sys.check(awl.os.L.sendto_in(fd, pkt[0..n], 0, addr, awl.os.SOCKADDR_IN_LEN)) ?? return .None
+    let p: [awl.os.PollFd; 1] = [awl.os.PollFd { fd, events: awl.os.POLLIN, revents: 0 }]
+    let ready = awl.sys.check32(awl.os.L.poll(mut p, 2000)) ?? return .None
+    if ready == 0 { return .None }
+    let rb: [u8; 1024] = [0; 1024]
+    let got = awl.sys.check(awl.os.L.recv(fd, mut rb, 0, 0, 0)) ?? return .None
+    return parse_answer(rb[0..got], id)
 }
 
 /// A standard recursive A query for `name`; its length in `pkt`, or null for a bad name.
 // zig: dns.zig:64-77
 pub fn build_query(mut pkt: [u8], id: [u8; 2], name: [u8]) -> Option<u64> {
-    .None
+    awl.zig.copy(mut pkt[0..12], [id[0], id[1], 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0])
+    let n: u64 = 12
+    let labels = awl.zig.split_scalar('.')
+    let trimmed = awl.zig.trim_right(name, ".")
+    while labels.next(trimmed) is .Some(r) {
+        let l = trimmed[r.a..r.b]
+        if l.len() == 0 || l.len() > 63 || n + 1 + l.len() + 5 > pkt.len() { return .None }
+        pkt[n] = l.len().to_u8()
+        awl.zig.copy(mut pkt[n + 1..n + 1 + l.len()], l)
+        n += 1 + l.len()
+    }
+    awl.zig.copy(mut pkt[n..n + 5], [0, 0, 1, 0, 1]) // root label, type A, class IN
+    return .Some(n + 5)
 }
 
 /// The first A record in a reply to the query `id`, or null (wrong id, error code, no A record).
 // zig: dns.zig:79-98
 pub fn parse_answer(r: [u8], id: [u8; 2]) -> Option<[u8; 4]> {
-    .None
+    if r.len() < 12 || r[0] != id[0] || r[1] != id[1] || (r[3] & 0x0f) != 0 { return .None }
+    let qd = std.bytes.load_u16_be(r, 4)
+    let an = std.bytes.load_u16_be(r, 6)
+    let i: u64 = 12
+    for _ in 0..qd.to_u64() { i = (skip_name(r, i) ?? return .None) + 4 }
+    for _ in 0..an.to_u64() {
+        i = skip_name(r, i) ?? return .None
+        if i + 10 > r.len() { return .None }
+        let typ = std.bytes.load_u16_be(r, i)
+        let len = std.bytes.load_u16_be(r, i + 8).to_u64()
+        i += 10
+        if i + len > r.len() { return .None }
+        if typ == 1 && len == 4 { return .Some([r[i], r[i + 1], r[i + 2], r[i + 3]]) }
+        i += len
+    }
+    return .None
 }
 
 /// Past a (possibly compressed) name starting at `i`.
 // zig: dns.zig:100-110
 priv fn skip_name(r: [u8], start: u64) -> Option<u64> {
-    .None
+    let i = start
+    while i < r.len() {
+        let c = r[i]
+        if c == 0 { return .Some(i + 1) }
+        if c & 0xc0 == 0xc0 { return if i + 2 <= r.len() { .Some(i + 2) } else { .None } }
+        i += 1 + c.to_u64()
+    }
+    return .None
 }
