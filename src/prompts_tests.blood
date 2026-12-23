@@ -1,0 +1,226 @@
+/// Tests of awl.prompts: the six of src/prompts.zig, then differentials against the Zig code
+/// (scripts/zigref-prompts.zig, parts "prompts" and "files").
+namespace awl.prompts
+
+// zig: prompts.zig:255-266
+test "expand fills arguments" {
+    let b = awl.buf.Buf.init(4096)
+    expand(b"fix $1 in $2, then $ARGUMENTS\n\n", "parse lib.zig", mut b)
+    assert awl.zig.eql(b.items(), "fix parse in lib.zig, then parse lib.zig")
+    b.reset()
+    expand("review this\n", "focus on errors", mut b)
+    assert awl.zig.eql(b.items(), "review this\n\nfocus on errors")
+    b.reset()
+    expand(b"cost $5\n$ARGUMENTS\n", "", mut b)
+    assert awl.zig.eql(b.items(), "cost") // a missing word is empty; trailing space dropped
+}
+
+// zig: prompts.zig:268-273
+test "front matter gives the description" {
+    let s = split(b"---\ndescription: \"say hi\"\nx: 1\n---\nhello $ARGUMENTS\n")
+    assert awl.zig.eql(s.description, "say hi")
+    assert awl.zig.eql(s.body, b"hello $ARGUMENTS\n")
+    assert awl.zig.eql(split("plain").body, "plain")
+}
+
+// zig: prompts.zig:275-280
+test "xml attribute escaping" {
+    let b = awl.buf.Buf.init(256)
+    xml(mut b, "/a\"b/<c>&d")
+    assert awl.zig.eql(b.items(), "/a&quot;b/&lt;c&gt;&amp;d")
+}
+
+// zig: prompts.zig:282-286
+test "a skill's body: CRLF front matter dropped, `$` left alone" {
+    let raw: Vec<u8> = b"---\r\nname: x\r\n---\r\nawk '{print $1}' \"$2\" $ARGUMENTS\r\n".to_vec()
+    let n = lf(mut raw)
+    let body = awl.zig.trim(split(raw[0..n]).body, " \t\r\n")
+    assert awl.zig.eql(body, b"awk '{print $1}' \"$2\" $ARGUMENTS")
+}
+
+priv fn profile(match_: str, suffix: str) -> Profile { Profile { match_: std.bytes.of_str(match_), suffix: std.bytes.of_str(suffix), tools: [] } }
+
+// zig: prompts.zig:329-339
+test "profiles: the longest match wins, case ignored; none for another model" {
+    let t: Vec<Profile> = [profile("qwen", "a"), profile("Qwen4-35B", "b"), profile("", "never")]
+    let i = pick(t, "local/qwen4-35b-a3b") ?? awl.zig.never()
+    assert awl.zig.eql(t[i].suffix, "b")
+    i = pick(t, "qwen3.8-27b") ?? awl.zig.never()
+    assert awl.zig.eql(t[i].suffix, "a")
+    assert pick(t, "deepseek-v4.1-flash").is_none()
+    assert pick(profiles(), "any-model").is_none() // the built-in table is empty
+}
+
+// zig: prompts.zig:341-348
+test "profiles: a tool's description is replaced and escaped; the rest is untouched" {
+    let j = awl.buf.Buf.init(4096)
+    j.add("x[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Old \\\"one\\\".\",\"parameters\":{}}},{\"type\":\"function\",\"function\":{\"name\":\"bash\",\"description\":\"Run.\",\"parameters\":{}}}]")
+    assert override_tool(mut j, 1, "read", "New \"two\"\nlines.")
+    assert awl.zig.eql(j.items(), "x[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"New \\\"two\\\"\\nlines.\",\"parameters\":{}}},{\"type\":\"function\",\"function\":{\"name\":\"bash\",\"description\":\"Run.\",\"parameters\":{}}}]")
+    assert !override_tool(mut j, 1, "agent", "x")
+}
+
+// ---- beyond the Zig tests ------------------------------------------------------------------------
+
+/// `n` pieces of `frags`, back to back, as zigref-prompts.zig's `glue` draws them.
+priv fn glue(mut b: awl.buf.Buf, mut g: awl.zigref.Lcg, n: u64, frags: [[u8]]) {
+    for _ in 0..n { b.add(frags[g.rnd() % frags.len()]) }
+}
+
+priv fn yn(b: bool) -> str { if b { "y" } else { "n" } }
+
+test "differential: built-in texts, front matter, placeholders, profiles and tool texts are the Zig code's" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let w = awl.buf.Buf.init(1 << 28)
+        let b = awl.buf.Buf.init(1 << 16)
+        let o = awl.buf.Buf.init(1 << 16)
+        for n in ["review", "init", "other", "", "a.b", "a/b"] {
+            b.reset()
+            let got = load(a, "/nowhere", n, mut b)
+            w.print("{s} {s} {s}\n[{s}]\n", [.S(n), .S(yn(got)), .S(yn(built_in(n, b.items()))), .S(b.items())])
+        }
+        let g = awl.zigref.Lcg { x: 23 }
+        for _ in 0..12000 {
+            b.reset()
+            if g.rnd() % 2 == 0 { b.add("---\n") }
+            let n = g.rnd() % 9
+            glue(mut b, mut g, n, [
+                b"---\n", b"\n---", b"---", b"\n", b"\n", b"description: \"say hi\"", b"description:'x' ", b"x: 1", b" $ARGUMENTS", b"$1", b"$2 ", b"$9", b"$0", b"$", b"$ARG", b"text", b" ", b"\xc3\xa9",
+            ])
+            let s = split(b.items())
+            w.print("[{s}] [{s}]\n", [.S(s.description), .S(s.body)])
+            o.reset()
+            if g.rnd() % 4 == 0 { o.add("kept \n") }
+            let ab = awl.buf.Buf.init(4096)
+            let k = g.rnd() % 24
+            glue(mut ab, mut g, k, [b"a", b"bc", b" ", b" ", b"\t", b"\n", b"d-e", b"$1", b"\r"])
+            expand(s.body, ab.items(), mut o)
+            w.print("[{s}]\n", [.S(o.items())])
+        }
+        let table: Vec<Profile> = [profile("qwen", ""), profile("", ""), profile("Qwen4", ""), profile("WEN4-", ""), profile("ds", ""), profile("n4-3", "")]
+        for _ in 0..3000 {
+            b.reset()
+            let n = g.rnd() % 6
+            glue(mut b, mut g, n, ["q", "WEN", "wen", "4", "-", "3", "Ds", "/", "Q"])
+            if pick(table, b.items()) is .Some(p) { w.print("{d}\n", [.U(p)]) } else { w.add("-\n") }
+        }
+        let long = awl.zigref.rep("n", 70)
+        for _ in 0..6000 {
+            b.reset()
+            b.add("xy")
+            let n = g.rnd() % 6
+            glue(mut b, mut g, n, ["{\"name\":\"read\",\"description\":\"Old \\\"one\\\".\",\"p\":{}}", "{\"name\":\"bash\",\"description\":\"\"}", "\"name\":\"read\",\"description\":\"open \\", "\"", "\\", ","])
+            let from = g.rnd() % 3
+            let which = g.rnd() % 4
+            let name: [u8] = if which == 0 { awl.zig.b("read") } else if which == 1 { awl.zig.b("bash") } else if which == 2 { long[0..] } else { awl.zig.b("agent") }
+            let done = override_tool(mut b, from, name, b"New \"two\"\n\xff\xc3\xa9")
+            w.print("{s} {s}\n", [.S(yn(done)), .S(b.items())])
+        }
+        assert w.len() == 1053965
+        assert awl.zigref.fnv1a(w.items()) == 17345347126930736549
+    }
+}
+
+/// Write `data` to `base`/`sub`, its folders made.
+priv fn put(base: [u8], sub: [u8], data: [u8]) needs { awl.os.Os } {
+    for i in 0..sub.len() {
+        if sub[i] == '/' { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, sub[0..i])), 493) }
+    }
+    awl.testing.write_file(awl.testing.join(base, sub), data)
+}
+
+priv fn kind_name(k: Kind) -> str { match k { .prompt => "prompt", .builtin => "builtin", .skill => "skill" } }
+
+test "differential: prompt files, skills and built-ins expand and list as the Zig code does it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let base = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(base)
+        let w = awl.buf.Buf.init(1 << 20)
+        // the skills of zigref-prompts.zig's `files` part that load, one a folder
+        let wide = awl.zig.concat([awl.zigref.rep("0123456789", 15), b"012345678\xc3\xa9 and more"])
+        put(base, "d1/tdd/SKILL.md", b"---\nname: tdd\ndescription: \"Write <the> failing test\"\n---\n\nBody $1 $ARGUMENTS\n")
+        put(base, "d5/caps/SKILL.md", "---\nname: Ca\"p&s\ndescription: the caps\n---\nx\n")
+        put(base, "d6/noname/SKILL.md", awl.zig.concat(["---\ndescription: >\n  ", wide, "\n---\nx\n"]))
+        put(base, "d7/quiet/SKILL.md", "---\nname: quiet\ndescription: user only\ndisable-model-invocation: true\n---\nq\n")
+        put(base, "d9/crlf/SKILL.md", b"---\r\nname: crlf\r\ndescription: a\x1b[2J\xc2\x9bb\tc\r\n---\r\nawk '{print $1}' \"$2\"\r\nend\r\n\r\n")
+        put(base, "d11/gone/SKILL.md", "---\nname: gone\ndescription: d\n---\n")
+        put(base, "d11b/big/SKILL.md", awl.zig.concat(["---\nname: big\ndescription: d\n---\n", awl.zigref.rep("b", 1 << 20)]))
+        let ds: Vec<Vec<u8>> = []
+        for d in ["d1", "d5", "d6", "d7", "d9", "d11", "d11b"] { ds.push(awl.testing.join(base, d)) }
+        let head = awl.buf.Buf.init(1 << 20)
+        assert awl.skills.add(mut a, mut head, [ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6]]) == 6
+        assert awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, "d11/gone/SKILL.md")), 0) == 0
+
+        let xdg = awl.buf.format("XDG_CONFIG_HOME={s}/cfg", [.S(base)])
+        a.sys.envp = [move xdg, std.bytes.of_str("HOME=/h")]
+        put(base, "proj/.agents/prompts/fix.md", b"---\ndescription: \"fix\x1b[2J it\"\n---\nfix $1 in $2\n\n")
+        put(base, "cfg/awl/prompts/review.md", "my own review")
+        for n in ["a.md", ".md", "b.txt", "x.y.md"] { put(base, awl.zig.concat(["many/", n]), "x") }
+        put(base, awl.zig.concat(["many/", awl.zigref.rep("n", 64), ".md"]), "x")
+        put(base, awl.zig.concat(["many/", awl.zigref.rep("n", 65), ".md"]), "x")
+        put(base, "many/dir.md/f", "x")
+        w.print("{d} {d}\n", [.U(count(awl.testing.join(base, "many"))), .U(count(awl.testing.join(base, "none")))])
+        let root = awl.testing.join(base, "proj")
+        let line = awl.buf.Buf.init(1 << 20)
+        let desc = awl.buf.Buf.init(1 << 20)
+        let lines: Vec<Vec<u8>> = []
+        for l in [
+            b"/fix parse  lib.zig x"[..], b"/fix"[..], b"/review look\tat it "[..], b"/init"[..], b"/nope x"[..], b"/skill:tdd  a $1\n"[..], b"/skill:crlf"[..],
+            b"/skill:Ca\"p&s"[..], b"/skill:quiet\tx"[..], b"/skill:none"[..], b"/skill:gone"[..], b"/skill:big"[..], b"/"[..],
+        ] { lines.push(l.to_vec()) }
+        for trusted in [false, true] {
+            a.skills.project_trusted = trusted
+            line.reset()
+            list(a, root, mut line)
+            w.add(line.items())
+            for l in lines {
+                line.reset()
+                desc.reset()
+                let r = try expand_line(a, root, l, mut line, mut desc)
+                let what: str = match r {
+                    .Ok(k) => if k is .Some(kk) { kind_name(kk) } else { "null" },
+                    .Err(e) => awl.err.name(e.e),
+                }
+                w.print("{s} [{s}] [{s}]\n", [.S(what), .S(desc.items()), .S(line.items())])
+            }
+        }
+        let o: Vec<u8> = Vec.filled(awl.zig.replacement_size(w.items(), base, "/T"), 0)
+        let _ = awl.zig.replace(w.items(), base, "/T", mut o)
+        assert o.len() == 3147
+        assert awl.zigref.fnv1a(o) == 17394940923321362577
+    }
+}
+
+test "a folder path that does not fit is no folder; a prompt name is 64 bytes at most" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.skills.project_trusted = true
+        let d = dirs(a, "/p")
+        assert d.len() == 2 && awl.zig.eql(d[0], "/p/.agents/prompts") && d[1].len() == 0
+        let d2 = dirs(a, awl.zigref.rep("p", 4200 - 17))
+        assert d2[0].len() == 4199
+        let d3 = dirs(a, awl.zigref.rep("p", 4200 - 15))
+        assert d3[0].len() == 0
+        assert usable(awl.zigref.rep("n", 64)) && !usable(awl.zigref.rep("n", 65)) && !usable("") && !usable("a.b")
+    }
+}
+
+// PENDING: needs src/sandbox_hide.blood (user_hidden) and src/sandbox_exec.blood (resolve, absolute)
+// Not a Zig test: that read_all asks AWL_SANDBOX_HIDE.
+//
+// test "a hidden prompt file is not read: the built-in of its name stands" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let base = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(base)
+//         put(base, ".agents/prompts/review.md", "mine")
+//         a.skills.project_trusted = true
+//         let b = awl.buf.Buf.init(4096)
+//         assert load(a, base, "review", mut b) && awl.zig.eql(b.items(), "mine")
+//         a.sandbox.hide.push(awl.testing.join(base, ".agents"))
+//         b.reset()
+//         assert load(a, base, "review", mut b) && built_in("review", b.items())
+//     }
+// }

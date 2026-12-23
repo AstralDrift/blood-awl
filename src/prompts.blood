@@ -1,10 +1,10 @@
 /// awl.prompts: prompt commands (Zig: src/prompts.zig). `/NAME args` sends a saved prompt: files
 /// `NAME.md` in `<project>/.agents/prompts/` (a trusted folder only) and `~/.config/awl/prompts/`
-/// (the project's win); `$$ARGUMENTS` takes everything after the name, `$1`..`$9` its words; with
+/// (the project's win); `$ARGUMENTS` takes everything after the name, `$1`..`$9` its words; with
 /// no placeholder the arguments are added at the end. /review and /init are built in.
 /// `/skill:NAME args` sends a skill (awl.skills) byte for byte without its front matter.
 /// Also the per-model profiles (AWL_PROFILE).
-/// SKELETON: types are final, function bodies are STUBS. The module has no state.
+/// The module has no state.
 /// One unit: prompts.zig:1-348; tests in src/prompts_tests.blood.
 ///
 /// Parameter style: `a` where a function reads a.skills (project_trusted, the table), a.sys.envp
@@ -57,47 +57,279 @@ pub struct Profile { pub match_: Vec<u8>, pub suffix: Vec<u8>, pub tools: Vec<To
 /// Zig: `pub const profiles = [_]Profile{};`
 pub fn profiles() -> Vec<Profile> { [] }
 
+/// The folders searched, project first. `root`: the project root.
 // zig: prompts.zig:32-38. Two paths, the project's first ("" when the folder is not trusted, or unknown).
-priv fn dirs(a: awl.app.App, root: [u8]) -> Vec<Vec<u8>> { [[], []] }
+priv fn dirs(a: awl.app.App, root: [u8]) -> Vec<Vec<u8>> {
+    // A repository's prompt files are text a stranger wrote, and one can replace /review: they
+    // load only in a trusted folder, as its skills do (awl.main decides).
+    let b: [u8; 4200] = [0; 4200]
+    let v: Vec<Vec<u8>> = []
+    let pn = if a.skills.project_trusted { awl.buf.buf_print(mut b, "{s}/.agents/prompts", [.S(root)]) ?? 0 } else { 0 }
+    v.push(b[0..pn].to_vec())
+    let un = awl.sys.config_path(a, mut b, "awl/prompts")
+    v.push(b[0..un].to_vec())
+    v
+}
 
+/// How many prompt commands the files in `dir` give (count() of an untrusted folder's prompts).
 // zig: prompts.zig:41-58
-pub fn count(dir: [u8]) -> u64 needs { awl.os.Os } { 0 }
+pub fn count(dir: [u8]) -> u64 needs { awl.os.Os } {
+    let n: u64 = 0
+    let dfd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
+    defer awl.sys.close(dfd)
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let nm = awl.os.dirent_name(b, off)
+            off += awl.os.dirent_reclen(b, off)
+            if awl.zig.ends_with(nm, ".md") && usable(nm[0..nm.len() - 3]) { n += 1 }
+        }
+    }
+    n
+}
 
+/// Whether `name` can be a prompt command (load() takes it).
 // zig: prompts.zig:61-63
-priv fn usable(name: [u8]) -> bool { false }
+priv fn usable(name: [u8]) -> bool {
+    name.len() > 0 && name.len() <= 64 && awl.zig.index_of_any(name, "/.").is_none()
+}
 
+/// Append file `p` whole to `out`; false when it cannot be opened.
 // zig: prompts.zig:66-76. Reads a.sandbox (awl.sandbox.user_hidden).
-priv fn read_all(a: awl.app.App, p: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } { false }
+priv fn read_all(a: awl.app.App, p: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+    if awl.sandbox.user_hidden(a, p) { return false } // AWL_SANDBOX_HIDE: never into a message
+    let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return false
+    defer awl.sys.close(f)
+    loop {
+        let got = awl.sys.read_into(mut out, f, 1 << 16) ?? 0
+        if got == 0 { return true }
+    }
+    false
+}
 
+/// The text of prompt `name` (file or built in) in `out`; false when there is none.
 // zig: prompts.zig:79-93
-pub fn load(a: awl.app.App, root: [u8], name: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } { false }
+pub fn load(a: awl.app.App, root: [u8], name: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+    if !usable(name) { return false }
+    let ds = dirs(a, root)
+    for i in 0..ds.len() {
+        if ds[i].len() == 0 { continue }
+        let pb: [u8; 4400] = [0; 4400]
+        let n = awl.buf.buf_print(mut pb, "{s}/{s}.md", [.S(ds[i]), .S(name)]) ?? continue
+        if read_all(a, pb[0..n], mut out) { return true }
+    }
+    for i in 0..builtin_n {
+        if awl.zig.eql(builtin_name(i), name) {
+            out.add(builtin_body(i))
+            return true
+        }
+    }
+    false
+}
 
+/// `text` ("/name args") as the message to send, in `out`, and the command's description in
+/// `desc`; `.None` when `name` is no prompt command. A prompt's placeholders are filled (expand); a
+/// skill's text is never touched.
 // zig: prompts.zig:100-134. Fails with UnknownSkill, TooBig, Unreadable.
-pub fn expand_line(a: awl.app.App, root: [u8], text: [u8], mut out: awl.buf.Buf, mut desc: awl.buf.Buf) -> Option<Kind> needs { awl.os.Os } fails { awl.err.Err } { .None }
+pub fn expand_line(a: awl.app.App, root: [u8], text: [u8], mut out: awl.buf.Buf, mut desc: awl.buf.Buf) -> Option<Kind> needs { awl.os.Os } fails { awl.err.Err } {
+    let end = awl.zig.index_of_any(text, " \t\n") ?? text.len()
+    let name = text[1..end]
+    let args = awl.zig.trim(text[end..], " \t\n")
+    if awl.zig.starts_with(name, "skill:") {
+        let sk = awl.skills.find(a, name[6..]) ?? fail awl.err.Err { e: .UnknownSkill }
+        let t = awl.buf.Buf.init(1 << 20)
+        if !read_all(a, sk.path, mut t) { fail awl.err.Err { e: .Unreadable } }
+        if t.full() { fail awl.err.Err { e: .TooBig } }
+        let all = t.items_mut()
+        let n = lf(mut all)
+        let body = awl.zig.trim(split(t.items()[0..n]).body, " \t\r\n")
+        out.add("<skill name=\"")
+        xml(mut out, sk.name)
+        out.add("\" location=\"")
+        xml(mut out, sk.path)
+        out.add("\">\nReferences are relative to ")
+        xml(mut out, sk.path[0..sk.path.len() - 9]) // less "/SKILL.md"
+        out.add(".\n\n")
+        out.add(body)
+        out.add("\n</skill>")
+        if args.len() > 0 {
+            out.add("\n\n")
+            out.add(args)
+        }
+        desc.add(sk.desc)
+        return .Some(.skill)
+    }
+    let raw = awl.buf.Buf.init(1 << 20)
+    if !load(a, root, name, mut raw) { return .None }
+    let s = split(raw.items())
+    expand(s.body, args, mut out)
+    desc.add(s.description)
+    return .Some(if built_in(name, raw.items()) { .builtin } else { .prompt })
+}
 
+/// `s` for an XML attribute: & < > " as entities.
 // zig: prompts.zig:137-145
-priv fn xml(mut out: awl.buf.Buf, s: [u8]) {}
+priv fn xml(mut out: awl.buf.Buf, s: [u8]) {
+    for c in s {
+        match c {
+            '&' => out.add("&amp;"),
+            '<' => out.add("&lt;"),
+            '>' => out.add("&gt;"),
+            '"' => out.add("&quot;"),
+            _ => out.byte(c),
+        }
+    }
+}
 
+/// `text` with each CRLF made LF.
 // zig: prompts.zig:148-156. In place; the new length.
-priv fn lf(mut text: [u8]) -> u64 { text.len() }
+priv fn lf(mut text: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text[i]
+        if c == '\r' && i + 1 < text.len() && text[i + 1] == '\n' { continue }
+        text[n] = c
+        n += 1
+    }
+    n
+}
 
+/// Whether `text` is the built-in prompt `name` (no file replaced it).
 // zig: prompts.zig:159-162
-pub fn built_in(name: [u8], text: [u8]) -> bool { false }
+pub fn built_in(name: [u8], text: [u8]) -> bool {
+    for i in 0..builtin_n { if awl.zig.eql(builtin_name(i), name) { return awl.zig.eql(builtin_body(i), text) } }
+    false
+}
 
+/// The body without its front matter, and the description from it ("" when none).
 // zig: prompts.zig:165-177
-pub fn split(text: [u8]) -> Parts { Parts { body: text, description: text[0..0] } }
+pub fn split(text: [u8]) -> Parts {
+    if !awl.zig.starts_with(text, "---\n") { return Parts { body: text, description: text[0..0] } }
+    let end = awl.zig.index_of(text[4..], "\n---") ?? return Parts { body: text, description: text[0..0] }
+    let fm = text[4..4 + end]
+    let rest = text[4 + end + 4..]
+    if awl.zig.starts_with(rest, "\n") { rest = rest[1..] }
+    let desc = text[0..0]
+    let it = awl.zig.split_scalar('\n')
+    while it.next(fm) is .Some(l) {
+        if awl.zig.starts_with(fm[l.a..l.b], "description:") { desc = awl.zig.trim(fm[l.a + 12..l.b], " \"'") }
+    }
+    Parts { body: rest, description: desc }
+}
 
+/// `body` with $ARGUMENTS and $1..$9 filled from `args`; with neither, the arguments are added
+/// at the end. Trailing blank lines are dropped.
 // zig: prompts.zig:181-212
-pub fn expand(body: [u8], args: [u8], mut out: awl.buf.Buf) {}
+pub fn expand(body: [u8], args: [u8], mut out: awl.buf.Buf) {
+    let words: [awl.zig.Span; 9] = [awl.zig.Span { a: 0, b: 0 }; 9]
+    let it = awl.zig.tokenize_any(" \t\n")
+    let nw: u64 = 0
+    while it.next(args) is .Some(w) {
+        if nw < 9 { words[nw] = w }
+        nw += 1
+    }
+    let used = false
+    let i: u64 = 0
+    while i < body.len() {
+        if body[i] == '$' {
+            if awl.zig.starts_with(body[i..], b"$ARGUMENTS") {
+                out.add(args)
+                i += 10
+                used = true
+                continue
+            }
+            if i + 1 < body.len() && body[i + 1] >= '1' && body[i + 1] <= '9' {
+                let w = words[(body[i + 1] - '1').to_u64()]
+                out.add(args[w.a..w.b])
+                i += 2
+                used = true
+                continue
+            }
+        }
+        out.byte(body[i])
+        i += 1
+    }
+    while out.len() > 0 && (out.items()[out.len() - 1] == '\n' || out.items()[out.len() - 1] == ' ') { out.truncate(out.len() - 1) }
+    if !used && args.len() > 0 {
+        out.add("\n\n")
+        out.add(args)
+    }
+}
 
+/// Every prompt command, "/name\tdescription" per line, project first, no repeats, then the skills.
 // zig: prompts.zig:215-239
-pub fn list(a: awl.app.App, root: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {}
+pub fn list(a: awl.app.App, root: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
+    let ds = dirs(a, root)
+    for i in 0..ds.len() { if ds[i].len() > 0 { list_dir(a, mut out, root, ds[i]) } }
+    for i in 0..builtin_n { add(a, mut out, root, builtin_name(i)) }
+    for sk in awl.skills.all(a) { out.print("/skill:{s}\t{s}\n", [.S(sk.name), .S(awl.skills.cut(sk.desc, 80))]) } // made clean at load
+}
+
+/// One folder of `list`: the body of its loop, a function so that the folder closes at each turn's end.
+priv fn list_dir(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], d: [u8]) needs { awl.os.Os } {
+    let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
+    defer awl.sys.close(dfd)
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let nm = awl.os.dirent_name(b, off)
+            off += awl.os.dirent_reclen(b, off)
+            if !awl.zig.ends_with(nm, ".md") || nm.len() < 4 { continue }
+            add(a, mut out, root, nm[0..nm.len() - 3])
+        }
+    }
+}
 
 // zig: prompts.zig:241-253
-priv fn add(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], name: [u8]) needs { awl.os.Os } {}
+priv fn add(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], name: [u8]) needs { awl.os.Os } {
+    let lb: [u8; 80] = [0; 80]
+    let ln = awl.buf.buf_print(mut lb, "\n/{s}\t", [.S(name)]) ?? return
+    let line = lb[0..ln]
+    if awl.zig.starts_with(out.items(), line[1..]) || awl.zig.index_of(out.items(), line).is_some() { return } // seen
+    let t = awl.buf.Buf.init(1 << 20)
+    if !load(a, root, name, mut t) { return }
+    let d = split(t.items()).description
+    // A project's prompt is untrusted: its name and description reach /help, so control bytes show as ?.
+    let cb: [u8; 80] = [0; 80]
+    let db: [u8; 80] = [0; 80]
+    let cn = awl.skills.clean(mut cb, name)
+    let dn = awl.skills.clean(mut db, awl.skills.cut(d, 80))
+    out.print("/{s}\t{s}\n", [.S(cb[0..cn]), .S(db[0..dn])])
+}
 
+/// The profile for `model` in `table`: the entry with the longest `match_` found in the id.
 // zig: prompts.zig:301-308. The index into `table`.
-pub fn pick(table: [Profile], model: [u8]) -> Option<u64> { .None }
+pub fn pick(table: [Profile], model: [u8]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..table.len() {
+        if table[i].match_.len() == 0 || awl.zig.index_of_ignore_case(model, table[i].match_).is_none() { continue }
+        let longer = if best is .Some(j) { table[i].match_.len() > table[j].match_.len() } else { true }
+        if longer { best = .Some(i) }
+    }
+    best
+}
 
+/// In the tools JSON from `from` on (awl.tools.schema's), replace tool `name`'s description with
+/// `desc`. False when that tool is not there (a subagent has no agent tool).
 // zig: prompts.zig:312-327
-pub fn override_tool(mut j: awl.buf.Buf, from: u64, name: [u8], desc: [u8]) -> bool { false }
+pub fn override_tool(mut j: awl.buf.Buf, from: u64, name: [u8], desc: [u8]) -> bool {
+    let kb: [u8; 96] = [0; 96]
+    let kn = awl.buf.buf_print(mut kb, "\"name\":\"{s}\",\"description\":\"", [.S(name)]) ?? return false
+    let len = j.len()
+    let at = from + (awl.zig.index_of(j.items()[from..], kb[0..kn]) ?? return false) + kn
+    let end = at
+    while end < len && j.items()[end] != '"' { end += if j.items()[end] == '\\' { 2 } else { 1 } }
+    if end >= len { return false }
+    let tail = awl.buf.Buf.init(len)
+    tail.add(j.items()[end..])
+    j.set_len(at)
+    awl.buf.escape(mut j, desc)
+    j.add(tail.items())
+    true
+}

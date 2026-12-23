@@ -1,0 +1,272 @@
+/// Tests of awl.skills: the five of src/skills.zig, then differentials against the Zig code
+/// (scripts/zigref-prompts.zig, parts "skills" and "files").
+namespace awl.skills
+
+// zig: skills.zig:317-336
+test "skill frontmatter: inline, quoted and folded descriptions" {
+    let b: [u8; 256] = [0; 256]
+    let a = parse("---\nname: tdd\ndescription: \"Write the failing test first.\"\n---\n# body\n", mut b) ?? awl.zig.never()
+    assert awl.zig.eql(a.name, "tdd")
+    assert awl.zig.eql(a.desc, "Write the failing test first.")
+    let b2: [u8; 256] = [0; 256]
+    let f = parse("---\nname: omarchy\ndescription: >\n  REQUIRED for desktop config.\n  Use when editing ~/.config/hypr/.\nicon: x\n---\nbody", mut b2) ?? awl.zig.never()
+    assert awl.zig.eql(f.name, "omarchy")
+    assert awl.zig.eql(f.desc, "REQUIRED for desktop config. Use when editing ~/.config/hypr/.")
+    let b3: [u8; 256] = [0; 256]
+    assert parse("no frontmatter here", mut b3).is_none()
+    assert parse("---\nname: x\n---\n", mut b3).is_none() // no description
+    let none = parse("---\ndescription: d\n---\n", mut b3) ?? awl.zig.never()
+    assert none.name.len() == 0 // add() takes the folder's
+    // user-invoked only (Agent Skills spec): never listed for the model
+    let off = parse("---\nname: tdd\ndescription: x\ndisable-model-invocation: true\n---\n", mut b3) ?? awl.zig.never()
+    assert !off.model
+    let on = parse("---\nname: tdd\ndescription: x\ndisable-model-invocation: false\n---\n", mut b3) ?? awl.zig.never()
+    assert on.model
+}
+
+// zig: skills.zig:338-341
+test "skill names: the Agent Skills rule" {
+    for n in ["tdd", "a", "pdf-2-text"] { assert valid_name(n) }
+    assert valid_name(awl.zigref.rep("x", 64))
+    for n in ["", "-a", "a-", "a--b", "Tdd", "a_b", "a b", "a\x1b"] { assert !valid_name(n) }
+    assert !valid_name(awl.zigref.rep("x", 65))
+}
+
+// zig: skills.zig:343-346
+test "clean: control bytes and C1 become ?, text stays" {
+    let b: [u8; 64] = [0; 64]
+    let n = clean(mut b, b"hi \x1b]0;T\x07 \x1b[2J \xc3\xa9 \xc2\x9b2J x\ty")
+    assert awl.zig.eql(b[0..n], b"hi ?]0;T? ?[2J \xc3\xa9 ?2J x?y")
+}
+
+// zig: skills.zig:348-356
+test "offText: what an untrusted folder holds" {
+    let b: [u8; 80] = [0; 80]
+    let n = off_text(mut b, 1, 0, 0)
+    assert awl.zig.eql(b[0..n], "1 skill")
+    n = off_text(mut b, 0, 2, 0)
+    assert awl.zig.eql(b[0..n], "2 prompt files")
+    n = off_text(mut b, 2, 1, 0)
+    assert awl.zig.eql(b[0..n], "2 skills and 1 prompt file")
+    n = off_text(mut b, 0, 0, 1)
+    assert awl.zig.eql(b[0..n], "1 AGENTS.md file")
+    n = off_text(mut b, 1, 0, 2)
+    assert awl.zig.eql(b[0..n], "1 skill and 2 AGENTS.md files")
+    n = off_text(mut b, 2, 1, 3)
+    assert awl.zig.eql(b[0..n], "2 skills, 1 prompt file and 3 AGENTS.md files")
+}
+
+// zig: skills.zig:358-363
+test "trust file: whole lines only" {
+    assert trusts("/a/b\n/c\n", "/c")
+    assert trusts("/a/b\r\n", "/a/b")
+    assert !trusts("/a/b\n", "/a")
+    assert !trusts("/a/bc\n", "/a/b")
+}
+
+// ---- beyond the Zig tests ------------------------------------------------------------------------
+
+/// `n` pieces of `frags`, `sep` between them, as zigref-prompts.zig's `glue` draws them.
+priv fn glue(mut b: awl.buf.Buf, mut g: awl.zigref.Lcg, n: u64, sep: [u8], frags: [[u8]]) {
+    for i in 0..n {
+        if i > 0 { b.add(sep) }
+        b.add(frags[g.rnd() % frags.len()])
+    }
+}
+
+test "differential: front matter, names, cleaning, trust lines and notes are the Zig code's" {
+    let a = awl.app.App.new()
+    let w = awl.buf.Buf.init(1 << 28)
+    let g = awl.zigref.Lcg { x: 22 }
+    let b = awl.buf.Buf.init(1 << 16)
+    let db: [u8; 256] = [0; 256]
+    let rooms: [u64; 4] = [0, 7, 12, 256]
+    for _ in 0..12000 {
+        b.reset()
+        if g.rnd() % 8 != 0 { b.add("---\n") }
+        let n = g.rnd() % 9
+        let sep: [u8] = if g.rnd() % 4 == 0 { awl.zig.b("\r\n") } else { awl.zig.b("\n") }
+        glue(mut b, mut g, n, sep, [
+            "---", "--- ", "name: tdd", "name: \"a b\"", "name:'q'", "name: \"", "description: one line",
+            "description: >", "description: |-", "description: 'q'", "description:", "  folded ", "\tmore\t", "",
+            "icon: x", "disable-model-invocation: true", "disable-model-invocation: \"true\"", "disable-model-invocation: no", " description: in", "\r",
+        ])
+        let room = rooms[g.rnd() % 4]
+        if parse(b.items(), mut db[0..room]) is .Some(m) {
+            w.print("[{s}] [{s}] {s}\n", [.S(m.name), .S(m.desc), .S(if m.model { "model" } else { "user" })])
+        } else { w.add("-\n") }
+    }
+    for _ in 0..12000 {
+        b.reset()
+        let n = g.rnd() % 12
+        glue(mut b, mut g, n, "", [
+            b"a", b"z", b"0", b"-", b"-", b"b", b"A", b"_", b" ", b"\t", b"\n", b"\x1b", b"\x7f", b"\xc2", b"\x80", b"\x9f", b"\xa0", b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9f\xa6\x89",
+        ])
+        let k = clean(mut db, b.items())
+        w.print("{s} [{s}] [{s}]\n", [.S(if valid_name(b.items()) { "ok" } else { "no" }), .S(db[0..k]), .S(cut(b.items(), g.rnd() % 9))])
+    }
+    for _ in 0..3000 {
+        b.reset()
+        let n = g.rnd() % 7
+        glue(mut b, mut g, n, "", ["/a", "/b", "/a/b", "\n", "\n", "\r\n", "\r", " "])
+        w.add(if trusts(b.items(), "/a/b") { "y" } else { "n" })
+        w.add(if trusts(b.items(), "") { "y" } else { "n" })
+    }
+    for i in 0..27u64 {
+        for room in [0u64, 9, 30, 60, 80] {
+            let n = off_text(mut db[0..room], i % 3, i / 3 % 3, i / 9 * 7)
+            w.print("{s}\n", [.S(db[0..n])])
+        }
+    }
+    // the notes: one too long for its line, then more than there is room for
+    for n in [1197u64, 1198, 1300] {
+        let long = awl.zigref.rep("n", n)
+        note(mut a, "n {s}", [.S(long)])
+    }
+    for i in 0..200u64 {
+        note(mut a, b"note {d}: \x1b]0;{s}\xc2\x9b\ty", [.U(i), .S("text\n")])
+        if i % 20 == 0 { w.print("{d}\n", [.U(notes(a).len())]) }
+    }
+    w.add(notes(a))
+    assert w.len() == 302307
+    assert awl.zigref.fnv1a(w.items()) == 13290871395715535040
+}
+
+/// Write `data` to `base`/`sub`, its folders made.
+priv fn put(base: [u8], sub: [u8], data: [u8]) needs { awl.os.Os } {
+    for i in 0..sub.len() {
+        if sub[i] == '/' { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, sub[0..i])), 493) }
+    }
+    awl.testing.write_file(awl.testing.join(base, sub), data)
+}
+
+/// The skill folders of zigref-prompts.zig's `files` part below `base`; the folders to scan, "" one of them.
+priv fn skill_tree(base: [u8]) -> Vec<Vec<u8>> needs { awl.os.Os } {
+    let wide = awl.zig.concat([awl.zigref.rep("0123456789", 15), b"012345678\xc3\xa9 and more"])
+    put(base, "d1/tdd/SKILL.md", b"---\nname: tdd\ndescription: \"Write <the> failing test\"\n---\n\nBody $1 $ARGUMENTS\n")
+    put(base, "d2/other/SKILL.md", "---\nname: tdd\ndescription: second\n---\nb")
+    put(base, "d3/x", "")
+    assert awl.os.L.symlinkat(awl.sys.zs(awl.testing.join(base, "d1/tdd")), awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, "d3/link"))) == 0
+    put(base, "d4/two words/SKILL.md", "---\nname: two words\ndescription: d\n---\n")
+    put(base, "d5/caps/SKILL.md", "---\nname: Ca\"p&s\ndescription: the caps\n---\nx\n")
+    put(base, "d6/noname/SKILL.md", awl.zig.concat(["---\ndescription: >\n  ", wide, "\n---\nx\n"]))
+    put(base, "d7/quiet/SKILL.md", "---\nname: quiet\ndescription: user only\ndisable-model-invocation: true\n---\nq\n")
+    put(base, "d8/nodesc/SKILL.md", "---\nname: nodesc\n---\n")
+    put(base, "d9/crlf/SKILL.md", b"---\r\nname: crlf\r\ndescription: a\x1b[2J\xc2\x9bb\tc\r\n---\r\nawk '{print $1}' \"$2\"\r\nend\r\n\r\n")
+    put(base, "d10/.dot/SKILL.md", "---\nname: dot\ndescription: d\n---\n")
+    let ds: Vec<Vec<u8>> = []
+    for n in ["d1", "d2", "d3", "d4", "", "d5", "d6", "d7", "d8", "d9", "d10", "gone"] {
+        if n.len() == 0 { ds.push([]) } else { ds.push(awl.testing.join(base, n)) }
+    }
+    ds
+}
+
+/// `text` with each `base` made "/T", as the sed of zigref-prompts.zig's header does.
+priv fn plain_base(text: [u8], base: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = Vec.filled(awl.zig.replacement_size(text, base, "/T"), 0)
+    let _ = awl.zig.replace(text, base, "/T", mut o)
+    o
+}
+
+test "differential: skills on disk are found, listed, noted and counted as the Zig code does it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let base = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(base)
+        let w = awl.buf.Buf.init(1 << 20)
+        let ds = skill_tree(base)
+        for d in ds {
+            let n = count(mut a, d)
+            w.print("{d} {d};", [.U(n), .U(all(a).len())])
+        }
+        assert notes(a).len() == 0 // count() notes nothing
+        let head = awl.buf.Buf.init(1 << 20)
+        let n = add(mut a, mut head, [ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6], ds[7], ds[8], ds[9], ds[10], ds[11]])
+        w.print("\n{d}\n{s}\n{s}", [.U(n), .S(head.items()), .S(notes(a))])
+        for s in all(a) { w.print("[{s}] [{s}] [{s}] {s}\n", [.S(s.name), .S(s.desc), .S(s.path), .S(if s.id[1] != 0 { "id" } else { "-" })]) }
+        // the table's texts are counted: Zig's `stored`
+        let bytes: u64 = 0
+        for s in all(a) { bytes += s.name.len() + s.desc.len() + s.path.len() }
+        assert a.skills.stored == bytes && a.skills.dropped == 0
+        let f = find(a, "tdd") ?? awl.sys.unreachable_()
+        w.print("{s} {s}\n", [.S(f.desc), .S(if find(a, "td").is_none() { "-" } else { "?" })])
+
+        // more than the list, then more than the table takes (which ones: the folder's order, so only counts)
+        for k in [33u64, 35, 514] {
+            for i in 0..k { put(base, awl.buf.format("s{d}/k{d:0>3}/SKILL.md", [.U(k), .U(i)]), "---\ndescription: d\n---\n") }
+            let d = awl.testing.join(base, awl.buf.format("s{d}", [.U(k)]))
+            head.reset()
+            let c = count(mut a, d)
+            let got = add(mut a, mut head, [d])
+            let nt = notes(a)
+            let keeps = awl.zig.count(nt, ": not loaded, awl keeps 512 skills\n")
+            let tail = awl.zig.index_of(head.items(), "\\n(") ?? awl.sys.unreachable_()
+            w.print("{d} {d} {d} {d} {d}{s}\n", [.U(c), .U(got), .U(all(a).len()), .U(keeps), .U(head.len() - base.len()), .S(head.items()[tail..])])
+            let last = awl.zig.last_index_of(nt, "skills: ") ?? awl.sys.unreachable_()
+            w.add(nt[last..])
+        }
+
+        // the trust file
+        put(base, "trusted", "/a/b\r\n/c")
+        let tf = awl.testing.join(base, "trusted")
+        for r in ["/a/b", "/c", "/a", ""] { w.add(if trusted_in(mut a, tf, r) { "y" } else { "n" }) }
+        w.add(if trusted_in(mut a, awl.testing.join(base, "none"), "/c") { "y" } else { "n" })
+        w.add(if trusted_in(mut a, "", "/c") { "y\n" } else { "n\n" })
+
+        let o = plain_base(w.items(), base)
+        assert o.len() == 1668
+        assert awl.zigref.fnv1a(o) == 7738449300009659535
+    }
+}
+
+test "trusted_in: a file of 64 MiB trusts nothing and says so; trust_path" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let base = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(base)
+        let p = awl.testing.join(base, "big")
+        awl.testing.write_file(p, "/a\n")
+        let fd = awl.sys.open(p, awl.os.O_WRONLY | awl.os.O_CLOEXEC, 0)?
+        assert awl.os.L.ftruncate(fd, 64 << 20) == 0 // a hole: no disk is used
+        awl.sys.close(fd)
+        assert !trusted_in(mut a, p, "/a")
+        assert awl.zig.eql(notes(a), awl.zig.concat([p, ": 64 MiB or more, not read: no folder is trusted\n"]))
+        let b: [u8; 256] = [0; 256]
+        awl.sys.set_envp(mut a, ["HOME=/h"])
+        let n = trust_path(a, mut b)
+        assert awl.zig.eql(b[0..n], "/h/.config/awl/trusted")
+        awl.sys.set_envp(mut a, ["HOME=/h", "XDG_CONFIG_HOME=/x"])
+        n = trust_path(a, mut b)
+        assert awl.zig.eql(b[0..n], "/x/awl/trusted")
+        awl.sys.set_envp(mut a, [])
+        assert trust_path(a, mut b) == 0
+    }
+}
+
+test "keep: the texts of the table are counted against 1 MiB" {
+    let a = awl.app.App.new()
+    a.skills.stored = store_cap - 3
+    let k = keep(mut a, "abc") ?? awl.zig.never()
+    assert awl.zig.eql(k, "abc") && a.skills.stored == store_cap
+    assert keep(mut a, "").is_some() && keep(mut a, "x").is_none() && a.skills.stored == store_cap
+}
+
+// PENDING: needs src/sandbox_hide.blood (user_hidden, show_skill, mount) and src/sandbox_exec.blood (resolve, absolute)
+// Not a Zig test: that scan asks AWL_SANDBOX_HIDE, and shows a listed skill's folder to the sandbox.
+//
+// test "a skill under a hidden path is neither counted nor listed; a listed one's folder is mounted" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let base = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(base)
+//         put(base, "s/open/SKILL.md", "---\ndescription: d\n---\n")
+//         put(base, "s/shut/SKILL.md", "---\ndescription: d\n---\n")
+//         a.sandbox.hide.push(awl.testing.join(base, "s/shut"))
+//         let d = awl.testing.join(base, "s")
+//         assert count(mut a, d) == 1 && a.sandbox.mounts.len() == 0
+//         let head = awl.buf.Buf.init(4096)
+//         assert add(mut a, mut head, [d]) == 1
+//         assert find(a, "open").is_some() && find(a, "shut").is_none()
+//         assert a.sandbox.mounts.len() == 1
+//     }
+// }
