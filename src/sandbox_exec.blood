@@ -2,47 +2,286 @@
 /// /undo's git sandbox), the environment allowlist, and the path rules of read / write / edit
 /// (resolve, writable, hidden ...), which every other unit calls; and the two helpers of the
 /// Zig tests (testHome, testRun), kept here so that every unit's tests can call them.
-/// SKELETON: bodies are STUBS. Ports sandbox.zig:3266-3757 (+ 3842-3848, 4238-4248); tests in
-/// src/sandbox_exec_tests.blood.
+/// Ports sandbox.zig:3266-3757 (+ 3842-3848, 4238-4248); tests in src/sandbox_exec_tests.blood.
 /// Types, State and the rules every unit follows: the header of src/sandbox.blood.
+///
+/// What changed from Zig, beyond that header:
+/// - `cwd`, `argv[0]` and the project's root lose their NUL-terminated buffers: awl.sys.zs makes
+///   the C string at the call (cut at 4095 bytes, past which the kernel takes no path anyway).
+/// - gitReady's `defer` is written out after ready(): there is one way out behind it.
 namespace awl.sandbox
 
+/// On WSL1 the sandbox cannot start (its kernel fails memfd_create before bwrap runs, and bwrap
+/// after): the refusal names WSL1 and how to leave it, whichever step failed first.
 // zig: sandbox.zig:3268-3273
-priv fn wsl1() -> Option<Vec<u8>> needs { awl.os.Os } { .None }
+priv fn wsl1() -> Option<Vec<u8>> needs { awl.os.Os } {
+    let ob: [u8; 128] = [0; 128]
+    let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut ob) ?? 0
+    let rel = awl.zig.trim(ob[0..n], " \n")
+    if !awl.zig.ends_with(rel, "-Microsoft") { return .None }
+    .Some(std.bytes.of_str("the sandbox did not start: this is WSL1, which awl does not support (no user namespaces, and its kernel lacks system calls awl needs). Convert the distro in Windows: wsl.exe --set-version <distro> 2"))
+}
 
+/// The kernel keyring is not namespaced: without this filter a command reads and adds keys in the
+/// user's login session keyring, and `request_key` makes the kernel run /sbin/request-key as root
+/// on the host, outside every namespace (with dns_resolver loaded: a DNS lookup from an offline
+/// sandbox). add_key, request_key and keyctl fail with EPERM, as in Docker's default profile; the
+/// 32-bit compat calls too, and x32 (the 0x40000000 bit masked off). io_uring fails the same way, as in
+/// Docker's default profile: it is a second entry point to most of the kernel that the sandbox does
+/// not need (programs that try it, libuv's, fall back to plain calls), and the source of a large share
+/// of kernel privilege escalations. socket(AF_VSOCK) fails too: --unshare-net does not namespace
+/// vsock, so with vsock_loopback (or a VM's transport) loaded an offline command reached host
+/// listeners. i386 can also make a socket through socketcall, whose domain is in user memory the
+/// filter cannot read: socketcall(SYS_SOCKET) fails, so a 32-bit program whose libc uses it (glibc
+/// built for kernels before 4.3) makes no socket; the direct socket call works. Everything else is allowed.
+/// The numbers are the kernel's (Zig took them from std's tables); a test pins the whole program
+/// against what Zig's keyFilter gives for both architectures.
 // zig: sandbox.zig:3289-3339 (keyFilter). `x86_64`: the table for x86_64 (with i386 as compat),
 // else aarch64 (with ARM). 28 or 25 instructions, from the literal syscall numbers.
-priv fn key_filter(x86_64: bool) -> Vec<awl.os.SockFilter> { Vec.new() }
+priv fn key_filter(x86_64: bool) -> Vec<awl.os.SockFilter> {
+    let x86 = x86_64
+    // AUDIT_ARCH_*: the ELF machine | __AUDIT_ARCH_LE, | __AUDIT_ARCH_64BIT for the native one
+    let native: u32 = if x86 { 0xc000003e } else { 0xc00000b7 }
+    let compat: u32 = if x86 { 0x40000003 } else { 0x40000028 }
+    let ld: u16 = 0x20 // BPF_LD|BPF_W|BPF_ABS: offset 0 is the call number, 4 the arch, 16 the low word of the first argument
+    let jeq: u16 = 0x15 // BPF_JMP|BPF_JEQ|BPF_K: jt, jf count from the next instruction
+    let ret: u16 = 0x06 // BPF_RET|BPF_K
+    // add_key, request_key, keyctl, io_uring_setup, io_uring_enter, io_uring_register
+    let bad_n: [u32; 6] = if x86 { [248, 249, 250, 425, 426, 427] } else { [217, 218, 219, 425, 426, 427] }
+    let bad_c: [u32; 6] = if x86 { [286, 287, 288, 425, 426, 427] } else { [309, 310, 311, 425, 426, 427] }
+    let socket_n: u32 = if x86 { 41 } else { 198 }
+    let socket_c: u32 = if x86 { 359 } else { 281 }
+    let socketcall_c: u32 = 102
+    let sc = x86 // i386 has socketcall; ARM EABI does not
+    let arg: u64 = if sc { 24 } else { 21 } // ld the domain; == AF_VSOCK
+    let allow = arg + 2
+    let deny = arg + 3
+    // in the order of their places: f[0], f[1] ...
+    let f: Vec<awl.os.SockFilter> = []
+    f.push(ins(ld, 4, 0, 0))
+    f.push(ins(jeq, native, 0, 12 - 2))
+    f.push(ins(ld, 0, 0, 0))
+    f.push(ins(0x54, 0xbfffffff, 0, 0)) // BPF_ALU|BPF_AND|BPF_K: x32 is x86_64's numbers | 0x40000000
+    for i in 0..6 { f.push(ins(jeq, bad_n[i], deny - (4 + i) - 1, 0)) }
+    f.push(ins(jeq, socket_n, arg - 11, 0)) // f[10]
+    f.push(ins(ret, awl.os.SECCOMP_RET_ALLOW, 0, 0))
+    f.push(ins(jeq, compat, 0, allow - 13))
+    f.push(ins(ld, 0, 0, 0))
+    for i in 0..6 { f.push(ins(jeq, bad_c[i], deny - (14 + i) - 1, 0)) }
+    f.push(ins(jeq, socket_c, arg - 21, if sc { 0 } else { allow - 21 })) // f[20]
+    if sc {
+        f.push(ins(jeq, socketcall_c, 0, allow - 22))
+        f.push(ins(ld, 16, 0, 0))
+        f.push(ins(jeq, 1, deny - 24, allow - 24)) // SYS_SOCKET
+    }
+    f.push(ins(ld, 16, 0, 0)) // f[arg]
+    f.push(ins(jeq, awl.os.AF_VSOCK.to_u32(), deny - arg - 2, 0))
+    f.push(ins(ret, awl.os.SECCOMP_RET_ALLOW, 0, 0)) // f[allow]
+    f.push(ins(ret, awl.os.SECCOMP_RET_ERRNO | awl.os.EPERM.to_u32(), 0, 0)) // f[deny]
+    f
+}
+// zig: keyFilter's `I.i`
+priv fn ins(code: u16, k: u32, jt: u64, jf: u64) -> awl.os.SockFilter {
+    awl.os.SockFilter { code, jt: jt.to_u8(), jf: jf.to_u8(), k }
+}
 
-// zig: sandbox.zig:3343-3354. no_new_privs and the filter. False: it said why.
-pub fn restrict() -> bool needs { awl.os.Os } { false }
+/// Inside a Docker sandbox (awl sandbox-hold, sandbox-exec): what exec_in sets for every command
+/// of the bubblewrap sandbox: no_new_privs and the keyring/io_uring/vsock filter. False: it said why.
+// zig: sandbox.zig:3343-3354
+pub fn restrict() -> bool needs { awl.os.Os } {
+    if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
+        awl.sys.show(2, "awl: could not set no_new_privs in the sandbox\n")
+        return false
+    }
+    let f = key_filter(awl.os.is_x86_64())
+    if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
+        awl.sys.show(2, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+        return false
+    }
+    true
+}
 
-// zig: sandbox.zig:3360-3403. In a forked child: run argv inside the session sandbox. Never
-// returns. `cwd` without NUL. Reads state only (the child's copy).
+/// In a forked child: run argv inside the session sandbox (after ready()). Never returns.
+/// The child stays outside as the waiter, so the caller's process group and timeouts work;
+/// the command runs as its grandchild. With `pid_fd`, the command leads its own process
+/// group and writes its pid as seen inside the sandbox there (for `kill -- -PID`).
+// zig: sandbox.zig:3360-3403. `cwd` without NUL. Reads state only (the child's copy).
 pub fn exec_in(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], pid_fd: i32, own_group: bool) needs { awl.os.Os } {
-    awl.os.L.exit_now(126)
+    if a.sandbox.backend == .docker { awl.docker.exec_client(a, argv, env, cwd, pid_fd, a.sandbox.cname.s(), a.sandbox.own_holder) }
+    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // nothing in the sandbox may ptrace us while we hold its capabilities
+    let e = awl.os.e32(awl.os.L.setns(a.sandbox.pidfd, join_ns(a)))
+    if e != 0 {
+        awl.sys.show(2, awl.buf.format("awl: could not enter the sandbox ({s})\n", [.S(awl.os.errno_name(e))]))
+        awl.os.L.exit_now(126)
+    }
+    let pid = awl.os.L.fork()
+    if awl.os.e32(pid) != 0 { awl.os.L.exit_now(126) }
+    if pid == 0 {
+        if own_group { let _ = awl.os.L.setpgid(0, 0) } // a job the model stops with kill -- -pid from inside the sandbox
+        if pid_fd >= 0 {
+            awl.sys.show(pid_fd, awl.buf.format("{d}", [.I(awl.os.L.getpid().to_i64())]))
+            awl.sys.close(pid_fd)
+        }
+        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+        // no setuid binary may hand the command privileges back: without this, nothing runs
+        if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
+            awl.sys.show(2, "awl: could not set no_new_privs in the sandbox\n")
+            awl.os.L.exit_now(126)
+        }
+        let f = key_filter(awl.os.is_x86_64())
+        if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
+            awl.sys.show(2, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+            awl.os.L.exit_now(126)
+        }
+        if awl.os.e32(awl.os.L.chdir(awl.sys.zs(cwd))) != 0 { let _ = awl.os.L.chdir(awl.sys.zs(root_z(a))) }
+        // exec as our own uid (not 0) drops the capabilities setns gave us; as uid 0 (a dev container,
+        // CI) it would keep them all, so the bounding set goes first: nothing exec'd can hold a capability
+        for c in 0..64 { let _ = awl.os.L.prctl(awl.os.PR_CAPBSET_DROP, c, 0, 0, 0) }
+        let _ = awl.sys.execve(argv.get(0), argv, env)
+        awl.os.L.exit_now(127)
+    }
+    // The waiter never execs, so close-on-exec does not apply: it lives as long as the command, past awl if
+    // awl is killed (exec_once), and must not hold awl's files: the session's lock would keep a resume refused.
+    if awl.os.e32(awl.os.L.close_range(0, 0x7fffffff, 0)) != 0 {
+        for fd in 0..1024i32 { awl.sys.close(fd) } // a kernel before 5.9
+    }
+    let status: i32 = 0
+    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    awl.os.L.exit_now(if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) })
 }
 
-// zig: sandbox.zig:3410-3429. In a forked child: a sandbox of its own for one command. Never returns.
+/// In a forked child: run argv in a sandbox of its own, started the way the session's is (so
+/// it needs nothing newer from bubblewrap, and user namespaces are off inside it too).
+/// `with_net`: it keeps the host network (one command the user approved). `read_only`: the
+/// project is mounted read-only (plan mode). Same rules otherwise; it does not see the
+/// session's localhost or processes, and ends with the command. Never returns.
+// zig: sandbox.zig:3410-3429
 pub fn exec_once(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], with_net: bool, read_only: bool) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.os.L.exit_now(126)
+    // the session sandbox belongs to the parent: not ours to wait for or stop
+    a.sandbox.holder = 0
+    a.sandbox.pidfd = -1
+    a.sandbox.holder_out = -1
+    a.sandbox.holder_in = -1
+    a.sandbox.cname.n = 0
+    a.sandbox.watch_pid = 0
+    a.sandbox.table = -1
+    a.sandbox.net = with_net
+    a.sandbox.ro_root = read_only
+    if ready(mut a) is .Some(why) {
+        awl.sys.show(2, "awl: ")
+        awl.sys.show(2, why)
+        awl.sys.show(2, "\n")
+        awl.os.L.exit_now(126)
+    }
+    a.sandbox.own_holder = a.sandbox.holder_in // Docker: the container ends when this waiter does
+    exec_in(a, argv, env, cwd, -1, false) // bwrap's --die-with-parent ends the sandbox when we exit
 }
 
-// zig: sandbox.zig:3446-3465. /undo's git sandbox. .None when it runs, else why not. The
-// session's fields are set aside meanwhile (`defer` puts them back).
+/// /undo's git sandbox: like a plan-mode command's (no network, the project read-only) with
+/// the shadow repository `repo` writable, started once and kept (each git call only joins it).
+/// git walks the project outside awl's control (a folder swapped for a link meanwhile is
+/// followed): in here it can read only what commands can. .None when it runs, else why not.
+/// It lives no longer than the session sandbox it was started with (`gen`): a restart there (a
+/// new view: a secret masked since, the network) starts it again.
+// zig: sandbox.zig:3446-3465
 pub fn git_ready(mut a: awl.app.App, repo: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    .None
+    if a.sandbox.git_holder != 0 {
+        let st: i32 = 0
+        let rc = awl.os.L.wait4(a.sandbox.git_holder, mut st, awl.os.WNOHANG, 0)
+        let e = awl.os.e32(rc)
+        if a.sandbox.git_gen == a.sandbox.gen && e == 0 && rc == 0 && a.sandbox.git_sum == hide_sum(a) { return .None }
+        if e == 0 && rc == a.sandbox.git_holder { a.sandbox.git_holder = 0 } // reaped: its pid is not ours to kill
+        git_stop(mut a)
+    }
+    // ready() starts the sandbox the State describes: the session's is set aside meanwhile
+    let holder = a.sandbox.holder
+    let holder_out = a.sandbox.holder_out
+    let pidfd = a.sandbox.pidfd
+    let net = a.sandbox.net
+    let ro_root = a.sandbox.ro_root
+    let gen = a.sandbox.gen
+    let sum = a.sandbox.hide_sum
+    let watch_pid = a.sandbox.watch_pid
+    let holder_in = a.sandbox.holder_in
+    let cname = a.sandbox.cname
+    let table = a.sandbox.table
+    a.sandbox.holder = 0
+    a.sandbox.holder_out = -1
+    a.sandbox.pidfd = -1
+    a.sandbox.net = false
+    a.sandbox.ro_root = true
+    a.sandbox.watch_pid = 0
+    a.sandbox.holder_in = -1
+    a.sandbox.cname = Name {}
+    a.sandbox.table = -1
+    a.sandbox.extra_rw = repo.to_vec()
+    let why = ready(mut a)
+    if why.is_none() {
+        a.sandbox.git_holder = a.sandbox.holder
+        a.sandbox.git_out = a.sandbox.holder_out
+        a.sandbox.git_pidfd = a.sandbox.pidfd
+        a.sandbox.git_gen = gen
+        a.sandbox.git_sum = a.sandbox.hide_sum
+        a.sandbox.git_in = a.sandbox.holder_in
+        a.sandbox.git_name = a.sandbox.cname
+    }
+    a.sandbox.holder = holder
+    a.sandbox.holder_out = holder_out
+    a.sandbox.pidfd = pidfd
+    a.sandbox.net = net
+    a.sandbox.ro_root = ro_root
+    a.sandbox.gen = gen
+    a.sandbox.hide_sum = sum
+    a.sandbox.watch_pid = watch_pid
+    a.sandbox.holder_in = holder_in
+    a.sandbox.cname = cname
+    a.sandbox.table = table
+    a.sandbox.extra_rw = Vec.new()
+    why
 }
 
 // zig: sandbox.zig:3467-3474
-priv fn git_stop(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
+priv fn git_stop(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.sandbox.git_pidfd < 0 { return }
+    let holder = a.sandbox.holder
+    let holder_out = a.sandbox.holder_out
+    let pidfd = a.sandbox.pidfd
+    let gen = a.sandbox.gen
+    let watch_pid = a.sandbox.watch_pid
+    let holder_in = a.sandbox.holder_in
+    let cname = a.sandbox.cname
+    let table = a.sandbox.table
+    a.sandbox.holder = a.sandbox.git_holder
+    a.sandbox.holder_out = a.sandbox.git_out
+    a.sandbox.pidfd = a.sandbox.git_pidfd
+    a.sandbox.watch_pid = 0
+    a.sandbox.holder_in = a.sandbox.git_in
+    a.sandbox.cname = a.sandbox.git_name
+    a.sandbox.table = -1
+    stop(mut a)
+    a.sandbox.holder = holder
+    a.sandbox.holder_out = holder_out
+    a.sandbox.pidfd = pidfd
+    a.sandbox.gen = gen
+    a.sandbox.watch_pid = watch_pid
+    a.sandbox.holder_in = holder_in
+    a.sandbox.cname = cname
+    a.sandbox.table = table
+    a.sandbox.git_holder = 0
+    a.sandbox.git_out = -1
+    a.sandbox.git_pidfd = -1
+    a.sandbox.git_in = -1
+    a.sandbox.git_name = Name {}
+}
 
-// zig: sandbox.zig:3478-3483. In a forked child, after git_ready. Never returns.
+/// In a forked child, after git_ready: run git in that sandbox (its namespaces, the network's
+/// too, whatever the session's sandbox shares). Never returns.
+// zig: sandbox.zig:3478-3483
 pub fn exec_git(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.os.L.exit_now(126)
+    a.sandbox.pidfd = a.sandbox.git_pidfd
+    a.sandbox.cname = a.sandbox.git_name
+    a.sandbox.net = false
+    exec_in(a, argv, env, cwd, -1, false)
 }
 
 // zig: sandbox.zig:3485-3490. The project, or "/" (no NUL: the caller terminates it).
@@ -50,63 +289,248 @@ priv fn root_z(a: awl.app.App) -> Vec<u8> {
     if a.sandbox.root.len() > 0 { a.sandbox.root.clone() } else { std.bytes.of_str("/") }
 }
 
+// ---- environment ----
+
+/// May the model's commands see this variable? Allowlisted names, and none that look like secrets.
 // zig: sandbox.zig:3499-3506
-pub fn env_ok(name: [u8]) -> bool { false }
+pub fn env_ok(name: [u8]) -> bool {
+    if secret_name(name) { return false }
+    // mise's encoded record of what it set holds the values, tokens from [env] or _.file included
+    if awl.zig.eql(name, "__MISE_DIFF") { return false }
+    for e in env_exact { if awl.zig.eql(name, e) { return true } }
+    for p in env_prefix { if awl.zig.starts_with(name, p) { return true } }
+    false
+}
 
 // zig: sandbox.zig:3508-3511
-priv fn secret_name(name: [u8]) -> bool { false }
+priv fn secret_name(name: [u8]) -> bool {
+    for d in env_deny { if awl.zig.index_of_ignore_case(name, d).is_some() { return true } }
+    false
+}
 
-// zig: sandbox.zig:3514-3526. The model's commands get only allowlisted variables: at most
-// `max - 1` of `src` (Zig: `buf.len`; every caller's is 1024), PATH rewritten on WSL.
-pub fn envp(a: awl.app.App, src: [Vec<u8>], max: u64) -> awl.sys.Args { awl.sys.Args.new() }
+/// The model's commands get only allowlisted variables (see env_ok).
+// zig: sandbox.zig:3514-3526. At most `max - 1` of `src` (Zig: `buf.len`; every caller's is
+// 1024), PATH rewritten on WSL.
+pub fn envp(a: awl.app.App, src: [Vec<u8>], max: u64) -> awl.sys.Args {
+    let out = awl.sys.Args.new()
+    let n: u64 = 0
+    for s in src {
+        if n + 1 >= max { break }
+        let eq = awl.zig.index_of_scalar(s, '=') ?? continue
+        if !env_ok(s[0..eq]) { continue }
+        if a.sandbox.wsl.len() > 0 && eq == 4 && awl.zig.starts_with(s, "PATH=") { out.add(linux_path(a, s[5..])) } else { out.add(s) }
+        n += 1
+    }
+    out
+}
 
-// zig: sandbox.zig:3530-3548. "PATH=" without the entries under a WSL mask (8192 bytes at most).
-priv fn linux_path(a: awl.app.App, path: [u8]) -> Vec<u8> { Vec.new() }
+/// WSL appends the Windows PATH (70 folders on a stock machine); in the sandbox they are empty.
+/// "PATH=" without the entries under a mask. An entry that does not fit is dropped.
+// zig: sandbox.zig:3530-3548. 8192 bytes at most, a NUL included.
+priv fn linux_path(a: awl.app.App, path: [u8]) -> Vec<u8> {
+    let b: Vec<u8> = std.bytes.of_str("PATH=")
+    let it = awl.zig.split_scalar(':')
+    while it.next(path) is .Some(r) {
+        let e = path[r.a..r.b]
+        if wsl_masked(a, e) || b.len() + e.len() + 2 > 8192 { continue }
+        if b.len() > 5 { b.push(':') }
+        awl.zig.append(mut b, e)
+    }
+    b
+}
 
 // zig: sandbox.zig:3555-3565. The copy of `s`; past zstrings_cap: "/nonexistent" and overflow.
-pub fn ZStrings.z(mut zs: ZStrings, s: [u8]) -> Vec<u8> { Vec.new() }
+pub fn ZStrings.z(mut zs: ZStrings, s: [u8]) -> Vec<u8> {
+    if zs.n + s.len() + 1 > zstrings_cap {
+        zs.overflow = true
+        return std.bytes.of_str("/nonexistent")
+    }
+    zs.n += s.len() + 1
+    s.to_vec()
+}
 
 // ---- path rules for read/write/edit (in-process) ----
 
-// zig: sandbox.zig:3574-3601. `abs` as the kernel sees it, into `out`; its length.
-// "/nonexistent" (a dangling link, an unreadable real path) is copied into `out` too.
-pub fn resolve(abs: [u8], mut out: [u8]) -> u64 needs { awl.os.Os } { 0 }
+/// `abs` as the kernel sees it: the longest existing prefix is opened and its real path read back
+/// (symlinks and ".." resolved in the kernel's order, so "link/../x" is what the kernel would open,
+/// not the lexical "x"); the missing rest is appended with "." and ".." folded. A dangling symlink
+/// or an unreadable real path resolves to "/nonexistent" so nothing writes through it.
+// zig: sandbox.zig:3574-3601. Into `out`; its length.
+pub fn resolve(abs: [u8], mut out: [u8]) -> u64 needs { awl.os.Os } {
+    let cut = abs.len()
+    loop {
+        let head: [u8] = if cut == 0 { "/" } else { abs[0..cut] }
+        let fd = awl.sys.open(head, awl.os.O_PATH | awl.os.O_CLOEXEC, 0) ?? -1
+        if fd >= 0 {
+            defer awl.sys.close(fd)
+            let link = awl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
+            let jb: [u8; 8192] = [0; 8192]
+            let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(link), mut jb)
+            if rc < 0 { return nonexistent(mut out) }
+            let n = rc.to_u64()
+            let rest = abs[cut..]
+            if n == 1 && rest.len() > 0 { n = 0 } // "/" + "/rest"
+            if n + rest.len() > jb.len() { return nonexistent(mut out) }
+            awl.zig.copy(mut jb[n..n + rest.len()], rest)
+            return normalize(jb[0..n + rest.len()], "/", mut out)
+        }
+        if cut == 0 { return normalize(abs, "/", mut out) }
+        if cut == abs.len() { // the leaf is missing: is it a dangling symlink?
+            let tb: [u8; 8] = [0; 8]
+            if awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(abs), mut tb) >= 0 { return nonexistent(mut out) }
+        }
+        cut = awl.zig.last_index_of_scalar(abs[0..cut], '/') ?? 0
+    }
+}
 
-// zig: sandbox.zig:3604-3611. The real path of an open descriptor, into `out`; its length.
-pub fn fd_path(fd: i32, mut out: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+/// The literal Zig returns from resolve(), in the caller's buffer (cut there, as normalize cuts).
+priv fn nonexistent(mut out: [u8]) -> u64 { normalize("/nonexistent", "/", mut out) }
 
+/// The real path of an open descriptor (what the kernel opened), or .None.
+// zig: sandbox.zig:3604-3611. Into `out`; its length.
+pub fn fd_path(fd: i32, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+    let link = awl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
+    let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(link), mut out)
+    if rc < 0 || rc.to_u64() == out.len() { return .None }
+    .Some(rc.to_u64())
+}
+
+/// `path` made absolute against `cwd`, nothing else folded: resolve() lets the kernel do that.
 // zig: sandbox.zig:3614-3621. Into `out`; its length (0 when "{cwd}/{path}" does not fit).
-pub fn absolute(path: [u8], cwd: [u8], mut out: [u8]) -> u64 { 0 }
+pub fn absolute(path: [u8], cwd: [u8], mut out: [u8]) -> u64 {
+    if path.len() > 0 && path[0] == '/' {
+        let n = std.num.min(path.len(), out.len())
+        awl.zig.copy(mut out[0..n], path[0..n])
+        return n
+    }
+    awl.buf.buf_print(mut out, "{s}/{s}", [.S(cwd), .S(path)]) ?? 0
+}
 
+/// write/edit: may the model write this path? `abs` is absolute (see absolute); symlinks and ".."
+/// are resolved here, the kernel's way. Always yes when the sandbox is off.
 // zig: sandbox.zig:3625-3639
-pub fn writable(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } { false }
+pub fn writable(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+    if !a.sandbox.enforce { return true }
+    let rb: [u8; 4096] = [0; 4096]
+    let n = resolve(abs, mut rb)
+    let p = rb[0..n]
+    // Secrets and session files (this run's view too, and a background agent's approval file)
+    // stay unwritable when a writable place contains them: a project that is the home folder,
+    // AWL_SANDBOX_WRITE=$HOME, a state folder under /tmp.
+    if locked(a, p) { return false }
+    for c in host_caches { // (commands see their own, or these read-only)
+        if host_cache(a, c) is .Some(h) { if under(p, h.real) { return false } }
+    }
+    !in_secrets(a, p) && !in_sessions(a, p) && raw_writable(a, p)
+}
 
 // zig: sandbox.zig:3641-3645
-priv fn raw_writable(a: awl.app.App, p: [u8]) -> bool { false }
+priv fn raw_writable(a: awl.app.App, p: [u8]) -> bool {
+    if under(p, a.sandbox.root) || under(p, "/tmp") { return true }
+    for m in a.sandbox.mounts { if m.rw && under(p, m.real) { return true } }
+    false
+}
 
+/// Commands could write `p` or swap it for their own: it, or a folder it is in (along its path as
+/// given or resolved), is one they can write, secrets and session files not excepted.
 // zig: sandbox.zig:3649-3661
-pub fn exposed(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } { false }
+pub fn exposed(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+    if !a.sandbox.enforce { return false }
+    if a.sandbox.lock_why.len() > 0 { return true } // (a link on the way that is neither: lock_settings saw it)
+    if exposed_on(a, p) { return true }
+    let rb: [u8; 4096] = [0; 4096]
+    let n = resolve(p, mut rb)
+    exposed_on(a, rb[0..n])
+}
+// zig: the body of exposed's loop over the path as given and resolved
+priv fn exposed_on(a: awl.app.App, q: [u8]) -> bool needs { awl.os.Os } {
+    let qb: [u8; 4096] = [0; 4096]
+    let i: u64 = 1
+    while i <= q.len() {
+        if i == q.len() || q[i] == '/' {
+            let n = resolve(q[0..i], mut qb)
+            if raw_writable(a, qb[0..n]) { return true }
+        }
+        i += 1
+    }
+    false
+}
 
+/// write/edit to this path needs the user's yes every time: the git folder and the guarded paths.
 // zig: sandbox.zig:3664-3678
-pub fn guarded_path(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } { false }
+pub fn guarded_path(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+    if !a.sandbox.enforce || a.sandbox.root.len() == 0 { return false }
+    let rb: [u8; 4096] = [0; 4096]
+    let n = resolve(abs, mut rb)
+    let p = rb[0..n]
+    if under(p, a.sandbox.gitdir) { return true }
+    let pb: [u8; 4200] = [0; 4200]
+    let lb: [u8; 4096] = [0; 4096]
+    for g in guarded {
+        let k = guarded_at(a, mut pb, g) ?? continue
+        if awl.zig.eql(g, "/HEAD") { continue }
+        if under(p, pb[0..k]) { return true }
+        let m = resolve(pb[0..k], mut lb)
+        if under(p, lb[0..m]) { return true } // (AGENTS.md can be a link to CLAUDE.md)
+    }
+    // a nested AGENTS.md (or GEMINI.md) is loaded by every session started in or below its folder
+    under(p, a.sandbox.root) && (awl.zig.ends_with(p, "/AGENTS.md") || awl.zig.ends_with(p, "/GEMINI.md"))
+}
 
+/// read: hidden from the model? The home folder but for what is mounted back, secrets, other processes (/proc), the user's sockets (/run/user),
+/// session files (except this run's view).
 // zig: sandbox.zig:3682-3687
-pub fn hidden(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } { false }
+pub fn hidden(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+    if !a.sandbox.enforce && a.sandbox.hide.len() == 0 { return false }
+    let rb: [u8; 4096] = [0; 4096]
+    let n = resolve(abs, mut rb)
+    let p = rb[0..n]
+    in_hide(a, p) || (a.sandbox.enforce && rule_hidden(a, p))
+}
 
+/// hidden() but for AWL_SANDBOX_HIDE: `p` (resolved) is hidden from commands by the sandbox's own rules.
 // zig: sandbox.zig:3690-3696
-priv fn rule_hidden(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } { false }
+priv fn rule_hidden(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+    if under(p, "/proc") || under(p, "/run/user") || wsl_masked(a, p) { return true }
+    if in_sessions(a, p) {
+        if a.session.view_path.len() == 0 { return true }
+        let vb: [u8; 4096] = [0; 4096]
+        let n = resolve(a.session.view_path, mut vb)
+        if !awl.zig.eql(p, vb[0..n]) { return true }
+    }
+    if under(p, whole_dir(a)) { return true } // (backup and swap files of the config too)
+    secret(a, p) || (a.sandbox.closed && under(p, a.sandbox.home) && !in_sessions(a, p) && !shown(a, p))
+}
 
+/// `p` (resolved) is one of `secrets` or in one, and AWL_SANDBOX_HOME does not name it.
 // zig: sandbox.zig:3699-3702
-priv fn secret(a: awl.app.App, p: [u8]) -> bool { false }
+priv fn secret(a: awl.app.App, p: [u8]) -> bool {
+    for m in a.sandbox.mounts { if m.named && under(p, m.real) && in_secrets(a, m.real) { return false } }
+    in_secrets(a, p)
+}
 
 // zig: sandbox.zig:3704-3707
-priv fn in_secrets(a: awl.app.App, p: [u8]) -> bool { false }
+priv fn in_secrets(a: awl.app.App, p: [u8]) -> bool {
+    for s in a.sandbox.secrets_at { if under(p, s) { return true } }
+    false
+}
 
+/// `p` (resolved) is in awl's session folder.
 // zig: sandbox.zig:3710-3714
-priv fn in_sessions(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } { false }
+priv fn in_sessions(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+    if a.sandbox.sessions.len() == 0 { return false }
+    let sb: [u8; 4096] = [0; 4096]
+    let n = resolve(a.sandbox.sessions, mut sb)
+    under(p, sb[0..n])
+}
 
-// zig: sandbox.zig:3717-3719. $HOME + `sub` into `buf`; its length. .None when it does not fit.
-priv fn in_home(a: awl.app.App, mut buf: [u8], sub: [u8]) -> Option<u64> { .None }
+/// $HOME + `sub` ("/.ssh"); a home of "/" gives "/.ssh", not "//.ssh". .None when it does not fit.
+// zig: sandbox.zig:3717-3719. Into `buf`; its length.
+priv fn in_home(a: awl.app.App, mut buf: [u8], sub: [u8]) -> Option<u64> {
+    let h: [u8] = if a.sandbox.home.len() == 1 { "" } else { a.sandbox.home }
+    let n = awl.buf.buf_print(mut buf, "{s}{s}", [.S(h), .S(sub)]) ?? return .None
+    .Some(n)
+}
 
 // zig: sandbox.zig:3721-3724. NOT awl.docker.under: the last clause is "dir ends with /".
 priv fn under(p: [u8], dir: [u8]) -> bool {
@@ -114,19 +538,69 @@ priv fn under(p: [u8], dir: [u8]) -> bool {
     p.len() == dir.len() || p[dir.len()] == '/' || awl.zig.ends_with(dir, "/")
 }
 
-// zig: sandbox.zig:3727-3757. Lexical "." / ".." folding into `out`; its length. 256 segments.
-pub fn normalize(path: [u8], cwd: [u8], mut out: [u8]) -> u64 { 0 }
+/// `path` made absolute against `cwd`, with "." and ".." segments resolved (no symlinks followed).
+// zig: sandbox.zig:3727-3757. Into `out`; its length. 256 segments. A segment is kept as its place
+// in `cwd` or in `path`.
+pub fn normalize(path: [u8], cwd: [u8], mut out: [u8]) -> u64 {
+    let stack: [awl.zig.Span; 256] = [awl.zig.Span { a: 0, b: 0 }; 256]
+    let of_cwd: [bool; 256] = [false; 256]
+    let n: u64 = 0
+    let rooted = path.len() > 0 && path[0] == '/'
+    for k in 0..2 {
+        let part: [u8] = if k == 1 { path } else { if rooted { "" } else { cwd } }
+        let it = awl.zig.split_scalar('/')
+        while it.next(part) is .Some(r) {
+            let s = part[r.a..r.b]
+            if s.len() == 0 || awl.zig.eql(s, ".") { continue }
+            if awl.zig.eql(s, "..") {
+                n = n.saturating_sub(1)
+                continue
+            }
+            if n < 256 {
+                stack[n] = r
+                of_cwd[n] = k == 0
+                n += 1
+            }
+        }
+    }
+    let len: u64 = 0
+    for i in 0..n {
+        let r = stack[i]
+        let k = r.b - r.a
+        if len + 1 + k > out.len() { break }
+        out[len] = '/'
+        if of_cwd[i] { awl.zig.copy(mut out[len + 1..len + 1 + k], cwd[r.a..r.b]) } else { awl.zig.copy(mut out[len + 1..len + 1 + k], path[r.a..r.b]) }
+        len += 1 + k
+    }
+    if len == 0 && out.len() > 0 {
+        out[0] = '/'
+        len = 1
+    }
+    len
+}
 
 // ---- the Zig tests' helpers ----
 
-// zig: sandbox.zig:3842-3848 (testHome). The rules for a home, a project and an environment:
-// home, root, awl.sys.set_envp, find_mounts, then an empty environment.
+/// The rules for a home, a project and an environment.
+// zig: sandbox.zig:3842-3848 (testHome)
 priv fn test_home(mut a: awl.app.App, h: [u8], project: [u8], env: [str]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    a.sandbox.home = h.to_vec()
+    a.sandbox.root = project.to_vec()
+    awl.sys.set_envp(mut a, env)
+    find_mounts(mut a)
+    awl.sys.set_envp(mut a, [])
 }
 
 // zig: sandbox.zig:4238-4248 (testRun). Forks; the child runs argv (in the git sandbox: exec_git)
 // with PATH=/usr/bin:/bin; the parent waits.
 priv fn test_run(mut a: awl.app.App, argv: awl.sys.Args, git_sb: bool) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let env = awl.sys.Args.of(["PATH=/usr/bin:/bin"])
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        if git_sb { exec_git(mut a, argv, env, "/") }
+        let _ = awl.sys.execve(argv.get(0), argv, env)
+        awl.os.L.exit_now(127)
+    }
+    let st: i32 = 0
+    let _ = awl.os.L.wait4(pid, mut st, 0, 0)
 }

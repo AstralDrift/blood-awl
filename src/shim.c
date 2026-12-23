@@ -187,6 +187,10 @@ long awl_page_size(void) { return sysconf(_SC_PAGESIZE); }
 
 void awl_mem_read(uint64_t addr, void *dst, size_t len) { memcpy(dst, (const void *)addr, len); }
 void awl_mem_write(uint64_t addr, const void *src, size_t len) { memcpy((void *)addr, src, len); }
+/* A flag and a length two processes share. memcpy orders nothing: on aarch64 a reader could see the
+ * length of a text before the text itself. */
+uint64_t awl_mem_load(uint64_t addr) { return __atomic_load_n((const uint64_t *)addr, __ATOMIC_ACQUIRE); }
+void awl_mem_store(uint64_t addr, uint64_t v) { __atomic_store_n((uint64_t *)addr, v, __ATOMIC_RELEASE); }
 
 /* ---- the panic contract ------------------------------------------------------------------- */
 

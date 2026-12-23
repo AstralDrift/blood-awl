@@ -84,6 +84,14 @@ Rules that the skeleton owners asked for:
 - **Never edit** `src/*.zig` or `tests/`. A test that cannot pass for a stated reason is written up,
   not skipped or changed.
 - A timing test in `src/redact_tests.blood` fails under heavy load. Rerun before blaming a change.
+- `sandbox: the walk to a settings file ...` can fail while other processes make and remove folders
+  in /tmp: `second_name` walks all of /tmp and says yes, on purpose, when a folder goes away
+  meanwhile (sandbox.zig:461). Rerun it on a quiet machine before blaming a change.
+- `https: one TLS session for many requests ...` (src/llm_tests.blood) failed once in 24 full or
+  partial runs under load, at its first request; not explained. Its port is reserved, freed and then
+  taken by openssl, so another test may get it in between.
+- Some sandbox and Docker tests do nothing in a tree under /tmp (as in Zig). Run the suite once in a
+  tree elsewhere, /var/tmp for one: a portbox and its staging copy are under /tmp.
 
 ## Order
 
@@ -125,4 +133,4 @@ machine set up as `docs/development.md` describes should pass everything.
 - `tests/lint.sh`, `tests/claims.txt`, CI and `scripts/release.sh` are written for Zig sources.
 - A trap skips `defer`. The terminal is restored through `std.os.ExitCleanup`, but the full-screen
   transcript is not printed as the Zig panic path does.
-- The sandbox watcher's shared memory is modelled as raw addresses and is unverified across a fork.
+- The sandbox watcher's shared memory works across a fork (tests in src/sandbox_run_tests.blood); it is not run on aarch64.

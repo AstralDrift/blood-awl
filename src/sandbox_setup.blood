@@ -1,147 +1,702 @@
 /// awl.sandbox, unit 3: setup, the guarded paths and their bookkeeping, unfinished git
 /// operations, describe, unusable / probe.
-/// SKELETON: bodies are STUBS. Ports sandbox.zig:1256-1845; tests in src/sandbox_setup_tests.blood.
+/// Ports sandbox.zig:1256-1845; tests in src/sandbox_setup_tests.blood.
 /// Types, State and the rules every unit follows: the header of src/sandbox.blood.
+///
+/// What this unit changed from Zig, and why:
+/// - A Zig buffer whose size limits a path is a local of that size (`pb`, `qb` ...), or a `zcut`
+///   with that size where Zig only terminates the path for the kernel (awl.sys.zs cuts at 4095
+///   bytes; these buffers are longer, and the kernel must refuse what Zig has it refuse).
+/// - op_runs takes `op_text` out of the State while it calls op_line (which needs all of `a`).
+/// - sweep_guarded has no early return after its two `defer`s: they are its last two statements.
 namespace awl.sandbox
 
+/// Zig: `sys.z(&buf, s)` with a buffer of `cap` bytes: `s` cut at cap - 1, and a NUL.
+priv fn zcut(s: [u8], cap: u64) -> Vec<u8> {
+    let n = std.num.min(s.len(), cap - 1)
+    let v: Vec<u8> = Vec.with_capacity(n + 1)
+    awl.zig.append(mut v, s[0..n])
+    v.push(0)
+    v
+}
+
+/// Zig: `std.fmt.bufPrint(&buf, ..) catch other`: `text` unless it is longer than the buffer.
+priv fn fits(cap: u64, move text: Vec<u8>, other: [u8]) -> Vec<u8> {
+    if text.len() > cap { return other.to_vec() }
+    text
+}
+
 // zig: sandbox.zig:1257-1314. Reads every AWL_SANDBOX* setting, fills all lists; the order matters.
-// May exit 2. eachOp(true, null) is `each_op(mut a, true) { mut x, p, ok => }`.
-pub fn setup(mut a: awl.app.App, project_root: [u8]) needs { awl.os.Os } { awl.app.clobber(mut a) }
+// May exit 2.
+pub fn setup(mut a: awl.app.App, project_root: [u8]) needs { awl.os.Os } {
+    // $HOME is compared with resolved paths and handed to bwrap, so it is resolved too: a home
+    // that is a symlink (/home -> /var/home) or ends in "/" would otherwise hide nothing from read.
+    let h: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.zig.b("")).to_vec()
+    let hb: [u8; 4096] = [0; 4096]
+    let hn = if h.len() > 0 && h[0] == '/' { resolve(h, mut hb) } else { 0 }
+    a.sandbox.home = hb[0..hn].to_vec()
+    if kind_of(a.sandbox.home) != awl.os.S_IFDIR { a.sandbox.home = Vec.new() } // a service user's /nonexistent: nothing there to hide
+    let mode: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX") ?? awl.zig.b("on")).to_vec()
+    a.sandbox.chosen = if awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX") is .Some(v) { v.len() > 0 } else { false }
+    a.sandbox.enforce = !awl.zig.eql(mode, "off")
+    a.sandbox.backend = if awl.zig.eql(mode, "docker") { .docker } else { .bwrap }
+    if a.sandbox.backend == .docker && !a.sandbox.paths_only { docker_setup(mut a) }
+    a.sandbox.on = a.sandbox.enforce && (if a.sandbox.backend == .docker { a.docker.cli.len() > 0 } else { awl.sys.exists(bwrap) })
+    a.sandbox.missing = a.sandbox.enforce && !a.sandbox.on
+    a.sandbox.no_net = awl.zig.eql(awl.sys.getenv_in(a.sys.envp, "AWL_NETWORK") ?? awl.zig.b(""), "off")
+    a.sandbox.net = !a.sandbox.no_net && awl.zig.eql(awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_NET") ?? awl.zig.b("off"), "on")
+    let n = std.num.min(project_root.len(), root_cap)
+    a.sandbox.root = project_root[0..n].to_vec()
+    let sb: [u8; 400] = [0; 400] // sessions_cap
+    let sn = awl.session.dir_path(a, mut sb) ?? 0
+    a.sandbox.sessions = sb[0..sn].to_vec()
+    a.sandbox.keep_sockets = (awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_SOCKETS") ?? awl.zig.b("")).to_vec()
+    hide_start(mut a)
+    if a.sandbox.hide.len() > 0 && !a.sandbox.enforce { awl.sys.show(awl.sys.stderr, "awl: AWL_SANDBOX_HIDE: with AWL_SANDBOX=off read, write and edit refuse the hidden paths, but the model's commands can still read them\n") }
+    a.sandbox.gitdir = Vec.new()
+    if a.sandbox.enforce { find_wsl(mut a) }
+    if a.sandbox.enforce { find_mounts(mut a) }
+    let dotgit = fits(4200, awl.buf.format("{s}/.git", [.S(a.sandbox.root)]), "")
+    let kind = kind_of(dotgit)
+    if kind == awl.os.S_IFREG {
+        let g = linked_git(mut a, dotgit)
+        a.sandbox.gitdir = move g
+    } else if kind != 0 {
+        let gb: [u8; 4096] = [0; 4096]
+        let dn = resolve(dotgit, mut gb)
+        if writable(a, gb[0..dn]) && kind_of(gb[0..dn]) == awl.os.S_IFDIR { a.sandbox.gitdir = gb[0..dn].to_vec() }
+    }
+    if a.sandbox.hide.len() > 0 { hide_notes(mut a, kind != 0) }
+    own_config(mut a)
+    // A project with no .git yet: a repository the model creates (git init) is its own work,
+    // so git's files are only watched where a repository already exists.
+    let used: u64 = 0
+    for i in 0..guarded_n {
+        let g = guarded[i]
+        a.sandbox.absent[i] = false
+        a.sandbox.had[i] = false
+        a.sandbox.away[i] = false
+        a.sandbox.links[i] = Vec.new()
+        let pb: [u8; 4200] = [0; 4200]
+        let pn = guarded_at(a, mut pb, g) ?? continue
+        if !a.sandbox.on || (kind == 0 && (awl.zig.starts_with(g, "/.git") || awl.zig.eql(g, "/HEAD"))) { continue }
+        a.sandbox.absent[i] = !made(a, g, pb[0..pn])
+        a.sandbox.had[i] = !a.sandbox.absent[i]
+        if kind_of(pb[0..pn]) == awl.os.S_IFLNK {
+            // (all links share links_bytes)
+            let lb: [u8; 2048] = [0; 2048]
+            let ln = read_link(pb[0..pn], mut lb[used..]) ?? 0
+            a.sandbox.links[i] = lb[used..used + ln].to_vec()
+            used += ln
+        }
+    }
+    a.sandbox.ops_h.clear()
+    a.sandbox.ops_full = false
+    each_op(mut a, true) { mut _x, _p, _ok => }
+    // Docker: the endpoint, the image and awl's copy are pinned now, once (the first ready() may
+    // be in a forked child, exec_once's); what fails is said when a command needs the sandbox
+    if a.sandbox.backend == .docker && a.sandbox.on && !a.sandbox.paths_only { docker_prepare(mut a) }
+}
 
 // zig: sandbox.zig:1318-1325. An invalid setting: awl exits 2.
-priv fn docker_setup(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
+priv fn docker_setup(mut a: awl.app.App) needs { awl.os.Os } {
+    if awl.docker.setup(mut a) is .Some(why) {
+        awl.sys.show(awl.sys.stderr, "awl: ")
+        awl.sys.show(awl.sys.stderr, why)
+        awl.sys.show(awl.sys.stderr, "\n")
+        awl.os.L.exit_now(2)
+    }
+}
 
 // zig: sandbox.zig:1328-1330
-priv fn docker_prepare(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
+priv fn docker_prepare(mut a: awl.app.App) needs { awl.os.Os } {
+    let sessions = a.sandbox.sessions.clone()
+    let _ = awl.docker.prepare(mut a, sessions)
+}
 
+/// A path for a scratch file of awl's own (the Ctrl-G prompt, /diff output) where the model's
+/// commands cannot plant a link or swap the file: the session folder, an empty tmpfs inside
+/// the sandbox. /tmp, which commands share, only when there is no session folder; callers
+/// create the file O_EXCL|O_NOFOLLOW either way.
 // zig: sandbox.zig:1336-1339. "<sessions or /tmp>/.awl-<pid>-<name>" into `buf` (a NUL after it,
 // as awl.buf.buf_print_z); its length.
-pub fn scratch(a: awl.app.App, mut buf: [u8], name: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+pub fn scratch(a: awl.app.App, mut buf: [u8], name: [u8]) -> Option<u64> needs { awl.os.Os } {
+    let d: [u8] = if a.sandbox.sessions.len() > 0 && awl.sys.exists(a.sandbox.sessions) { a.sandbox.sessions[0..] } else { awl.zig.b("/tmp") }
+    let n = awl.buf.buf_print_z(mut buf, "{s}/.awl-{d}-{s}", [.S(d), .I(awl.os.L.getpid().to_i64()), .S(name)]) ?? return .None
+    .Some(n)
+}
 
 // zig: sandbox.zig:1341-1348
-priv fn own_config(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
+priv fn own_config(mut a: awl.app.App) needs { awl.os.Os } {
+    for i in 0..2 {
+        let pb: [u8; 4200] = [0; 4200]
+        let rb: [u8; 4096] = [0; 4096]
+        let n = if i == 0 { awl.sys.config_path(a, mut pb, "awl") } else { awl.sys.home_config(a, mut pb, "awl") }
+        let same = false
+        if n > 0 {
+            let r = resolve(pb[0..n], mut rb)
+            same = awl.zig.eql(rb[0..r], a.sandbox.root)
+        }
+        a.sandbox.in_config[i] = same
+    }
+}
 
-// zig: sandbox.zig:1352-1357. Where the guarded path `g` is, into `buf`; its length.
-priv fn guarded_at(a: awl.app.App, mut buf: [u8], g: [u8]) -> Option<u64> { .None }
+/// Where a guarded path is: "/.git/config" in the git folder, the others in the project (the prompt
+/// files only when that is awl's config folder).
+// zig: sandbox.zig:1352-1357. Into `buf`; its length.
+priv fn guarded_at(a: awl.app.App, mut buf: [u8], g: [u8]) -> Option<u64> {
+    if awl.zig.ends_with(g, "SYSTEM.md") && !a.sandbox.in_config[0] && !a.sandbox.in_config[1] { return .None }
+    if !awl.zig.starts_with(g, "/.git/") {
+        let n = awl.buf.buf_print(mut buf, "{s}{s}", [.S(a.sandbox.root), .S(g)]) ?? return .None
+        return .Some(n)
+    }
+    if a.sandbox.gitdir.len() == 0 { return .None }
+    let n = awl.buf.buf_print(mut buf, "{s}{s}", [.S(a.sandbox.gitdir), .S(g[5..])]) ?? return .None // "/.git".len
+    .Some(n)
+}
 
-// zig: sandbox.zig:1360-1365. What the link `p` says, into `out`; .None: no link, or it does not fit.
-priv fn read_link(p: [u8], mut out: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+/// What the link `p` says; .None when it is no link or does not fit.
+// zig: sandbox.zig:1360-1365. Into `out`; its length.
+priv fn read_link(p: [u8], mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+    if out.len() == 0 || p.len() >= 4200 { return .None }
+    let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, zcut(p, 4200), mut out)
+    if rc < 0 || rc.to_u64() >= out.len() { return .None }
+    .Some(rc.to_u64())
+}
 
+/// A one-line file of git's that names a path, without `prefix`, made absolute against `base`
+/// and resolved. .None: not there, or not such a file.
 // zig: sandbox.zig:1369-1376. Into `out`; its length.
-priv fn git_pointer(file: [u8], prefix: [u8], base: [u8], mut out: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+priv fn git_pointer(file: [u8], prefix: [u8], base: [u8], mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+    if kind_of(file) != awl.os.S_IFREG { return .None }
+    let fb: [u8; 4096] = [0; 4096]
+    let k = awl.sys.read_file(file, mut fb) ?? return .None
+    let s = awl.zig.trim_right(fb[0..k], "\r\n")
+    if s.len() <= prefix.len() || !awl.zig.starts_with(s, prefix) { return .None }
+    let ab: [u8; 8300] = [0; 8300]
+    let n = absolute(s[prefix.len()..], base, mut ab)
+    .Some(resolve(ab[0..n], mut out))
+}
 
-// zig: sandbox.zig:1383-1402. The main repository's git folder, or "" (Zig wrote it into gitdir_b:
-// the caller stores the result in a.sandbox.gitdir). Calls mount.
+/// The main repository's git folder for a project that is a linked worktree (`dotgit` is a
+/// file), or "". The project says which repository that is, and a project can lie, so the
+/// repository has to agree: <main>/worktrees/NAME/gitdir names this .git file. A repository that
+/// agrees but that commands may not write (a submodule's, a bare one around its worktrees) is
+/// shown read-only, or git finds none.
+// zig: sandbox.zig:1383-1402. (Zig wrote it into gitdir_b: the caller stores the result in
+// a.sandbox.gitdir). Calls mount.
 priv fn linked_git(mut a: awl.app.App, dotgit: [u8]) -> Vec<u8> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    Vec.new()
+    let nb: [u8; 4096] = [0; 4096]
+    let own_n = git_pointer(dotgit, "gitdir: ", a.sandbox.root, mut nb) ?? return Vec.new()
+    let own = nb[0..own_n]
+    let pb: [u8; 4200] = [0; 4200]
+    let ob: [u8; 4096] = [0; 4096]
+    let k1 = awl.buf.buf_print(mut pb, "{s}/gitdir", [.S(own)]) ?? return Vec.new()
+    let back_n = git_pointer(pb[0..k1], "", own, mut ob) ?? {
+        if is_submodule(a, own) { mount(mut a, own, .ro) }
+        return Vec.new()
+    }
+    if !awl.zig.eql(ob[0..back_n], dotgit) { return Vec.new() }
+    let gb: [u8; 4096] = [0; 4096]
+    let k2 = awl.buf.buf_print(mut pb, "{s}/commondir", [.S(own)]) ?? return Vec.new()
+    let main_n = git_pointer(pb[0..k2], "", own, mut gb) ?? return Vec.new()
+    let main_ = gb[0..main_n]
+    let trees = awl.zig.dirname(own) ?? return Vec.new()
+    let k3 = awl.buf.buf_print(mut pb, "{s}/worktrees", [.S(main_)]) ?? return Vec.new()
+    if !awl.zig.eql(trees, pb[0..k3]) { return Vec.new() }
+    for f in ["HEAD", "objects", "refs", "config"] {
+        let k = awl.buf.buf_print(mut pb, "{s}/{s}", [.S(main_), .S(f)]) ?? return Vec.new()
+        if !awl.sys.exists(pb[0..k]) { return Vec.new() }
+    }
+    // worktrees kept inside a bare repository's own folder: opening it would open its other worktrees
+    let inside = under(a.sandbox.root, main_)
+    if inside { mount(mut a, main_, .ro) }
+    if inside || secret(a, main_) || in_sessions(a, main_) { return Vec.new() }
+    if writable(a, own) && !writable(a, main_) { return Vec.new() } // a command could have written that gitdir file
+    main_.to_vec()
 }
 
+/// The git folder `own` says that the project is its work tree (core.worktree, as git writes it).
 // zig: sandbox.zig:1405-1417
-priv fn is_submodule(a: awl.app.App, own: [u8]) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1421-1425
-priv fn made(a: awl.app.App, g: [u8], p: [u8]) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1427-1430
-priv fn in_root(a: awl.app.App, name: [u8]) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1433-1441
-pub fn allow_guarded(mut a: awl.app.App, p: [u8]) { awl.app.clobber(mut a) }
-
-// zig: sandbox.zig:1444-1462
-priv fn adopt(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
-
-// zig: sandbox.zig:1465-1468
-pub fn acting(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
-
-// zig: sandbox.zig:1471-1475
-pub fn begin(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
-
-// zig: sandbox.zig:1478-1484
-priv fn idle(a: awl.app.App) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1489-1494
-priv fn first_kids(a: awl.app.App) -> Option<u64> needs { awl.os.Os } { .None }
-
-// zig: sandbox.zig:1497-1502
-priv fn link_mounted(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1516-1559. After each tool call. `defer quiet = still` and
-// `defer if (n_back > 0) stop()`: stop() runs first.
-pub fn sweep_guarded(mut a: awl.app.App, busy: bool) -> Sweep needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    Sweep { moved: [], stuck: [], back: [] }
-}
-
-// zig: sandbox.zig:1563-1576
-priv fn move_aside(p: [u8]) -> bool needs { awl.os.Os } { false }
-
-// zig: sandbox.zig:1594-1598
-priv fn listed(words: [u8], s: [u8]) -> bool { false }
-
-// zig: sandbox.zig:1602-1649. Fills a.sandbox.op_text (op_text_cap bytes).
-priv fn op_runs(mut a: awl.app.App, d: [u8], op: [u8], record: bool) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+priv fn is_submodule(a: awl.app.App, own: [u8]) -> bool needs { awl.os.Os } {
+    let pb: [u8; 4200] = [0; 4200]
+    let cb: [u8; 16384] = [0; 16384]
+    let pn = awl.buf.buf_print(mut pb, "{s}/config", [.S(own)]) ?? return false
+    let cn = awl.sys.read_file(pb[0..pn], mut cb) ?? return false
+    let conf = cb[0..cn]
+    let key: [u8] = "\tworktree = "
+    let lines = awl.zig.split_scalar('\n')
+    while lines.next(conf) is .Some(r) {
+        let l = conf[r.a..r.b]
+        if awl.zig.starts_with(l, key) {
+            let ab: [u8; 8300] = [0; 8300]
+            let rb: [u8; 4096] = [0; 4096]
+            let an = absolute(l[key.len()..], own, mut ab)
+            let rn = resolve(ab[0..an], mut rb)
+            return awl.zig.eql(rb[0..rn], a.sandbox.root)
+        }
+    }
     false
 }
 
+/// Is a guarded path there? HEAD counts only where it makes the project folder a repository to
+/// git (with objects and refs, or a commondir that names them): a file of that name is the user's.
+// zig: sandbox.zig:1421-1425
+priv fn made(a: awl.app.App, g: [u8], p: [u8]) -> bool needs { awl.os.Os } {
+    if kind_of(p) == 0 { return false }
+    if !awl.zig.eql(g, "/HEAD") { return true }
+    in_root(a, "/commondir") || (in_root(a, "/objects") && in_root(a, "/refs"))
+}
+
+// zig: sandbox.zig:1427-1430
+priv fn in_root(a: awl.app.App, name: [u8]) -> bool needs { awl.os.Os } {
+    let pb: [u8; 4200] = [0; 4200]
+    let n = awl.buf.buf_print(mut pb, "{s}{s}", [.S(a.sandbox.root), .S(name)]) ?? return false
+    kind_of(pb[0..n]) != 0
+}
+
+/// The user approved a write to `p` (resolved): a guarded path it creates is theirs.
+// zig: sandbox.zig:1433-1441
+pub fn allow_guarded(mut a: awl.app.App, p: [u8]) {
+    let pb: [u8; 4200] = [0; 4200]
+    for i in 0..guarded_n {
+        let n = guarded_at(a, mut pb, guarded[i]) ?? continue
+        if under(p, pb[0..n]) {
+            a.sandbox.stale = a.sandbox.stale || a.sandbox.absent[i] || a.sandbox.away[i] // the next command's sandbox has it read-only
+            a.sandbox.absent[i] = false
+            a.sandbox.away[i] = false
+            a.sandbox.had[i] = true
+        }
+    }
+}
+
+/// Nothing of the model's ran since the last sweep: what changed since is the user's doing.
+// zig: sandbox.zig:1444-1462
+priv fn adopt(mut a: awl.app.App) needs { awl.os.Os } {
+    if !a.sandbox.on { return }
+    let pb: [u8; 4200] = [0; 4200]
+    let lb: [u8; 2048] = [0; 2048]
+    for i in 0..guarded_n {
+        let g = guarded[i]
+        if !a.sandbox.absent[i] && !a.sandbox.had[i] { continue } // (git's files where there was no repository)
+        let n = guarded_at(a, mut pb, g) ?? continue
+        let p = pb[0..n]
+        let k = read_link(p, mut lb) ?? 0
+        if !awl.zig.eql(lb[0..k], a.sandbox.links[i]) {
+            a.sandbox.links[i] = lb[0..k].to_vec() // (once per link the user makes)
+            a.sandbox.stale = true
+        }
+        if !(a.sandbox.absent[i] || a.sandbox.away[i]) || !made(a, g, p) { continue }
+        a.sandbox.absent[i] = false
+        a.sandbox.away[i] = false
+        a.sandbox.had[i] = true
+        a.sandbox.stale = true
+    }
+}
+
+/// Something that acts for the model starts now: a command, a subagent, an MCP tool.
+// zig: sandbox.zig:1465-1468
+pub fn acting(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.sandbox.quiet { adopt(mut a) }
+    a.sandbox.quiet = false
+}
+
+/// A command starts now, perhaps long after ready(): the user was asked first.
+// zig: sandbox.zig:1471-1475
+pub fn begin(mut a: awl.app.App) needs { awl.os.Os } {
+    if !a.sandbox.on { return }
+    acting(mut a)
+    if a.sandbox.stale { let _ = ready(mut a) } // (one that does not start: the command says so)
+}
+
+/// Only the sandbox's own processes are in it: nothing a finished command left.
+// zig: sandbox.zig:1478-1484
+priv fn idle(a: awl.app.App) -> bool needs { awl.os.Os } {
+    if a.sandbox.holder == 0 { return true }
+    let pf: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(a.sandbox.pidfd)]
+    if a.sandbox.pidfd >= 0 && awl.os.L.poll(mut pf, 0) == 1 { return true } // ended
+    let now = first_kids(a) ?? return false
+    a.sandbox.table >= 0 && now == a.sandbox.kids
+}
+
+/// The children of the sandbox's first process, which gets every process whose parent ended.
+// zig: sandbox.zig:1489-1494
+priv fn first_kids(a: awl.app.App) -> Option<u64> needs { awl.os.Os } {
+    let b: [u8; 4096] = [0; 4096]
+    let pid = a.sandbox.init_pid.to_u64()
+    let n = awl.sys.read_file(awl.buf.format("/proc/{d}/task/{d}/children", [.U(pid), .U(pid)]), mut b) ?? return .None
+    .Some(awl.zig.wyhash(0, b[0..n]))
+}
+
+/// Is there a mount on the guarded link `p` itself in the sandbox (pin_links)?
+// zig: sandbox.zig:1497-1502
+priv fn link_mounted(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+    let text = a.sandbox.table_was.items()
+    let lines = awl.zig.split_scalar('\n')
+    while lines.next(text) is .Some(r) {
+        if mount_of(a, text[r.a..r.b]) is .Some(m) {
+            if awl.zig.eql(m.at, p) { return true }
+        }
+    }
+    false
+}
+
+/// A guarded path that was absent at the start and exists now was made by a command (a
+/// background one, or one left running by a finished command): rename it to
+/// "<path>.awl-refused" (or, when a command put something there first, to that plus random
+/// hex it could not have guessed) so git and later sessions do not use it, and nothing is lost
+/// if the user made it. `moved` gets the names ("/AGENTS.md"); `stuck` gets the ones that could
+/// not be moved.
+/// One that was there before in this session stays, whoever made it: `back` gets those, and the sandbox ends
+/// (it has them writable). `busy`: background jobs or agents run. With nothing of the model's run since the last
+/// sweep, nothing is moved.
+// zig: sandbox.zig:1516-1559. After each tool call. Zig's `defer quiet = still` and
+// `defer if (n_back > 0) stop()`: stop() runs first.
+pub fn sweep_guarded(mut a: awl.app.App, busy: bool) -> Sweep needs { awl.os.Os } {
+    let out = Sweep { moved: [], stuck: [], back: [] }
+    if a.sandbox.quiet {
+        adopt(mut a)
+        return out
+    }
+    let still = !busy && idle(a) // before the look: nothing makes one after it
+    for i in 0..guarded_n {
+        let g = guarded[i]
+        let pb: [u8; 4200] = [0; 4200]
+        a.sandbox.changed[i] = false
+        let n = guarded_at(a, mut pb[0..4199], g) ?? continue
+        let p = pb[0..n]
+        if a.sandbox.away[i] && made(a, g, p) {
+            a.sandbox.away[i] = false
+            out.back.push(i)
+            continue
+        }
+        if a.sandbox.links[i].len() > 0 {
+            let qb: [u8; 4300] = [0; 4300]
+            let k = read_link(p, mut qb) ?? 0
+            if awl.zig.eql(qb[0..k], a.sandbox.links[i]) { continue }
+            a.sandbox.links[i] = qb[0..k].to_vec()
+            a.sandbox.away[i] = !made(a, g, p)
+            a.sandbox.stale = true
+            if link_mounted(a, p) { continue } // no command could: the user did
+            a.sandbox.changed[i] = true
+            out.back.push(i)
+            continue
+        }
+        if !a.sandbox.absent[i] { continue }
+        if !made(a, g, p) { continue } // (no link followed: a dangling one counts too)
+        if move_aside(p) { out.moved.push(i) } else { out.stuck.push(i) }
+    }
+    if out.back.len() > 0 { stop(mut a) }
+    a.sandbox.quiet = still
+    out
+}
+
+/// Rename `p` to "<p>.awl-refused" (or, when a command put something there first, to that plus
+/// random hex it could not have guessed).
+// zig: sandbox.zig:1563-1576
+priv fn move_aside(p: [u8]) -> bool needs { awl.os.Os } {
+    let zp = zcut(p, 4300)
+    for k in 0..4 {
+        let rnd: [u8; 8] = [0; 8]
+        let _ = awl.os.L.getrandom(mut rnd, 0)
+        let q = if k == 0 { awl.buf.format("{s}.awl-refused", [.S(p)]) } else { awl.buf.format("{s}.awl-refused-{x}", [.S(p), .U(std.bytes.load_u64_le(rnd, 0))]) }
+        if q.len() > 4299 { return false }
+        let zq = zcut(q, 4300)
+        // RENAME_NOREPLACE: never over an earlier refused copy
+        let e = awl.os.e32(awl.os.L.renameat2(awl.os.AT_FDCWD, zp, awl.os.AT_FDCWD, zq, awl.os.RENAME_NOREPLACE))
+        // a filesystem without rename flags: plain rename, to a name that is not there
+        if e == 0 || (e == awl.os.EINVAL && !awl.sys.exists(q) && awl.os.L.renameat(awl.os.AT_FDCWD, zp, awl.os.AT_FDCWD, zq) >= 0) { return true }
+    }
+    false
+}
+
+// An operation left unfinished in a git folder acts on the user's own `--continue`: a rebase's
+// exec lines, a merge strategy (git runs git-merge-<name>; a name with a slash is a path, in the
+// project if a command likes) and its options (--index-output writes a file anywhere). What of
+// that was there when awl started stays the user's: a hash of each line, and of each folder.
+// The model's own rebase is its work until awl ends. One that acts otherwise then is moved
+// aside (sweep_ops).
+
+// zig: sandbox.zig:1594-1598
+priv fn listed(words: [u8], s: [u8]) -> bool {
+    let it = awl.zig.split_scalar(' ')
+    while it.next(words) is .Some(r) {
+        if awl.zig.eql(words[r.a..r.b], s) { return true }
+    }
+    false
+}
+
+/// Does `<d>/<op>` (rebase-merge, sequencer) hold a line that acts on --continue and that was not
+/// there at the start? With `record`, each such line is remembered instead (false).
+// zig: sandbox.zig:1602-1649.
+priv fn op_runs(mut a: awl.app.App, d: [u8], op: [u8], record: bool) -> bool needs { awl.os.Os } {
+    let dir = awl.buf.format("{s}/{s}", [.S(d), .S(op)])
+    if dir.len() > 4300 { return !record }
+    let k = kind_of(dir)
+    if k == 0 { return false }
+    if record { let _ = op_line(mut a, dir, dir, "", true) }
+    if k != awl.os.S_IFDIR { return op_line(mut a, dir, dir, "(not a folder)", record) }
+    // op_text out of the State while op_line has the App
+    let text = std.mem.take(mut a.sandbox.op_text)
+    awl.zig.bytes_at_least(mut text, op_text_cap)
+    let r = op_files(mut a, mut text[0..op_text_cap], dir, op[0] == 'r', record)
+    a.sandbox.op_text = move text
+    r
+}
+
+/// The files of op_runs' folder (its loop over `names`): `op_text` is Zig's static of that name.
+priv fn op_files(mut a: awl.app.App, mut op_text: [u8], dir: [u8], rebase: bool, record: bool) -> bool needs { awl.os.Os } {
+    let any = false
+    for j in 0..(if rebase { 3u64 } else { 1u64 }) {
+        let name: [u8] = if !rebase { "opts" } else if j == 0 { "git-rebase-todo" } else if j == 1 { "strategy" } else { "strategy_opts" }
+        let file = awl.buf.format("{s}/{s}", [.S(dir), .S(name)])
+        if file.len() > 4400 { return !record }
+        let fk = kind_of(file)
+        if fk == 0 { continue }
+        // git follows a link and reads a FIFO; awl does neither
+        let got: Option<u64> = .None
+        if fk == awl.os.S_IFREG {
+            let r = try awl.sys.read_file(file, mut op_text)
+            match r {
+                .Ok(n) => { got = .Some(n) },
+                .Err(_) => {},
+            }
+        }
+        let len = got ?? op_text.len()
+        if len == op_text.len() {
+            any = op_line(mut a, dir, file, "(not a file, unreadable or too long)", record) || any
+            continue
+        }
+        let text = op_text[0..len]
+        if awl.zig.starts_with(name, "strategy") { // options: any; a strategy: one git ships
+            let v = awl.zig.trim(text, " \t\r\n")
+            if name.len() > 8 || !listed(own_strategies, v) { any = op_line(mut a, dir, file, v, record) || any }
+            continue
+        }
+        let lines = awl.zig.split_scalar('\n')
+        while lines.next(text) is .Some(r) {
+            let raw = text[r.a..r.b]
+            let l = awl.zig.trim_left(raw, " \t")
+            if l.len() == 0 { continue }
+            if rebase { // a step's name, or a comment (or a line git refuses) that runs nothing
+                if !awl.zig.is_alphabetic(l[0]) { continue }
+                if listed(plain_steps, l[0..awl.zig.index_of_any(l, " \t\r") ?? l.len()]) { continue }
+            } else { // options.strategy and options.strategy-option, in any case, in git's config syntax
+                let eq = awl.zig.index_of_scalar(l, '=') ?? l.len()
+                let key = awl.zig.trim_right(l[0..eq], " \t")
+                let v = awl.zig.trim(l[std.num.min(eq + 1, l.len())..], " \t\r")
+                if !awl.zig.ends_with_ignore_case(key, "strategy-option") {
+                    if !awl.zig.ends_with_ignore_case(key, "strategy") { continue }
+                    if listed(own_strategies, if v.len() >= 2 && v[0] == '"' && v[v.len() - 1] == '"' { v[1..v.len() - 1] } else { v }) { continue }
+                }
+            }
+            any = op_line(mut a, dir, file, raw, record) || any
+        }
+    }
+    any
+}
+
 // zig: sandbox.zig:1651-1653
-priv fn op_hash(file: [u8], line: [u8]) -> u64 { 0 }
+priv fn op_hash(file: [u8], line: [u8]) -> u64 { awl.zig.wyhash(awl.zig.wyhash(0, file), line) }
 
 // zig: sandbox.zig:1655-1658
-priv fn op_seen(a: awl.app.App, h: u64) -> bool { false }
+priv fn op_seen(a: awl.app.App, h: u64) -> bool {
+    for x in a.sandbox.ops_h { if x == h { return true } }
+    false
+}
 
+/// One line of `file` in the operation folder `dir` that acts on --continue: remembered
+/// (record), or is it new?
 // zig: sandbox.zig:1662-1671
 priv fn op_line(mut a: awl.app.App, dir: [u8], file: [u8], line: [u8], record: bool) -> bool {
-    awl.app.clobber(mut a)
+    let h = op_hash(file, line)
+    if !record { return !op_seen(a, h) && !(a.sandbox.ops_full && op_seen(a, op_hash(dir, ""))) }
+    if op_seen(a, h) { return false }
+    if a.sandbox.ops_h.len() == ops_max { a.sandbox.ops_full = true } else { a.sandbox.ops_h.push(h) }
     false
 }
 
 // zig: sandbox.zig:1682-1686
-pub fn Trees.open(trees: [u8]) -> Option<Trees> needs { awl.os.Os } { .None }
+pub fn Trees.open(trees: [u8]) -> Option<Trees> needs { awl.os.Os } {
+    let fd = awl.sys.open(trees, awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0) ?? return .None
+    .Some(Trees { fd, trees: trees.to_vec() })
+}
 
 // zig: sandbox.zig:1688-1702. The next folder, "<trees>/<name>" (Zig: a slice of w.nb[4600]).
-pub fn Trees.next(mut w: Trees) -> Option<Vec<u8>> needs { awl.os.Os } { .None }
+pub fn Trees.next(mut w: Trees) -> Option<Vec<u8>> needs { awl.os.Os } {
+    loop {
+        if w.off >= w.got {
+            w.got = awl.sys.check(awl.os.L.getdents64(w.fd, mut w.b)) ?? 0
+            w.off = 0
+            if w.got == 0 { return .None }
+        }
+        let name: Vec<u8> = awl.os.dirent_name(w.b, w.off).to_vec()
+        w.off += awl.os.dirent_reclen(w.b, w.off)
+        if name[0] == '.' { continue } // git gives no worktree such a name
+        let dir = awl.buf.format("{s}/{s}", [.S(w.trees), .S(name)])
+        if dir.len() > 4600 { continue }
+        if kind_of(dir) == awl.os.S_IFDIR { return .Some(dir) }
+    }
+}
 
+/// The git folder and each linked worktree's: where git keeps an unfinished operation.
 // zig: sandbox.zig:1706-1713. `report`: Zig's `?*const fn`; null is a closure that does nothing.
 priv fn each_op(mut a: awl.app.App, record: bool, report: (mut awl.app.App, [u8], bool) -> ()) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.sandbox.on || a.sandbox.gitdir.len() == 0 { return }
+    let gitdir = a.sandbox.gitdir.clone()
+    ops_in(mut a, gitdir, record, report)
+    let tb: [u8; 4200] = [0; 4200]
+    let n = awl.buf.buf_print(mut tb, "{s}/worktrees", [.S(gitdir)]) ?? return
+    let wt = Trees.open(tb[0..n]) ?? return
+    while wt.next() is .Some(d) { ops_in(mut a, d, record, report) }
+    awl.sys.close(wt.fd)
 }
 
-// zig: sandbox.zig:1715-1721
+// zig: sandbox.zig:1715-1721. (With record, op_runs is always false: `report` is then never reached.)
 priv fn ops_in(mut a: awl.app.App, d: [u8], record: bool, report: (mut awl.app.App, [u8], bool) -> ()) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    for op in ["rebase-merge", "sequencer"] {
+        if op_runs(mut a, d, op, record) {
+            let p = awl.buf.format("{s}/{s}", [.S(d), .S(op)])
+            if p.len() > 4299 { continue }
+            let ok = move_aside(p)
+            report(mut a, p, ok)
+        }
+    }
 }
 
-// zig: sandbox.zig:1726-1728. As awl ends. `report` gets each path, and whether it moved.
+/// As awl ends: an unfinished rebase or cherry-pick that would run a program on the user's
+/// `--continue`, and did not when awl started, is moved aside. `report` gets each, and whether
+/// it moved.
+// zig: sandbox.zig:1726-1728
 pub fn sweep_ops(mut a: awl.app.App, report: (mut awl.app.App, [u8], bool) -> ()) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    each_op(mut a, false, report)
 }
 
 // zig: sandbox.zig:1731-1740. One line for the welcome screen and the system prompt. `cap`: the
 // length of Zig's `buf` (a line that does not fit is "sandbox: on").
-pub fn describe(a: awl.app.App, cap: u64) -> Vec<u8> { Vec.new() }
-
-// zig: sandbox.zig:1746-1756. The text is cut as Zig's 600-byte static.
-pub fn unusable(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    .None
+pub fn describe(a: awl.app.App, cap: u64) -> Vec<u8> {
+    if a.sandbox.missing { return std.bytes.of_str(missing_why(a)) }
+    if !a.sandbox.on { return std.bytes.of_str("sandbox off") }
+    let docker = a.sandbox.backend == .docker
+    let arch = a.docker.image_arch[0..]
+    let in_docker: Vec<u8> = if docker { fits(480, awl.buf.format(" commands run in a Docker container of the image {s}{s}{s} (its programs, not the host's; the project and the folders awl shows are at their host paths);", [.S(a.docker.config.image), .S(if arch.len() > 0 { ", " } else { "" }), .S(arch)]), "") } else { Vec.new() }
+    let wide = awl.zig.eql(a.sandbox.root, a.sandbox.home) || awl.zig.eql(a.sandbox.root, "/")
+    let hide_n = a.sandbox.hide.len()
+    let hid: Vec<u8> = if hide_n == 0 { Vec.new() } else { fits(300, awl.buf.format(" {d} path{s} the user hid (AWL_SANDBOX_HIDE) cannot be read or changed (a hidden file is a device, a hidden folder empty): git commands that touch one fail; add files to git by name, and never remove a hidden path from git or the index;", [.U(hide_n), .S(if hide_n == 1 { "" } else { "s" })]), "") }
+    fits(cap, awl.buf.format("sandbox:{s} writes only to the project{s}, {s} and caches;{s}{s} network {s}", [
+        .S(in_docker),
+        .S(if wide { " (which is your whole home folder: start awl inside a project to narrow it)" } else { "" }),
+        .S(if docker && a.docker.config.tmp_mb > 0 { "a /tmp of its own" } else { "/tmp" }),
+        .S(if a.sandbox.closed { " the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths;" } else { "" }),
+        .S(hid),
+        .S(if a.sandbox.net { "on" } else if a.sandbox.no_net { "off (AWL_NETWORK=off: a command with network: true is refused)" } else { "off (bash network: true asks the user for one command)" }),
+    ]), "sandbox: on")
 }
 
+/// awl -p with AWL_SANDBOX unset: why bubblewrap cannot run the model's commands here (missing, or it
+/// cannot make the namespaces the session sandbox needs), or .None. Only bubblewrap's own start is
+/// tried (probe): the session sandbox still starts at the first command, and what fails there for
+/// this project alone (too many sockets to hide, AWL_SANDBOX_HIDE) is still said in its refusal.
+// zig: sandbox.zig:1746-1756. A text longer than Zig's 600-byte static is the short one.
+pub fn unusable(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    if a.sandbox.chosen || !a.sandbox.enforce || a.sandbox.backend != .bwrap { return .None }
+    if a.sandbox.missing { return .Some(std.bytes.of_str("the model's commands run in a bubblewrap sandbox and /usr/bin/bwrap is missing (install bubblewrap)")) }
+    let why = wsl1() ?? probe(mut a) ?? return .None
+    .Some(unusable_text(why, ubuntu(unprefixed(why))))
+}
+
+/// `why` without build()'s own beginning.
+priv fn unprefixed(why: [u8]) -> [u8] {
+    let pre: [u8] = "the sandbox did not start: "
+    if awl.zig.starts_with(why, pre) { why[pre.len()..] } else { why }
+}
+
+/// The text of `unusable` (apart: it is tested without a bubblewrap that fails).
+priv fn unusable_text(why: [u8], hint: [u8]) -> Vec<u8> {
+    fits(600, awl.buf.format("the model's commands run in a bubblewrap sandbox, which cannot start here ({s}{s})", [.S(unprefixed(why)), .S(hint)]), "the model's commands run in a bubblewrap sandbox, which cannot start here")
+}
+
+/// What to do where Ubuntu's AppArmor is why bubblewrap said `msg` (it took its capabilities), else "".
 // zig: sandbox.zig:1759-1763
-priv fn ubuntu(msg: [u8]) -> str needs { awl.os.Os } { "" }
+priv fn ubuntu(msg: [u8]) -> str needs { awl.os.Os } {
+    let b: [u8; 8] = [0; 8]
+    let n = awl.sys.read_file("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", mut b) ?? return ""
+    ubuntu_hint(b[0..n], msg)
+}
 
 // zig: sandbox.zig:1765-1769
-priv fn ubuntu_hint(restricted: [u8], msg: [u8]) -> str { "" }
-
-// zig: sandbox.zig:1782-1840. Forks bwrap; the child sets a.sys.on_quit = .None and drains signals.
-// The text is cut as Zig's 400-byte static.
-priv fn probe(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    .None
+priv fn ubuntu_hint(restricted: [u8], msg: [u8]) -> str {
+    if !awl.zig.starts_with(restricted, "1") { return "" }
+    if awl.zig.index_of(msg, "ermission denied") == .None && awl.zig.index_of(msg, "not permitted") == .None { return "" }
+    ". Ubuntu may be blocking bubblewrap, until its own AppArmor profile for it is loaded once with sudo: https://github.com/AstralDrift/awl/blob/main/docs/ubuntu.md"
 }
 
+/// bubblewrap with the session sandbox's namespaces, /proc and /dev and nothing else (no project, no
+/// git, nothing that can block on a file in it), running `/bin/sh -c :`: .None when it exits 0, else
+/// what it said. A probe that cannot be run (no pipe, no fork) is no answer: .None.
+// zig: sandbox.zig:1782-1840. The child sets a.sys.on_quit = .None and drains signals.
+priv fn probe(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let p = awl.os.Pipe.none()
+    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) < 0 { return .None }
+    let argv = awl.sys.Args.of([bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", if a.sandbox.net { "--unshare-ipc" } else { "--unshare-net" }, "--new-session", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "/bin/sh", "-c", ":"])
+    let no_env = awl.sys.Args.new()
+    let pid = awl.os.L.fork()
+    if pid < 0 {
+        awl.sys.close(p.r)
+        awl.sys.close(p.w)
+        return .None
+    }
+    if pid == 0 {
+        let _ = awl.os.L.setsid() // as the holder (ready): a Ctrl-C now is awl's, not bubblewrap's
+        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+        let _ = awl.os.L.dup2(devnull, 0)
+        let _ = awl.os.L.dup2(devnull, 1)
+        let _ = awl.os.L.dup2(p.w, 2)
+        a.sys.on_quit = .None
+        awl.sys.drain_signals(mut a)
+        awl.sys.unblock_all()
+        let _ = awl.sys.execve(bwrap, argv, no_env)
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(p.w)
+    defer awl.sys.close(p.r)
+    // what it writes, until it ends (end of file) or 20 s pass, as ready() waits
+    let b: [u8; 300] = [0; 300]
+    let n: u64 = 0
+    let waited_ms: u32 = 0
+    while waited_ms < 20000 {
+        let pf: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(p.r)]
+        if awl.os.L.poll(mut pf, 50) <= 0 {
+            waited_ms += 50
+            continue
+        }
+        if n == b.len() { // more than it can mean: the rest is read and dropped
+            let drop_: [u8; 256] = [0; 256]
+            if (awl.sys.read(p.r, mut drop_) ?? 0) == 0 { break }
+            continue
+        }
+        let r = awl.sys.read(p.r, mut b[n..]) ?? break
+        if r == 0 { break }
+        n += r
+    }
+    if waited_ms >= 20000 {
+        let _ = awl.os.L.kill(0 - pid, awl.os.SIGKILL)
+        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+    }
+    let status: i32 = 0
+    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    if waited_ms < 20000 && status == 0 { return .None }
+    .Some(probe_text(b[0..n], waited_ms))
+}
+
+/// What `probe` answers for the text bubblewrap wrote (Zig: S.err, 400 bytes: `b` is 300, it fits).
+priv fn probe_text(b: [u8], waited_ms: u32) -> Vec<u8> {
+    let msg = awl.zig.trim(b, " \r\n")
+    if waited_ms >= 20000 { return awl.buf.format("bwrap did not finish in 20 s{s}{s}", [.S(if msg.len() > 0 { ": " } else { "" }), .S(msg)]) }
+    if msg.len() > 0 { msg.to_vec() } else { std.bytes.of_str("bwrap exited without saying why") }
+}
+
+/// Why the model's commands are refused when the sandbox is wanted but cannot run.
 // zig: sandbox.zig:1843-1845
 pub fn missing_why(a: awl.app.App) -> str {
     if a.sandbox.backend == .docker { "no sandbox: AWL_SANDBOX=docker and the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker (install Docker, or AWL_SANDBOX=off)" } else { "no sandbox: install bubblewrap to let the model run commands (or AWL_SANDBOX=off)" }

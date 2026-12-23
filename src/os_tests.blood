@@ -297,6 +297,38 @@ test "memory: memfd, mmap shared with a child, mem_read, mem_write, madvise, mun
     }
 }
 
+test "memory: a word two processes share: the length is seen after its text, both ways" {
+    provide { Os } {
+        let addr = L.mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0)
+        assert addr != MAP_FAILED && L.mem_load(addr) == 0
+        L.mem_store(addr, 18446744073709551615)
+        assert L.mem_load(addr) == 18446744073709551615
+        L.mem_store(addr, 0)
+        let pid = L.fork()
+        if pid == 0 {
+            let b: [u8; 5] = [0; 5]
+            while L.mem_load(addr) != 5 { awl.sys.sleep_ns(100000) }
+            L.mem_read(addr + 16, mut b)
+            if !b[0..].eq(b"there") { L.exit_now(1) }
+            L.mem_write(addr + 32, "back")
+            L.mem_store(addr + 8, 4)
+            L.exit_now(0)
+        }
+        L.mem_write(addr + 16, "there")
+        L.mem_store(addr, 5)
+        let tries: u64 = 0
+        while L.mem_load(addr + 8) != 4 && tries < 20000 {
+            awl.sys.sleep_ns(100000)
+            tries += 1
+        }
+        let c: [u8; 4] = [0; 4]
+        L.mem_read(addr + 32, mut c)
+        assert c[0..].eq(b"back")
+        assert awl.sys.wait_pid(pid) == 0
+        assert L.munmap(addr, 4096) == 0
+    }
+}
+
 test "inotify: create and move events with their names" {
     provide { Os } {
         let dir = awl.testing.tmp_dir()

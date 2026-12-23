@@ -343,7 +343,7 @@ the borrow to the whole owner.
 | a slice into ANOTHER module's buffer (`ui.draft = draft_mem[0..draft_n]` set by tui; `ui.held`, `ui.sel_hint`) | not stored: the reader reads the owner (`a.tui.draft_mem.items()`); or the writer copies into an owner in the reader's State. The owner of the READING module decides and says so in its stub |
 | a slice of a caller's local kept in state for the duration of a call (`tui.ta_rest`) | a parameter (`key(mut a, c, rest)`) |
 | `?T` that Zig mutates in place through `if (x) \|*p\|` (`ui.question`, `retry`, `change`; `tui.play`; `tools.said_to`) | `have_x: bool` + a plain field `x: T` (an `Option` payload cannot be written in place: trap 21) |
-| a pointer to mmap'd shared memory (`sandbox.shared: ?*Shared`, written by a forked watcher) | a `u64` address (0 = none) with accessor functions over `awl.os.L.mem_read` / `mem_write` (not verified) |
+| a pointer to mmap'd shared memory (`sandbox.shared: ?*Shared`, written by a forked watcher) | a `u64` address (0 = none) with accessor functions over `awl.os.L.mem_read` / `mem_write`; a word one process stores for the other to see is `mem_store` / `mem_load` |
 | slices compared by POINTER (`lk.color.ptr != ui.muted().ptr`, dash.zig:691, diff.zig:331, ui.zig:3320 ...: about 15 places) | an explicit tag carried beside the value (`color_role: enum { accent, yellow, muted, .. }`, a `bool`); never compare contents: two colours are equal bytes when colour is off |
 
 ### 4.4 Which first parameter: nothing, a flag, the sub-state, `a`, `mut a`
@@ -834,6 +834,7 @@ Ops (`L.`), grouped. `...` before a parameter marks where C's variadic part star
     memory     mmap(addr: u64, len: u64, prot: i32, flags: i32, fd: i32, off: i64) -> u64 (MAP_FAILED)
                munmap(addr, len) -> i32   madvise(addr, len, advice: i32) -> i32
                mem_read(addr: u64, mut dst: [u8])   mem_write(addr: u64, src: [u8])
+               mem_load(addr: u64) -> u64   mem_store(addr: u64, v: u64)       one aligned word, acquire / release
 
 Constants (252; `grep '^pub const' src/os.blood`): errno `EPERM ENOENT EINTR EAGAIN EEXIST ...`;
 `O_RDONLY O_WRONLY O_RDWR O_CREAT O_EXCL O_TRUNC O_APPEND O_NONBLOCK O_CLOEXEC O_DIRECTORY

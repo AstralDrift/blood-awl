@@ -1,6 +1,5 @@
 /// awl.docker: the Docker backend of the sandbox (AWL_SANDBOX=docker). Port of src/docker.zig.
-/// SKELETON: types and State are real, function bodies are STUBS (one unit: docker.zig:1-1207;
-/// tests in src/docker_tests.blood).
+/// Tests in src/docker_tests.blood. What the backend does, and why: the head of docker.zig.
 ///
 /// Parameter style: `a: awl.app.App` where state is read (the settings, the pinned endpoint,
 /// awl.sys's environment), `mut a` where it is written; pure text functions take neither.
@@ -110,134 +109,1126 @@ pub fn Mounts.init() -> Mounts { Mounts { v: [] } }
 
 // ---- the unit: docker.zig:1-1207 ----
 
-// zig: docker.zig:42-78. null: fine; else what is wrong with one setting (awl exits 2).
+/// Zig: `var b: [cap]u8 = undefined; std.fmt.bufPrint(&b, fmt, args) catch null`.
+priv fn print_in(cap: u64, fmt: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
+    let s = awl.buf.format(fmt, args)
+    if s.len() > cap { return .None }
+    .Some(s)
+}
+
+/// A literal refusal.
+priv fn why(s: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(s)) }
+
+/// Copy `s` into `buf`; its length.
+priv fn fill(mut buf: [u8], s: [u8]) -> u64 {
+    let n = std.num.min(buf.len(), s.len())
+    awl.zig.copy(mut buf[0..n], s[0..n])
+    n
+}
+
+// zig: docker.zig:42-78. .None: fine; else what is wrong with one setting (awl exits 2).
 pub fn setup(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    a.docker.config = Config.init()
+    if awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_IMAGE") is .Some(v) {
+        let t = awl.zig.trim(v, " \t")
+        if t.len() == 0 || t.len() > 300 || awl.zig.index_of_any(t, " \t\r\n\0").is_some() || t[0] == '-' {
+            return why("AWL_SANDBOX_IMAGE must be one image name, ID or name@sha256:digest")
+        }
+        a.docker.config.image = t.to_vec()
+    }
+    for i in 0..4 {
+        let v = awl.sys.getenv_in(a.sys.envp, num_names[i]) ?? continue
+        let x = setting_num(v, num_min[i]) ?? {
+            let args: [awl.buf.Arg; 4] = [.S(num_names[i]), .S(num_units[i]), .U(num_min[i].to_u64()), .U(1048576)]
+            return .Some(print_in(256, "{s} must be a whole number of {s} from {d} to {d}", args) ?? num_names[i].to_vec())
+        }
+        if i == 0 { a.docker.config.memory_mb = x } else if i == 1 { a.docker.config.pids = x } else if i == 2 { a.docker.config.file_mb = x } else { a.docker.config.tmp_mb = x }
+    }
+    if awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_CPUS") is .Some(v) {
+        let t = awl.zig.trim(v, " \t")
+        if t.len() == 0 || t.len() > 8 || awl.zig.index_of_none(t, "0123456789.").is_some() || !cpus_ok(t) {
+            return why("AWL_SANDBOX_CPUS must be a number of CPUs from 0.01 to 1024 (1.5: one and a half)")
+        }
+        a.docker.config.cpus = t.to_vec()
+    }
+    a.docker.cli = []
+    for p in cli_paths {
+        if awl.sys.exists(p) {
+            a.docker.cli = p.to_vec()
+            break
+        }
+    }
+    a.docker.prepared = false
     .None
 }
+
+/// Zig's `nums`: the numeric settings, in order (memory_mb, pids, file_mb, tmp_mb).
+priv const num_names: [[u8]; 4] = ["AWL_SANDBOX_MEMORY", "AWL_SANDBOX_PIDS", "AWL_SANDBOX_FILE_SIZE", "AWL_SANDBOX_TMP"]
+priv const num_units: [[u8]; 4] = ["MiB", "processes", "MiB", "MiB"]
+priv const num_min: [u32; 4] = [6, 16, 1, 1]
 
 // zig: docker.zig:53-64 (the `inline for` over `nums`, one row). NEW helper: the value of one
 // numeric setting `v` (trimmed, decimal u32, unparsable = 0), or .None when it is outside
 // [min, 1048576]; the caller prints the refusal.
-priv fn setting_num(v: [u8], min: u32) -> Option<u32> { .None }
+priv fn setting_num(v: [u8], min: u32) -> Option<u32> {
+    let x = (awl.zig.parse_uint(awl.zig.trim(v, " \t"), 10, std.u32.MAX.to_u64()) ?? 0).to_u32()
+    if x < min || x > 1048576 { return .None }
+    .Some(x)
+}
 
 // zig: docker.zig:81-91
-priv fn cpus_ok(t: [u8]) -> bool { false }
+// A number of CPUs from 0.01 to 1024: digits, at most one point, at most two decimals.
+priv fn cpus_ok(t: [u8]) -> bool {
+    let dot = awl.zig.index_of_scalar(t, '.') ?? t.len()
+    if awl.zig.index_of_scalar_pos(t, std.num.min(dot + 1, t.len()), '.').is_some() { return false }
+    let digits = if dot == 0 { awl.zig.b("0") } else { t[0..dot] }
+    let whole = awl.zig.parse_uint(digits, 10, std.u32.MAX.to_u64()) ?? return false
+    if whole > 1024 { return false }
+    let frac = if dot + 1 < t.len() { t[dot + 1..] } else { awl.zig.b("") }
+    if frac.len() > 2 { return false }
+    let hundredths = whole * 100
+    for i in 0..frac.len() { hundredths += (frac[i] - '0').to_u64() * (if i == 0 { 10 } else { 1 }) }
+    hundredths >= 1 && hundredths <= 102400
+}
 
-// zig: docker.zig:121-201. `state`: awl's session folder. null: ready; else why not.
+/// The next word of `s`, or "" (Zig: `it.next() orelse ""`).
+priv fn word(mut it: awl.zig.Tokens, s: [u8]) -> Vec<u8> {
+    if it.next(s) is .Some(r) { return s[r.a..r.b].to_vec() }
+    Vec.new()
+}
+
+// zig: docker.zig:121-201. `state`: awl's session folder. .None: ready; else why not.
+// Check the daemon and pin what Berry pins: a local endpoint, a Linux engine that enforces the
+// limits, an installed Linux image by its ID. `state`: awl's session folder (its own folder for
+// Docker goes there). sandbox.setup() calls it once at start, so every container of this awl
+// (exec_once's are made in a forked child) uses what it pinned.
 pub fn prepare(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.docker.prepared { return .None }
+    if a.docker.cli.len() == 0 { return why("the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker") }
+    if awl.sandbox.writable(a, a.docker.cli) { return why("the sandbox did not start: the docker CLI is in a folder the model's commands can write") }
+    let ob: [u8; 4096] = [0; 4096]
+    // The endpoint: DOCKER_HOST, else the current (or DOCKER_CONTEXT's) context's. Every later
+    // call goes there, whatever a context change says meanwhile.
+    let host = awl.sys.getenv_in(a.sys.envp, "DOCKER_HOST") ?? awl.zig.b("")
+    let ctx = awl.sys.getenv_in(a.sys.envp, "DOCKER_CONTEXT") ?? awl.zig.b("")
+    let ep: Vec<u8> = Vec.new()
+    if host.len() > 0 && ctx.len() == 0 {
+        ep = host.to_vec()
+    } else {
+        let av = awl.sys.Args.new()
+        av.add(a.docker.cli)
+        for s in ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"] { av.add(s) }
+        if ctx.len() > 0 { av.add(ctx[0..std.num.min(ctx.len(), 255)]) } // (Zig: sys.z into 256 bytes)
+        let n = run(a, av, true, mut ob) ?? return why("the sandbox did not start: `docker context inspect` failed (is Docker installed and are you in the docker group?)")
+        ep = awl.zig.trim(ob[0..n], " \r\n\"").to_vec()
+    }
+    if !awl.zig.starts_with(ep, "unix:///") || ep.len() >= endpoint_cap || awl.zig.index_of_any(ep, "\r\n\0").is_some() {
+        return .Some(print_in(1024, "the sandbox did not start: the Docker endpoint must be a local unix:// socket, not {s}", [.S(ep[0..std.num.min(ep.len(), 200)])]) ?? std.bytes.of_str("the sandbox did not start: the Docker endpoint must be a local unix:// socket"))
+    }
+    // Zig keeps "DOCKER_HOST=<endpoint>\0", as the docker CLI's environment has it, in endpoint_cap bytes
+    if 12 + ep.len() + 1 > endpoint_cap { return why("the sandbox did not start: the Docker endpoint is too long") }
+    a.docker.endpoint = ep
+    if private_folder(mut a, state) is .Some(w) { return .Some(w) }
+
+    if ask_engine(mut a) is .Some(w) { return .Some(w) }
+    if ask_image(mut a) is .Some(w) { return .Some(w) }
+    a.docker.prepared = true
+    .None
+}
+
+/// The `docker info` block of `prepare` (docker.zig:150-179).
+priv fn ask_engine(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let ob: [u8; 4096] = [0; 4096]
+    let av = awl.sys.Args.new()
+    av.add(a.docker.cli)
+    for s in ["info", "--format", "{{.OSType}} {{.MemoryLimit}} {{.PidsLimit}} {{.CPUCfsQuota}} {{.ServerVersion}} {{range .SecurityOptions}}{{.}} {{end}}"] { av.add(s) }
+    let n = run(a, av, false, mut ob) ?? return why("the sandbox did not start: the Docker daemon does not answer (`docker info` failed: is it running, and are you in the docker group?)")
+    let out = ob[0..n]
+    let it = awl.zig.tokenize_any(" \r\n")
+    let os = word(mut it, out)
+    let mem = word(mut it, out)
+    let pids = word(mut it, out)
+    let cfs = word(mut it, out)
+    let ver = word(mut it, out)
+    if !awl.zig.eql(os, "linux") { return why("the sandbox did not start: the Docker engine does not run Linux containers") }
+    if !awl.zig.eql(mem, "true") || !awl.zig.eql(pids, "true") {
+        return why("the sandbox did not start: the Docker engine cannot enforce memory and process limits (cgroups)")
+    }
+    if a.docker.config.cpus.len() > 0 && !awl.zig.eql(cfs, "true") { return why("the sandbox did not start: AWL_SANDBOX_CPUS is set but the Docker engine cannot enforce a CPU quota") }
+    // a version that does not parse (a dev build) is taken as new: an old CLI then refuses
+    // bind-recursive, and nothing starts thinner than asked
+    let major = awl.zig.parse_uint(ver[0..awl.zig.index_of_scalar(ver, '.') ?? ver.len()], 10, std.u32.MAX.to_u64()) ?? 99
+    a.docker.no_recursive = major >= 25
+    // The engine's seccomp profile is what keeps commands from making a user namespace (where
+    // the bubblewrap sandbox turns them off itself): an engine without one is refused.
+    let seccomp = false
+    while it.next(out) is .Some(r) {
+        let o = out[r.a..r.b]
+        if awl.zig.starts_with(o, "name=seccomp") { seccomp = awl.zig.index_of(o, "profile=unconfined").is_none() }
+        // there --user maps to another host user: commands could not write the project
+        if awl.zig.eql(o, "name=rootless") || awl.zig.eql(o, "name=userns") {
+            return why("the sandbox did not start: the Docker engine is rootless or remaps user ids (userns-remap), and AWL_SANDBOX=docker needs one that runs containers as your own user id")
+        }
+    }
+    if !seccomp { return why("the sandbox did not start: the Docker engine runs containers without a seccomp profile (its default one keeps commands from making user namespaces)") }
+    .None
+}
+
+/// The `docker image inspect` block of `prepare` (docker.zig:180-198).
+priv fn ask_image(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let ob: [u8; 4096] = [0; 4096]
+    let image = a.docker.config.image.clone()
+    let av = awl.sys.Args.new()
+    av.add(a.docker.cli)
+    for s in ["image", "inspect", "--format", "{{.Os}} {{.Id}} {{.Architecture}}", "--"] { av.add(s) }
+    av.add(image[0..std.num.min(image.len(), 319)]) // (Zig: sys.z into 320 bytes)
+    let n = run(a, av, false, mut ob) ?? {
+        return .Some(print_in(1024, "the sandbox did not start: the image {s} is not installed (awl never pulls one: `docker pull {s}`, or set AWL_SANDBOX_IMAGE)", [.S(image), .S(image)]) ?? std.bytes.of_str("the sandbox did not start: the image is not installed"))
+    }
+    let out = ob[0..n]
+    let it = awl.zig.tokenize_any(" \r\n")
+    let os = word(mut it, out)
+    let id = word(mut it, out)
+    let arch = word(mut it, out) // last: an image may have none
+    if !awl.zig.eql(os, "linux") { return why("the sandbox did not start: AWL_SANDBOX_IMAGE is not a Linux image") }
+    if !valid_id(id) { return why("the sandbox did not start: `docker image inspect` gave no sha256 image ID") }
+    let un = awl.os.Utsname.zero()
+    let machine = if awl.os.L.uname(mut un) == 0 { awl.os.cstr(un.machine) } else { awl.zig.b("") }
+    let k = std.num.min(arch.len(), arch_cap)
+    let emulate = awl.zig.eql(awl.sys.getenv_in(a.sys.envp, "AWL_DOCKER_PLATFORM_OK") ?? awl.zig.b(""), "1")
+    let eb: [u8; 1024] = [0; 1024]
+    if arch_refusal(mut eb, image, arch[0..k], machine, emulate) is .Some(w) { return .Some(eb[0..w].to_vec()) }
+    a.docker.image_arch = arch[0..k].to_vec()
+    a.docker.image_id = id
     .None
 }
 
 // zig: docker.zig:203-207
-priv fn valid_id(id: [u8]) -> bool { false }
+priv fn valid_id(id: [u8]) -> bool {
+    if id.len() != 71 || !awl.zig.starts_with(id, "sha256:") { return false }
+    for c in id[7..] {
+        if !awl.zig.is_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
 
 // zig: docker.zig:210-214. A view of a literal or of `machine`.
-priv fn docker_arch(machine: [u8]) -> [u8] { machine }
+// Docker's name for a machine as `uname -m` has it; any other name as it is.
+priv fn docker_arch(machine: [u8]) -> [u8] {
+    if awl.zig.eql(machine, "x86_64") { return awl.zig.b("amd64") }
+    if awl.zig.eql(machine, "aarch64") { return awl.zig.b("arm64") }
+    machine
+}
 
 // zig: docker.zig:220-225. The refusal into `buf` (also the fallback literal, when the text does
 // not fit); its length.
-priv fn arch_refusal(mut buf: [u8], image: [u8], arch: [u8], machine: [u8], emulate: bool) -> Option<u64> { .None }
+// Why an image for `arch` does not run on `machine` (`uname -m`), or .None. With qemu's binfmt
+// handlers installed it would run, every program 10 to 40 times slower, and nothing would say so.
+// `emulate`: the user wants that (AWL_DOCKER_PLATFORM_OK=1). An architecture that is not recorded
+// ("" or "unknown") is let through: this guards speed, not safety, and nothing says it is wrong.
+priv fn arch_refusal(mut buf: [u8], image: [u8], arch: [u8], machine: [u8], emulate: bool) -> Option<u64> {
+    let host = docker_arch(machine)
+    if emulate || host.len() == 0 || arch.len() == 0 || awl.zig.eql(arch, "unknown") || awl.zig.eql(arch, host) { return .None }
+    if awl.zig.eql(host, "amd64") && awl.zig.eql(arch, "386") { return .None } // runs natively
+    let r = try awl.buf.buf_print(mut buf, "the sandbox did not start: the image {s} is for {s} and this machine is {s}, so its programs would run under slow emulation or not at all (`docker pull --platform linux/{s} {s}`, or set AWL_SANDBOX_IMAGE; AWL_DOCKER_PLATFORM_OK=1 runs it anyway)", [.S(image), .S(arch), .S(host), .S(host), .S(image)])
+    match r {
+        .Ok(n) => .Some(n),
+        .Err(_) => .Some(fill(mut buf, "the sandbox did not start: the image is for another architecture than this machine's (AWL_DOCKER_PLATFORM_OK=1 runs it anyway)")),
+    }
+}
 
 // zig: docker.zig:229-251. Calls awl.session.mkdirs. Writes a.docker.priv_ and self_copy.
+// Make `state`/.awl-docker (0700, awl's own): an empty docker config, and awl's copy, with the
+// copies of awls that have ended removed.
 priv fn private_folder(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if state.len() == 0 { return why("the sandbox did not start: AWL_SANDBOX=docker needs awl's state folder (HOME or XDG_STATE_HOME)") }
+    a.docker.priv_ = print_in(priv_cap, "{s}/.awl-docker", [.S(state)]) ?? return why("the sandbox did not start: awl's state folder path is too long")
+    awl.session.mkdirs(a.docker.priv_)
+    // a folder of this user's, not a link: what is in it is mounted into every container
+    let dfd = awl.sys.open(a.docker.priv_, awl.os.O_RDONLY | awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: awl could not make its folder for Docker in its state folder")
+    defer awl.sys.close(dfd)
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(dfd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_UID | awl.os.STATX_MODE, mut st) != 0 || st.uid != awl.os.L.getuid() || st.mode & 18 != 0 { // 0o022
+        return why("the sandbox did not start: awl's folder for Docker (.awl-docker in its state folder) is not the user's own, or others may write it")
+    }
+    if !write_new(dfd, "config.json", "{}\n", 384) { return why("the sandbox did not start: awl could not write its docker config") } // 0o600
+    if 14 + a.docker.priv_.len() + 1 > config_env_cap { return why("the sandbox did not start: awl's state folder path is too long") } // "DOCKER_CONFIG=<priv>\0"
+    prune_copies(dfd)
+    // awl's copy: from /proc/self/exe, which is awl as it started even if its file was replaced since
+    let name = awl.buf.format("awl-{d}", [.U(awl.os.L.getpid().to_u64())])
+    let src = awl.sys.open("/proc/self/exe", awl.os.O_RDONLY | awl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: awl could not read its own program file")
+    defer awl.sys.close(src)
+    if !copy_fd(dfd, name, src) { return why("the sandbox did not start: awl could not copy itself to its folder for Docker (a full disk?)") }
+    a.docker.self_copy = print_in(self_cap, "{s}/{s}", [.S(a.docker.priv_), .S(name)]) ?? return why("the sandbox did not start: awl's state folder path is too long")
     .None
+}
+
+/// The temporary file of `write_new` and `copy_fd`, made anew in `dfd`: its descriptor.
+priv fn temp_in(dfd: i32, tmp: [u8], mode: u32) -> Option<i32> needs { awl.os.Os } {
+    let z = awl.sys.zs(tmp)
+    let _ = awl.os.L.unlinkat(dfd, z, 0)
+    let f = awl.os.L.openat(dfd, z, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, mode)
+    if f < 0 { return .None }
+    .Some(f)
+}
+
+/// The end of both: `tmp` renamed to `name` when `ok`, else removed.
+priv fn settle_in(dfd: i32, tmp: [u8], name: [u8], ok: bool) -> bool needs { awl.os.Os } {
+    let z = awl.sys.zs(tmp)
+    let nz: [u8; 64] = [0; 64]
+    let _ = awl.sys.z(mut nz, name)
+    if !ok || awl.os.L.renameat(dfd, z, dfd, nz) != 0 {
+        let _ = awl.os.L.unlinkat(dfd, z, 0)
+        return false
+    }
+    true
 }
 
 // zig: docker.zig:254-269
-priv fn write_new(dfd: i32, name: [u8], data: [u8], mode: u32) -> bool needs { awl.os.Os } { false }
+// Write `name` in `dfd` anew (a temporary file renamed over it): true if it is there.
+priv fn write_new(dfd: i32, name: [u8], data: [u8], mode: u32) -> bool needs { awl.os.Os } {
+    let tmp = awl.buf.format(".tmp-{d}", [.U(awl.os.L.getpid().to_u64())])
+    let f = temp_in(dfd, tmp, mode) ?? return false
+    let r = try awl.sys.write_all(f, data)
+    awl.sys.close(f)
+    settle_in(dfd, tmp, name, !r.is_err())
+}
 
 // zig: docker.zig:272-299
-priv fn copy_fd(dfd: i32, name: [u8], src: i32) -> bool needs { awl.os.Os } { false }
+// Copy `src` to `name` in `dfd` (read-only and executable, the user's): true if done.
+priv fn copy_fd(dfd: i32, name: [u8], src: i32) -> bool needs { awl.os.Os } {
+    let tmp = awl.buf.format(".tmp-{d}", [.U(awl.os.L.getpid().to_u64())])
+    let f = temp_in(dfd, tmp, 320) ?? return false // 0o500
+    let ok = true
+    let b: Vec<u8> = Vec.filled(65536, 0)
+    loop {
+        let r = try awl.sys.read(src, mut b)
+        let n = match r {
+            .Ok(k) => k,
+            .Err(_) => {
+                ok = false
+                break
+            },
+        }
+        if n == 0 { break }
+        if (try awl.sys.write_all(f, b[0..n])).is_err() {
+            ok = false
+            break
+        }
+    }
+    awl.sys.close(f)
+    settle_in(dfd, tmp, name, ok)
+}
 
 // zig: docker.zig:302-320
-priv fn prune_copies(dfd: i32) needs { awl.os.Os } {}
+// Remove the copies (awl-PID) and leftovers (.tmp-PID) of awls that no longer run.
+priv fn prune_copies(dfd: i32) needs { awl.os.Os } {
+    let b: [u8; 4096] = [0; 4096]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return
+        if got == 0 { return }
+        let off: u64 = 0
+        while off < got {
+            let here = off
+            off += awl.os.dirent_reclen(b, here)
+            let name = awl.os.dirent_name(b, here)
+            let at: u64 = if awl.zig.starts_with(name, "awl-") { 4 } else if awl.zig.starts_with(name, ".tmp-") { 5 } else { continue }
+            let pid = awl.zig.parse_uint(name[at..], 10, std.u32.MAX.to_u64()) ?? continue
+            if pid == awl.os.L.getpid().to_u64() || awl.sys.exists(awl.buf.format("/proc/{d}", [.U(pid)])) { continue }
+            let zb: [u8; 300] = [0; 300]
+            let _ = awl.sys.z(mut zb, name)
+            let _ = awl.os.L.unlinkat(dfd, zb, 0)
+        }
+    }
+}
+
+/// Zig: `var zb: [64]u8 = undefined; sys.z(&zb, name)`.
+priv fn cut63(name: [u8]) -> [u8] { name[0..std.num.min(name.len(), 63)] }
 
 // zig: docker.zig:326-348. A pidfd of the container's first process, or -1.
-pub fn init_pidfd(a: awl.app.App, name: [u8]) -> i32 needs { awl.os.Os } { -1 }
+// Docker's init: killing it ends the container at once, where killing the `docker run` client leaves
+// it to the daemon to notice. Only a process in the container's own cgroup counts: a daemon in a VM
+// or in another container (Docker Desktop, a mounted socket) reports a PID of its own namespace,
+// which here is some other process.
+pub fn init_pidfd(a: awl.app.App, name: [u8]) -> i32 needs { awl.os.Os } {
+    let av = awl.sys.Args.new()
+    av.add(a.docker.cli)
+    for s in ["inspect", "--type", "container", "--format", "{{.Id}} {{.State.Pid}}", "--"] { av.add(s) }
+    av.add(cut63(name))
+    let ob: [u8; 160] = [0; 160]
+    let n = run(a, av, false, mut ob) ?? return -1
+    let out = ob[0..n]
+    let it = awl.zig.tokenize_any(" \r\n")
+    let ir = it.next(out) ?? return -1
+    let id = out[ir.a..ir.b]
+    let pr = it.next(out) ?? return -1
+    let pid = (awl.zig.parse_int(out[pr.a..pr.b], 10, 32) ?? return -1).to_i32()
+    if id.len() != 64 || pid <= 0 { return -1 }
+    let pfd = awl.os.L.pidfd_open(pid, 0)
+    if pfd < 0 { return -1 }
+    let cb: [u8; 4096] = [0; 4096]
+    let k = awl.sys.read_file(awl.buf.format("/proc/{d}/cgroup", [.U(pid.to_u64())]), mut cb) ?? 0
+    // read after the pidfd, and the pidfd's process still there: the cgroup was that process's,
+    // not a later one's with the same PID
+    if awl.zig.index_of(cb[0..k], id).is_none() || awl.os.L.pidfd_send_signal(pfd, 0) != 0 {
+        awl.sys.close(pfd)
+        return -1
+    }
+    pfd
+}
+
+/// The variables that choose the endpoint.
+priv const user_vars: [[u8]; 5] = ["DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"]
 
 // zig: docker.zig:353-381. The docker CLI's own environment (at most client_env_max - 4 of the
 // user's entries, as Zig's `n + 4 >= buf.len`).
-priv fn client_env(a: awl.app.App, user_ctx: bool) -> awl.sys.Args { awl.sys.Args.new() }
+// HOME, a fixed PATH, awl's empty config and the pinned endpoint; nothing of the user's other
+// variables (a loader variable, a proxy) and nothing of the command's. `user_ctx`: to find the
+// endpoint, the user's config and the variables that choose it.
+priv fn client_env(a: awl.app.App, user_ctx: bool) -> awl.sys.Args {
+    let out = awl.sys.Args.new()
+    for e in a.sys.envp {
+        if out.n + 4 >= client_env_max { break }
+        let eq = awl.zig.index_of_scalar(e, '=') ?? continue
+        let take = awl.zig.eql(e[0..eq], "HOME")
+        if user_ctx {
+            for k in user_vars { take = take || awl.zig.eql(e[0..eq], k) }
+        }
+        if take { out.add(e) }
+    }
+    out.add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    if !user_ctx && a.docker.endpoint.len() > 0 { out.add(awl.zig.concat(["DOCKER_HOST=", a.docker.endpoint])) }
+    if !user_ctx && a.docker.priv_.len() > 0 { out.add(awl.zig.concat(["DOCKER_CONFIG=", a.docker.priv_])) }
+    out
+}
 
 // zig: docker.zig:385-426. Runs the docker CLI (argv[0] is ignored: a.docker.cli is executed);
 // its stdout into `out`, the length; .None if it failed or took more than 30 s.
-priv fn run(a: awl.app.App, argv: awl.sys.Args, user_ctx: bool, mut out: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+// `user_ctx`: with the user's DOCKER_HOST/DOCKER_CONTEXT (only to find the endpoint).
+priv fn run(a: awl.app.App, argv: awl.sys.Args, user_ctx: bool, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+    let env = client_env(a, user_ctx)
+    let p = awl.os.Pipe.none()
+    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 { return .None }
+    let pid = awl.os.L.fork()
+    if pid < 0 {
+        awl.sys.close(p.r)
+        awl.sys.close(p.w)
+        return .None
+    }
+    if pid == 0 {
+        let _ = awl.os.L.setsid() // Ctrl-C is awl's: a docker call it interrupts would read as Docker failing
+        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+        let _ = awl.os.L.dup2(devnull, 0)
+        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = awl.os.L.dup2(devnull, 2)
+        awl.sys.unblock_all()
+        let _ = awl.sys.execve(a.docker.cli, argv, env)
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(p.w)
+    defer awl.sys.close(p.r)
+    let n: u64 = 0
+    let waited_ms: u32 = 0
+    let spill: [u8; 512] = [0; 512]
+    while waited_ms < 30000 {
+        let pf: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(p.r)]
+        if (awl.sys.check32(awl.os.L.poll(mut pf, 100)) ?? 0) == 0 {
+            waited_ms += 100
+            continue
+        }
+        // past out: read on, so it can end
+        let r = if n < out.len() { awl.sys.read(p.r, mut out[n..]) ?? break } else { awl.sys.read(p.r, mut spill) ?? break }
+        if r == 0 { break }
+        if n < out.len() { n += r }
+    }
+    if waited_ms >= 30000 { let _ = awl.os.L.kill(pid, awl.os.SIGKILL) }
+    let status: i32 = 0
+    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    if status != 0 { return .None }
+    .Some(n)
+}
 
 // zig: docker.zig:429-435
-pub fn remove(a: awl.app.App, name: [u8]) needs { awl.os.Os } {}
+// Remove a container (stop(): its processes go at once, not when the daemon notices its stdin closed).
+pub fn remove(a: awl.app.App, name: [u8]) needs { awl.os.Os } {
+    if name.len() == 0 || a.docker.cli.len() == 0 { return }
+    let av = awl.sys.Args.new()
+    av.add(a.docker.cli)
+    for s in ["rm", "--force", "--"] { av.add(s) }
+    av.add(cut63(name))
+    let ob: [u8; 256] = [0; 256]
+    let _ = run(a, av, false, mut ob)
+}
 
 // zig: docker.zig:441-469. `mut a`: the child drains awl's signals (awl.sys.drain_signals).
+// Start `docker run` (run_argv) as awl's child in a session of its own: its stdin a pipe whose
+// write end only awl holds (`in_`, close-on-exec), its stdout and stderr `out`.
 pub fn start(mut a: awl.app.App, argv: awl.sys.Args) -> Option<Holder> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    .None
+    let env = client_env(a, false)
+    let pin = awl.os.Pipe.none()
+    let pout = awl.os.Pipe.none()
+    if awl.os.L.pipe2(mut pin, awl.os.O_CLOEXEC) != 0 { return .None }
+    if awl.os.L.pipe2(mut pout, awl.os.O_CLOEXEC) != 0 {
+        awl.sys.close(pin.r)
+        awl.sys.close(pin.w)
+        return .None
+    }
+    let pid = awl.os.L.fork()
+    if pid < 0 {
+        for f in [pin.r, pin.w, pout.r, pout.w] { awl.sys.close(f) }
+        return .None
+    }
+    if pid == 0 {
+        let _ = awl.os.L.setsid() // Ctrl-C is awl's, not the container's
+        let _ = awl.os.L.dup2(pin.r, 0)
+        let _ = awl.os.L.dup2(pout.w, 1)
+        let _ = awl.os.L.dup2(pout.w, 2)
+        awl.sys.drain_signals(mut a)
+        awl.sys.unblock_all()
+        let _ = awl.sys.execve(a.docker.cli, argv, env)
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(pin.r)
+    awl.sys.close(pout.w)
+    .Some(Holder { pid: pid, in_: pin.w, out: pout.r })
 }
 
 // zig: docker.zig:472-476. "awl-PID-RANDOM" into `buf` (or "awl"); the length.
-pub fn new_name(mut buf: [u8]) -> u64 needs { awl.os.Os } { 0 }
+pub fn new_name(mut buf: [u8]) -> u64 needs { awl.os.Os } {
+    let r: [u8; 4] = [0; 4]
+    let _ = awl.os.L.getrandom(mut r, 0)
+    let x = r[0].to_u64() | (r[1].to_u64() << 8) | (r[2].to_u64() << 16) | (r[3].to_u64() << 24)
+    awl.buf.buf_print(mut buf, "awl-{d}-{x}", [.U(awl.os.L.getpid().to_u64()), .U(x)]) ?? fill(mut buf, "awl")
+}
+
+// ---- the container's options ----
 
 // zig: docker.zig:496-499. The index in `m.v`.
-pub fn Mounts.find(m: Mounts, dst: [u8]) -> Option<u64> { .None }
+pub fn Mounts.find(m: Mounts, dst: [u8]) -> Option<u64> {
+    for i in 0..m.v.len() {
+        if awl.zig.eql(m.v[i].dst, dst) { return .Some(i) }
+    }
+    .None
+}
 
 // zig: docker.zig:503-516
-pub fn Mounts.put(mut m: Mounts, move x: Mnt) {}
+// The last one for a path wins, as bubblewrap mounts each on top of the one before; and it
+// hides what was mounted under its path before it (a folder hidden after its files were
+// pinned read-only is empty), where Docker would mount those deeper paths on top of it.
+pub fn Mounts.put(mut m: Mounts, move x: Mnt) {
+    m.v.retain { y => !under(y.dst, x.dst) }
+    if m.v.len() == mounts_max {
+        m.overflow = true
+        return
+    }
+    m.v.push(x)
+}
 
 // zig: docker.zig:519-522
-priv fn private(p: [u8]) -> bool { false }
+// The container's own, never the host's.
+priv fn private(p: [u8]) -> bool { under(p, "/proc") || under(p, "/dev") || under(p, "/sys") || awl.zig.eql(p, "/") }
 
 // zig: docker.zig:524-527. NOT awl.sandbox.under: the last clause is `dir == "/"`.
-priv fn under(p: [u8], dir: [u8]) -> bool { false }
+priv fn under(p: [u8], dir: [u8]) -> bool {
+    if dir.len() == 0 || !awl.zig.starts_with(p, dir) { return false }
+    p.len() == dir.len() || p[dir.len()] == '/' || awl.zig.eql(dir, "/")
+}
+
+/// Zig: `arg(src, j)`: argument `j`, or "" past the end.
+priv fn arg(src: [Vec<u8>], j: u64) -> [u8] {
+    if j < src.len() { return src[j] }
+    awl.zig.b("")
+}
 
 // zig: docker.zig:534-595. `src`: bubblewrap's argv ([0] is bwrap). `data`: where
 // --ro-bind-data's contents go.
-pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) needs { awl.os.Os } {}
+// bubblewrap's options (sandbox.options()) as Docker's mounts. Docker mounts a deeper path after
+// a shallower one whatever the order, so what bubblewrap mounts on top of a folder still is.
+// The container's root is the image, so a mask (an empty tmpfs, /dev/null on a file) counts
+// only inside a host folder that is shown; elsewhere there is nothing of the host's to hide.
+// `data`: a file of awl's own, which no command can reach.
+pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) needs { awl.os.Os } {
+    out = Mounts.init()
+    let i: u64 = 1 // [0]: bwrap
+    let perms: Vec<u8> = Vec.new()
+    while i < src.len() {
+        let x: [u8] = src[i]
+        if awl.zig.eql(x, "--ro-bind") || awl.zig.eql(x, "--bind") {
+            let s = arg(src, i + 1)
+            let d = arg(src, i + 2)
+            i += 3
+            if private(d) { continue }
+            if awl.zig.eql(s, "/tmp") && awl.zig.eql(d, "/tmp") && docker_tmp_mb(a) > 0 {
+                let t = Mnt.tmpfs_at("/tmp")
+                t.mode = std.bytes.of_str("1777")
+                t.size_mb = docker_tmp_mb(a)
+                out.put(t)
+                continue
+            }
+            let m = Mnt.bind(s, d)
+            m.ro = awl.zig.eql(x, "--ro-bind")
+            out.put(m)
+        } else if awl.zig.eql(x, "--tmpfs") {
+            let d = arg(src, i + 1)
+            i += 2
+            if !private(d) {
+                let t = Mnt.tmpfs_at(d)
+                t.mode = if perms.len() > 0 { perms.clone() } else { std.bytes.of_str("0755") }
+                out.put(t)
+            }
+            perms = Vec.new()
+        } else if awl.zig.eql(x, "--perms") {
+            perms = arg(src, i + 1).to_vec()
+            i += 2
+        } else if awl.zig.eql(x, "--remount-ro") {
+            let d = arg(src, i + 1)
+            i += 2
+            if out.find(d) is .Some(k) { out.v[k].ro = true }
+        } else if awl.zig.eql(x, "--ro-bind-data") {
+            let fd = awl.zig.parse_int(arg(src, i + 1), 10, 32) ?? -1
+            let d = arg(src, i + 2)
+            i += 3
+            if data.len() > 0 && fd >= 0 && copy_data(fd.to_i32(), data) {
+                let m = Mnt.bind(data, d)
+                m.ro = true
+                out.put(m)
+            }
+        } else if awl.zig.eql(x, "--seccomp") || awl.zig.eql(x, "--info-fd") || awl.zig.eql(x, "--dev") || awl.zig.eql(x, "--proc") {
+            i += 2
+        } else if awl.zig.eql(x, "--") {
+            break
+        } else {
+            i += 1 // --unshare-*, --new-session, --die-with-parent: Docker's own
+        }
+    }
+    // masks with nothing of the host's around them, and empty tmpfs that hold no bind, go
+    for k in 0..out.v.len() {
+        let mask = out.v[k].tmpfs || awl.zig.eql(out.v[k].src, "/dev/null")
+        if !mask || awl.zig.eql(out.v[k].dst, "/tmp") { continue }
+        let keep = false
+        for j in 0..out.v.len() {
+            if out.v[j].tmpfs || awl.zig.eql(out.v[j].src, "/dev/null") || awl.zig.eql(out.v[j].dst, out.v[k].dst) { continue }
+            if under(out.v[k].dst, out.v[j].dst) || (out.v[k].tmpfs && under(out.v[j].dst, out.v[k].dst)) { keep = true }
+        }
+        out.v[k].keep = keep
+    }
+    out.v.retain { y => y.keep }
+}
 
 // zig: docker.zig:597-599
 priv fn docker_tmp_mb(a: awl.app.App) -> u32 { a.docker.config.tmp_mb }
 
 // zig: docker.zig:601-617
-priv fn copy_data(fd: i32, path: [u8]) -> bool needs { awl.os.Os } { false }
+priv fn copy_data(fd: i32, path: [u8]) -> bool needs { awl.os.Os } {
+    let b: Vec<u8> = Vec.filled(16384, 0)
+    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let n: u64 = 0
+    while n < b.len() {
+        let r = awl.sys.read(fd, mut b[n..]) ?? return false
+        if r == 0 { break }
+        n += r
+    }
+    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let zb: [u8; 4200] = [0; 4200]
+    let _ = awl.sys.z(mut zb, path)
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0) // O_NOFOLLOW below: no link left in its place is followed
+    let f = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 384) ?? return false // 0o600
+    defer awl.sys.close(f)
+    awl.sys.write_all(f, b[0..n]) ?? return false
+    true
+}
 
 // zig: docker.zig:623-631. Into `buf`; the length. .None: the path cannot be written there.
-priv fn tmpfs_arg(mut buf: [u8], m: Mnt) -> Option<u64> needs { awl.os.Os } { .None }
+// A tmpfs as `--tmpfs PATH:OPTIONS`, which (unlike --mount) takes the user as its owner: a folder
+// awl empties (a socket folder like /tmp/tmux-UID) stays the user's, as with bubblewrap, and
+// programs run from it (exec), as they do from bubblewrap's. .None: the path cannot be written
+// there (a ':' or ','); mount_arg then, whose tmpfs is root's.
+priv fn tmpfs_arg(mut buf: [u8], m: Mnt) -> Option<u64> needs { awl.os.Os } {
+    if !m.tmpfs || awl.zig.index_of_any(m.dst, ":,").is_some() { return .None }
+    let w = awl.buf.Fixed.init(buf.len())
+    w.print("{s}:{s}exec,mode={s}", [.S(m.dst), .S(if m.ro { "ro," } else { "" }), .S(mode_of(m))]) ?? return .None
+    // the private /tmp (1777) stays root's, as /tmp is everywhere
+    if !awl.zig.eql(m.mode, "1777") {
+        w.print(",uid={d},gid={d}", [.U(awl.os.L.getuid().to_u64()), .U(awl.os.L.getgid().to_u64())]) ?? return .None
+    }
+    if m.size_mb > 0 { w.print(",size={d}m", [.U(m.size_mb.to_u64())]) ?? return .None }
+    .Some(fill(mut buf, w.buffered()))
+}
+
+/// Zig: `if (m.mode.len > 0) m.mode else "0755"`.
+priv fn mode_of(m: Mnt) -> Vec<u8> { if m.mode.len() > 0 { m.mode.clone() } else { std.bytes.of_str("0755") } }
 
 // zig: docker.zig:636-651. Into `buf`; the length. `no_recursive`: a.docker.no_recursive.
-priv fn mount_arg(mut buf: [u8], m: Mnt, no_recursive: bool) -> Option<u64> { .None }
+// One --mount value, each field CSV-quoted when it holds a comma or a quote (Docker reads the
+// value as one CSV record). A path with a line break is refused before (run_argv): Docker's CSV
+// reader turns CR LF into LF, even quoted, which would mount on another path.
+priv fn mount_arg(mut buf: [u8], m: Mnt, no_recursive: bool) -> Option<u64> {
+    let w = awl.buf.Fixed.init(buf.len())
+    field(mut w, "type=", if m.tmpfs { "tmpfs" } else { "bind" }) ?? return .None
+    if !m.tmpfs { field(mut w, ",source=", m.src) ?? return .None }
+    field(mut w, ",target=", m.dst) ?? return .None
+    if m.ro { w.write_all(",readonly") ?? return .None }
+    if m.tmpfs {
+        w.write_all(",tmpfs-mode=") ?? return .None
+        w.write_all(mode_of(m)) ?? return .None
+        if m.size_mb > 0 { w.print(",tmpfs-size={d}", [.U(m.size_mb.to_u64() * 1048576)]) ?? return .None }
+    } else {
+        w.write_all(",bind-propagation=rprivate") ?? return .None
+        if no_recursive { w.write_all(",bind-recursive=disabled") ?? return .None }
+    }
+    .Some(fill(mut buf, w.buffered()))
+}
 
 // zig: docker.zig:653-667
-priv fn field(mut w: awl.buf.Fixed, key: [u8], value: [u8]) fails { awl.err.Err } {}
+priv fn field(mut w: awl.buf.Fixed, key: [u8], value: [u8]) fails { awl.err.Err } {
+    let lead = if key[0] == ',' { key[0..1] } else { awl.zig.b("") }
+    let k = key[lead.len()..]
+    w.write_all(lead)?
+    if awl.zig.index_of_any(value, ",\"\r\n").is_none() && awl.zig.index_of_any(k, ",\"").is_none() {
+        w.write_all(k)?
+        w.write_all(value)?
+        return
+    }
+    w.write_all("\"")?
+    for part in [k, value] {
+        for c in part {
+            if c == '"' { w.write_all("\"")? }
+            w.write_byte(c)?
+        }
+    }
+    w.write_all("\"")?
+}
 
-// zig: docker.zig:672-703. `a_`: Zig's `a: *sandbox.Args`. null: done; else why it cannot start.
-pub fn run_argv(a: awl.app.App, mut a_: awl.sandbox.Args, mounts: Mounts, name: [u8], with_net: bool, workdir: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } { .None }
+// zig: docker.zig:672-703. `a_`: Zig's `a: *sandbox.Args`. .None: done; else why it cannot start.
+// The `docker run` command line of a sandbox (the holder, which awl runs as a child with its
+// stdin a pipe that only awl holds). `name`: the container's. `with_net`: the bridge network.
+// .None: done (a_.overflow: too long).
+pub fn run_argv(a: awl.app.App, mut a_: awl.sandbox.Args, mounts: Mounts, name: [u8], with_net: bool, workdir: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+    for m in mounts.v {
+        if awl.zig.index_of_any(m.dst, "\r\n").is_some() || awl.zig.index_of_any(m.src, "\r\n").is_some() {
+            return why("the sandbox did not start: a path it would show or hide has a line break in its name (Docker cannot mount it); rename it")
+        }
+    }
+    if a.docker.self_copy.len() == 0 || !awl.sys.exists(a.docker.self_copy) { return why("the sandbox did not start: awl's copy of itself for Docker (in .awl-docker in its state folder) is gone; restart awl") }
+    // (each z before the add_all it is in, as Zig evaluates them)
+    let nz = a_.zs.z(name)
+    a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--init", "--log-driver=none", "--name", nz])
+    a_.add(if with_net { "--network=bridge" } else { "--network=none" })
+    a_.add_all(["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ipc=private", "--shm-size=64m"])
+    let mem = awl.buf.format("{d}m", [.U(a.docker.config.memory_mb.to_u64())])
+    let mem1 = a_.zs.z(mem)
+    let mem2 = a_.zs.z(mem)
+    a_.add_all(["--memory", mem1, "--memory-swap", mem2])
+    if a.docker.config.cpus.len() > 0 { add_pair(mut a_, "--cpus", a.docker.config.cpus) }
+    add_pair(mut a_, "--pids-limit", awl.buf.format("{d}", [.U(a.docker.config.pids.to_u64())]))
+    let fsize = a.docker.config.file_mb.to_u64() * 1048576
+    add_pair(mut a_, "--ulimit", awl.buf.format("fsize={d}:{d}", [.U(fsize), .U(fsize)]))
+    add_pair(mut a_, "--user", awl.buf.format("{d}:{d}", [.U(awl.os.L.getuid().to_u64()), .U(awl.os.L.getgid().to_u64())]))
+    if workdir.len() > 0 { add_pair(mut a_, "--workdir", workdir) }
+    let mb: Vec<u8> = Vec.filled(9000, 0)
+    for m in mounts.v {
+        if tmpfs_arg(mut mb, m) is .Some(n) {
+            add_pair(mut a_, "--tmpfs", mb[0..n])
+            continue
+        }
+        let n = mount_arg(mut mb, m, a.docker.no_recursive) ?? {
+            a_.overflow = true
+            continue
+        }
+        add_pair(mut a_, "--mount", mb[0..n])
+    }
+    let own = Mnt.bind(a.docker.self_copy, self_at)
+    own.ro = true
+    let k = mount_arg(mut mb, own, a.docker.no_recursive) ?? 0
+    add_pair(mut a_, "--mount", mb[0..k])
+    let idz = a_.zs.z(a.docker.image_id)
+    a_.add_all(["--entrypoint", self_at, idz, "sandbox-hold"])
+    .None
+}
+
+/// Zig: `a.addAll(&.{ flag, a.zs.z(value) })`.
+priv fn add_pair(mut a_: awl.sandbox.Args, flag: [u8], value: [u8]) {
+    let z = a_.zs.z(value)
+    a_.add_all([flag, z])
+}
 
 // zig: docker.zig:708-722. A memfd with the environment as an env file, or -1.
-priv fn env_file(env: awl.sys.Args) -> i32 needs { awl.os.Os } { -1 }
+// The container's environment variables that the docker CLI gets in its own (without -e NAME
+// in argv): a memfd it reads at /proc/self/fd/N. Variables an env file cannot hold (a line
+// break, bytes that are not UTF-8, a line over 60 KB: Docker refuses the whole file) are left out.
+priv fn env_file(env: awl.sys.Args) -> i32 needs { awl.os.Os } {
+    let fd = awl.os.L.memfd_create(awl.sys.zs("awl-env"), 0) // no CLOEXEC: the docker CLI opens it
+    if fd < 0 { return -1 }
+    let at: u64 = 0
+    while awl.zig.index_of_scalar_pos(env.blob, at, 0) is .Some(end) {
+        let s = env.blob[at..end]
+        at = end + 1
+        let eq = awl.zig.index_of_scalar(s, '=') ?? continue
+        if eq == 0 || s.len() > 60000 || awl.zig.index_of_any(s, "\r\n").is_some() || s[0] == '#' || awl.zig.index_of_any(s[0..eq], " \t").is_some() || !awl.utf8.validate_slice(s) { continue }
+        awl.sys.write_all(fd, s) ?? return -1
+        awl.sys.write_all(fd, "\n") ?? return -1
+    }
+    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    fd
+}
+
+/// Zig: `std.mem.indexOfScalar(i32, xs, x) != null`.
+priv fn has_fd(xs: [i32], x: i32) -> bool {
+    for y in xs {
+        if y == x { return true }
+    }
+    false
+}
 
 // zig: docker.zig:730-829. In a forked child; never returns (typed `()`).
+// In a forked child (sandbox.exec_in): run argv in the container `name` and wait for it. The exec's
+// stdin is a pipe only this process holds (the lifeline): when it closes (this process or awl
+// gone) the command's group is killed. A command with input (not /dev/null) gets it through that
+// pipe in frames (a 4-byte length, then the bytes; 0 ends it), copied by a child of this process
+// that dies with it. `pid_fd`: the command's pid in the container goes there. `keep`: a
+// descriptor this process must hold until it ends (exec_once's own container's stdin).
 pub fn exec_client(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], pid_fd: i32, name: [u8], keep: i32) needs { awl.os.Os } {
-    awl.os.L.exit_now(126)
+    let efd = env_file(env)
+    if efd < 0 { fail_("could not pass the environment to the sandbox") }
+    let st = awl.os.Statx.zero()
+    let devnull_in = awl.os.L.statx(0, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_TYPE, mut st) == 0 && awl.os.S_ISCHR(st.mode) && st.rdev_major == 1 && st.rdev_minor == 3
+    let framed = !devnull_in
+    let life = awl.os.Pipe.none()
+    if awl.os.L.pipe2(mut life, 0) != 0 { fail_("pipe failed") }
+    let outp = awl.os.Pipe.none()
+    if pid_fd >= 0 && awl.os.L.pipe2(mut outp, 0) != 0 { fail_("pipe failed") }
+
+    let a_ = awl.sandbox.Args.init()
+    let ez = a_.zs.z(awl.buf.format("/proc/self/fd/{d}", [.U(efd.to_u64())]))
+    let nz = a_.zs.z(name)
+    a_.add_all([a.docker.cli, "exec", "-i", "--env-file", ez, "--workdir", cwd, nz, self_at, "sandbox-exec"])
+    a_.add(if framed && pid_fd >= 0 { "lfp" } else if framed { "lf" } else if pid_fd >= 0 { "lp" } else { "l" })
+    a_.add("--")
+    let at: u64 = 0
+    while awl.zig.index_of_scalar_pos(argv.blob, at, 0) is .Some(end) {
+        a_.add(argv.blob[at..end])
+        at = end + 1
+    }
+    if a_.overflow { fail_("the command is too long for the sandbox") }
+    let cargv = awl.sys.envp_args(a_.v) // (all of it, as an execve blob)
+    let cenv = client_env(a, false)
+
+    let pid = awl.os.L.fork()
+    if pid < 0 { fail_("fork failed") }
+    if pid == 0 {
+        let _ = awl.os.L.dup2(life.r, 0)
+        if outp.w >= 0 { let _ = awl.os.L.dup2(outp.w, 1) }
+        for f in [life.r, life.w, outp.r, outp.w, pid_fd, keep] {
+            if f > 2 { awl.sys.close(f) }
+        }
+        let _ = awl.sys.execve(a.docker.cli, cargv, cenv)
+        awl.os.L.exit_now(127)
+    }
+    // The waiter: holds the lifeline (life.w) and `keep`, and nothing else of awl's (the session's
+    // lock would keep a resume refused).
+    let keepers: [i32; 6] = [1, life.w, outp.r, pid_fd, keep, if framed { 0 } else { -1 }]
+    for f in 0..1024 {
+        if has_fd(keepers, f.to_i32()) { continue }
+        let _ = awl.os.L.close(f.to_i32())
+    }
+    let _ = awl.os.L.close_range(1024, 2147483647, 0)
+    if framed {
+        let me = awl.os.L.getpid()
+        let c = awl.os.L.fork()
+        if c == 0 {
+            let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+            if awl.os.L.getppid() != me { awl.os.L.exit_now(0) }
+            for x in [outp.r, pid_fd, keep] {
+                if x > 2 { awl.sys.close(x) }
+            }
+            block_pipe()
+            let b: Vec<u8> = Vec.filled(65536, 0)
+            loop {
+                let n = awl.sys.read(0, mut b[4..]) ?? 0
+                awl.zig.put_u32_le(mut b, 0, n.to_u32())
+                if (try awl.sys.write_all(life.w, b[0..4 + n])).is_err() { awl.os.L.exit_now(0) }
+                if n == 0 { break }
+            }
+            awl.sys.close(0)
+            // the lifeline stays open until the waiter is gone (SET_PDEATHSIG)
+            while true { let _ = awl.os.L.nanosleep(awl.os.Timespec { sec: 3600, nsec: 0 }, 0) }
+        }
+        if c < 0 { fail_("fork failed") }
+        awl.sys.close(life.w)
+        awl.sys.close(0)
+    }
+    if outp.r >= 0 { pass_on(outp.r, pid_fd) }
+    let status: i32 = 0
+    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    awl.os.L.exit_now(code(status).to_i32())
+}
+
+/// The waiter's copy loop of exec_client (docker.zig:796-824): the first line is the command's pid in
+/// the container (sandbox-exec "p"); the rest is its output.
+priv fn pass_on(from: i32, pid_fd: i32) needs { awl.os.Os } {
+    let b: Vec<u8> = Vec.filled(16384, 0)
+    let n: u64 = 0
+    let sent = false
+    loop {
+        let r = awl.sys.read(from, mut b[n..]) ?? 0
+        if r == 0 { break }
+        n += r
+        if !sent {
+            if awl.zig.index_of_scalar(b[0..n], '\n') is .Some(nl) {
+                let _ = try awl.sys.write_all(pid_fd, b[0..nl])
+                awl.sys.close(pid_fd)
+                sent = true
+                let _ = try awl.sys.write_all(1, b[nl + 1..n])
+                n = 0
+                continue
+            }
+            if n < 32 { continue }
+            sent = true // no pid line: pass it all on
+            awl.sys.close(pid_fd)
+        }
+        let _ = try awl.sys.write_all(1, b[0..n])
+        n = 0
+    }
+    if !sent { awl.sys.close(pid_fd) }
 }
 
 // zig: docker.zig:831-836. Never returns. (`fail` cannot be called in Blood: `fail_`.)
-priv fn fail_(msg: [u8]) needs { awl.os.Os } { awl.os.L.exit_now(126) }
+priv fn fail_(msg: [u8]) needs { awl.os.Os } {
+    let _ = try awl.sys.write_all(2, "awl: ")
+    let _ = try awl.sys.write_all(2, msg)
+    let _ = try awl.sys.write_all(2, "\n")
+    awl.os.L.exit_now(126)
+}
+
+// ---- inside the container: awl as the entrypoint and as each command's runner ----
 
 // zig: docker.zig:842-851. `awl sandbox-hold`.
-pub fn hold_main() -> u8 needs { awl.os.Os } { 126 }
+// The container's first process (after Docker's init). Says it is ready once every mount is in
+// place, then waits for its stdin to close (awl gone, or stop()).
+pub fn hold_main() -> u8 needs { awl.os.Os } {
+    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0)
+    if !awl.sandbox.restrict() { return 126 }
+    awl.sys.write_all(1, "ready\n") ?? return 1
+    let b: [u8; 256] = [0; 256]
+    loop {
+        // (awl.sys.read retries EINTR itself, as Zig's does: every other error ends it)
+        let r = awl.sys.read(0, mut b) ?? return 0
+        if r == 0 { return 0 }
+    }
+    awl.zig.never()
+}
+
+/// `forward`'s queue: at most this much input the command has not taken yet.
+priv const queue_cap: u64 = 268435456
 
 // zig: docker.zig:857-925. Never returns.
-priv fn forward(out_fd: i32) needs { awl.os.Os } { awl.os.L.exit_now(0) }
+// The framed input's child (exec_main `f`): the frames on stdin into `out_fd`, the command's
+// stdin. Stdin is read all the time and what the command has not taken yet is kept (up to
+// 256 MB, then its input ends early): Docker passes on stdin's end, awl's lifeline, only after
+// what came before it, so a command that stops reading must not stop this child reading.
+// (The queue is Zig's mapping; what goes out is copied from it 65536 bytes at a time, where Zig
+// hands write() the whole rest: the pipe is non-blocking either way.)
+priv fn forward(out_fd: i32) needs { awl.os.Os } {
+    let out = out_fd
+    let _ = awl.os.L.fcntl(out, awl.os.F_SETFL, awl.os.O_WRONLY | awl.os.O_NONBLOCK)
+    let q = awl.os.L.mmap(0, queue_cap, awl.os.PROT_READ | awl.os.PROT_WRITE, awl.os.MAP_PRIVATE | awl.os.MAP_ANONYMOUS | awl.os.MAP_NORESERVE, -1, 0)
+    if q == awl.os.MAP_FAILED { awl.os.L.exit_now(0) }
+    let head: u64 = 0 // q[head..tail]: input the command has not taken yet
+    let tail: u64 = 0
+    let hdr: [u8; 4] = [0; 4]
+    let got: u64 = 0 // bytes of the current frame's header
+    let left: u64 = 0 // bytes of the current frame's data still to come
+    let ended = false // the 0 frame came (or a bad one): no more input
+    let b: Vec<u8> = Vec.filled(65536, 0)
+    let w: Vec<u8> = Vec.filled(65536, 0)
+    while true {
+        if out >= 0 && ended && head == tail {
+            awl.sys.close(out)
+            out = -1
+        }
+        let pf: [awl.os.PollFd; 2] = [
+            awl.os.PollFd.in_(0),
+            awl.os.PollFd { fd: if out >= 0 && head < tail { out } else { -1 }, events: awl.os.POLLOUT, revents: 0 },
+        ]
+        if awl.os.L.poll(mut pf, -1) < 0 { continue }
+        if pf[1].revents != 0 {
+            let k = std.num.min(tail - head, w.len())
+            awl.os.L.mem_read(q + head, mut w[0..k])
+            let rc = awl.os.L.write(out, w[0..k])
+            let e = awl.os.e(rc)
+            if e == 0 {
+                head += rc.to_u64()
+                if head == tail {
+                    head = 0
+                    tail = 0
+                }
+            } else if e != awl.os.EAGAIN && e != awl.os.EINTR { // the command closed its input: what is left goes nowhere
+                awl.sys.close(out)
+                out = -1
+                head = 0
+                tail = 0
+            }
+        }
+        if pf[0].revents == 0 { continue }
+        let r = awl.sys.read(0, mut b) ?? 0
+        if r == 0 { awl.os.L.exit_now(0) } // the lifeline closed: awl is gone
+        let d: u64 = 0 // Zig's `d` is b[d..r]
+        while d < r && !ended {
+            if got < 4 {
+                let k = std.num.min(4 - got, r - d)
+                awl.zig.copy(mut hdr[got..got + k], b[d..d + k])
+                got += k
+                d += k
+                if got < 4 { break }
+                left = hdr[0].to_u64() | (hdr[1].to_u64() << 8) | (hdr[2].to_u64() << 16) | (hdr[3].to_u64() << 24)
+                if left == 0 || left > 65536 { ended = true }
+                continue
+            }
+            let k = std.num.min(left, r - d)
+            if out >= 0 {
+                if tail + k > queue_cap { // over the cap: the input ends here
+                    ended = true
+                    head = 0
+                    tail = 0
+                    awl.sys.close(out)
+                    out = -1
+                    break
+                }
+                awl.os.L.mem_write(q + tail, b[d..d + k])
+                tail += k
+            }
+            left -= k
+            d += k
+            if left == 0 { got = 0 }
+        }
+    }
+}
 
 // zig: docker.zig:932-1037. `awl sandbox-exec FLAGS -- argv...`: `args` is what follows
 // "sandbox-exec" (awl.sys.os_args()[2..]), `envp` the process's environment.
-pub fn exec_main(args: [Vec<u8>], envp: awl.sys.Args) -> u8 needs { awl.os.Os } { 126 }
+// The seccomp filter and no_new_privs of the bubblewrap sandbox's commands, then argv as a child in
+// its own process group. FLAGS: `p` print its pid (the first line of stdout, before it runs), `l`
+// stdin is the lifeline: the command gets /dev/null and the group is killed when stdin closes, `f`
+// with `l`: the command's input comes first on stdin, in frames (exec_client). Exits with the
+// command's status.
+pub fn exec_main(args: [Vec<u8>], envp: awl.sys.Args) -> u8 needs { awl.os.Os } {
+    if args.len() < 3 || !awl.zig.eql(args[1], "--") {
+        let _ = try awl.sys.write_all(2, "usage: awl sandbox-exec FLAGS -- COMMAND...\n")
+        return 2
+    }
+    let life = awl.zig.index_of_scalar(args[0], 'l').is_some()
+    let framed = life && awl.zig.index_of_scalar(args[0], 'f').is_some()
+    let show = awl.zig.index_of_scalar(args[0], 'p').is_some()
+    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // a command may not ptrace its runner
+    if !awl.sandbox.restrict() { return 126 }
+    let sync = awl.os.Pipe.none()
+    if show && awl.os.L.pipe2(mut sync, awl.os.O_CLOEXEC) != 0 { return 126 }
+    // framed: a child takes the input out of the frames into a pipe (the command's stdin); it
+    // ends when stdin closes, and that is the lifeline (`watch`)
+    let data = awl.os.Pipe.none()
+    let done = awl.os.Pipe.none()
+    let watch: i32 = 0
+    if framed {
+        if awl.os.L.pipe2(mut data, awl.os.O_CLOEXEC) != 0 || awl.os.L.pipe2(mut done, awl.os.O_CLOEXEC) != 0 { return 126 }
+        let me = awl.os.L.getpid()
+        let fw = awl.os.L.fork()
+        if fw < 0 { return 126 }
+        if fw == 0 {
+            let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+            if awl.os.L.getppid() != me { awl.os.L.exit_now(0) }
+            awl.sys.close(data.r)
+            awl.sys.close(done.r)
+            block_pipe() // a command that stops reading its input is no reason to end
+            forward(data.w)
+        }
+        awl.sys.close(data.w)
+        awl.sys.close(done.w)
+        watch = done.r
+    }
+    // (built before the fork; the path whole, where awl.sys.execve would cut it at 4095 bytes)
+    let path = args[2].clone()
+    path.push(0)
+    let argv = awl.sys.envp_args(args[2..])
+    let child = awl.os.L.fork()
+    if child < 0 { return 126 }
+    if child == 0 {
+        let _ = awl.os.L.setpgid(0, 0)
+        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+        if framed {
+            let _ = awl.os.L.dup2(data.r, 0)
+        } else if life {
+            let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDONLY, 0)
+            let _ = awl.os.L.dup2(devnull, 0)
+            if devnull > 2 { let _ = awl.os.L.close(devnull) }
+        }
+        if show {
+            awl.sys.close(sync.w)
+            let x: [u8; 1] = [0; 1]
+            let _ = try awl.sys.read(sync.r, mut x)
+            awl.sys.close(sync.r)
+        }
+        let _ = awl.os.L.execve(path, argv.blob, envp.blob)
+        let cut = args[2][0..std.num.min(args[2].len(), 400)]
+        let _ = try awl.sys.write_all(2, awl.buf.format("awl: {s}: not found in the sandbox image\n", [.S(cut)]))
+        awl.os.L.exit_now(127)
+    }
+    if data.r >= 0 { awl.sys.close(data.r) }
+    if show {
+        awl.sys.close(sync.r)
+        let _ = try awl.sys.write_all(1, awl.buf.format("{d}\n", [.U(child.to_u64())]))
+        let _ = try awl.sys.write_all(sync.w, "x")
+        awl.sys.close(sync.w)
+    }
+    if life {
+        let pfd = awl.os.L.pidfd_open(child, 0)
+        if pfd < 0 { pfd = -1 }
+        let open = true
+        loop {
+            let pf: [awl.os.PollFd; 2] = [awl.os.PollFd.in_(if open { watch } else { -1 }), awl.os.PollFd.in_(pfd)]
+            let _ = awl.os.L.poll(mut pf, if pfd < 0 { 200 } else { -1 })
+            if pf[1].revents != 0 { break }
+            if pfd < 0 {
+                let st: i32 = 0
+                if awl.os.L.wait4(child, mut st, 1, 0) == child { return code(st) } // WNOHANG
+            }
+            if open && pf[0].revents != 0 {
+                let b: [u8; 64] = [0; 64]
+                let r = awl.sys.read(watch, mut b) ?? 0
+                if r == 0 { // awl's waiter is gone: so is the command, with what it started
+                    // TERM first, as awl gives its jobs when it exits, then KILL
+                    let _ = awl.os.L.kill(-child, awl.os.SIGTERM)
+                    let _ = awl.os.L.kill(child, awl.os.SIGTERM)
+                    if pfd >= 0 {
+                        let pw: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(pfd)]
+                        let _ = awl.os.L.poll(mut pw, 500)
+                    }
+                    let _ = awl.os.L.kill(-child, awl.os.SIGKILL)
+                    let _ = awl.os.L.kill(child, awl.os.SIGKILL)
+                    open = false
+                }
+            }
+        }
+    }
+    let st: i32 = 0
+    while awl.os.e32(awl.os.L.wait4(child, mut st, 0, 0)) == awl.os.EINTR {}
+    code(st)
+}
 
 // zig: docker.zig:1039-1047 (unused in Zig too)
-priv fn read_full(fd: i32, mut buf: [u8]) -> bool needs { awl.os.Os } { false }
+priv fn read_full(fd: i32, mut buf: [u8]) -> bool needs { awl.os.Os } {
+    let n: u64 = 0
+    while n < buf.len() {
+        let r = awl.sys.read(fd, mut buf[n..]) ?? return false
+        if r == 0 { return false }
+        n += r
+    }
+    true
+}
 
 // zig: docker.zig:1049-1053
-priv fn block_pipe() needs { awl.os.Os } {}
+priv fn block_pipe() needs { awl.os.Os } {
+    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, awl.os.SigSet.of([awl.os.SIGPIPE]), 0)
+}
 
 // zig: docker.zig:1055-1057
-priv fn code(st: i32) -> u8 { 0 }
+priv fn code(st: i32) -> u8 { (if st & 127 == 0 { (st >> 8) & 255 } else { 128 + (st & 127) }).to_u8() }

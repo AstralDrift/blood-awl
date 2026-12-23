@@ -1,0 +1,115 @@
+/// Tests of awl.sandbox's unit 1 (src/sandbox.blood).
+namespace awl.sandbox
+
+test "sandbox: State's tables keep what is written" {
+    let a = awl.app.App.new()
+    a.sandbox.hide_ids[3] = [7, 8]
+    a.sandbox.hide_links[31] = 9
+    a.sandbox.secrets_at[18] = b"/x".to_vec()
+    a.sandbox.links[18] = b"l".to_vec()
+    a.sandbox.absent[18] = true
+    a.sandbox.term_cover[7] = true
+    assert a.sandbox.hide_ids[3] == [7u64, 8] && a.sandbox.hide_ids[2] == [0u64, 0] && a.sandbox.hide_links[31] == 9
+    assert a.sandbox.secrets_at[18].eq(b"/x") && a.sandbox.links[18].eq(b"l") && a.sandbox.absent[18] && a.sandbox.term_cover[7]
+    assert Args.init().v.len() == 0
+}
+
+test "sandbox: the walk to a settings file: what commands could change on it is found, or it is refused" {
+    provide { awl.os.Os } {
+        let d = var_dir() // (not in /tmp: all of it is commands' there)
+        defer awl.testing.remove_tree(d)
+        for x in ["/p", "/p/in", "/own", "/own/real"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x])), 493) == 0 }
+        for x in ["/own/real/f", "/p/in/f", "/own/two", "/own/three"] { awl.testing.write_file(awl.zig.concat([d, x]), "") }
+        for x in [["/own/two", "/p/in/two"], ["/own/three", "/own/real/three"]] {
+            assert awl.os.L.linkat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[0]])), awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[1]])), 0) == 0
+        }
+        for x in [["real", "/own/l"], ["../p/in", "/own/into"], ["../p/none", "/own/dangling"], ["../own/real", "/p/out"], ["loop", "/own/loop"]] {
+            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[1]]))) == 0
+        }
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        test_home(mut a, "", awl.testing.join(d, "p"), [])
+        let paths = ["own/real/f", "own/l/f", "own/none/f", "own/loop", "p/in/f", "own/into/f", "own/into/none", "own/dangling/f", "p/out/f", "p/in/../../own/real/f", "p/in/f/x"]
+        let opens = ["no", "no", "no", "no", "yes", "yes", "yes", "refused", "refused", "refused", "refused"]
+        let leads = ["own/real/f", "own/real/f", "own/none", "own/loop", "p/in/f", "p/in/f", "p/in/none", "", "", "", ""] // where it leads
+        let at: [u8; 4400] = [0; 4400]
+        for i in 0..11u64 {
+            let r = walk_settings(mut a, awl.testing.join(d, paths[i]), mut at, false)
+            if r is .Some(e) {
+                assert opens[i] == if e.open { "yes" } else { "no" }
+                assert awl.zig.eql(e.path, awl.testing.join(d, leads[i]))
+            } else {
+                assert opens[i] == "refused" && a.sandbox.lock_why.len() > 0
+            }
+        }
+        assert second_name(a, awl.testing.join(d, "own/two")) // its other name is in the project
+        assert !second_name(a, awl.testing.join(d, "own/three")) // in no place of commands'
+    }
+}
+/// A fresh folder outside /tmp, its name always 25 bytes long.
+priv fn var_dir() -> Vec<u8> needs { awl.os.Os } {
+    let rnd: [u8; 4] = [0; 4]
+    let _ = awl.os.L.getrandom(mut rnd, 0)
+    let d = awl.buf.format("/var/tmp/awl-sbx-{x:0>8}", [.U(std.bytes.load_u32_le(rnd, 0).to_u64())])
+    assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(d), 448) == 0
+    d
+}
+
+test "sandbox: awl's config folder is made where a mount shows it; lock_sum is of the files the locks are on" {
+    provide { awl.os.Os } {
+        let d = var_dir()
+        defer awl.testing.remove_tree(d)
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        let cd = awl.testing.join(d, "h/.config/awl")
+        let env: Vec<u8> = awl.buf.format("AWL_SANDBOX_HOME={s}/h/.config", [.S(d)])
+        test_home(mut a, awl.testing.join(d, "h"), awl.testing.join(d, "h/p"), [])
+        show_config(a, cd)
+        assert kind_of(cd) == 0 // the home is closed and nothing shows it
+        a.sandbox.home = awl.testing.join(d, "h")
+        a.sys.envp = [env.clone()]
+        find_mounts(mut a)
+        show_config(a, awl.testing.join(d, "h/p/cfg")) // in a project that is not the home
+        assert kind_of(awl.testing.join(d, "h/p/cfg")) == 0
+        show_config(a, cd)
+        assert kind_of(cd) == awl.os.S_IFDIR
+        let f = awl.testing.join(cd, "trusted")
+        awl.testing.write_file(f, "")
+        assert add_lock(mut a, f) && a.sandbox.locks.len() == 1 && a.sandbox.locks_used == f.len()
+        let sum = lock_sum(a)
+        awl.testing.write_file(awl.testing.join(cd, "t2"), "")
+        assert lock_sum(a) == sum
+        assert awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(cd, "t2")), awl.os.AT_FDCWD, awl.sys.zs(f)) == 0
+        assert lock_sum(a) != sum
+        // one of a folder takes the place of those in it
+        assert add_lock(mut a, cd) && a.sandbox.locks.len() == 1 && awl.zig.eql(a.sandbox.locks[0], cd) && add_lock(mut a, f) && a.sandbox.locks.len() == 1
+        // 24 at most
+        a.sandbox.lock_of = b"/x/SYSTEM.md".to_vec()
+        for i in 0..23u64 { assert add_lock(mut a, awl.buf.format("/lock/{d}", [.U(i)])) }
+        assert !add_lock(mut a, "/lock/24") && a.sandbox.locks.len() == 24
+        assert awl.zig.starts_with(a.sandbox.lock_why, "/lock/24 does not fit awl's list.\nA command could use it to change awl's own settings, which instruct every later run.\nMake /x/SYSTEM.md a real file or folder")
+    }
+}
+
+test "sandbox: a path as a shell takes it" {
+    for x in [["/a/b._-+,@%9", "/a/b._-+,@%9"], ["", ""], ["/a b", "'/a b'"], ["it's", "'it'\\''s'"], ["é", "'é'"], ["$$x", "'$$x'"]] {
+        let w = awl.buf.Fixed.init(64)
+        typed(mut w, x[0])?
+        assert awl.zig.eql(w.buffered(), x[1])
+    }
+    let w = awl.buf.Fixed.init(2)
+    let r = try typed(mut w, "abc")
+    assert r.is_err()
+}
+
+test "sandbox: 128 mounts, and what is kept of the 131072 bytes" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        for i in 0..130u64 { mount(mut a, awl.buf.format("/nonexistent-awl/m{d}/", [.U(i)]), .rw) }
+        assert a.sandbox.mounts.len() == 128 && a.sandbox.mounts[127].at.eq(b"/nonexistent-awl/m127") && a.sandbox.mounts[127].rw && !a.sandbox.mounts[127].named
+        a.sandbox.mounts.clear()
+        a.sandbox.mounts_used = mounts_bytes - 25
+        mount(mut a, "/nonexistent-awl/mm", .rw) // room for `real` only: counted, not listed
+        assert a.sandbox.mounts.len() == 0 && a.sandbox.mounts_used == mounts_bytes - 6
+    }
+}

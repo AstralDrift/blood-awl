@@ -1,0 +1,611 @@
+/// Tests of src/sandbox_setup.blood: the Zig test of sandbox.zig:1771, and what Zig does not test
+/// alone. The texts titled `zig 0.16: ..` are what sandbox.zig itself printed for the same steps
+/// (scripts/zigref-sandbox.zig: `setup`, `sweep`, `ops`, `describe`); @D is the test's folder.
+namespace awl.sandbox
+
+// zig: sandbox.zig:1771-1780
+test "a sandbox Ubuntu's AppArmor blocks names the set-up page, another failure does not" {
+    let said: [u8] = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+    assert awl.zig.ends_with(ubuntu_hint("1\n", said), "docs/ubuntu.md")
+    assert awl.zig.ends_with(ubuntu_hint("1\n", "bwrap: setting up uid map: Permission denied"), "docs/ubuntu.md")
+    assert awl.zig.eql("", ubuntu_hint("0\n", said))
+    assert awl.zig.eql("", ubuntu_hint("1\n", "bwrap: Can't find source path /x: No such file or directory"))
+}
+
+/// `script` by /bin/sh; its $1 is `d`.
+priv fn t_sh(d: [u8], script: [u8]) needs { awl.os.Os } {
+    let argv = awl.sys.Args.of(["/bin/sh", "-ec"])
+    argv.add(script)
+    argv.add("sh")
+    argv.add(d)
+    let env = awl.sys.Args.of(["PATH=/usr/bin:/bin"])
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.sys.execve("/bin/sh", argv, env)
+        awl.os.L.exit_now(127)
+    }
+    assert awl.sys.wait_pid(pid) == 0
+}
+
+/// `text` with every `d` written @D.
+priv fn t_masked(text: [u8], d: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let at: u64 = 0
+    while awl.zig.index_of_pos(text, at, d) is .Some(i) {
+        awl.zig.append(mut out, text[at..i])
+        awl.zig.append(mut out, "@D")
+        at = i + d.len()
+    }
+    awl.zig.append(mut out, text[at..])
+    out
+}
+
+/// The two texts are the same; else the first line that differs is shown.
+priv fn t_same(got: [u8], want: [u8]) needs { awl.os.Os } {
+    if awl.zig.eql(got, want) { return }
+    let i = awl.zig.index_of_diff(got, want) ?? 0
+    let from = if awl.zig.last_index_of_scalar(got[0..i], '\n') is .Some(x) { x + 1 } else { 0 }
+    awl.sys.show(2, awl.buf.format("at byte {d}\ngot:  {s}\nwant: {s}\n", [.U(i), .S(got[from..std.num.min(from + 600, got.len())]), .S(want[from..std.num.min(from + 600, want.len())])]))
+    assert false
+}
+
+priv fn t_bool(x: bool) -> [u8] { if x { awl.zig.b("true") } else { awl.zig.b("false") } }
+
+priv fn t_names(mut w: awl.buf.Buf, what: [u8], xs: [bool]) {
+    w.add(what)
+    for i in 0..guarded_n { if xs[i] { w.print(" {s}", [.S(guarded[i])]) } }
+    w.add("\n")
+}
+
+priv fn t_flags(a: awl.app.App, mut w: awl.buf.Buf) {
+    t_names(mut w, "absent", a.sandbox.absent)
+    t_names(mut w, "had", a.sandbox.had)
+    t_names(mut w, "away", a.sandbox.away)
+    w.add("links")
+    for i in 0..guarded_n { if a.sandbox.links[i].len() > 0 { w.print(" {s}={s}", [.S(guarded[i]), .S(a.sandbox.links[i])]) } }
+    w.print("\nquiet {s} stale {s}\n", [.S(t_bool(a.sandbox.quiet)), .S(t_bool(a.sandbox.stale))])
+}
+
+/// setup() with HOME=<d>/home and `env`, and what it left in the State.
+priv fn t_setup(mut a: awl.app.App, mut w: awl.buf.Buf, d: [u8], name: [u8], project: [u8], env: [[u8]]) needs { awl.os.Os } {
+    let e: Vec<Vec<u8>> = [awl.buf.format("HOME={s}/home", [.S(d)])]
+    for x in env { e.push(x.to_vec()) }
+    a.sys.envp = move e
+    a.sandbox.quiet = true
+    a.sandbox.stale = false
+    setup(mut a, awl.testing.join(d, project))
+    w.print("== {s}\nhome {s} root {s}\n", [.S(name), .S(a.sandbox.home), .S(a.sandbox.root)])
+    w.print("on {s} missing {s} enforce {s} chosen {s} net {s} no_net {s} config {s} {s}\n", [.S(t_bool(a.sandbox.on)), .S(t_bool(a.sandbox.missing)), .S(t_bool(a.sandbox.enforce)), .S(t_bool(a.sandbox.chosen)), .S(t_bool(a.sandbox.net)), .S(t_bool(a.sandbox.no_net)), .S(t_bool(a.sandbox.in_config[0])), .S(t_bool(a.sandbox.in_config[1]))])
+    w.print("sessions {s} sockets {s}\ngitdir {s}\nops {d} {s}\n", [.S(a.sandbox.sessions), .S(a.sandbox.keep_sockets), .S(a.sandbox.gitdir), .U(a.sandbox.ops_h.len()), .S(t_bool(a.sandbox.ops_full))])
+    t_flags(a, mut w)
+}
+
+const t_layouts: str = r#"cd "$1"; mkdir -p home plain/.git/objects plain/.git/refs plain/.git/hooks none/objects none/refs both/.git both/objects both/refs
+echo x > plain/.git/HEAD; echo x > plain/.git/config; echo hi > plain/AGENTS.md; ln -s ../x plain/.agents; ln -s AGENTS.md plain/GEMINI.md
+echo x > none/HEAD; echo x > none/AGENTS.md; echo x > both/HEAD
+mkdir -p main/.git/objects main/.git/refs main/.git/worktrees/w1 main/.git/worktrees/w2 main/.git/worktrees/w3 w1 w2 w3
+echo x > main/.git/HEAD; echo x > main/.git/config
+for w in w1 w2 w3; do echo "gitdir: $1/main/.git/worktrees/$w" > $w/.git; echo ../.. > main/.git/worktrees/$w/commondir; echo "$1/$w/.git" > main/.git/worktrees/$w/gitdir; done
+echo "$1/other/.git" > main/.git/worktrees/w2/gitdir
+printf 'gitdir: ../main/.git/worktrees/w3\r\n' > w3/.git; printf '../../../../w3/.git' > main/.git/worktrees/w3/gitdir
+mkdir -p super/.git/modules/s super/s; echo 'gitdir: ../.git/modules/s' > super/s/.git; printf '[core]\n\tbare = false\n\tworktree = ../../../s\n' > super/.git/modules/s/config
+mkdir -p bare/objects bare/refs bare/worktrees/in bare/in; echo x > bare/HEAD; echo x > bare/config
+echo "gitdir: $1/bare/worktrees/in" > bare/in/.git; echo ../.. > bare/worktrees/in/commondir; echo "$1/bare/in/.git" > bare/worktrees/in/gitdir
+mkdir -p linked; ln -s ../plain/.git linked/.git; mkdir -p cfg/awl; echo x > cfg/awl/SYSTEM.md
+mkdir -p broken; echo nothing > broken/.git"#
+
+const t_setup_want: str = r#"== plain
+home @D/home root @D/plain
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/plain/.git
+ops 0 false
+absent /.git/config.worktree /.git/commondir /HEAD /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale false
+== no repository
+home @D/home root @D/none
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /AGENTS.md
+away
+links
+quiet true stale false
+== HEAD, objects and refs
+home @D/home root @D/both
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/both/.git
+ops 0 false
+absent /.git/config /.git/config.worktree /.git/hooks /.git/commondir /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /HEAD
+away
+links
+quiet true stale false
+== worktree
+home @D/home root @D/w1
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/main/.git
+ops 0 false
+absent /.git/config.worktree /.git/hooks /.git/commondir /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config
+away
+links
+quiet true stale false
+== worktree the repository does not name
+home @D/home root @D/w2
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git
+away
+links
+quiet true stale false
+== worktree, relative
+home @D/home root @D/w3
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/main/.git
+ops 0 false
+absent /.git/config.worktree /.git/hooks /.git/commondir /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config
+away
+links
+quiet true stale false
+== submodule
+home @D/home root @D/super/s
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git
+away
+links
+quiet true stale false
+== inside a bare repository
+home @D/home root @D/bare/in
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git
+away
+links
+quiet true stale false
+== a linked .git
+home @D/home root @D/linked
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/plain/.git
+ops 0 false
+absent /.git/config.worktree /.git/commondir /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks
+away
+links /.git=../plain/.git
+quiet true stale false
+== a .git that says nothing
+home @D/home root @D/broken
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git
+away
+links
+quiet true stale false
+== awl's config folder
+home @D/home root @D/cfg/awl
+on true missing false enforce true chosen false net false no_net false config true false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir 
+ops 0 false
+absent /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml /APPEND_SYSTEM.md
+had /SYSTEM.md
+away
+links
+quiet true stale false
+== the network on
+home @D/home root @D/plain
+on true missing false enforce true chosen false net true no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets /a:/b
+gitdir @D/plain/.git
+ops 0 false
+absent /.git/config.worktree /.git/commondir /HEAD /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale false
+== no network
+home @D/home root @D/plain
+on true missing false enforce true chosen true net false no_net true config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/plain/.git
+ops 0 false
+absent /.git/config.worktree /.git/commondir /HEAD /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale false
+== off
+home @D/home root @D/plain
+on false missing false enforce false chosen true net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/plain/.git
+ops 0 false
+absent
+had
+away
+links
+quiet true stale false
+"#
+
+test "zig 0.16: what setup finds: the git folder, the guarded paths, the settings" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let w = awl.buf.Buf.init(1 << 20)
+        t_sh(d, t_layouts)
+        let none: [[u8]] = []
+        t_setup(mut a, mut w, d, "plain", "plain", none)
+        t_setup(mut a, mut w, d, "no repository", "none", none)
+        t_setup(mut a, mut w, d, "HEAD, objects and refs", "both", none)
+        t_setup(mut a, mut w, d, "worktree", "w1", none)
+        t_setup(mut a, mut w, d, "worktree the repository does not name", "w2", none)
+        t_setup(mut a, mut w, d, "worktree, relative", "w3", none)
+        t_setup(mut a, mut w, d, "submodule", "super/s", none)
+        t_setup(mut a, mut w, d, "inside a bare repository", "bare/in", none)
+        t_setup(mut a, mut w, d, "a linked .git", "linked", none)
+        t_setup(mut a, mut w, d, "a .git that says nothing", "broken", none)
+        let cfg = awl.buf.format("XDG_CONFIG_HOME={s}/cfg", [.S(d)])
+        t_setup(mut a, mut w, d, "awl's config folder", "cfg/awl", [cfg])
+        t_setup(mut a, mut w, d, "the network on", "plain", ["AWL_SANDBOX_NET=on", "AWL_SANDBOX=", "AWL_SANDBOX_SOCKETS=/a:/b"])
+        t_setup(mut a, mut w, d, "no network", "plain", ["AWL_SANDBOX_NET=on", "AWL_NETWORK=off", "AWL_SANDBOX=on"])
+        t_setup(mut a, mut w, d, "off", "plain", ["AWL_SANDBOX=off"])
+        t_same(t_masked(w.items(), d), t_setup_want)
+    }
+}
+
+priv fn t_list(mut w: awl.buf.Buf, what: [u8], xs: [u64]) {
+    w.add(what)
+    for i in xs { w.print(" {s}", [.S(guarded[i])]) }
+    w.add("\n")
+}
+
+priv fn t_sweep(mut a: awl.app.App, mut w: awl.buf.Buf, name: [u8], busy: bool) needs { awl.os.Os } {
+    let s = sweep_guarded(mut a, busy)
+    w.print("== {s}\n", [.S(name)])
+    t_list(mut w, "moved", s.moved)
+    t_list(mut w, "stuck", s.stuck)
+    t_list(mut w, "back", s.back)
+    t_names(mut w, "changed", a.sandbox.changed)
+    t_flags(a, mut w)
+}
+
+const t_sweep_want: str = r#"== plain
+home @D/home root @D/plain
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/plain/.git
+ops 0 false
+absent /.git/config.worktree /.git/commondir /HEAD /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale false
+== the user's, while quiet
+moved
+stuck
+back
+changed
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale true
+== a command's
+moved /.git/commondir /.mise.toml /.mise
+stuck
+back
+changed
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml
+away
+links /GEMINI.md=AGENTS.md /.agents=../x
+quiet true stale false
+== a second one, a changed link, a removed one; busy
+moved /.mise.toml
+stuck
+back /GEMINI.md /.agents
+changed /GEMINI.md /.agents
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml
+away /GEMINI.md
+links /.agents=elsewhere
+quiet false stale true
+== it is back, and HEAD counts now
+moved /HEAD
+stuck
+back /GEMINI.md
+changed
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml
+away
+links /.agents=elsewhere
+quiet true stale true
+== nothing since
+moved
+stuck
+back
+changed
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml
+away
+links /.agents=elsewhere
+quiet true stale true
+== allowed
+absent /.git/config.worktree /.git/commondir /HEAD /.mise.toml /.mise.local.toml /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git /.git/config /.git/hooks /AGENTS.md /GEMINI.md /.agents /mise.toml /mise.local.toml /.mise
+away
+links /.agents=elsewhere
+quiet false stale true
+.agents
+.git
+.mise.awl-refused
+.mise.toml.awl-refused
+.mise.toml.awl-refused-R
+AGENTS.md
+GEMINI.md
+HEAD.awl-refused
+mise.toml
+objects
+refs
+HEAD
+commondir.awl-refused
+config
+hooks
+objects
+refs
+"#
+
+test "zig 0.16: guarded paths a command made are moved aside, the user's stay" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let w = awl.buf.Buf.init(1 << 20)
+        t_sh(d, t_layouts)
+        let none: [[u8]] = []
+        t_setup(mut a, mut w, d, "plain", "plain", none)
+        t_sh(d, r#"cd "$1/plain"; echo x > mise.toml"#)
+        t_sweep(mut a, mut w, "the user's, while quiet", false)
+        a.sandbox.stale = false
+        acting(mut a)
+        t_sh(d, r#"cd "$1/plain"; echo x > .mise.toml; mkdir .mise; ln -s nowhere .git/commondir; echo x > HEAD"#)
+        t_sweep(mut a, mut w, "a command's", false)
+        acting(mut a)
+        t_sh(d, r#"cd "$1/plain"; echo x > .mise.toml; ln -sfn elsewhere .agents; rm GEMINI.md"#)
+        t_sweep(mut a, mut w, "a second one, a changed link, a removed one; busy", true)
+        t_sh(d, r#"cd "$1/plain"; echo x > GEMINI.md; mkdir objects refs"#)
+        t_sweep(mut a, mut w, "it is back, and HEAD counts now", false)
+        t_sweep(mut a, mut w, "nothing since", false)
+        acting(mut a)
+        allow_guarded(mut a, awl.testing.join(d, "plain/mise.local.toml"))
+        allow_guarded(mut a, awl.testing.join(d, "plain/.mise/config"))
+        w.add("== allowed\n")
+        t_flags(a, mut w)
+        t_sh(d, r#"cd "$1/plain"; ls -A | sed 's/refused-.*/refused-R/' > ../ls; ls -A .git >> ../ls"#)
+        w.add(awl.testing.read_file(awl.testing.join(d, "ls")))
+        t_same(t_masked(w.items(), d), t_sweep_want)
+    }
+}
+
+/// sweep_ops, its reports sorted: the order of `worktrees` is the file system's.
+priv fn t_sweep_ops(mut a: awl.app.App, mut w: awl.buf.Buf) needs { awl.os.Os } {
+    let said: Vec<Vec<u8>> = []
+    sweep_ops(mut a) { mut _x, p, ok => said.push(awl.buf.format("{s} {s}\n", [.S(p), .S(t_bool(ok))])) }
+    said.sort_by { x, y => if awl.zig.less_than(x, y) { .Less } else if awl.zig.eql(x, y) { .Equal } else { .Greater } }
+    for s in said { w.add(s) }
+}
+
+const t_ops_made: str = r#"cd "$1"; mkdir -p home p/.git/objects p/.git/refs p/.git/rebase-merge p/.git/sequencer p/.git/worktrees/a/rebase-merge p/.git/worktrees/b/sequencer p/.git/worktrees/.c/sequencer p/.git/worktrees/e
+printf 'pick 1 a\n  exec make\n# exec no\n\nx ls\nupdate-ref r\nb\n\tpicky 2\n' > p/.git/rebase-merge/git-rebase-todo
+echo ort > p/.git/rebase-merge/strategy; echo > p/.git/rebase-merge/strategy_opts
+printf '[options]\n\tstrategy = "ours"\n\tstrategy=./x\n\tStrategy-Option = theirs\n\tedit = true\n strategy\n' > p/.git/sequencer/opts
+echo pick > p/.git/worktrees/a/rebase-merge/git-rebase-todo; echo 'options.strategy-option=x' > p/.git/worktrees/.c/sequencer/opts"#
+
+const t_ops_more: str = r#"cd "$1"; echo 'exec rm' >> p/.git/rebase-merge/git-rebase-todo; printf '\tstrategy = subtree\n' >> p/.git/sequencer/opts
+echo ./evil > p/.git/worktrees/a/rebase-merge/strategy; ln -s /dev/null p/.git/worktrees/b/sequencer/opts; echo x > p/.git/worktrees/e/sequencer"#
+
+const t_ops_want: str = r#"== record
+home @D/home root @D/p
+on true missing false enforce true chosen false net false no_net false config false false
+sessions @D/home/.local/state/awl/sessions sockets 
+gitdir @D/p/.git
+ops 11 false
+absent /.git/config /.git/config.worktree /.git/hooks /.git/commondir /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
+had /.git
+away
+links
+quiet true stale false
+== nothing new
+== new ones
+@D/p/.git/rebase-merge true
+@D/p/.git/worktrees/a/rebase-merge true
+@D/p/.git/worktrees/b/sequencer true
+@D/p/.git/worktrees/e/sequencer true
+== again
+== full: a folder that was there keeps what it holds
+@D/p/.git/worktrees/a/sequencer true
+@D/p/.git/rebase-merge true
+"#
+
+test "zig 0.16: an unfinished git operation that would run something new is moved aside as awl ends" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let w = awl.buf.Buf.init(1 << 20)
+        t_sh(d, t_ops_made)
+        let none: [[u8]] = []
+        t_setup(mut a, mut w, d, "record", "p", none)
+        w.add("== nothing new\n")
+        t_sweep_ops(mut a, mut w)
+        t_sh(d, t_ops_more)
+        w.add("== new ones\n")
+        t_sweep_ops(mut a, mut w)
+        w.add("== again\n")
+        t_sweep_ops(mut a, mut w)
+        t_sh(d, r#"cd "$1/p/.git"; mkdir rebase-merge; echo ./s > rebase-merge/strategy; head -c 262144 /dev/zero > worktrees/a/sequencer"#)
+        a.sandbox.ops_full = true
+        w.add("== full: a folder that was there keeps what it holds\n")
+        t_sweep_ops(mut a, mut w)
+        a.sandbox.ops_full = false
+        t_sweep_ops(mut a, mut w)
+        t_same(t_masked(w.items(), d), t_ops_want)
+    }
+}
+
+test "an operation's file that is too long is refused, one byte less is read; 4096 lines fill the memory" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        t_sh(d, r#"cd "$1"; mkdir rebase-merge sequencer; head -c 262144 /dev/zero | tr '\0' '\n' > rebase-merge/git-rebase-todo; head -c 262143 /dev/zero | tr '\0' '\n' > sequencer/opts"#)
+        assert op_runs(mut a, d, "rebase-merge", false) && !op_runs(mut a, d, "sequencer", false)
+        assert a.sandbox.op_text.len() == op_text_cap && a.sandbox.ops_h.len() == 0 // back in the State; nothing recorded
+        for i in 0..ops_max { let _ = op_line(mut a, "/d", "/d/f", awl.buf.format("{d}", [.U(i)]), true) }
+        assert a.sandbox.ops_h.len() == ops_max && !a.sandbox.ops_full
+        assert !op_line(mut a, "/d", "/d/f", "0", true) && !a.sandbox.ops_full // there already
+        assert !op_line(mut a, "/d", "/d/f", "x", true) && a.sandbox.ops_full && a.sandbox.ops_h.len() == ops_max
+        assert op_line(mut a, "/d", "/d/f", "x", false) && !op_line(mut a, "/d", "/d/f", "4095", false)
+    }
+}
+
+const t_describe_want: str = r#"sandbox off
+no sandbox: install bubblewrap to let the model run commands (or AWL_SANDBOX=off)
+no sandbox: AWL_SANDBOX=docker and the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker (install Docker, or AWL_SANDBOX=off)
+sandbox: writes only to the project, /tmp and caches; network off (bash network: true asks the user for one command)
+sandbox: writes only to the project, /tmp and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; network off (AWL_NETWORK=off: a command with network: true is refused)
+sandbox: writes only to the project (which is your whole home folder: start awl inside a project to narrow it), /tmp and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; network on
+sandbox: on
+sandbox: writes only to the project (which is your whole home folder: start awl inside a project to narrow it), /tmp and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; 1 path the user hid (AWL_SANDBOX_HIDE) cannot be read or changed (a hidden file is a device, a hidden folder empty): git commands that touch one fail; add files to git by name, and never remove a hidden path from git or the index; network on
+sandbox: writes only to the project (which is your whole home folder: start awl inside a project to narrow it), /tmp and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; 2 paths the user hid (AWL_SANDBOX_HIDE) cannot be read or changed (a hidden file is a device, a hidden folder empty): git commands that touch one fail; add files to git by name, and never remove a hidden path from git or the index; network on
+sandbox: commands run in a Docker container of the image img:1 (its programs, not the host's; the project and the folders awl shows are at their host paths); writes only to the project (which is your whole home folder: start awl inside a project to narrow it), /tmp and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; network on
+sandbox: commands run in a Docker container of the image img:1, arm64 (its programs, not the host's; the project and the folders awl shows are at their host paths); writes only to the project (which is your whole home folder: start awl inside a project to narrow it), a /tmp of its own and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; network on
+sandbox: writes only to the project (which is your whole home folder: start awl inside a project to narrow it), a /tmp of its own and caches; the rest of the home folder is hidden except toolchains and AWL_SANDBOX_HOME paths; network on
+"#
+
+priv fn t_say(a: awl.app.App, mut w: awl.buf.Buf, cap: u64) { w.print("{s}\n", [.S(describe(a, cap))]) }
+
+test "zig 0.16: describe says what the sandbox is" {
+    let a = awl.app.App.new()
+    let w = awl.buf.Buf.init(1 << 20)
+    a.sandbox.enforce = true
+    t_say(a, mut w, 2000)
+    a.sandbox.missing = true
+    t_say(a, mut w, 2000)
+    a.sandbox.backend = .docker
+    t_say(a, mut w, 2000)
+    a.sandbox.backend = .bwrap
+    a.sandbox.missing = false
+    a.sandbox.on = true
+    a.sandbox.root = b"/p".to_vec()
+    a.sandbox.home = b"/h".to_vec()
+    t_say(a, mut w, 2000)
+    a.sandbox.closed = true
+    a.sandbox.no_net = true
+    t_say(a, mut w, 2000)
+    a.sandbox.root = b"/h".to_vec()
+    a.sandbox.net = true
+    t_say(a, mut w, 2000)
+    a.sandbox.root = b"/".to_vec()
+    t_say(a, mut w, 20)
+    a.sandbox.hide.push(b"/a".to_vec())
+    t_say(a, mut w, 2000)
+    a.sandbox.hide.push(b"/b".to_vec())
+    t_say(a, mut w, 2000)
+    a.sandbox.backend = .docker
+    a.docker.config.image = b"img:1".to_vec()
+    a.docker.config.tmp_mb = 0
+    a.sandbox.hide.clear()
+    t_say(a, mut w, 2000)
+    a.docker.config.tmp_mb = 5
+    a.docker.image_arch = b"arm64".to_vec()
+    t_say(a, mut w, 2000)
+    a.docker.config.image = awl.zigref.rep("i", 400)
+    t_say(a, mut w, 2000)
+    assert awl.zig.eql(w.items(), t_describe_want)
+}
+
+test "unusable: not when the user chose, or there is no sandbox to ask for; what a failed start is said as" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        assert unusable(mut a) is .None
+        a.sandbox.enforce = true
+        a.sandbox.missing = true
+        assert awl.zig.eql(unusable(mut a) ?? Vec.new(), "the model's commands run in a bubblewrap sandbox and /usr/bin/bwrap is missing (install bubblewrap)")
+        a.sandbox.chosen = true
+        assert unusable(mut a) is .None
+        a.sandbox.chosen = false
+        a.sandbox.backend = .docker
+        assert unusable(mut a) is .None
+        // the texts: Zig's formats, by hand
+        assert awl.zig.eql(unusable_text("the sandbox did not start: bwrap: no", ". H"), "the model's commands run in a bubblewrap sandbox, which cannot start here (bwrap: no. H)")
+        assert awl.zig.eql(unusable_text(awl.zigref.rep("x", 600), ""), "the model's commands run in a bubblewrap sandbox, which cannot start here")
+        assert awl.zig.eql(probe_text(" bwrap: no\n", 50), "bwrap: no")
+        assert awl.zig.eql(probe_text("\r\n", 50), "bwrap exited without saying why")
+        assert awl.zig.eql(probe_text("", 20000), "bwrap did not finish in 20 s")
+        assert awl.zig.eql(probe_text("x\n", 20000), "bwrap did not finish in 20 s: x")
+    }
+}
+
+test "probe: bubblewrap itself is asked, and its descriptors are closed" {
+    provide { awl.os.Os } {
+        if !awl.sys.exists(bwrap) { return }
+        let a = awl.app.App.new()
+        let before = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        // the same command by hand says whether this machine can
+        let can = awl.os.L.fork()
+        if can == 0 {
+            let null_ = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+            let _ = awl.os.L.dup2(null_, 2)
+            let _ = awl.sys.execve(bwrap, awl.sys.Args.of([bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--new-session", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "/bin/sh", "-c", ":"]), awl.sys.Args.new())
+            awl.os.L.exit_now(127)
+        }
+        let ok = awl.sys.wait_pid(can) == 0
+        assert (probe(mut a) is .None) == ok
+        let after = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        assert after.r == before.w + 1 && after.w == before.w + 2
+        for fd in [before.r, before.w, after.r, after.w] { awl.sys.close(fd) }
+    }
+}
+
+test "scratch: in the session folder when there is one, else in /tmp" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let b: [u8; 200] = [0; 200]
+        let pid = awl.os.L.getpid().to_i64()
+        let n = scratch(a, mut b, "x") ?? 0
+        assert awl.zig.eql(b[0..n], awl.buf.format("/tmp/.awl-{d}-x", [.I(pid)])) && b[n] == 0
+        a.sandbox.sessions = d.clone()
+        let k = scratch(a, mut b, "x") ?? 0
+        assert awl.zig.eql(b[0..k], awl.buf.format("{s}/.awl-{d}-x", [.S(d), .I(pid)]))
+        a.sandbox.sessions = b"/nonexistent-awl".to_vec()
+        assert (scratch(a, mut b, "x") ?? 0) == n
+        assert scratch(a, mut b[0..10], "x") is .None
+    }
+}

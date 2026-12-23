@@ -1,0 +1,407 @@
+/// Tests of awl.sandbox's unit 4 (src/sandbox_argv.blood): the Zig tests of bubblewrap's options, the
+/// sockets and the terminals, then what those do not reach.
+namespace awl.sandbox
+
+/// A folder of a test's own outside /tmp, where a home is hidden: the working folder, as the Zig tests
+/// have it. "": it is under /tmp (or /run) itself, or longer than `max`.
+priv fn argv_dir(name: [u8], max: u64) -> Vec<u8> needs { awl.os.Os } {
+    let cb: [u8; 4096] = [0; 4096]
+    if awl.os.L.getcwd(mut cb) == 0 { return Vec.new() }
+    let d = awl.buf.format("{s}/.{s}-{d}", [.S(awl.os.cstr(cb)), .S(name), .U(awl.os.L.getpid().to_u64())])
+    if under(d, "/tmp") || under(d, "/run") || d.len() > max { return Vec.new() }
+    d
+}
+priv fn argv_join(d: [u8], sub: [u8]) -> Vec<u8> { awl.zig.concat([d, sub]) }
+priv fn argv_mkdir(p: [u8]) needs { awl.os.Os } { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(p), 448) } // 0o700
+/// Zig: `S.m.find(p).?`.
+priv fn argv_at(m: awl.docker.Mounts, p: [u8]) -> u64 { m.find(p) ?? awl.zig.never() }
+
+test "sandbox: AWL_SANDBOX=docker mounts what bubblewrap would: the project, the guarded files read-only, an empty read-only home with its caches" {
+    provide { awl.os.Os } {
+        // (not under /tmp: a home there is not hidden, commands write /tmp anyway)
+        let d = argv_dir("awl-docker-test", 3000)
+        if d.len() == 0 { return }
+        defer awl.testing.remove_tree(d)
+        // (with the caches host_caches_ makes, so that all of it is removed after)
+        for p in ["", "/h", "/h/.cache", "/h/.cache/zig", "/h/.cache/pre-commit", "/h/.cache/awl-sandbox", "/h/.cache/awl-sandbox/zig", "/h/.ssh", "/h/p", "/h/p/.git", "/h/p/.git/hooks"] { argv_mkdir(argv_join(d, p)) }
+        for f in ["/h/.ssh/id", "/h/p/.git/config", "/h/p/AGENTS.md"] { awl.testing.write_file(argv_join(d, f), "") }
+        let h = argv_join(d, "/h")
+        let r = argv_join(d, "/h/p")
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        test_home(mut a, h, r, [])
+        assert a.sandbox.closed
+        a.sandbox.gitdir = argv_join(r, "/.git")
+        let x = Args.init()
+        options(mut a, mut x, false)
+        defer if x.git_fd > 0 { awl.sys.close(x.git_fd) }
+        let m = awl.docker.Mounts.init()
+        awl.docker.translate(a, x.v, mut m, "")
+        assert !x.overflow && !m.overflow
+        let proj = argv_at(m, r)
+        assert !m.v[proj].tmpfs && !m.v[proj].ro && awl.zig.eql(m.v[proj].src, r)
+        for g in ["/.git/config", "/AGENTS.md", "/.git/hooks"] {
+            let k = argv_at(m, argv_join(r, g))
+            assert m.v[k].ro && !m.v[k].tmpfs
+        }
+        assert m.v[argv_at(m, h)].tmpfs && m.v[argv_at(m, h)].ro // the home: empty and read-only
+        assert !m.v[argv_at(m, argv_join(h, "/.cache"))].tmpfs
+        assert m.find(argv_join(h, "/.ssh")).is_none() // nothing of it there to hide
+        // the host's zig cache swapped for commands' own, which is a mount point too; pre-commit's read-only
+        let zc = argv_at(m, argv_join(h, "/.cache/zig"))
+        assert !m.v[zc].ro && awl.zig.ends_with(m.v[zc].src, "/.cache/awl-sandbox/zig")
+        assert m.find(argv_join(h, "/.cache/awl-sandbox/zig")).is_some()
+        assert m.find(argv_join(h, "/.cache/awl-sandbox")).is_some()
+        assert m.v[argv_at(m, argv_join(h, "/.cache/pre-commit"))].ro
+        assert !m.v[argv_at(m, "/tmp")].tmpfs
+        for y in m.v { assert !under(y.dst, "/proc") && !under(y.dst, "/dev") && !awl.zig.eql(y.dst, "/") }
+    }
+}
+
+priv fn setting_text(key: [u8], value: [u8], cap: u64) -> Vec<u8> {
+    let b: [u8; 200] = [0; 200]
+    let n = git_setting(key, value, mut b[0..cap]) ?? return std.bytes.of_str("null")
+    b[0..n].to_vec()
+}
+
+test "sandbox: a git setting is written so that git reads the same value" {
+    assert awl.zig.eql(setting_text("filter.a.b.clean", "x \"y\" \\ #z", 200), "[filter \"a.b\"]\n\tclean = \"x \\\"y\\\" \\\\ #z\"\n")
+    assert awl.zig.eql(setting_text("user.name", "A\nB", 200), "[user]\n\tname = \"A\\nB\"\n")
+    // (not in the Zig test) no '.', and one byte too few
+    assert awl.zig.eql(setting_text("user", "x", 200), "null")
+    assert awl.zig.eql(setting_text("a.b", "c", 14), "[a]\n\tb = \"c\"\n") && awl.zig.eql(setting_text("a.b", "c", 12), "null")
+}
+
+/// only_sockets of the folder `d`.
+priv fn only(d: [u8]) -> bool needs { awl.os.Os } {
+    let fd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
+    defer awl.sys.close(fd)
+    only_sockets(fd)
+}
+/// A socket at `p`, bound: its descriptor.
+priv fn sock_at(p: [u8]) -> i32 needs { awl.os.Os } {
+    let fd = awl.os.L.socket(awl.os.AF_UNIX, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
+    assert awl.os.L.bind_un(fd, awl.os.SockAddrUn.of(p), 110) == 0
+    fd
+}
+
+test "sandbox: a folder of nothing but sockets is one to hide whole" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        assert !only(dir) // empty: nothing to hide
+        for f in ["/a.sock", "/b.sock"] { awl.sys.close(sock_at(argv_join(dir, f))) }
+        assert only(dir)
+        argv_mkdir(argv_join(dir, "/sub"))
+        assert !only(dir) // a folder in it: shown, its sockets hidden one by one
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(argv_join(dir, "/sub")), awl.os.AT_REMOVEDIR)
+        awl.testing.write_file(argv_join(dir, "/file"), "")
+        assert !only(dir) // a file in it: shown
+    }
+}
+
+/// mask_listed with these settings.
+priv fn listed_args(a: awl.app.App) -> Args needs { awl.os.Os } {
+    let x = Args.init()
+    mask_listed(a, mut x)
+    x
+}
+
+test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any depth, unless AWL_SANDBOX_SOCKETS keeps it" {
+    provide { awl.os.Os } {
+        let d = argv_dir("awl-sock", 80) // (a socket path fits 107 bytes)
+        if d.len() == 0 { return }
+        defer awl.testing.remove_tree(d)
+        for s in ["", "/a", "/a/b", "/a/b/c", "/a/b/c/d"] { argv_mkdir(argv_join(d, s)) }
+        let p = argv_join(d, "/a/b/c/d/s.sock")
+        let fd = sock_at(p)
+        defer awl.sys.close(fd)
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        test_home(mut a, "", "/nonexistent-root", [])
+        let r = real_of(p) // (masked where it really is: the working folder may be reached through a link)
+        assert listed_args(a).has(r)
+        a.sandbox.keep_sockets = p.clone()
+        assert !listed_args(a).has(r)
+        a.sandbox.keep_sockets = []
+        // in the project it is the project's own, unless the project holds the home folder or it is a terminal's
+        let rd = real_of(d)
+        test_home(mut a, "/nonexistent-home", rd, [])
+        assert !listed_args(a).has(r)
+        test_home(mut a, rd, rd, [])
+        assert listed_args(a).has(r)
+        test_home(mut a, "/nonexistent-home", rd, [])
+        a.sys.envp = [argv_join("HERDR_SOCKET_PATH=", p)]
+        let x = Args.init()
+        x.add_all(["bwrap", "--bind", rd, rd])
+        mask_terms(mut a, mut x)
+        let m = awl.docker.Mounts.init()
+        awl.docker.translate(a, x.v, mut m, "") // AWL_SANDBOX=docker gets the same mask
+        assert awl.zig.eql(m.v[argv_at(m, r)].src, "/dev/null")
+        assert a.sandbox.term_ids.len() == 1 // (the table read back)
+        assert !terms(mut a, mut x, false, -1)
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0) // the server started again
+        let fd2 = sock_at(p)
+        defer awl.sys.close(fd2)
+        assert terms(mut a, mut x, false, -1)
+    }
+}
+
+priv fn term_text(a: awl.app.App, i: u64) -> Vec<u8> needs { awl.os.Os } { term_at(a, i) ?? std.bytes.of_str("null") }
+
+test "sandbox: where the terminals' control sockets are" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["TMUX=/tmp/a,b/s,12,0", "HERDR_SOCKET_PATH=/x/h.sock", "XDG_CONFIG_HOME=/c", "TMUX_TMPDIR=rel"])
+        assert awl.zig.eql(term_text(a, 0), "/c/herdr")
+        assert awl.zig.eql(term_text(a, 2), "null") // (tmux takes no relative one either)
+        assert awl.zig.eql(term_text(a, 5), "/x/h-client.sock")
+        assert awl.zig.eql(term_text(a, 7), "/tmp/a,b/s")
+        // (not in the Zig test)
+        a.sandbox.home = std.bytes.of_str("/home/u")
+        assert awl.zig.eql(term_text(a, 1), "/home/u/.config/herdr") && awl.zig.eql(term_text(a, 4), "/x/h.sock") && awl.zig.eql(term_text(a, 6), "null")
+        assert awl.zig.eql(term_text(a, 3), awl.buf.format("/tmp/tmux-{d}", [.U(awl.os.L.getuid().to_u64())]))
+        awl.sys.set_envp(mut a, ["TMUX=/s", "TMUX_TMPDIR=/t", "HERDR_SOCKET_PATH=/x/h"])
+        assert awl.zig.eql(term_text(a, 7), "/s") && awl.zig.eql(term_text(a, 5), "/x/h-client.sock")
+        assert awl.zig.eql(term_text(a, 2), awl.buf.format("/t/tmux-{d}", [.U(awl.os.L.getuid().to_u64())]))
+        awl.sys.set_envp(mut a, ["TMUX=/s,1"])
+        assert awl.zig.eql(term_text(a, 7), "/s")
+    }
+}
+
+// ---- compared with the Zig code: scripts/zigref-options.zig ----
+
+/// The mounts of bubblewrap's command line that name something in `d`, "@" for its path.
+priv fn shown_args(mut out: Vec<Vec<u8>>, name: [u8], x: Args, d: [u8]) {
+    out.push(name.to_vec())
+    let i: u64 = 1
+    while i < x.v.len() {
+        let how = x.v[i].clone()
+        let data = awl.zig.ends_with(how, "-data")
+        let n: u64 = if data || awl.zig.ends_with(how, "bind") { 2 } else if awl.zig.starts_with(how, "--unshare") || awl.zig.eql(how, "--new-session") || awl.zig.eql(how, "--die-with-parent") { 0 } else { 1 }
+        if n > 0 && awl.zig.starts_with(x.v[i + n], d) {
+            let l = how
+            if data { awl.zig.append(mut l, " N") } else if n == 2 { awl.zig.append(mut l, at_sign(x.v[i + 1], d)) }
+            awl.zig.append(mut l, at_sign(x.v[i + n], d))
+            out.push(l)
+        }
+        i += n + 1
+    }
+}
+priv fn at_sign(s: [u8], d: [u8]) -> Vec<u8> {
+    if awl.zig.starts_with(s, d) { awl.zig.concat([" @", s[d.len()..]]) } else { awl.zig.concat([" ", s]) }
+}
+
+/// What scripts/zigref-options.zig prints.
+priv fn options_text() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    for s in [
+        "plain",
+        "--tmpfs @/h",
+        "--ro-bind-data N @/h/.gitconfig",
+        "--ro-bind @/h/.tool/bin @/h/.tool/bin",
+        "--bind @/h/p @/h/p",
+        "--bind @/h/.cache @/h/.cache",
+        "--bind @/h/p/.config @/h/p/.config",
+        "--bind @/h/p/.git @/h/p/.git",
+        "--bind @/h/p/.git/worktrees @/h/p/.git/worktrees",
+        "--bind @/h/p/.git/worktrees/w1 @/h/p/.git/worktrees/w1",
+        "--ro-bind @/h/p/.git/worktrees/w1/commondir @/h/p/.git/worktrees/w1/commondir",
+        "--ro-bind @/h/p/.git/worktrees/w1/gitdir @/h/p/.git/worktrees/w1/gitdir",
+        "--ro-bind @/h/p/.git/worktrees/w1/config.worktree @/h/p/.git/worktrees/w1/config.worktree",
+        "--ro-bind @/h/p/.git/config @/h/p/.git/config",
+        "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
+        "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
+        "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
+        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
+        "--remount-ro @/h",
+        "read-only",
+        "--tmpfs @/h",
+        "--ro-bind-data N @/h/.gitconfig",
+        "--ro-bind @/h/.tool/bin @/h/.tool/bin",
+        "--bind @/h/p @/h/p",
+        "--bind @/h/.cache @/h/.cache",
+        "--ro-bind @/h/p/.config @/h/p/.config",
+        "--bind @/shadow @/shadow",
+        "--ro-bind @/h/p/.git @/h/p/.git",
+        "--ro-bind @/h/p/.git/worktrees @/h/p/.git/worktrees",
+        "--ro-bind @/h/p/.git/worktrees/w1 @/h/p/.git/worktrees/w1",
+        "--ro-bind @/h/p/.git/worktrees/w1/commondir @/h/p/.git/worktrees/w1/commondir",
+        "--ro-bind @/h/p/.git/worktrees/w1/gitdir @/h/p/.git/worktrees/w1/gitdir",
+        "--ro-bind @/h/p/.git/worktrees/w1/config.worktree @/h/p/.git/worktrees/w1/config.worktree",
+        "--tmpfs @/h/p/.git/lfs",
+        "--ro-bind @/h/p/.git/config @/h/p/.git/config",
+        "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
+        "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
+        "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
+        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
+        "--remount-ro @/h",
+        "--remount-ro @/h/p",
+        "hidden, shown, locked",
+        "--tmpfs @/win",
+        "--tmpfs @/h",
+        "--ro-bind-data N @/h/.gitconfig",
+        "--ro-bind @/h/show @/h/show",
+        "--ro-bind @/h/.ssh @/h/.ssh",
+        "--bind @/h/p @/h/p",
+        "--bind @/rw @/rw",
+        "--bind @/h/.cache @/h/.cache",
+        "--bind @/h/p/sub @/h/p/sub",
+        "--bind @/h/p/.config @/h/p/.config",
+        "--ro-bind @/rw @/rw",
+        "--ro-bind @/h/p/sub @/h/p/sub",
+        "--tmpfs @/h/.ssh",
+        "--ro-bind @/h/.ssh @/h/.ssh",
+        "--tmpfs @/st",
+        "--ro-bind @/view @/view",
+        "--bind @/h/p/.git @/h/p/.git",
+        "--bind @/h/p/.git/worktrees @/h/p/.git/worktrees",
+        "--bind @/h/p/.git/worktrees/w1 @/h/p/.git/worktrees/w1",
+        "--ro-bind @/h/p/.git/worktrees/w1/commondir @/h/p/.git/worktrees/w1/commondir",
+        "--ro-bind @/h/p/.git/worktrees/w1/gitdir @/h/p/.git/worktrees/w1/gitdir",
+        "--ro-bind @/h/p/.git/worktrees/w1/config.worktree @/h/p/.git/worktrees/w1/config.worktree",
+        "--ro-bind @/h/p/.git/config @/h/p/.git/config",
+        "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
+        "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
+        "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
+        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
+        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
+        "--ro-bind /dev/null @/h/p/.env",
+        "--tmpfs @/h/p/sub/dir",
+        "--remount-ro @/h/p/sub/dir",
+        "--ro-bind /dev/null @/h/p/sub/secret",
+        "--remount-ro @/win",
+        "--remount-ro @/h",
+    ] { o.push(std.bytes.of_str(s)) }
+    o
+}
+
+test "zig 0.16: options: the mounts of the project and the home, in order, for three settings" {
+    provide { awl.os.Os } {
+        let d = argv_dir("awl-options-test", 2000) // (skipped under /tmp, as the Zig test of the same kind)
+        if d.len() == 0 { return }
+        defer awl.testing.remove_tree(d)
+        for p in ["", "/h", "/h/.cache", "/h/.cache/zig", "/h/.ssh", "/h/show", "/h/show/in", "/h/.tool", "/h/.tool/bin", "/rw", "/st", "/shadow", "/win", "/h/p", "/h/p/.git", "/h/p/.git/hooks", "/h/p/.git/lfs", "/h/p/.git/worktrees", "/h/p/.git/worktrees/w1", "/h/p/.config", "/h/p/sub", "/h/p/sub/dir"] { argv_mkdir(argv_join(d, p)) }
+        for f in ["/h/.ssh/id", "/view", "/h/p/AGENTS.md", "/h/p/.config/mise.toml", "/h/p/sub/secret", "/h/p/.env"] { awl.testing.write_file(argv_join(d, f), "") }
+        awl.testing.write_file(argv_join(d, "/h/p/.git/config"), "[extensions]\n\tworktreeConfig = true\n")
+        awl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/gitdir"), "/nonexistent/w/.git\n")
+        awl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/commondir"), "../..\n")
+        let got: Vec<Vec<u8>> = []
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        a.sandbox.home = argv_join(d, "/h")
+        a.sandbox.root = argv_join(d, "/h/p")
+        a.sys.envp = [awl.zig.concat(["PATH=/bin:", d, "/h/.tool/bin"])]
+        find_mounts(mut a)
+        a.sys.envp = []
+        a.sandbox.gitdir = argv_join(d, "/h/p/.git")
+        let x = Args.init()
+        options(mut a, mut x, false)
+        awl.sys.close(x.git_fd)
+        assert x.has("--unshare-net")
+        shown_args(mut got, "plain", x, d)
+
+        a.sandbox.ro_root = true
+        a.sandbox.extra_rw = argv_join(d, "/shadow")
+        x = Args.init()
+        options(mut a, mut x, true)
+        awl.sys.close(x.git_fd)
+        assert !x.has("--unshare-net")
+        shown_args(mut got, "read-only", x, d)
+
+        a.sandbox.ro_root = false
+        a.sandbox.extra_rw = []
+        a.sys.envp = [awl.zig.concat(["AWL_SANDBOX_WRITE=", d, "/rw"]), awl.zig.concat(["AWL_SANDBOX_HOME=", d, "/h/show:", d, "/h/.ssh"]), std.bytes.of_str("AWL_SANDBOX_HIDE=.env:sub/dir:sub/secret")]
+        find_mounts(mut a)
+        a.sandbox.sessions = argv_join(d, "/st")
+        a.session.view_path = argv_join(d, "/view")
+        let wb: [u8; 500] = [0; 500]
+        assert find_hidden(mut a, mut wb).is_none()
+        a.sys.envp = []
+        a.sandbox.wsl.push(argv_join(d, "/win"))
+        a.sandbox.locks.push(argv_join(d, "/rw"))
+        a.sandbox.locks.push(argv_join(d, "/h/p/sub"))
+        x = Args.init()
+        options(mut a, mut x, false)
+        awl.sys.close(x.git_fd)
+        shown_args(mut got, "hidden, shown, locked", x, d)
+
+        let want = options_text()
+        for i in 0..std.num.min(got.len(), want.len()) { assert awl.zig.eql(got[i], want[i]) }
+        assert got.len() == want.len()
+    }
+}
+
+// ---- beyond the Zig tests ----
+
+test "Args: 2040 arguments, 131072 bytes; what does not fit is an overflow" {
+    let x = Args.init()
+    for _ in 0..2040 { x.add("a") }
+    assert !x.overflow && x.v.len() == 2040
+    x.add("b")
+    assert x.overflow && x.v.len() == 2040 && !x.has("b")
+    let y = Args.init()
+    y.tmpfs(awl.zigref.rep("x", 131071))
+    assert !y.overflow && y.v.len() == 2
+    y.tmpfs("/late") // the whole group is left out
+    assert y.overflow && y.v.len() == 2
+}
+
+test "Name: 48 bytes are kept; join_ns leaves out a shared network" {
+    let n = Name {}
+    n.set("awl-1-ff")
+    assert awl.zig.eql(n.s(), "awl-1-ff")
+    n.set(awl.zigref.rep("n", 60))
+    assert n.s().len() == 48
+    let a = awl.app.App.new()
+    assert join_ns(a) == 0x70020000
+    a.sandbox.net = true
+    assert join_ns(a) == 0x30020000
+}
+
+test "pinned: only a bind's destination counts" {
+    let x = Args.init()
+    assert !pinned(x, "/a")
+    x.add_all(["bwrap", "--ro-bind", "/a", "/b", "--tmpfs", "/c", "--bind", "/d", "/d"])
+    assert pinned(x, "/b") && pinned(x, "/d") && !pinned(x, "/a") && !pinned(x, "/c")
+}
+
+test "above_stdio, kind_of" {
+    provide { awl.os.Os } {
+        assert above_stdio(-1).is_none()
+        let fd = awl.sys.open("/dev/null", awl.os.O_RDONLY | awl.os.O_CLOEXEC, 0)?
+        assert (above_stdio(fd) ?? 0) == fd
+        awl.sys.close(fd)
+        assert kind_of("/") == awl.os.S_IFDIR && kind_of("/proc/self") == awl.os.S_IFLNK && kind_of("/dev/null") == awl.os.S_IFCHR
+        assert kind_of("") == 0 && kind_of("/nonexistent-x") == 0 && kind_of(awl.zigref.rep("/", 4200)) == 0
+    }
+}
+
+test "scan_sockets: a socket alone, a folder of them whole, one that is kept" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        for s in ["/some", "/only", "/some/deep"] { argv_mkdir(argv_join(d, s)) }
+        awl.testing.write_file(argv_join(d, "/some/file"), "")
+        for s in ["/some/a", "/only/b", "/some/deep/c"] { awl.sys.close(sock_at(argv_join(d, s))) }
+        let a = awl.app.App.new()
+        let x = Args.init()
+        scan_sockets(a, mut x, d, 1, false, false)
+        assert !x.has(argv_join(d, "/some/deep")) && !x.has(argv_join(d, "/some/deep/c")) // below the depth
+        assert x.v.len() == 7 // --ro-bind /dev/null some/a, --perms 0700 --tmpfs only
+        assert x.has(argv_join(d, "/some/a")) && x.has(argv_join(d, "/only")) && x.has("0700")
+        a.sandbox.keep_sockets = awl.zig.concat(["/x:", d, "/only/b"])
+        let y = Args.init()
+        scan_sockets(a, mut y, d, 1, false, false)
+        assert y.v.len() == 3 && y.has(argv_join(d, "/some/a"))
+        assert kept_in(a, d) && !kept_in(a, argv_join(d, "/some"))
+    }
+}
