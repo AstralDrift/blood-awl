@@ -3,9 +3,6 @@
 /// line pinned at the bottom. ui's output stream is kept as a transcript of lines and drawn from
 /// there.
 ///
-/// SKELETON (sk-ui): types and State are final, function bodies are STUBS (`// zig:` names the
-/// lines to port).
-///
 /// Parameter style (CONVENTIONS 4.4 rule 3): the module's own state. Every function that touches
 /// state takes `s: awl.screen.State` / `mut s: awl.screen.State` and is called
 /// `awl.screen.feed(mut a.screen, bytes)`; none takes the App. `before`, `at`, `press`, `drag` and
@@ -19,6 +16,8 @@
 /// - `shown: [512]Slot` (20 KB) is a `Vec<Slot>`, empty until `draw` sizes it to 512 slots
 ///   (`shown_cap`); readers test `i < s.shown.len()`.
 /// - `cells` and `esc_end` forward to awl.width.
+/// - `at` answers None for a row of a line that is gone since the frame (`cut_to`, then a press
+///   before the next `draw`). Zig reads the old offsets and text past the end of its buffers there.
 namespace awl.screen
 
 @derive(Copy, Eq)
@@ -82,7 +81,15 @@ pub fn new_state() -> State {
 }
 
 // zig: screen.zig:35-42
-priv fn set_color(mut s: State, m: [u8]) {
+priv fn set_color(mut s: State, m: [u8]) { // the parameters and the "m"
+    if m[0] == 'm' || m[0] == '0' { s.color_n = 0 }
+    if m[0] == 'm' || awl.zig.eql(m, "0m") { return }
+    if s.color_n + 2 + m.len() > s.color.len() { s.color_n = 0 } // the newest one counts most
+    let n = s.color_n
+    s.color[n] = 0x1b
+    s.color[n + 1] = '['
+    awl.zig.copy(mut s.color[n + 2..n + 2 + m.len()], m)
+    s.color_n = n + 2 + m.len()
 }
 
 // zig: screen.zig:44-46
@@ -90,69 +97,203 @@ pub fn line_count(s: State) -> u64 { s.starts.len() / 4 }
 
 // zig: screen.zig:54-56
 priv fn line_start(s: State, i: u64) -> u64 {
-    0
+    (start_word(s, i) & (prose_bit - 1)).to_u64()
+}
+
+/// Zig: `std.mem.readInt(u32, starts.items()[i * 4 ..][0..4], .little)`.
+priv fn start_word(s: State, i: u64) -> u32 {
+    let b = s.starts.items()
+    let k = i * 4
+    b[k].to_u32() | (b[k + 1].to_u32() << 8) | (b[k + 2].to_u32() << 16) | (b[k + 3].to_u32() << 24)
 }
 
 // zig: screen.zig:58-62
 priv fn line(s: State, i: u64) -> [u8] {
-    s.text.items()
+    let a = line_start(s, i)
+    let b = if i + 1 < line_count(s) { line_start(s, i + 1) - 1 } else { s.text.len() }
+    s.text.items()[a..b]
 }
 
 // zig: screen.zig:64-71
 priv fn new_line(mut s: State) {
+    if line_count(s) > 0 { s.text.byte('\n') }
+    let b: [u8; 4] = [0; 4]
+    awl.zig.put_u32_le(mut b, 0, s.text.len().to_u32())
+    s.starts.add(b)
+    s.text.add(s.color[0..s.color_n])
+    if s.scroll > 0 { s.unseen += 1 }
 }
 
 // zig: screen.zig:73-76
 priv fn mark_prose(mut s: State) {
+    let i = s.starts.len() - 1 // the top byte of the last offset
+    let c = s.starts.items()[i]
+    s.starts.set(i, c | 0x80)
 }
 
 // zig: screen.zig:78-81   (returns the number of rows put into `out`)
 /// The rows of line `i` in a window `w` wide.
 priv fn rows_of(s: State, i: u64, w: u64, mut out: [Row]) -> u64 {
-    0
+    if is_prose(s, i) { wrap(line(s, i), std.num.min(w, prose_cols), hang_of(line(s, i), w).cols, mut out) } else { wrap(line(s, i), w, indent_of(s, i, w), mut out) }
 }
 
 // zig: screen.zig:83-85
 priv fn is_prose(s: State, i: u64) -> bool {
-    false
+    start_word(s, i) & prose_bit != 0
 }
 
 // zig: screen.zig:88-110
 priv fn hang_of(l: [u8], w: u64) -> Hang {
-    Hang {}
+    let n: u64 = 0
+    let i: u64 = 0
+    let have_word = false // Zig: `word: ?usize`
+    let word: u64 = 0
+    let indent: u64 = 0
+    while i < l.len() {
+        if l[i] == 27 {
+            i = esc_end(l, i)
+            continue
+        }
+        if l[i] == ' ' && have_word { break }
+        if l[i] != ' ' && !have_word {
+            have_word = true
+            word = i
+            indent = n
+        }
+        if have_word && i - word > 16 { break }
+        if l[i] & 0xC0 != 0x80 { n += 1 }
+        i += 1
+    }
+    let m: awl.wrap.Mark = if have_word { awl.wrap.marker(l[word..i]) } else { .none }
+    let cols = if m == .none { indent } else { n + 1 }
+    if cols * 2 < std.num.min(w, prose_cols) { Hang { cols, bar: m == .bar } } else { Hang { cols: if w < 20 { 0 } else { std.num.min(cols, 5) } } }
 }
 
 // zig: screen.zig:112-116
 priv fn before(s: State, x: Slot) -> Hang needs { awl.os.Os } {
-    Hang {}
+    if x.r.a == 0 { return Hang {} }
+    if is_prose(s, x.l) { return hang_of(line(s, x.l), awl.sys.term_cols().to_u64()) }
+    Hang { cols: indent_of(s, x.l, awl.sys.term_cols().to_u64()) }
 }
 
 // zig: screen.zig:118-120
 priv fn indent_of(s: State, i: u64, w: u64) -> u64 {
-    0
+    if w < 20 { 0 } else { std.num.min(5, awl.zig.index_of_none(line(s, i), " ") ?? 0) }
 }
 
 // zig: screen.zig:122-129
 /// Empty the current line (a "\r\x1b[K" rewrite).
 priv fn clear_line(mut s: State) {
+    if s.anchor is .Some(p) {
+        if p.l + 1 >= line_count(s) || s.head.l + 1 >= line_count(s) {
+            s.anchor = .None // its offsets would point into the new text
+        }
+    }
+    let to = line_start(s, line_count(s) - 1)
+    s.text.truncate(to)
+    s.text.add(s.color[0..s.color_n])
 }
 
 // zig: screen.zig:131-185
 pub fn feed(mut s: State, bytes: [u8]) {
+    if line_count(s) == 0 { new_line(mut s) }
+    for c in bytes {
+        match s.esc {
+            .none => {
+                if c == 27 {
+                    s.esc = .esc
+                    s.seq_n = 0
+                } else if c == '\n' {
+                    s.cr = false
+                    new_line(mut s)
+                } else if c == '\r' {
+                    s.cr = true
+                } else {
+                    if s.cr { clear_line(mut s) }
+                    s.cr = false
+                    if c == '\t' {
+                        let k = line_cols(line(s, line_count(s) - 1)) % 8
+                        s.text.add(b"        "[k..])
+                    } else { s.text.byte(c) }
+                }
+            },
+            // .none includes the '\\' that ends an OSC
+            .esc => { s.esc = if c == '[' { .csi } else if c == ']' { .osc } else { .none } },
+            .csi => {
+                if s.seq_n < s.seq.len() { s.seq[s.seq_n] = c }
+                s.seq_n += 1
+                if c < 0x40 || c > 0x7e { continue }
+                s.esc = .none
+                if c == 'm' { // color: kept
+                    if s.cr { clear_line(mut s) }
+                    s.cr = false
+                    s.text.add("\x1b[")
+                    s.text.add(s.seq[0..std.num.min(s.seq_n, s.seq.len())])
+                    if s.seq_n <= s.seq.len() {
+                        let q = s.seq
+                        let k = s.seq_n
+                        set_color(mut s, q[0..k])
+                    }
+                } else if c == 'p' {
+                    if s.seq_n == 2 && s.seq[0] == '=' { mark_prose(mut s) }
+                } else if c == 'K' || c == 'J' {
+                    if s.cr {
+                        clear_line(mut s)
+                        s.cr = false
+                    }
+                } // else: cursor moves belong to the inline layout
+            },
+            .osc => { // ends with BEL, or ESC \\ (handled as .esc)
+                if c == 7 { s.esc = .none } else if c == 27 { s.esc = .esc }
+            },
+        }
+    }
 }
 
 // zig: screen.zig:187-199
 pub fn cut_to(mut s: State, n: u64) {
+    if n >= line_count(s) { return }
+    if s.anchor is .Some(p) {
+        if p.l >= n || s.head.l >= n { s.anchor = .None }
+    }
+    let to = line_start(s, n)
+    s.text.truncate(to)
+    s.starts.truncate(n * 4)
+    s.cr = false
+    if n > 0 {
+        let k = s.text.len().saturating_sub(1)
+        s.text.truncate(k)
+        new_line(mut s)
+    }
 }
 
 // zig: screen.zig:201-214
 priv fn line_cols(l: [u8]) -> u64 {
-    0
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < l.len() {
+        if l[i] == 27 {
+            i = esc_end(l, i)
+            continue
+        }
+        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), l.len() - i)
+        n += cells(l[i..i + k])
+        i += k
+    }
+    n
 }
 
 // zig: screen.zig:216-226
 /// Forget everything (leaving the mode).
 pub fn reset(mut s: State) {
+    s.text.reset()
+    s.starts.reset()
+    to_end(mut s)
+    s.cr = false
+    s.esc = .none
+    s.color_n = 0
+    s.anchor = .None
+    s.shown_fill = 0
 }
 
 // zig: screen.zig:228-231
@@ -161,6 +302,14 @@ pub fn all(s: State) -> [u8] { s.text.items() }
 
 // zig: screen.zig:233-242
 pub fn scroll_by(mut s: State, rows: i64) {
+    if s.hold.is_some() { // `scroll` is as old as the last frame: collect() moves from the text itself
+        s.moved += rows
+        return
+    }
+    if rows < 0 {
+        s.scroll = s.scroll.saturating_sub((-rows).to_u64())
+    } else { s.scroll += rows.to_u64() }
+    if s.scroll == 0 { s.unseen = 0 }
 }
 
 // zig: screen.zig:244-250
@@ -178,29 +327,187 @@ pub fn cells(c: [u8]) -> u64 { awl.width.cells(c) }
 // zig: screen.zig:292-342   (returns the number of rows put into `out`; `Row.sgr` is a Span of `l`)
 /// Split `l` into rows of at most `w` columns, after a space where the row has one.
 priv fn wrap(l: [u8], w: u64, hang: u64, mut out: [Row]) -> u64 {
-    0
+    let n: u64 = 0
+    let a: u64 = 0
+    let cols: u64 = 0
+    let none = awl.zig.Span { a: 0, b: 0 }
+    let sgr = none
+    let row_sgr = none
+    let sp: u64 = 0 // just after the last space seen, its column, and the color there
+    let sp_cols: u64 = 0
+    let sp_sgr = none
+    let i: u64 = 0
+    while i < l.len() {
+        if l[i] == 27 { // CSI ... m
+            let j = i + 2
+            while j < l.len() && (l[j] < 0x40 || l[j] > 0x7e) { j += 1 }
+            j = std.num.min(j + 1, l.len())
+            sgr = awl.zig.Span { a: i, b: j }
+            i = j
+            continue
+        }
+        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), l.len() - i)
+        let cw = cells(l[i..i + k])
+        if cols + cw > (if a > 0 { w - hang } else { w }) && cols > 0 {
+            if n == out.len() { return n }
+            if sp > a { // break after the row's last space, so words stay whole
+                out[n] = Row { a, b: sp, sgr: row_sgr }
+                a = sp
+                row_sgr = sp_sgr
+                cols -= sp_cols
+            } else {
+                out[n] = Row { a, b: i, sgr: row_sgr }
+                a = i
+                row_sgr = sgr
+                cols = 0
+            }
+            n += 1
+        }
+        i += k
+        cols += cw
+        if l[i - k] == ' ' { // a row may break after this
+            sp = i
+            sp_cols = cols
+            sp_sgr = sgr
+        }
+    }
+    if n < out.len() {
+        out[n] = Row { a, b: l.len(), sgr: row_sgr }
+        n += 1
+    }
+    n
 }
 
 // zig: screen.zig:349-390
 /// The rows the view shows, bottom first (at most `view`).
 priv fn collect(mut s: State, view: u64, w: u64, mut rows: [Slot]) -> u64 {
-    0
+    let room = std.num.min(view, rows.len())
+    if s.hold is .Some(h) {
+        let up = rows_from(s, h, w).saturating_sub(room).to_i64() + s.moved
+        if up > 0 { s.scroll = up.to_u64() } else { to_end(mut s) }
+        s.hold = .None
+        s.moved = 0
+    }
+    let got: u64 = 0 // rows passed so far, from the bottom
+    let skip = s.scroll
+    let fill: u64 = 0
+    let li = line_count(s)
+    if li > 0 && line(s, li - 1).len() == 0 { li -= 1 } // the line being written is still empty
+    let wr: [Row; 1024] = [Row {}; 1024] // a line of 30 KB and more, also at prose_cols
+    while li > 0 && fill < room {
+        li -= 1
+        let k = rows_of(s, li, w, mut wr)
+        while k > 0 && fill < room {
+            k -= 1
+            got += 1
+            if skip > 0 {
+                skip -= 1
+                continue
+            }
+            rows[fill] = Slot { l: li, r: wr[k] }
+            fill += 1
+        }
+    }
+    if fill < room && s.scroll > 0 { // ran out of rows above: show the top page
+        let top = got.saturating_sub(room)
+        if top < s.scroll {
+            s.scroll = top
+            if s.scroll == 0 { s.unseen = 0 }
+            return collect(mut s, view, w, mut rows)
+        }
+    }
+    if s.scroll > 0 && fill > 0 { s.hold = .Some([rows[fill - 1].l, rows[fill - 1].r.a]) }
+    fill
 }
 
 // zig: screen.zig:392-408
 /// Rows from the one that shows byte `p[1]` of line `p[0]` to the last.
 priv fn rows_from(s: State, p: [u64; 2], w: u64) -> u64 {
-    0
+    let n: u64 = 0
+    let li = line_count(s)
+    if li > 0 && line(s, li - 1).len() == 0 { li -= 1 }
+    let wr: [Row; 1024] = [Row {}; 1024] // a line of 30 KB and more, also at prose_cols
+    while li > p[0] {
+        li -= 1
+        let rs = rows_of(s, li, w, mut wr)
+        let k: u64 = 0
+        if li == p[0] { while k + 1 < rs && wr[k + 1].a <= p[1] { k += 1 } }
+        n += rs - k
+    }
+    n
 }
 
 // zig: screen.zig:410-455   (`quiet`: awl.ui.sty(a, .quiet))
 /// Draw the screen: the transcript in the top rows, then `bottom` at the foot.
 pub fn draw(mut s: State, quiet: [u8], bottom: [[u8]], cursor: Option<[u64; 2]>) needs { awl.os.Os } {
+    let h = awl.sys.term_rows().to_u64()
+    let w = awl.sys.term_cols().to_u64()
+    let foot = std.num.min(bottom.len(), h.saturating_sub(1))
+    let view = h - foot
+    let b = awl.buf.Buf.init(1 << 20)
+    b.add("\x1b[?2026h\x1b[?25l") // draw in one frame; cursor hidden while drawing
+    let rows = std.mem.take(mut s.shown)
+    if rows.len() < shown_cap { rows = Vec.filled(shown_cap, Slot {}) }
+    let fill = collect(mut s, view, w, mut rows)
+    s.shown = move rows
+    s.shown_fill = fill
+    s.shown_view = view
+    // fill the view top-down: blank rows first when the transcript is short
+    for r in 0..view {
+        b.print("\x1b[{d};1H\x1b[0m", [.U(r + 1)])
+        let from_top = view - 1 - r
+        if from_top < fill {
+            let x = s.shown[from_top]
+            let hang = before(s, x)
+            for _ in 0..(if hang.bar { hang.cols.saturating_sub(2) } else { hang.cols }) { b.byte(' ') }
+            if hang.bar { b.print("{s}│{s} ", [.S(quiet), .S("\x1b[0m")]) }
+            b.add(line(s, x.l)[x.r.sgr.a..x.r.sgr.b])
+            draw_row(s, mut b, x.l, x.r.a, x.r.b)
+        }
+        b.add("\x1b[0m\x1b[K")
+    }
+    if s.scroll > 0 && view > 0 { // where we are, top right
+        let t = if s.unseen > 0 { awl.buf.format(" ↓ {d} new · PgDn ", [.U(s.unseen)]) } else { awl.buf.format(" ↑ {d} rows · PgDn ", [.U(s.scroll)]) }
+        let tw = awl.utf8.count_or_len(t)
+        b.print("\x1b[1;{d}H\x1b[7m{s}\x1b[0m", [.U(w.saturating_sub(tw) + 1), .S(t)])
+    }
+    for k in 0..foot {
+        b.print("\x1b[{d};1H\x1b[0m{s}\x1b[0m\x1b[K", [.U(view + k + 1), .S(bottom[bottom.len() - foot + k])])
+    }
+    if cursor is .Some(c) {
+        let cr_row = c[0].saturating_sub(bottom.len() - foot)
+        b.print("\x1b[{d};{d}H\x1b[?25h", [.U(view + cr_row + 1), .U(c[1] + 1)])
+    }
+    b.add("\x1b[?2026l")
+    let _ = try awl.sys.write_all(awl.sys.stdout, b.items())
 }
 
 // zig: screen.zig:457-481
+/// The cell at screen row `y`, column `x` (1-based) of the last frame; a column past the text
+/// is the row's end. A row below the view (the input, the status line) is None, or the view's
+/// last row when `clamp` (a drag that went there). None over blank rows.
 priv fn at(s: State, x: u64, y: u64, clamp: bool) -> Option<Point> needs { awl.os.Os } {
-    .None
+    if s.shown_view == 0 || (y > s.shown_view && !clamp) { return .None }
+    let from_top = s.shown_view - std.num.min(std.num.max(y, 1), s.shown_view)
+    if from_top >= s.shown_fill || from_top >= s.shown.len() { return .None }
+    let sl = s.shown[from_top]
+    if sl.l >= line_count(s) { return .None } // not in Zig: the file header says why
+    let l = line(s, sl.l)
+    let end = std.num.min(sl.r.b, l.len()) // the line may have been rewritten since the frame
+    let i = std.num.min(sl.r.a, end)
+    let col = 1 + before(s, sl).cols
+    while i < end {
+        if l[i] == 27 {
+            i = esc_end(l, i)
+            continue
+        }
+        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), end - i)
+        let cw = cells(l[i..i + k])
+        if x < col + cw { return .Some(Point { l: sl.l, a: i, b: i + k }) } // either half of a wide one
+        col += cw
+        i += k
+    }
+    .Some(Point { l: sl.l, a: end, b: end })
 }
 
 // zig: screen.zig:483-488
@@ -210,29 +517,80 @@ priv fn esc_end(l: [u8], i: u64) -> u64 { awl.width.esc_end(l, i) }
 // zig: screen.zig:490-494
 /// Mouse: a press starts a selection (and clears the last one), a drag moves its end.
 pub fn press(mut s: State, x: u64, y: u64) needs { awl.os.Os } {
+    s.anchor = at(s, x, y, false)
+    if s.anchor is .Some(p) { s.head = p }
 }
 
 // zig: screen.zig:496-498
 pub fn drag(mut s: State, x: u64, y: u64) needs { awl.os.Os } {
+    if s.anchor.is_some() { s.head = at(s, x, y, true) ?? return }
 }
 
 // zig: screen.zig:500-508
 /// The selection as [start, end) positions (line, byte), or None.
 priv fn range(s: State) -> Option<[[u64; 2]; 2]> {
-    .None
+    let p = s.anchor ?? return .None
+    let head = s.head
+    let fwd = p.l < head.l || (p.l == head.l && p.a <= head.a)
+    let from = if fwd { p } else { head }
+    let to = if fwd { head } else { p }
+    if p.l == head.l && p.a == head.a { return .None } // a click, or a drag back to where it began
+    .Some([[from.l, from.a], [to.l, to.b]])
 }
 
 // zig: screen.zig:510-517
 /// The selected bytes of line `l` within [a, b).
 priv fn part(s: State, l: u64, a: u64, b: u64) -> [u64; 2] {
-    [a, a]
+    let r = range(s) ?? return [a, a]
+    if l < r[0][0] || l > r[1][0] { return [a, a] }
+    let lo = if l == r[0][0] { std.num.max(a, r[0][1]) } else { a }
+    let hi = if l == r[1][0] { std.num.min(b, r[1][1]) } else { b }
+    if lo < hi { [lo, hi] } else { [a, a] }
 }
 
 // zig: screen.zig:519-540
+/// Bytes [a, e) of line `li`, the selected part in reverse video (kept through color changes).
 priv fn draw_row(s: State, mut b: awl.buf.Buf, li: u64, a: u64, e: u64) {
+    let l = line(s, li)
+    let p = part(s, li, a, std.num.min(e, l.len()))
+    if p[0] == p[1] {
+        b.add(l[a..e])
+        return
+    }
+    b.add(l[a..p[0]])
+    b.add("\x1b[7m")
+    let i = p[0]
+    while i < p[1] {
+        if l[i] != 27 {
+            b.byte(l[i])
+            i += 1
+            continue
+        }
+        let j = esc_end(l, i)
+        b.add(l[i..j])
+        b.add("\x1b[7m")
+        i = j
+    }
+    b.add("\x1b[27m")
+    b.add(l[p[1]..e])
 }
 
 // zig: screen.zig:542-559
 /// The selected text, without colors; lines joined by '\n'.
 pub fn selection(s: State, mut out: awl.buf.Buf) {
+    let r = range(s) ?? return
+    let li = r[0][0]
+    while li <= r[1][0] && li < line_count(s) {
+        if li > r[0][0] { out.byte('\n') }
+        let l = line(s, li)
+        let p = part(s, li, 0, l.len())
+        let i = p[0]
+        while i < p[1] {
+            if l[i] == 27 { i = esc_end(l, i) } else {
+                out.byte(l[i])
+                i += 1
+            }
+        }
+        li += 1
+    }
 }

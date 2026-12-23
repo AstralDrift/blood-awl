@@ -67,3 +67,88 @@ test "row: cut at 64 KB, as Zig's static buffer" {
     let s = awl.zigref.rep("x", 70000)
     assert row(s, 100000).len() == 65536
 }
+
+// ---- the differential against Zig (scripts/zigref-screen.zig) ----
+
+/// The pieces of the made-up texts; the same list as in scripts/zigref-screen.zig. Used by the
+/// differentials of awl.fit, awl.wrap and awl.screen.
+pub fn frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    v.push(b"a".to_vec()); v.push(b"b".to_vec()); v.push(b"word".to_vec()); v.push(b"the".to_vec())
+    v.push(b"quick".to_vec()); v.push(b" ".to_vec()); v.push(b" ".to_vec()); v.push(b"  ".to_vec())
+    v.push(b".".to_vec()); v.push(b",".to_vec()); v.push(b"1.".to_vec()); v.push(b"12.".to_vec())
+    v.push(b"999)".to_vec()); v.push(b"-".to_vec()); v.push(b"*".to_vec()); v.push(b"\xe2\x80\xa2".to_vec())
+    v.push(b"\xe2\x94\x82".to_vec()); v.push(b"\xe2\x97\x8f".to_vec()); v.push(b"\xe2\x9c\x93".to_vec()); v.push(b"\xe2\x94\x82 ".to_vec())
+    v.push(b"\xe2\x80\xa2 ".to_vec()); v.push(b"\x0d".to_vec()); v.push(b"\x0d\x0a".to_vec()); v.push(b"\x09".to_vec())
+    v.push(b"\x1b[31m".to_vec()); v.push(b"\x1b[0m".to_vec()); v.push(b"\x1b[m".to_vec()); v.push(b"\x1b[1m".to_vec())
+    v.push(b"\x1b[1;38;2;10;20;30m".to_vec()); v.push(b"\x1b[01m".to_vec()); v.push(b"\x1b[K".to_vec()); v.push(b"\x1b[2J".to_vec())
+    v.push(b"\x1b[3;4H".to_vec()); v.push(b"\x1b[".to_vec()); v.push(b"\x1b".to_vec()); v.push(b"\x1b]0;ti".to_vec())
+    v.push(b"\x07".to_vec()); v.push(b"\x1b\x5c".to_vec()); v.push(b"\x1b(B".to_vec()); v.push(b"\x1bP".to_vec())
+    v.push(b"\x1b#".to_vec()); v.push(b"\x1b[=p".to_vec()); v.push(b"\x0d\x1b[K".to_vec()); v.push(b"\xe6\xbc\xa2".to_vec())
+    v.push(b"\xe5\xad\x97".to_vec()); v.push(b"\xe3\x80\x81".to_vec()); v.push(b"\xe3\x80\x82".to_vec()); v.push(b"\xef\xbc\x89".to_vec())
+    v.push(b"\xe3\x81\x8c".to_vec()); v.push(b"\xe2\x9c\x85".to_vec()); v.push(b"\xe2\x9a\xa0".to_vec()); v.push(b"\xef\xb8\x8f".to_vec())
+    v.push(b"\xe2\x80\x8d".to_vec()); v.push(b"\xf0\x9f\x9a\x80".to_vec()); v.push(b"\xf0\x9f\x91\xa9".to_vec()); v.push(b"\xcc\x81".to_vec())
+    v.push(b"\xc3\xa9".to_vec()); v.push(b"\xd0\xb6".to_vec()); v.push(b"\xe3\x80\x80".to_vec()); v.push(b"\xe2\x80\xae".to_vec())
+    v.push(b"\xc2\xa0".to_vec()); v.push(b"\xf3\xa0\x80\x81".to_vec()); v.push(b"\xc2\x9b".to_vec()); v.push(b"\xe2\x80\x89".to_vec())
+    v.push(b"\xff".to_vec()); v.push(b"\x80".to_vec()); v.push(b"\xc3".to_vec()); v.push(b"\xe6\xbc".to_vec())
+    v.push(b"\xf0\x9f".to_vec()); v.push(b"\xc0\x80".to_vec()); v.push(b"\xed\xa0\x80".to_vec()); v.push(b"\xf4\x90\x80\x80".to_vec())
+    v.push(b"\xe6 ".to_vec()); v.push(b"\x00".to_vec()); v.push(b"\x01".to_vec()); v.push(b"\x7f".to_vec())
+    v.push(b"https://example.com/a/b/c/d/e/f".to_vec()); v.push(b"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".to_vec()); v.push(b"\x1b[48;5;1;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;4;7m".to_vec())
+    v
+}
+
+/// A text of `n` pieces, a line end after one in `nl` (0: none).
+pub fn gen(mut r: awl.zigref.Lcg, fr: Vec<Vec<u8>>, n: u64, nl: u64) -> Vec<u8> {
+    let g: Vec<u8> = []
+    for _ in 0..n {
+        let k = r.rnd() % (fr.len() + 24)
+        if k < fr.len() { awl.zig.append(mut g, fr[k]) } else if k < fr.len() + 8 { g.push((0x20 + r.rnd() % 95).to_u8()) } else if k < fr.len() + 11 {
+            let c = r.rnd() % 0x110000 // of three bytes, valid or not
+            g.push((0xe0 | ((c >> 12) & 15)).to_u8())
+            g.push((0x80 | ((c >> 6) & 63)).to_u8())
+            g.push((0x80 | (c & 63)).to_u8())
+        } else if k < fr.len() + 13 {
+            let c = r.rnd() % 0x140000 // of four
+            g.push((0xf0 | ((c >> 18) & 7)).to_u8())
+            g.push((0x80 | ((c >> 12) & 63)).to_u8())
+            g.push((0x80 | ((c >> 6) & 63)).to_u8())
+            g.push((0x80 | (c & 63)).to_u8())
+        } else if k < fr.len() + 14 { g.push(r.rb()) } else { g.push(' ') }
+        if nl > 0 && r.rnd() % nl == 0 { g.push('\n') }
+    }
+    g
+}
+
+fn piece_out(mut o: awl.buf.Buf, p: Piece) {
+    o.print("{d} {d} ", [.U(p.len), .U(p.cols)])
+    if p.has_show { o.print("[{s}]", [.S(p.show[0..p.show_n])]) }
+}
+
+pub fn diff_out() -> awl.buf.Buf {
+    let o = awl.buf.Buf.init(1 << 28)
+    let r = awl.zigref.Lcg { x: 11 }
+    let fr = frags()
+    for _ in 0..4000 {
+        let n = r.rnd() % 24
+        let s = gen(mut r, fr, n, 9)
+        let w = r.rnd() % 50
+        let a = add(mut o, s, w)
+        o.print("|{d}|", [.U(a)])
+        let b = add_row(mut o, s, w)
+        o.print("|{d}|{s}|{d}|{d}\n", [.U(b), .S(row(s, w + 7)), .U(cols(s)), .U(prefix(s, w))])
+        for i in 0..s.len() {
+            o.print("{d} ", [.U(escape(s, i))])
+            piece_out(mut o, piece(s, i, i, i % 2 == 0))
+            if spelled(s, i) is .Some(p) { piece_out(mut o, p) }
+        }
+        let k = plain(mut s)
+        o.print("\n{s}\n", [.S(s[0..k])])
+    }
+    o
+}
+
+test "differential: 4000 made-up texts through add, add_row, row, cols, prefix, piece, escape, spelled and plain as fit.zig does them" {
+    let o = diff_out()
+    assert o.len() == 2496359
+    assert awl.zigref.fnv1a(o.items()) == 9936655924088281534
+}

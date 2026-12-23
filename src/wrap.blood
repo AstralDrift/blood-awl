@@ -1,7 +1,5 @@
 /// awl.wrap: port of src/wrap.zig. Streaming word wrap with a hanging indent and SGR carry-over.
 ///
-/// SKELETON (sk-ui): types are final, function bodies are STUBS (`// zig:` names the lines to port).
-///
 /// Parameter style: `marker` and `Wrap.sticks` are pure. A `Wrap` sends finished text through its
 /// `out` hook tag (Zig: `out: *const fn ([]const u8) void`), so every method that can emit takes
 /// the App after the receiver and needs the OS: `x.feed(mut a, s)`. The Wrap must then NOT live
@@ -15,6 +13,8 @@
 /// - `screen.cells` is `awl.width.cells`.
 /// - wrap.zig's `Test` struct (a static 4096-byte sink) is the `.Capture` hook: the tests read
 ///   `a.hooks.captured`.
+/// - an SGR of more than 96 bytes (`ESC [` and the next `m` that far apart in one word) is copied
+///   past the end of `style` in Zig; here the copy is a bounds trap. ui writes no such text.
 namespace awl.wrap
 
 pub struct State {}
@@ -23,9 +23,30 @@ pub fn new_state() -> State { State {} }
 @derive(Copy, Eq)
 pub enum Mark { none, item, bar }
 
+priv const ITEMS: [str; 11] = ["•", "○", "✓", "·", "›", "●", "✗", "!", "-", "*", "+"]
+
 // zig: wrap.zig:6-25
 pub fn marker(word: [u8]) -> Mark {
-    .none
+    let b: [u8; 8] = [0; 8]
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < word.len() {
+        if word[i] == 0x1b {
+            i = awl.zig.index_of_scalar_pos(word, i, 'm') ?? return .none
+            i += 1
+            continue
+        }
+        if n == b.len() { return .none }
+        b[n] = word[i]
+        n += 1
+        i += 1
+    }
+    let w = b[0..n]
+    if awl.zig.eql(w, "│") { return .bar }
+    for m in ITEMS { if awl.zig.eql(w, m) { return .item } }
+    if n < 2 || n > 4 || (w[n - 1] != '.' && w[n - 1] != ')') { return .none }
+    for c in w[0..n - 1] { if !awl.zig.is_digit(c) { return .none } }
+    return .item
 }
 
 @derive(Copy, Eq)
@@ -59,42 +80,167 @@ pub fn Wrap.init(out: awl.hooks.WrapOut) -> Wrap {
     Wrap { out, bar: Vec.new() }
 }
 
+/// Zig: `x.out(s)`.
+priv fn send(x: Wrap, mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
+    let h = x.out
+    awl.hooks.wrap_out(mut a, h, s)
+}
+
 // zig: wrap.zig:49-51
 pub fn Wrap.start(mut x: Wrap, w: u64, term: u64, bar: [u8]) {
+    x = Wrap { out: x.out, on: w >= 20, w, term, bar: bar.to_vec() }
 }
 
 // zig: wrap.zig:53-65
+/// Takes a line's text; at its '\n' (taken too) or '\r' (left to the caller) the line is over.
+/// Returns how many bytes were taken.
 pub fn Wrap.feed(mut x: Wrap, mut a: awl.app.App, s: [u8]) -> u64 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    for i in 0..s.len() {
+        let c = s[i]
+        if c == '\n' || c == '\r' {
+            x.flush(mut a)
+            x.on = false
+            if c == '\r' { return i }
+            send(x, mut a, "\n")
+            return i + 1
+        }
+        x.byte(mut a, c)
+    }
     s.len()
 }
 
 // zig: wrap.zig:67-116
 pub fn Wrap.byte(mut x: Wrap, mut a: awl.app.App, c: u8) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if x.esc == .none && (c == ' ' || c == '\t') {
+        x.space(mut a)
+        if c == '\t' { while (x.col + x.gap) % 8 != 0 { x.gap += 1 } }
+        return
+    }
+    if x.n == x.word.len() { x.flush(mut a) }
+    if x.esc == .none && c >= 0x20 && c < 0x80 && x.wide && awl.zig.is_alphanumeric(c) { x.flush(mut a) }
+    x.word[x.n] = c
+    x.n += 1
+    match x.esc {
+        .none => {},
+        .esc => {
+            x.esc = if c == '[' { .csi } else if c == ']' { .osc } else { .none }
+            return
+        },
+        .csi => {
+            if c >= 0x40 && c <= 0x7e { x.esc = .none }
+            return
+        },
+        .osc => {
+            if c == 0x07 { x.esc = .none } else if c == 0x1b { x.esc = .esc }
+            return
+        },
+    }
+    if c == 0x1b {
+        x.esc = .esc
+        return
+    }
+    if c < 0x80 {
+        x.char = 0
+        x.add(mut a, 1)
+        return
+    }
+    if (c & 0xC0) != 0x80 {
+        x.char_len = awl.utf8.seq_len_or(c, 1)
+        x.char = 0
+    } else if x.char == 0 { return }
+    x.char += 1
+    if x.char < x.char_len { return }
+    let k = std.num.min(x.char_len, x.n)
+    x.char = 0
+    let at = x.n - k
+    let cp = awl.utf8.decode(x.word[at..x.n]) ?? 0
+    let w = awl.width.cells(x.word[at..x.n])
+    if w == 2 && x.cols > 0 && !Wrap.sticks(cp) && !awl.zig.ends_with(x.word[0..at], "\u{200d}") {
+        let b: [u8; 4] = [0; 4]
+        for j in 0..k { b[j] = x.word[at + j] }
+        x.n = at
+        x.flush(mut a)
+        for j in 0..k { x.word[j] = b[j] }
+        x.n = k
+    }
+    x.add(mut a, w)
+    x.wide = w == 2 || (w == 0 && x.wide)
 }
 
 // zig: wrap.zig:118-123
 pub fn Wrap.sticks(cp: u32) -> bool {
-    false
+    cp == 0x3001 || cp == 0x3002 || cp == 0x3009 || cp == 0x300B || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF0E || cp == 0xFF1A || cp == 0xFF1B || cp == 0xFF1F
 }
 
 // zig: wrap.zig:125-133
 pub fn Wrap.add(mut x: Wrap, mut a: awl.app.App, w: u64) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    x.wide = false
+    x.cols += w
+    if !x.long && x.col + x.gap + x.cols > x.w {
+        if x.col + x.gap > x.hang { x.row_end(mut a) }
+        x.long = x.hang + x.cols > x.w
+    }
+    if x.long { x.flush(mut a) }
 }
 
 // zig: wrap.zig:135-150
 pub fn Wrap.space(mut x: Wrap, mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if x.first && x.cols > 0 {
+        let m = marker(x.word[0..x.n])
+        x.first = x.col == 0 && awl.zig.index_of(x.word[0..x.n], "●").is_some()
+        let at = x.col + x.gap + (if m == .none { 0 } else { x.cols + 1 })
+        if at * 2 < x.w {
+            if x.col == 0 || m != .none {
+                x.hang = at
+                x.quote = m == .bar
+            }
+        } else if x.col == 0 { x.hang = std.num.min(at, 5) }
+    }
+    x.flush(mut a)
+    x.long = false
+    x.gap += 1
 }
+
+/// Zig: `" " ** 64`.
+priv const PAD: [u8; 64] = [' '; 64]
 
 // zig: wrap.zig:152-160
 pub fn Wrap.row_end(mut x: Wrap, mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if x.style_n > 0 { send(x, mut a, "\x1b[0m") }
+    send(x, mut a, "\n")
+    if x.quote { send(x, mut a, x.bar) } else { send(x, mut a, PAD[0..std.num.min(x.hang, PAD.len())]) }
+    send(x, mut a, x.style[0..x.style_n])
+    x.col = x.hang
+    x.gap = 0
 }
 
 // zig: wrap.zig:162-191
 pub fn Wrap.flush(mut x: Wrap, mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if x.cols > 0 {
+        while x.gap > 0 {
+            let k = std.num.min(x.gap, PAD.len())
+            send(x, mut a, PAD[0..k])
+            x.gap -= k
+            x.col += k
+        }
+        x.col += x.cols
+        if x.col > x.term { x.col = (x.col - 1) % x.term + 1 }
+    }
+    send(x, mut a, x.word[0..x.n])
+    let i: u64 = 0
+    while awl.zig.index_of_pos(x.word[0..x.n], i, "\x1b[") is .Some(from) {
+        let e = awl.zig.index_of_scalar_pos(x.word[0..x.n], from, 'm') ?? break
+        i = e + 1
+        let len = i - from
+        if len <= 3 || awl.zig.eql(x.word[from..i], "\x1b[0m") {
+            x.style_n = 0
+            continue
+        }
+        if x.style_n + len > x.style.len() { x.style_n = 0 }
+        for j in 0..len { x.style[x.style_n + j] = x.word[from + j] }
+        x.style_n += len
+    }
+    x.n = 0
+    x.cols = 0
+    x.wide = false
 }
