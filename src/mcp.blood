@@ -3,15 +3,14 @@
 /// installed; it runs as the user, outside awl's sandbox. The Zig file's header (mcp.zig:1-15)
 /// says why every call is asked about and where configs are read from.
 ///
-/// SKELETON (sk-net): State, types and signatures are final, function bodies are STUBS (`// zig:`
-/// names the lines to port). Two units, both `namespace awl.mcp`:
+/// Two units, both `namespace awl.mcp`:
 ///   src/mcp.blood     + src/mcp_tests.blood      mcp.zig:1-670: types, State, notes, the config
 ///                                                (load, parse, setup, program, interpreter), the
 ///                                                link watch, start, spawn, the child's environment
 ///   src/mcp_run.blood + src/mcp_run_tests.blood  mcp.zig:672-1220: framing (send, read_line,
 ///                                                answer, request), ready / hello / list, the
 ///                                                tools, call, render, stop, sweep, info
-/// The Zig tests (mcp.zig:1221-1643) are split between the two tests files (see each file's list).
+/// The Zig tests (mcp.zig:1221-1643) are split between the two tests files; src/mcp_diff_tests.blood compares both units with the Zig code.
 ///
 /// Parameter style: `mut a: awl.app.App` for what writes state, waits (awl.http.wait_for runs the
 /// hooks) or prints (awl.ui.note); `a: awl.app.App` for what only reads state (the environment,
@@ -64,6 +63,11 @@
 ///   .Relative, .Writable, .NotFound; read_watch: .Unreadable.
 /// - `forget` (Zig: a helper of the tests) is a real function here, because both tests files use
 ///   it; `json_esc` (comptime, one test) belongs to src/mcp_run_tests.blood.
+/// - Zig's C strings end at a NUL: a value of the config's `env` with one in it is cut there as it
+///   goes into `env` (awl.os.cstr), as execve and std.mem.span read it.
+/// - `tmp_sub_of` returns an owner (a literal cannot be returned as a `[u8]`: CONVENTIONS 14, trap 52).
+/// - The config and the watch files are read in pieces that grow (read_up_to) instead of into a
+///   1 MiB buffer: same limits, no memory for a small file.
 namespace awl.mcp
 
 pub const max_servers: u64 = 16
@@ -181,9 +185,9 @@ pub fn new_state() -> State {
 }
 
 /// Zig's `tmp_sub`: "/mcp-tmp" until parse made this run's.
-pub fn tmp_sub_of(s: State) -> [u8] {
-    if s.tmp_sub.len() == 0 { return "/mcp-tmp" }
-    s.tmp_sub
+pub fn tmp_sub_of(s: State) -> Vec<u8> {
+    if s.tmp_sub.len() == 0 { return std.bytes.of_str("/mcp-tmp") }
+    s.tmp_sub.clone()
 }
 
 /// Zig: a helper of the tests (both tests files use it).
@@ -201,6 +205,40 @@ pub fn forget(mut a: awl.app.App) {
 /// Called `note(mut a.mcp.notes, "..", [..])`.
 // zig: mcp.zig:109-113
 priv fn note(mut notes: awl.buf.Buf, f: [u8], args: [awl.buf.Arg]) {
+    let at = notes.len()
+    notes.print(awl.zig.concat(["mcp: ", f, "\n"]), args)
+    let n = notes.len()
+    if n > at { // a config's names, a server's words
+        let all = notes.items_mut()
+        clean(mut all[at..n - 1])
+    }
+}
+
+/// `sys.z(&zb, s)` into a `[4200]u8`, the size this file uses (awl.sys.zs cuts at 4095).
+priv fn zp(s: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = s[0..std.num.min(s.len(), 4199)].to_vec()
+    v.push(0)
+    v
+}
+
+/// Read `fd` until its end or `max` bytes; a read that fails ends it when `lax`, else fails.
+priv fn read_up_to(fd: i32, max: u64, lax: bool) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+    let out: Vec<u8> = []
+    let chunk: Vec<u8> = Vec.filled(16384, 0)
+    while out.len() < max {
+        let want = std.num.min(max - out.len(), 16384)
+        let r = try awl.sys.read(fd, mut chunk[0..want])
+        let n = match r {
+            .Ok(k) => k,
+            .Err(x) => {
+                if !lax { fail x }
+                0
+            },
+        }
+        if n == 0 { break }
+        awl.zig.append(mut out, chunk[0..n])
+    }
+    out
 }
 
 /// The value of `key` in object `obj`, as text (a view of `obj`). An empty `obj` is Zig's null.
@@ -218,13 +256,34 @@ pub fn str_(v: [u8]) -> Option<Vec<u8>> {
 /// A server name: what goes before `__` in its tools' names.
 // zig: mcp.zig:166-171
 priv fn valid_name(n: [u8]) -> bool {
-    false
+    if n.len() == 0 || n.len() > 32 { return false }
+    for c in n { if !(awl.zig.is_alphanumeric(c) || c == '-' || c == '_') { return false } }
+    true
 }
 
 /// Read the user's config: AWL_MCP's file, else ~/.config/awl/mcp.json. Nothing runs yet.
 // zig: mcp.zig:173-194  (a.sandbox.no_net, awl.sandbox.plain_file, awl.sys.exists)
 pub fn load(mut a: awl.app.App, root: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.sandbox.no_net {
+        a.mcp.off_why = std.bytes.of_str("AWL_NETWORK=off: MCP servers use the network as you, so none start")
+        return
+    }
+    let pb: [u8; 4200] = [0; 4200]
+    let pn = awl.buf.buf_print(mut pb, "{s}/.agents/mcp.json", [.S(root)]) ?? 0
+    a.mcp.project_ignored = awl.sys.exists(pb[0..pn])
+    let v: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_MCP") ?? awl.zig.b("")).to_vec()
+    if v.len() > 0 {
+        if awl.zig.eql(v, "off") {
+            a.mcp.off_why = std.bytes.of_str("AWL_MCP=off")
+        } else if v[0] != '/' {
+            note(mut a.mcp.notes, "AWL_MCP must be an absolute path or off, not \"{s}\"", [.S(v)])
+        } else if !awl.sandbox.plain_file(v) {
+            note(mut a.mcp.notes, "AWL_MCP={s} is not a file: no server starts", [.S(v)])
+        } else { read_file(mut a, v) }
+        return
+    }
+    let n = user_path(a, mut pb)
+    if n > 0 && awl.sys.exists(pb[0..n]) { read_file(mut a, pb[0..n]) }
 }
 
 /// The user's config path into `b`; its length (0: none).
@@ -237,100 +296,505 @@ priv fn user_path(a: awl.app.App, mut b: [u8]) -> u64 {
 /// not theirs, or null. Without the sandbox's rules nothing is checked.
 // zig: mcp.zig:200-207  (a.sandbox.enforce, awl.sandbox.exposed, locked_here)
 pub fn replaceable(a: awl.app.App, p: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    .None
+    if !a.sandbox.enforce { return .None }
+    if awl.sandbox.exposed(a, p) && !awl.sandbox.locked_here(a, p) { return .Some(std.bytes.of_str("the model's commands can write it")) }
+    let c = links_changed(a, [p])
+    if c.is_some() { return c }
+    links(a, p, false, "awl's config folder and its prompt files")
 }
 
 /// The configs hold tokens: hidden from commands and read whether or not servers start, and
 /// awl's settings locked. Before the sandbox's first command.
 // zig: mcp.zig:209-222  (awl.sandbox.plain_file, hide_secret, show_config, lock_settings)
 pub fn hide(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let v: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_MCP") ?? awl.zig.b("")).to_vec()
+    if v.len() > 0 && v[0] == '/' && awl.sandbox.plain_file(v) { awl.sandbox.hide_secret(mut a, 0, v) }
+    let ub: [u8; 4200] = [0; 4200]
+    let n = user_path(a, mut ub)
+    if n > 0 {
+        awl.sandbox.hide_secret(mut a, 1, ub[0..n])
+        awl.sandbox.show_config(a, awl.zig.dirname(ub[0..n]) ?? awl.zig.b(""))
+    }
+    let _ = awl.sandbox.lock_settings(mut a)
 }
 
 // zig: mcp.zig:224-252
 priv fn read_file(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !awl.sys.exists(path) { return }
+    // A server runs as you, outside the sandbox: a config the model's commands could write, or put
+    // in place of this one (in a folder they write, or behind a link there), would let a command
+    // start any program.
+    if awl.sandbox.exposed(a, path) {
+        note(mut a.mcp.notes, "{s} not read: the model's commands can write it, and its servers would run outside the sandbox", [.S(path)])
+        return
+    }
+    let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? {
+        note(mut a.mcp.notes, "{s}: cannot read it", [.S(path)])
+        return
+    }
+    let text: Vec<u8> = read_up_to(fd, 1048576, true) ?? []
+    awl.sys.close(fd)
+    if text.len() == 1048576 {
+        note(mut a.mcp.notes, "{s}: 1 MiB or more, not read", [.S(path)])
+        return
+    }
+    a.mcp.config_path = path.to_vec()
+    parse(mut a, path, text)
 }
 
 /// The servers in the config's text. Programs are found here; nothing starts. Builds each Server
 /// as a local (`setup(a, mut s, ..)`), then pushes it.
 // zig: mcp.zig:254-293  (awl.sandbox.resolve, awl.js.validate)
 priv fn parse(mut a: awl.app.App, path: [u8], text: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let m = get(text, "mcpServers") ?? {
+        note(mut a.mcp.notes, "{s}: {s}", [.S(path), .S(if awl.js.validate(text) { "no \"mcpServers\" object" } else { "not valid JSON" })])
+        return
+    }
+    let o = awl.js.J.open(m, false) ?? {
+        note(mut a.mcp.notes, "{s}: \"mcpServers\" is not an object", [.S(path)])
+        return
+    }
+    // where its servers run: not awl's working directory (python -m, npx, node_modules/.bin look there)
+    let rb: [u8; 4096] = [0; 4096]
+    let rn = awl.sandbox.resolve(path, mut rb)
+    let cwd: Vec<u8> = (awl.zig.dirname(rb[0..rn]) ?? awl.zig.b("/")).to_vec()
+    a.mcp.tmp_sub = awl.buf.format("/mcp-tmp-{d}-{x}", [.I(awl.os.L.getpid().to_i64()), .U(awl.sys.now_ns() & 0xffffff)])
+    while o.entry(m) is .Some(e) {
+        let c = m[e.v.a..e.v.b]
+        if awl.zig.eql(get(c, "disabled") ?? awl.zig.b(""), "true") { continue }
+        if !valid_name(e.k) {
+            note(mut a.mcp.notes, "server \"{s}\" skipped: a name is 1 to 32 letters, digits, - or _", [.S(e.k)])
+            continue
+        }
+        let ty = str_(get(c, "type") ?? awl.zig.b("")) ?? std.bytes.of_str("stdio")
+        let stdio = awl.zig.eql(ty, "stdio")
+        let cmd = str_(get(c, "command") ?? awl.zig.b(""))
+        if cmd.is_none() || !stdio {
+            note(mut a.mcp.notes, "server {s} skipped: {s}", [.S(e.k), .S(if get(c, "url").is_some() || !stdio { "awl runs stdio servers (command, args) only, not a url" } else { "no command" })])
+            continue
+        }
+        if a.mcp.servers.len() == max_servers {
+            note(mut a.mcp.notes, "server {s} skipped: at most {d} servers", [.S(e.k), .U(max_servers)])
+            continue
+        }
+        let s = Server.init()
+        s.name = e.k.clone()
+        s.cwd = cwd.clone()
+        if setup(a, mut s, cmd ?? [], c) is .Some(why) {
+            s.state = .failed
+            s.why = std.bytes.of_str(why)
+        }
+        a.mcp.servers.push(move s)
+    }
 }
 
 /// The program, argv and env of `s` (`c`: its config entry); why not, when it cannot run.
 // zig: mcp.zig:295-355  (awl.session.dir_path, awl.sandbox.writable / resolve, tmp_sub_of(a.mcp))
 priv fn setup(a: awl.app.App, mut s: Server, cmd: [u8], c: [u8]) -> Option<str> needs { awl.os.Os } {
-    .None
+    let env: Vec<Vec<u8>> = []
+    let path_env: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "PATH") ?? awl.zig.b("/usr/local/bin:/usr/bin:/bin")).to_vec()
+    if get(c, "env") is .Some(raw) {
+        let o = awl.js.J.open(raw, false) ?? return .Some("env is not an object")
+        while o.entry(raw) is .Some(kv) {
+            if env.len() == 256 { return .Some("env: at most 256 variables") }
+            let v = str_(raw[kv.v.a..kv.v.b]) ?? return .Some("env: each value must be a string")
+            if kv.k.len() == 0 || awl.zig.index_of_scalar(kv.k, '=').is_some() { return .Some("env: a name is empty or has =") }
+            if awl.zig.eql(kv.k, "PATH") {
+                path_env = move v // filtered below like awl's own
+                continue
+            }
+            env.push(awl.os.cstr(awl.zig.concat([kv.k, "=", v])).to_vec())
+        }
+    }
+    // What would load code from where the model's commands write is left out: PATH folders they
+    // can write, /tmp, and caches they can write (npx's, uv's, a browser's): the servers get their
+    // own, in awl's state folder, which commands cannot see. The config's env can name others.
+    let pv: Vec<u8> = std.bytes.of_str("PATH=")
+    let it = awl.zig.split_scalar(':')
+    let rb: [u8; 4096] = [0; 4096]
+    while it.next(path_env) is .Some(r) {
+        let d = path_env[r.a..r.b]
+        if d.len() == 0 || d[0] != '/' { continue }
+        if a.sandbox.enforce {
+            if awl.sandbox.writable(a, d) { continue }
+            let rn = awl.sandbox.resolve(d, mut rb)
+            if awl.sandbox.writable(a, rb[0..rn]) { continue }
+        }
+        if pv.len() > 5 { pv.push(':') }
+        awl.zig.append(mut pv, d)
+    }
+    env.push(awl.os.cstr(pv).to_vec())
+    let db: [u8; 4096] = [0; 4096]
+    if awl.session.dir_path(a, mut db) is .Some(dn) {
+        for kv in own_dirs {
+            let eq = awl.zig.index_of_scalar(kv, '=') ?? continue
+            let sub = kv[eq + 1..]
+            if own(env, kv[0..eq]).is_some() { continue }
+            let to: Vec<u8> = if awl.zig.eql(sub, "/mcp-tmp") { tmp_sub_of(a.mcp) } else { sub.to_vec() }
+            env.push(awl.os.cstr(awl.zig.concat([kv[0..eq], "=", db[0..dn], to])).to_vec())
+        }
+    }
+    s.env = move env
+    let pr = try program(a, cmd, pv[5..])
+    match pr {
+        .Ok(p) => { s.path = move p },
+        .Err(x) => {
+            return .Some(match x.e {
+                .Relative => "command must be a program name (found on PATH) or an absolute path",
+                .Writable => "its program is where the model's commands can write, and it would run outside the sandbox: install it elsewhere",
+                _ => "command not found (PATH, or an absolute path)",
+            })
+        },
+    }
+    let why = interpreter(a, s.path)
+    if why.is_some() { return why }
+    let av = awl.sys.Args.new()
+    av.add(s.path)
+    if get(c, "args") is .Some(raw) {
+        let o = awl.js.J.open(raw, true) ?? return .Some("args is not a list of strings")
+        while o.item(raw) is .Some(x) { av.add(str_(raw[x.a..x.b]) ?? return .Some("args is not a list of strings")) }
+    }
+    s.argv = move av
+    return .None
 }
 
 /// The program a command names: an absolute path, or the first on `path_env` that the model's
 /// commands cannot write, nor what it links to. .Relative, .Writable, .NotFound.
 // zig: mcp.zig:357-374
 priv fn program(a: awl.app.App, cmd: [u8], path_env: [u8]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
-    fail awl.err.Err { e: .NotFound }
+    if cmd.len() == 0 { fail awl.err.Err { e: .NotFound } }
+    let skipped = false
+    if awl.zig.index_of_scalar(cmd, '/').is_some() {
+        if cmd[0] != '/' { fail awl.err.Err { e: .Relative } }
+        if usable(a, cmd, mut skipped)? { return cmd.to_vec() }
+        fail awl.err.Err { e: if skipped { .Writable } else { .NotFound } }
+    }
+    let it = awl.zig.split_scalar(':')
+    let pb: [u8; 4200] = [0; 4200]
+    while it.next(path_env) is .Some(r) {
+        let d = path_env[r.a..r.b]
+        if d.len() == 0 || d[0] != '/' { continue } // "" and "." are the working directory: the project
+        let n = awl.buf.buf_print(mut pb, "{s}/{s}", [.S(awl.zig.trim_right(d, "/")), .S(cmd)]) ?? continue
+        if usable(a, pb[0..n], mut skipped)? { return pb[0..n].to_vec() }
+    }
+    fail awl.err.Err { e: if skipped { .Writable } else { .NotFound } }
 }
 
 /// A script's `#!` interpreter is held to the rule its program is. Why not, or null.
 // zig: mcp.zig:376-394
 priv fn interpreter(a: awl.app.App, path: [u8]) -> Option<str> needs { awl.os.Os } {
-    .None
+    let b: [u8; 512] = [0; 512]
+    let n = awl.sys.read_file(path, mut b) ?? return .None
+    let t = b[0..n]
+    if !awl.zig.starts_with(t, "#!") { return .None }
+    let l = t[2..awl.zig.index_of_scalar(t, '\n') ?? t.len()]
+    let it = awl.zig.tokenize_any(" \t\r")
+    let interp = it.next(l) ?? return .None
+    let x = interp
+    let first = true // Zig: x.ptr == interp.ptr
+    loop {
+        if a.sandbox.enforce {
+            let bad = awl.sandbox.writable(a, l[x.a..x.b])
+            if !bad {
+                let rb: [u8; 4096] = [0; 4096]
+                let rn = awl.sandbox.resolve(l[x.a..x.b], mut rb)
+                bad = awl.sandbox.writable(a, rb[0..rn])
+            }
+            if bad { return .Some("its #! interpreter is where the model's commands can write") }
+        }
+        if !first || !awl.zig.eql(awl.zig.basename(l[interp.a..interp.b]), "env") { return .None }
+        // `#!/usr/bin/env X`: a bare X is found on the server's PATH, which has no folder commands
+        // write; an X that is a path runs as it is (after -S, -u NAME and NAME=value)
+        loop {
+            let y = it.next(l) ?? return .None
+            let w = l[y.a..y.b]
+            if awl.zig.eql(w, "-u") {
+                let _ = it.next(l)
+            } else if w[0] == '/' {
+                x = y
+                break
+            } else if w[0] != '-' && awl.zig.index_of_scalar(w, '=').is_none() { return .None }
+        }
+        first = false
+    }
 }
 
 // zig: mcp.zig:396-405  (faccessat X_OK)
 priv fn usable(a: awl.app.App, p: [u8], mut skipped: bool) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    false
+    if awl.os.e32(awl.os.L.faccessat(awl.os.AT_FDCWD, zp(p), awl.os.X_OK, 0)) != 0 { return false }
+    if a.sandbox.enforce {
+        let bad = awl.sandbox.writable(a, p)
+        if !bad {
+            let rb: [u8; 4096] = [0; 4096]
+            let rn = awl.sandbox.resolve(p, mut rb)
+            bad = awl.sandbox.writable(a, rb[0..rn])
+        }
+        if bad {
+            skipped = true
+            return false
+        }
+    }
+    true
 }
 
 /// Start every configured server and send each its initialize request; ready() reads the answers.
 // zig: mcp.zig:407-437  (awl.session.dir_path, awl.sys.home_config, awl.build_options.version; send is in mcp_run.blood)
 pub fn start(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let db: [u8; 4096] = [0; 4096]
+    let cb: [u8; 4200] = [0; 4200]
+    let ub: [u8; 4200] = [0; 4200]
+    let dn = awl.session.dir_path(a, mut db) ?? 0
+    let p1: Vec<u8> = []
+    if awl.sys.getenv_in(a.sys.envp, "AWL_MCP") is .Some(v) {
+        if v.len() > 0 && v[0] == '/' { p1 = v.to_vec() }
+    } else {
+        let cn = user_path(a, mut cb)
+        p1 = cb[0..cn].to_vec()
+    }
+    let paths: [[u8]; 2] = [db[0..dn], p1]
+    if a.sandbox.enforce {
+        for p in paths { let _ = links(a, p, true, "") } // in every session: its commands may replace them
+        // for the prompt files beside it: this run's, and those of one without XDG_CONFIG_HOME
+        let un = user_path(a, mut ub)
+        let _ = links(a, ub[0..un], true, "")
+        let hn = awl.sys.home_config(a, mut ub, "awl/mcp.json")
+        let _ = links(a, ub[0..hn], true, "")
+    }
+    if a.mcp.servers.len() == 0 { return }
+    let refused = links_changed(a, paths)
+    if refused.is_none() {
+        for p in paths { if refused.is_none() { refused = links(a, p, false, "the MCP config and awl's state") } }
+    }
+    if refused.is_none() { refused = state_unsafe(a) }
+    if refused is .Some(why) {
+        for s in mut a.mcp.servers {
+            if s.state == .off {
+                s.state = .failed
+                s.why = why.clone()
+            }
+        }
+        note(mut a.mcp.notes, "no server started: {s}", [.S(why)])
+        return
+    }
+    let msg = awl.zig.concat(["{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"awl\",\"version\":\"", awl.build_options.version, "\"}}}\n"])
+    let si: u64 = 0
+    while si < a.mcp.servers.len() {
+        if a.mcp.servers[si].state == .off && spawn(mut a, si) {
+            a.mcp.servers[si].state = .starting
+            a.mcp.pending = true
+            a.mcp.servers[si].id = 1
+            let _ = try send(mut a, si, msg, awl.sys.now_ns() + 1000 * awl.sys.ns_per_ms)
+        }
+        si += 1
+    }
 }
 
 /// Each link on the way along `p`: recorded in the watch files (`record`), or why it is refused.
 // zig: mcp.zig:439-486
 priv fn links(a: awl.app.App, p: [u8], record: bool, what: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    .None
+    let lb: [u8; 4096] = [0; 4096]
+    for i in 1..p.len() + 1 {
+        if i != p.len() && p[i] != '/' { continue }
+        let q = p[0..i]
+        let n = awl.sys.check(awl.os.L.readlinkat(awl.os.AT_FDCWD, zp(q), mut lb)) ?? continue // not a link
+        let parent = awl.zig.dirname(q) ?? awl.zig.b("/")
+        if record {
+            if awl.sandbox.writable(a, parent) { for f in 0..2 { record_link(a, f, q, lb[0..n]) } }
+            continue
+        }
+        let st = awl.os.Statx.zero()
+        if awl.os.e32(awl.os.L.statx(awl.os.AT_FDCWD, zp(parent), 0, awl.os.STATX_UID, mut st)) == 0 && st.uid == 0 { continue } // /home -> /var/home
+        let why = awl.buf.format("{s} is a link in a folder of yours, which a command could replace; give {s} real files and folders, no links", [.S(q), .S(what)])
+        return .Some(if why.len() > why_cap { std.bytes.of_str("a link on the way") } else { move why })
+    }
+    return .None
+}
+
+/// Zig: why_b's size; a longer reason is a plain one.
+priv const why_cap: u64 = 4400
+
+/// Link `q` to `to` into watch file `f` (Zig: the body of links' loop over the two files).
+// zig: mcp.zig:454-478
+priv fn record_link(a: awl.app.App, f: u64, q: [u8], to: [u8]) needs { awl.os.Os } {
+    let fb: [u8; 4200] = [0; 4200]
+    let wn = watch_file(a, f, mut fb)
+    if wn == 0 { return }
+    let old = read_watch(fb[0..wn]) ?? return // (too big: left as it is)
+    let e = awl.buf.format("{s}\t{s}\n", [.S(q), .S(to)])
+    if e.len() > 8400 { return }
+    // the records kept: not those whose link's folder is gone (an old project, a test)
+    let nb: Vec<u8> = []
+    let it = awl.zig.split_scalar('\n')
+    while it.next(old) is .Some(r) {
+        let l = old[r.a..r.b]
+        let t = awl.zig.index_of_scalar(l, '\t') ?? continue
+        if !awl.sys.exists(awl.zig.dirname(l[0..t]) ?? awl.zig.b("/")) || awl.zig.eql(l, e[0..e.len() - 1]) { continue }
+        awl.zig.append(mut nb, l)
+        nb.push('\n')
+    }
+    awl.zig.append(mut nb, e)
+    if nb.len() == old.len() && awl.zig.index_of(old, e).is_some() { return } // as it was
+    let fd = awl.sys.open(fb[0..wn], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 384) ?? return
+    let _ = try awl.sys.write_all(fd, nb)
+    awl.sys.close(fd)
 }
 
 /// Where links are written down (i: 0 the session folder's, 1 the runtime folder's) into `b`; its
 /// length, 0 for none.
 // zig: mcp.zig:488-497
 priv fn watch_file(a: awl.app.App, i: u64, mut b: [u8]) -> u64 needs { awl.os.Os } {
-    0
+    let db: [u8; 4096] = [0; 4096]
+    if i == 0 {
+        let dn = awl.session.dir_path(a, mut db) ?? return 0
+        return awl.buf.buf_print(mut b, "{s}/mcp-links", [.S(db[0..dn])]) ?? 0
+    }
+    // XDG_RUNTIME_DIR's, else /run/user/UID's; not one commands can write (they could clear it)
+    let r: Vec<u8> = []
+    if awl.sys.getenv_in(a.sys.envp, "XDG_RUNTIME_DIR") is .Some(x) { r = x.to_vec() } else {
+        r = awl.buf.format("/run/user/{d}", [.U(awl.os.L.getuid().to_u64())])
+    }
+    if r.len() == 0 || r[0] != '/' || awl.sandbox.writable(a, r) { return 0 }
+    awl.buf.buf_print(mut b, "{s}/awl-mcp-links", [.S(r)]) ?? 0
 }
 
 /// A watch file whole; empty when there is none (or `w` is empty). .Unreadable.
 // zig: mcp.zig:499-508
 priv fn read_watch(w: [u8]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
-    fail awl.err.Err { e: .Unreadable }
+    if w.len() == 0 { return [] }
+    let o = try awl.sys.open(w, awl.os.O_CLOEXEC, 0)
+    let fd = match o {
+        .Ok(f) => f,
+        .Err(x) => {
+            if x.e == .NotFound { return [] }
+            fail awl.err.Err { e: .Unreadable }
+        },
+    }
+    defer awl.sys.close(fd)
+    let r = try read_up_to(fd, watch_cap + 1, false)
+    match r {
+        .Ok(t) => {
+            if t.len() > watch_cap { fail awl.err.Err { e: .Unreadable } }
+            return t
+        },
+        .Err(x) => {
+            if x.e == .NotFound { return [] }
+            fail awl.err.Err { e: .Unreadable }
+        },
+    }
 }
 
 /// Why no server starts: a link written down, on the way to `paths`, is not the link it was.
 // zig: mcp.zig:510-529
 priv fn links_changed(a: awl.app.App, paths: [[u8]]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    .None
+    let fb0: [u8; 4200] = [0; 4200]
+    let fb1: [u8; 4200] = [0; 4200]
+    let n0 = watch_file(a, 0, mut fb0)
+    let n1 = watch_file(a, 1, mut fb1)
+    let ws: [[u8]; 2] = [fb0[0..n0], fb1[0..n1]]
+    let lb: [u8; 4096] = [0; 4096]
+    for w in ws {
+        let text = read_watch(w) ?? {
+            let why = awl.buf.format("{s} cannot be read whole (1 MiB at most)", [.S(w)])
+            return .Some(if why.len() > why_cap { std.bytes.of_str("a watch file cannot be read") } else { move why })
+        }
+        let it = awl.zig.split_scalar('\n')
+        while it.next(text) is .Some(r) {
+            let l = text[r.a..r.b]
+            let t = awl.zig.index_of_scalar(l, '\t') ?? continue
+            let on_way = false
+            for p in paths { if awl.zig.starts_with(p, l[0..t]) && (p.len() == t || p[t] == '/') { on_way = true } }
+            if !on_way { continue }
+            let n = awl.sys.check(awl.os.L.readlinkat(awl.os.AT_FDCWD, zp(l[0..t]), mut lb)) ?? 0
+            if !awl.sys.exists(awl.zig.dirname(l[0..t]) ?? awl.zig.b("/")) { continue } // its folder is gone: an old one
+            if awl.zig.eql(lb[0..n], l[t + 1..]) { continue }
+            let why = awl.buf.format("{s} was a link to {s} while commands could replace it, and is not now: check it, then remove its line from {s} and {s}", [.S(l[0..t]), .S(l[t + 1..]), .S(ws[0]), .S(ws[1])])
+            return .Some(if why.len() > why_cap { std.bytes.of_str("a link on the way was replaced") } else { move why })
+        }
+    }
+    return .None
 }
 
 /// Why the session folder cannot hold the servers' caches and temporary files, or null.
 // zig: mcp.zig:531-554  (awl.sandbox.exposed, awl.session.mkdirs; sweep is in mcp_run.blood)
 priv fn state_unsafe(a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    .None
+    let db: [u8; 4096] = [0; 4096]
+    let dn = awl.session.dir_path(a, mut db) ?? return .None
+    let dir = db[0..dn]
+    if awl.sandbox.exposed(a, dir) { return .Some(std.bytes.of_str("awl's session folder is in a folder the model's commands can write")) }
+    awl.session.mkdirs(dir)
+    let cache = awl.buf.format("{s}/mcp-cache", [.S(dir)])
+    if cache.len() > 4199 { return .Some(std.bytes.of_str("no session folder")) }
+    let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, zp(cache), 448)
+    let two: [[u8]; 2] = [dir, cache]
+    for p in two {
+        let st = awl.os.Statx.zero()
+        if awl.os.e32(awl.os.L.statx(awl.os.AT_FDCWD, zp(p), awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_TYPE | awl.os.STATX_MODE | awl.os.STATX_UID, mut st)) != 0
+            || !awl.os.S_ISDIR(st.mode) || st.uid != awl.os.L.getuid() || st.mode & 18 != 0 { // 0o022
+            return .Some(std.bytes.of_str("awl's session folder or its mcp-cache is not a folder of yours that only you can write"))
+        }
+    }
+    sweep(dir)
+    let tmp = awl.zig.concat([dir, tmp_sub_of(a.mcp)])
+    if tmp.len() > 4199 { return .Some(std.bytes.of_str("no session folder")) }
+    if awl.os.e32(awl.os.L.mkdirat(awl.os.AT_FDCWD, zp(tmp), 448)) != 0 { return .Some(std.bytes.of_str("cannot make this run's temporary folder for them")) }
+    return .None
 }
 
 /// The server's stderr goes here; -1 for none. Sets `a.mcp.servers[si].log`.
 // zig: mcp.zig:556-569
 priv fn open_log(mut a: awl.app.App, si: u64) -> i32 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    -1
+    let db: [u8; 4096] = [0; 4096]
+    let dn = awl.session.dir_path(a, mut db) ?? return -1
+    awl.session.mkdirs(db[0..dn])
+    let pb: [u8; 4200] = [0; 4200]
+    let pn = awl.buf.buf_print(mut pb, "{s}/mcp-{s}.log", [.S(db[0..dn]), .S(a.mcp.servers[si].name)]) ?? return -1
+    a.mcp.servers[si].log = pb[0..pn].to_vec()
+    let fd = awl.sys.open(pb[0..pn], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC | awl.os.O_NOFOLLOW, 384) ?? return -1
+    if awl.os.L.lseek(fd, 0, awl.os.SEEK_END) > 1048576 { let _ = awl.os.L.ftruncate(fd, 0) }
+    let head = awl.buf.format("--- awl {d} started {s} ---\n", [.I(awl.os.L.getpid().to_i64()), .S(a.mcp.servers[si].name)])
+    let _ = try awl.sys.write_all(fd, head)
+    fd
 }
 
 // zig: mcp.zig:571-608  (fork; the child: setsid, PDEATHSIG, dup2, chdir, execve with env_for(a, env, 1024))
 priv fn spawn(mut a: awl.app.App, si: u64) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    false
+    let in_ = awl.os.Pipe.none()
+    let out = awl.os.Pipe.none()
+    if awl.os.e32(awl.os.L.pipe2(mut in_, awl.os.O_CLOEXEC)) != 0 { return failed(mut a.mcp.servers[si], "no pipe") }
+    if awl.os.e32(awl.os.L.pipe2(mut out, awl.os.O_CLOEXEC)) != 0 {
+        awl.sys.close(in_.r)
+        awl.sys.close(in_.w)
+        return failed(mut a.mcp.servers[si], "no pipe")
+    }
+    let log = open_log(mut a, si)
+    let parent = awl.os.L.getpid()
+    let rc = awl.os.L.fork()
+    if rc < 0 {
+        for f in [in_.r, in_.w, out.r, out.w, log] { if f >= 0 { awl.sys.close(f) } }
+        return failed(mut a.mcp.servers[si], "fork failed")
+    }
+    if rc == 0 {
+        let _ = awl.os.L.setsid() // the terminal's Ctrl-C is awl's
+        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGTERM.to_u64(), 0, 0, 0)
+        if awl.os.L.getppid() != parent { awl.os.L.exit_now(0) }
+        let _ = awl.os.L.dup2(in_.r, 0)
+        let _ = awl.os.L.dup2(out.w, 1)
+        let _ = awl.os.L.dup2(if log >= 0 { log } else { awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_WRONLY, 0) }, 2)
+        awl.sys.unblock_all()
+        let cwd: Vec<u8> = a.mcp.servers[si].cwd.clone()
+        cwd.push(0)
+        if awl.os.e32(awl.os.L.chdir(cwd)) != 0 { awl.os.L.exit_now(126) }
+        let _ = awl.sys.execve(a.mcp.servers[si].path, a.mcp.servers[si].argv, env_for(a, a.mcp.servers[si].env, 1024))
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(in_.r)
+    awl.sys.close(out.w)
+    if log >= 0 { awl.sys.close(log) }
+    let _ = awl.os.L.fcntl(in_.w, awl.os.F_SETFL, awl.os.O_NONBLOCK)
+    a.mcp.servers[si].pid = rc
+    a.mcp.servers[si].to = in_.w
+    a.mcp.servers[si].from = out.r
+    true
 }
 
 /// Called `failed(mut a.mcp.servers[si], "no pipe")`.
@@ -353,7 +817,35 @@ pub const own_dirs: [[u8]; 11] = [
 /// The `NAME=value` entry of `env` for NAME `k`.
 // zig: mcp.zig:619-626
 priv fn own(env: [Vec<u8>], k: [u8]) -> Option<[u8]> {
-    .None
+    for e in env { if e.len() > k.len() && e[k.len()] == '=' && awl.zig.starts_with(e, k) { return .Some(e[0..]) } }
+    return .None
+}
+
+/// `k` is one of `loaders`.
+// zig: mcp.zig:644-648
+priv fn loads(k: [u8]) -> bool {
+    for l in loaders {
+        let z = l[l.len() - 1]
+        let name = awl.zig.trim_right(l, "*")
+        if (if z == '_' || z == '*' { awl.zig.starts_with(k, name) } else { awl.zig.eql(k, name) }) { return true }
+    }
+    false
+}
+
+/// `v` (a variable's value) names a place the model's commands can write.
+// zig: mcp.zig:651-658
+priv fn names_writable(a: awl.app.App, v: [u8]) -> bool needs { awl.os.Os } {
+    let it = awl.zig.split_scalar(':')
+    while it.next(v) is .Some(r) {
+        let part: Vec<u8> = awl.zig.trim_left(v[r.a..r.b], "@").to_vec() // @/path: a file of arguments (javac, curl)
+        if awl.zig.starts_with(part, "~/") {
+            part = awl.zig.concat([awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.zig.b(""), part[1..]])
+            if part.len() > 4200 { return true }
+        }
+        if part.len() == 0 || part[0] != '/' { continue }
+        if part.len() >= 4000 || awl.sandbox.writable(a, part) { return true } // too long to check: left out
+    }
+    false
 }
 
 /// Variables that point a program's code loading at a folder. A server gets them only from its
@@ -372,5 +864,18 @@ pub const loaders: [[u8]; 36] = [
 /// entries (Zig: buf.len). Runs in the child, before exec.
 // zig: mcp.zig:634-670
 priv fn env_for(a: awl.app.App, env: [Vec<u8>], max: u64) -> awl.sys.Args needs { awl.os.Os } {
-    awl.sys.Args.new()
+    let out = awl.sys.Args.new()
+    for es in a.sys.envp {
+        if out.n + env.len() + 1 >= max { break }
+        let eq = awl.zig.index_of_scalar(es, '=') ?? es.len()
+        let k = es[0..eq]
+        if loads(k) || own(env, k).is_some() { continue }
+        if a.sandbox.enforce && !awl.zig.eql(k, "HOME") && eq < es.len() && names_writable(a, es[eq + 1..]) { continue }
+        out.add(es)
+    }
+    for o in env {
+        if out.n + 1 >= max { break }
+        out.add(o)
+    }
+    out
 }
