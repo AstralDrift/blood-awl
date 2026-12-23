@@ -1,0 +1,229 @@
+/// Tests of awl.selcopy (Zig: the tests of src/selcopy.zig), and the whole of it against the Zig code:
+/// scripts/zigref-selcopy.zig (its header says how to run it) takes the same steps with src/selcopy.zig.
+namespace awl.selcopy
+
+test "wanted: only after focus in; unknown and out never" {
+    assert wanted(.in_)
+    assert !wanted(.unknown)
+    assert !wanted(.out)
+}
+
+test "feed: a burst is its newest change; the selection at start and a cleared one are none" {
+    let a = awl.app.App.new()
+    assert feed(mut a, "12\n") == .None // there at start
+    assert feed(mut a, "0\n") == .None // cleared
+    assert feed(mut a, "7") == .None
+    assert feed(mut a, "\n") == .Some(7) // a line split over two reads
+    assert feed(mut a, "99999999\n") == .Some(99999999) // too large: the caller says so
+    assert feed(mut a, "3\n4\n5\n0\n") == .Some(5) // a burst
+    assert a.selcopy.lines == 8
+}
+
+test "lineCount" {
+    assert line_count("one") == 1
+    assert line_count("one\ntwo\n") == 2
+}
+
+// ---- beyond the Zig tests ----
+
+test "feed: a line longer than is kept is read from its start; what is no number is none" {
+    let a = awl.app.App.new()
+    assert feed(mut a, "1\n") == .None
+    assert feed(mut a, awl.zig.concat([" 42", awl.zigref.rep(" ", 40), "7\n"])) == .Some(42)
+    assert a.selcopy.part_n == 0 && a.selcopy.lines == 2
+    assert feed(mut a, "x\n") == .None
+    assert feed(mut a, "99999999999999999999\n") == .None
+}
+
+priv const stand_in: str = r##"#!/bin/sh
+echo "$*" >> "$HOME/log"
+if [ "$2" = --watch ]; then exec cat "$HOME/fifo"; fi
+cat "$HOME/sel"
+exit $(cat "$HOME/rc")
+"##
+
+priv fn show(mut w: awl.buf.Buf, a: awl.app.App, what: [u8], g: Got) {
+    let name = match g { .none => "none", .later => "later", .copy => "copy", .too_large => "too_large" }
+    w.print("{s}: {s}", [.S(what), .S(name)])
+    if g == .copy {
+        let t = a.selcopy.cap.items()
+        if t.len() > 40 { w.print(" {d}", [.U(t.len())]) } else { w.print(" [{s}]", [.S(t)]) }
+    }
+    let focus = match a.agents.focus { .unknown => "unknown", .in_ => "in", .out => "out" }
+    w.print(" busy {d} fd {d} event {d} focus {s} lines {d}\n", [.U(bit(busy(a))), .U(bit(poll_fd(a) >= 0)), .U(bit(a.sys.event_fd == a.selcopy.fd)), .S(focus), .U(a.selcopy.lines)])
+}
+priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+priv fn wait(a: awl.app.App) needs { awl.os.Os } {
+    let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(poll_fd(a))]
+    let _ = awl.os.L.poll(mut p, 3000)
+}
+priv fn change(a: awl.app.App, fifo: i32, s: [u8]) needs { awl.os.Os } {
+    awl.sys.show(fifo, s)
+    wait(a)
+}
+/// Read the selection to its end, as the TUI does.
+priv fn take(mut w: awl.buf.Buf, mut a: awl.app.App, what: [u8]) needs { awl.os.Os } {
+    let g = Got.none
+    while busy(a) && g == .none {
+        wait(a)
+        g = ready(mut a, false)
+    }
+    show(mut w, a, what, g)
+    done(mut a)
+}
+/// `ready`, and what it came to.
+priv fn step(mut w: awl.buf.Buf, mut a: awl.app.App, what: [u8]) needs { awl.os.Os } {
+    let g = ready(mut a, false)
+    show(mut w, a, what, g)
+}
+
+/// zigref-selcopy.zig's `main`.
+priv fn run_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let w = awl.buf.Buf.init(1 << 20)
+    let a = awl.app.App.new()
+    let env: Vec<Vec<u8>> = [awl.buf.format("HOME={s}", [.S(d)]), awl.buf.format("AWL_TOOL_DIR={s}", [.S(d)]), b"PATH=/usr/bin:/bin".to_vec(), b"WAYLAND_DISPLAY=w".to_vec()]
+    let tool = awl.testing.join(d, "wl-paste")
+    awl.testing.write_file(tool, stand_in)
+    let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(tool), 448, 0)
+    for x in ["TMUX=", "STY=1", "ZELLIJ=0", "AWL_COPY_SELECT=off", "AWL_COPY_SELECT=on"] {
+        a.sys.envp = env.clone()
+        a.sys.envp.push(std.bytes.of_str(x))
+        w.print("{s} {d} ", [.S(x), .U(bit(enabled(a)))])
+        if !awl.zig.starts_with(x, "AWL_C") || !enabled(a) { start(mut a) } // nothing starts
+        w.print("{d}\n", [.U(bit(a.selcopy.fd >= 0))])
+    }
+    a.sys.envp = move env
+    let sel = awl.testing.join(d, "sel")
+    let code = awl.testing.join(d, "rc")
+    awl.testing.write_file(code, "0")
+    awl.testing.write_file(sel, "one é\ntwo")
+    let p = awl.testing.join(d, "fifo")
+    make_fifo(p)
+    let fifo = awl.sys.open(p, awl.os.O_RDWR | awl.os.O_CLOEXEC, 0) ?? -1
+    assert fifo >= 0
+    start(mut a)
+    a.sys.event_fd = poll_fd(a)
+    show(mut w, a, "start", .none)
+    change(a, fifo, "12\n")
+    step(mut w, mut a, "there at start")
+    change(a, fifo, "5\n")
+    step(mut w, mut a, "focus unknown")
+    awl.agents.set_focused(mut a, true)
+    change(a, fifo, "5\n")
+    let g = ready(mut a, true)
+    show(mut w, a, "keys wait", g)
+    step(mut w, mut a, "read")
+    take(mut w, mut a, "taken")
+    show(mut w, a, "after", .none)
+    change(a, fifo, "3\n262145\n")
+    step(mut w, mut a, "large")
+    for n in [262144u64, 262145, 0] {
+        awl.testing.write_file(sel, awl.zigref.rep("x", n))
+        change(a, fifo, "9\n")
+        let _ = ready(mut a, false)
+        take(mut w, mut a, "size")
+        show(mut w, a, "after", .none)
+    }
+    awl.testing.write_file(sel, "no")
+    awl.testing.write_file(code, "3")
+    change(a, fifo, "9\n")
+    let _ = ready(mut a, false)
+    take(mut w, mut a, "failed")
+    awl.testing.write_file(code, "0")
+    change(a, fifo, "9\n")
+    step(mut w, mut a, "again")
+    wait(a) // it has run
+    awl.agents.set_focused(mut a, false)
+    show(mut w, a, "focus out", .none)
+    awl.agents.set_focused(mut a, true)
+    change(a, fifo, "9\n")
+    step(mut w, mut a, "again")
+    wait(a) // it has run
+    expire(mut a)
+    show(mut w, a, "in time", .none)
+    a.selcopy.cap_until = 1
+    expire(mut a)
+    show(mut w, a, "too late", .none)
+    change(a, fifo, "9\n")
+    let _ = awl.os.L.kill(awl.os.L.getpid(), awl.os.SIGCONT)
+    step(mut w, mut a, "continued")
+    awl.agents.set_focused(mut a, true)
+    show(mut w, a, "focus in", .none)
+    awl.sys.close(fifo)
+    wait(a)
+    step(mut w, mut a, "gone")
+    stop(mut a)
+    awl.sys.close(a.selcopy.cont_fd)
+    w.add("ran:\n")
+    let s = awl.testing.read_file(awl.testing.join(d, "log"))
+    let i: u64 = 0
+    while i < s.len() {
+        if awl.zig.starts_with(s[i..], d) {
+            w.add("@D")
+            i += d.len()
+        } else {
+            w.byte(s[i])
+            i += 1
+        }
+    }
+    w.items().to_vec()
+}
+/// mkfifo(1): awl itself makes none, so awl.os has no call for it.
+priv fn make_fifo(p: [u8]) needs { awl.os.Os } {
+    let argv = awl.sys.Args.of(["mkfifo"])
+    argv.add(p)
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.sys.execve("/usr/bin/mkfifo", argv, awl.sys.Args.new())
+        awl.os.L.exit_now(127)
+    }
+    assert awl.sys.wait_pid(pid) == 0
+}
+
+test "zig 0.16: the watcher, a selection read, too large, failed, dropped, late; the watcher gone" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        assert awl.zig.eql(run_out(d), run_zig)
+    }
+}
+
+priv const run_zig: str = r##"TMUX= 1 0
+STY=1 1 0
+ZELLIJ=0 1 0
+AWL_COPY_SELECT=off 0 0
+AWL_COPY_SELECT=on 1 0
+start: none busy 0 fd 1 event 1 focus unknown lines 0
+there at start: none busy 0 fd 1 event 1 focus unknown lines 1
+focus unknown: none busy 0 fd 1 event 1 focus unknown lines 2
+keys wait: later busy 0 fd 1 event 1 focus in lines 2
+read: none busy 1 fd 1 event 1 focus in lines 3
+taken: copy [one é
+two] busy 1 fd 0 event 1 focus in lines 3
+after: none busy 0 fd 1 event 1 focus in lines 3
+large: too_large busy 0 fd 1 event 1 focus in lines 5
+size: copy 262144 busy 1 fd 0 event 1 focus in lines 6
+after: none busy 0 fd 1 event 1 focus in lines 6
+size: too_large busy 0 fd 1 event 1 focus in lines 7
+after: none busy 0 fd 1 event 1 focus in lines 7
+size: none busy 0 fd 1 event 1 focus in lines 8
+after: none busy 0 fd 1 event 1 focus in lines 8
+failed: none busy 0 fd 1 event 1 focus in lines 9
+again: none busy 1 fd 1 event 1 focus in lines 10
+focus out: none busy 0 fd 1 event 1 focus out lines 10
+again: none busy 1 fd 1 event 1 focus in lines 11
+in time: none busy 1 fd 1 event 1 focus in lines 11
+too late: none busy 0 fd 1 event 1 focus in lines 11
+continued: none busy 0 fd 1 event 1 focus unknown lines 12
+focus in: none busy 0 fd 1 event 1 focus in lines 12
+gone: none busy 0 fd 0 event 0 focus in lines 12
+ran:
+--primary --watch /usr/bin/wc -c
+--primary --no-newline --type text
+--primary --no-newline --type text
+--primary --no-newline --type text
+--primary --no-newline --type text
+--primary --no-newline --type text
+--primary --no-newline --type text
+--primary --no-newline --type text
+"##

@@ -1,32 +1,540 @@
+/// Tests of awl.agents (Zig: the tests of src/agents.zig).
 namespace awl.agents
 
-priv fn probe_each(mut a: awl.app.App, p: [u8], i: Info) needs { awl.os.Os } { a.hooks.count += awl.sys.now_ns() % 1 + p.len() + i.doing().len() }
+test "notification text: one line, cut on a character boundary with an ellipsis" {
+    let b: [u8; 12] = [0; 12]
+    assert awl.zig.eql(b[0..one_line("a\nb", mut b)], "a b")
+    assert awl.zig.eql(b[0..one_line("abcdefghijklmnop", mut b)], "abcdefgh…")
+    assert awl.zig.eql(b[0..one_line("abcdefg\u{e9}xyz", mut b)], "abcdefg…") // é would straddle the cut
+    assert awl.zig.eql(cut_utf8("ab\u{20ac}", 4), "ab") // € is 3 bytes: none of it
+    assert awl.zig.eql(cut_utf8("ab\u{20ac}c", 5), "ab\u{20ac}")
+}
 
-test "skeleton: the types of awl.agents build and their one-line methods answer" {
+test "a session's title: the first prompt, found behind the start and prompt records" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = awl.testing.join(d, "awl-title.jsonl")
+        awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"0.1.0\",\"model\":\"qwen3.6-35b-a3b\",\"cwd\":\"/home/someone/Work/a-project\"}\n",
+            "{\"awl\":\"start\",\"t\":\"2026-12-12T16:14:35.815Z\",\"how\":\"new\",\"version\":\"0.1.0\",\"commit\":\"dfe3092\",\"pid\":2108035,\"ui\":\"bg\",\"endpoint\":\"http://127.0.0.1:12434\",\"model\":\"qwen3.6-35b-a3b\",\"mode\":\"auto\",\"sandbox\":\"on\",\"network\":\"ask\",\"context\":\"fresh\",\"window\":262144,\"system_bytes\":3754,\"git_branch\":\"main\",\"git_commit\":\"16c56bf\"}\n",
+            "{\"awl\":\"prompt\",\"t\":\"2026-12-12T16:14:35.815Z\",\"by\":\"user\"}\n",
+            "{\"role\":\"user\",\"content\":\"port the parser\\nthen run the tests\"}\n"]))
+        let tb: [u8; 4096] = [0; 4096] // what bg_notify reads: title_head
+        assert tb.len() == title_head
+        let out: [u8; 120] = [0; 120]
+        let r = title_of(false, p, mut out, mut tb)
+        assert awl.zig.eql(out[r.a..r.b], "port the parser then run the tests")
+        // a name goes first, its credentials withheld, cut to fit
+        assert put_sidecar(p, ".title", awl.zig.concat([" my ", a_key(), " one\n"]))
+        r = title_of(true, p, mut out, mut tb)
+        assert awl.zig.eql(out[r.a..r.b], "my [REDACTED] one")
+        assert title_of(true, awl.testing.join(d, "none.jsonl"), mut out, mut tb).len() == 0
+    }
+}
+
+test "unquote and fields" {
+    let b: [u8; 64] = [0; 64]
+    assert awl.zig.eql(b[0..unquote("a\\\"b\\nc \\u00e9\" tail", mut b)], "a\"b\nc é")
+    let j = "{\"pid\":42,\"state\":\"waiting\",\"ask\":\"network: curl \\\"x\\\"\"}"
+    assert num(j, "pid") == 42
+    assert awl.zig.eql(b[0..field(j, "state", mut b)], "waiting")
+    assert awl.zig.eql(b[0..field(j, "ask", mut b)], "network: curl \"x\"")
+    assert num(j, "nope") == 0
+    assert awl.zig.eql(b[0..field("{\"command\": \"sleep 3\"}", "command", mut b)], "sleep 3") // models put spaces in
+}
+
+/// A made-up OpenAI key, in pieces.
+priv fn a_key() -> Vec<u8> { awl.zig.concat(["sk-", "proj-", awl.zigref.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) }
+
+test "a title withholds a key, whole or cut by the title's end" {
+    let key = a_key()
+    let head = "{\"role\":\"user\",\"content\":\""
+    let out: [u8; 160] = [0; 160]
+    let r = first_prompt(true, awl.zig.concat([head, "why does ", key, "\\nfail\"}\n"]), mut out)
+    assert awl.zig.eql(out[r.a..r.b], "why does [REDACTED] fail")
+    let small: [u8; 20] = [0; 20]
+    r = first_prompt(true, awl.zig.concat([head, "why does ", key, " fail\"}\n"]), mut small)
+    assert awl.zig.eql(small[r.a..r.b], "why does [REDACTED]")
+    r = first_prompt(true, awl.zig.concat([head, "a\\nb\"}\n"]), mut out)
+    assert awl.zig.eql(out[r.a..r.b], "a b")
+}
+
+test "finalOf: a key in a run's error is withheld, also where the shown part ends" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = awl.testing.join(d, "awl-finalkey.jsonl")
+        for pad in [awl.zigref.rep("", 0), awl.zigref.rep("x ", 140)] {
+            awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"HTTP 400: ", pad, a_key(), "\"}\n"]))
+            let got = final_of(true, p, true)
+            assert awl.zig.starts_with(got.why(), "HTTP 400: ")
+            assert awl.zig.index_of(got.why(), "sk-") == .None
+            assert got.why().len() <= final_why_max && got.ms == 5
+        }
+    }
+}
+
+priv fn check_final(p: [u8], tail: [u8], st: RunState, why: [u8]) needs { awl.os.Os } {
+    awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"start\"}\n{\"role\":\"user\",\"content\":\"go\"}\n", tail]))
+    let got = final_of(false, p, true)
+    assert got.state == st
+    assert awl.zig.eql(got.why(), why)
+    if tail.len() == 0 { assert final_of(false, p, false).state == .idle }
+}
+
+test "finalOf: a run's end record is its state; none is a killed one" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = awl.testing.join(d, "awl-final.jsonl")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"done\",\"ms\":1200}\n", .done, "")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"model error: HTTP 400\"}\n", .failed, "model error: HTTP 400")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"no data for 2 s (AWL_TIMEOUT); giving up\"}\n", .timed_out, "no data for 2 s (AWL_TIMEOUT); giving up")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"max_steps\",\"ms\":5}\n", .failed, "it reached its step limit (AWL_MAX_STEPS)")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"deadline\",\"ms\":5}\n", .timed_out, "")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"cancelled\",\"ms\":5}\n", .stopped, "")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"cancelled\",\"ms\":1799990}\n", .timed_out, "") // its parent's 30 minutes
+        check_final(p, "", .failed, "")
+        // only the last 12 KB are read: enough behind a long session, none of a last line that is longer
+        check_final(p, awl.zig.concat([awl.zigref.rep("{\"role\":\"tool\"}\n", 2000), "{\"awl\":\"end\",\"outcome\":\"done\",\"ms\":7}\n\n"]), .done, "")
+        check_final(p, awl.zig.concat(["{\"awl\":\"end\",\"outcome\":\"done\",\"error\":\"", awl.zigref.rep("x", 12288), "\"}\n"]), .failed, "")
+        check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"done\",\"ms\":5}\n{\"awl\":\"prompt\"}\n", .failed, "") // a follow-up run, killed
+    }
+}
+
+test "inbox: a message sent while the agent takes its inbox is not lost" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let a = awl.app.App.new()
+        let jsonl = awl.testing.join(d, "t.jsonl")
+        a.session.path = jsonl.clone()
+        let inbox = awl.testing.join(d, "t.inbox")
+        // the order that lost the message: sender opens, agent takes (rename, read, unlink), sender writes
+        let f = inbox_open(inbox) ?? awl.sys.unreachable_()
+        defer awl.sys.close(f)
+        assert bg_steer(mut a) == .None
+        assert inbox_put(f, "late") == .None // refused: send_inbox opens a new inbox and writes there
+        assert bg_steer(mut a) == .None
+        // sender first, agent after, and two messages before one take
+        assert send_inbox(jsonl, "one")
+        assert send_inbox(jsonl, "two")
+        assert awl.zig.eql(taken(mut a), "one\n\ntwo")
+        assert bg_steer(mut a) == .None
+        assert !awl.sys.exists(inbox)
+    }
+}
+/// What bg_steer took; "-" for nothing.
+priv fn taken(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } { bg_steer(mut a) ?? b"-".to_vec() }
+
+test "inbox: what a take left behind is read first, and a held lock is waited for only so long" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let a = awl.app.App.new()
+        let jsonl = awl.testing.join(d, "t.jsonl")
+        a.session.path = jsonl.clone()
+        let inbox = awl.testing.join(d, "t.inbox")
+        let taking = awl.testing.join(d, "t.inbox.taking")
+        // an agent killed between taking its inbox and reading it leaves the taken file: the next
+        // take reads that first and keeps the newer inbox for the take after
+        let o = inbox_open(taking) ?? awl.sys.unreachable_()
+        awl.sys.write_all(o, "old\n\n")?
+        awl.sys.close(o)
+        assert send_inbox(jsonl, "new")
+        assert awl.zig.eql(taken(mut a), "old")
+        assert awl.zig.eql(taken(mut a), "new")
+        assert bg_steer(mut a) == .None
+        // a stopped process holds the lock: the sender says it could not send and the agent goes on
+        // with its step, both within a second; the message is taken once the lock is let go
+        let h = inbox_open(inbox) ?? awl.sys.unreachable_()
+        assert awl.os.L.flock(h, LOCK_EX) == 0
+        awl.sys.write_all(h, "held\n\n")?
+        let t0 = awl.sys.now_ns()
+        assert !send_inbox(jsonl, "refused")
+        assert bg_steer(mut a) == .None
+        assert awl.sys.now_ns() - t0 < awl.sys.ns_per_s
+        awl.sys.close(h)
+        assert awl.zig.eql(taken(mut a), "held")
+        assert bg_steer(mut a) == .None
+        assert !awl.sys.exists(inbox) && !awl.sys.exists(taking)
+    }
+}
+
+test "userText: the content string, or the text part of a message with images" {
+    let b: [u8; 64] = [0; 64]
+    assert awl.zig.eql(b[0..user_text("{\"role\":\"user\",\"content\":\"hi there\"}", mut b)], "hi there")
+    assert awl.zig.eql(b[0..user_text("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[image 1] what is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}", mut b)], "[image 1] what is this?")
+    assert awl.zig.eql(b[0..user_text("{\"role\":\"assistant\",\"content\":\"no\"}", mut b)], "")
+}
+
+/// The entries of a child's environment, one per line.
+priv fn env_text(e: Option<awl.sys.Args>) -> Vec<u8> {
+    let x = e ?? return b"none".to_vec()
+    let o: Vec<u8> = []
+    for i in 0..x.n {
+        awl.zig.append(mut o, x.get(i))
+        o.push('\n')
+    }
+    o
+}
+
+test "childEnv: a background agent runs agy on the /agy model one, over AWL_AGY_MODEL" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        let r = Row.init()
-        r.name = b"x.jsonl".to_vec()
-        r.live.doing = b"thinking".to_vec()
-        assert awl.zig.eql(r.name(), "x.jsonl") && r.title().len() == 0 && r.cwd().len() == 0 && r.model().len() == 0 && r.parent().len() == 0
-        assert awl.zig.eql(r.live.doing(), "thinking") && r.live.question().len() == 0 && !r.live.active()
-        assert r.final.why().len() == 0 && r.final.state == .idle
-        let i = Info.init()
-        i.kind = .bg
-        i.state = .running
-        assert shown_state(i) == .failed
-        i.alive = true
-        assert shown_state(i) == .running && i.active()
-        assert Kind.from_name("bg") == .Some(.bg) && Kind.from_name("x") == .None && Kind.bg.tag_name() == "bg"
-        assert RunState.from_name("timed_out") == .Some(.timed_out) && RunState.timed_out.tag_name() == "timed_out"
-        assert awl.zig.eql(cut_utf8(b"a\xc3\xa9", 2), "a") && a.agents.focus == .unknown && run_start(a) == 0
-        let got = poll(mut a, .None) { mut x, p, inf => x.hooks.count += awl.sys.now_ns() % 1 + p.len() + inf.doing().len() }
-        assert got.events.len() == 0 && got.sum.running == 0
-        let got2 = poll(mut a, .Some(4), probe_each)
-        assert got2.events.len() == 0
-        let e = Event.init()
-        assert e.state == .idle && a.agents.seen_names.len() == 0 && a.agents.live_fd == -1
-        let s = Server {}
-        assert s.url == .None
+        awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-4-neon-medium", "HOME=/h"])
+        assert awl.agy.set_model(mut a, .None)
+        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "AWL_AGY_MODEL=gemini-4-neon-medium\nHOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\n")
+        assert awl.agy.set_model(mut a, .Some("gemini-4-flash"))
+        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=gemini-4-flash\n")
+        assert awl.agy.set_model(mut a, .Some(""))
+        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=\n")
+    }
+}
+
+test "childEnvAt: an advisor on another server gets its own key, never this awl's" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["AWL_URL=http://small:1", "AWL_KEY=parent-key", "AWL_KEY_CMD=echo p", "AWL_AUTH=google", "AWL_CTX=32768", "HOME=/h", "AWL_REASONING=high"])
+        let env = child_env_at(a, "big", "plan", true, .Some(Server { url: .Some(b"https://big.example/v1".to_vec()), key_cmd: .Some(b"echo a".to_vec()) }))
+        assert awl.zig.eql(env_text(env), "HOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_URL=https://big.example/v1\nAWL_NETWORK=off\nAWL_KEY_CMD=echo a\n")
+        // the same server: its key stays, an advisor key replaces it
+        let env2 = child_env_at(a, "big", "plan", true, .Some(Server { key: .Some(b"adv".to_vec()) }))
+        assert awl.zig.eql(env_text(env2), "AWL_URL=http://small:1\nAWL_KEY_CMD=echo p\nAWL_AUTH=google\nAWL_CTX=32768\nHOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_NETWORK=off\nAWL_KEY=adv\n")
+    }
+}
+
+/// Zig's StatusDir.open: a session with one prompt in a folder of its own; `awl.session.close` and
+/// `remove_tree` are its close.
+priv fn status_dir(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
+    let d = awl.testing.tmp_dir()
+    a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)])]
+    awl.session.set_meta(mut a, "m", "/w")
+    let meta = a.session.start_meta.clone()
+    awl.session.create(mut a, meta)
+    awl.session.append(mut a, "{\"role\":\"user\",\"content\":\"status\"}\n")
+    d
+}
+priv fn beside(a: awl.app.App, ext: [u8]) -> Vec<u8> {
+    let b: [u8; 600] = [0; 600]
+    let n = sidecar(a.session.path, ext, mut b)
+    b[0..n].to_vec()
+}
+
+test "a status file read while its owner writes it is whole" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = status_dir(mut a)
+        defer awl.testing.remove_tree(d)
+        a.agents.enabled = true
+        begin(mut a)
+        assert a.agents.live_fd >= 0
+        let pid = awl.os.L.fork()
+        if pid == 0 {
+            let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, 9, 0, 0, 0) // also when an assert below stops the test
+            while true {
+                progress(mut a, 1)
+                activity(mut a, "bash", "a longer line than thinking")
+            }
+        }
+        let info = Info.init()
+        let missed: u64 = 0
+        for _ in 0..20000 {
+            if !read_live(a.session.path, mut info) || info.pid == 0 { missed += 1 }
+        }
+        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+        let _ = awl.sys.wait_pid(pid)
+        end(mut a)
+        awl.session.close(mut a)
+        assert missed == 0
+    }
+}
+
+test "a reader's look at a new status file does not keep its owner from it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = status_dir(mut a)
+        defer awl.testing.remove_tree(d)
+        a.agents.enabled = true
+        let p = beside(a, ".live")
+        let f = awl.sys.open(p, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_CLOEXEC, 384)?
+        assert awl.os.L.flock(f, LOCK_SH) == 0
+        let pid = awl.os.L.fork()
+        if pid == 0 {
+            awl.sys.sleep_ns(20 * awl.sys.ns_per_ms)
+            awl.os.L.exit_now(0)
+        }
+        awl.sys.close(f)
+        begin(mut a)
+        let _ = awl.sys.wait_pid(pid)
+        assert a.agents.live_fd >= 0
+        end(mut a)
+        let other = awl.sys.open(p, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_CLOEXEC, 384)?
+        defer awl.sys.close(other)
+        assert awl.os.L.flock(other, LOCK_EX) == 0
+        begin(mut a)
+        assert a.agents.live_fd < 0
+        awl.session.close(mut a)
+    }
+}
+
+test "a subagent's session: listed with its parent's name, live only while it runs" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let root = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(root)
+        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])]
+        awl.session.set_meta(mut a, "m", "/w")
+        let meta = a.session.start_meta.clone()
+        awl.session.create(mut a, meta)
+        awl.session.append(mut a, "{\"role\":\"user\",\"content\":\"the parent asks\"}\n")
+        let parent = a.session.path.clone()
+        let child = awl.session.new_child(mut a, parent) ?? awl.sys.unreachable_()
+        let live = awl.zig.concat([child[0..child.len() - 6], ".live"])
+        let f = awl.sys.open(child, awl.os.O_WRONLY | awl.os.O_APPEND, 0)?
+        awl.sys.write_all(f, "{\"role\":\"user\",\"content\":\"look around\"}\n")?
+        awl.sys.close(f)
+        let got = scan(a, .None, 8)
+        assert got.len() == 2
+        let kid: u64 = 9
+        for i in 0..got.len() {
+            if awl.zig.eql(got[i].title(), "look around") { kid = i }
+        }
+        assert awl.zig.eql(got[kid].parent(), awl.zig.basename(parent))
+        // its status file while it runs: kind sub, its lock held
+        let l = awl.sys.open(live, awl.os.O_RDWR | awl.os.O_CREAT, 384)?
+        assert awl.os.L.flock(l, LOCK_EX) == 0
+        awl.sys.write_all(l, "{\"pid\":1,\"kind\":\"sub\",\"state\":\"running\",\"doing\":\"\"}\n")?
+        let info = Info.init()
+        assert read_row_live(child, mut info)
+        awl.sys.close(l) // it ended (killed: the file stays) and nothing says running
+        assert !read_row_live(child, mut info)
+        awl.session.close(mut a)
+    }
+}
+
+// ---- beyond the Zig tests ----
+
+test "sidecar: beside the session; what does not fit is nothing" {
+    let b: [u8; 12] = [0; 12]
+    assert awl.zig.eql(b[0..sidecar("/s/a.jsonl", ".live", mut b)], "/s/a.live")
+    assert awl.zig.eql(b[0..sidecar("/s/a", ".live", mut b)], "/s/a.live")
+    assert sidecar("/s/abcdef.jsonl", ".live", mut b) == 0
+}
+
+test "first_prompt: a leading note is skipped; other lines and no prompt" {
+    let out: [u8; 40] = [0; 40]
+    let r = first_prompt(false, "{\"awl\":\"0.1\"}\n{\"role\":\"user\",\"content\":\"[note]\\n\\n  go\\ton \"}\nx", mut out)
+    assert r.a == 2 && awl.zig.eql(out[r.a..r.b], "go on")
+    assert first_prompt(false, "{\"awl\":\"0.1\"}\n", mut out).len() == 0
+}
+
+test "an owner that was killed: its file stays, no reader says it runs, the next owner takes it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = status_dir(mut a)
+        defer awl.testing.remove_tree(d)
+        a.agents.enabled = true
+        a.agents.kind = .sub // a bg one would take this test's stdout
+        let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        let pid = awl.os.L.fork()
+        if pid == 0 {
+            begin(mut a)
+            a.agents.kind = .bg
+            activity(mut a, "bash", "sleep 99")
+            awl.sys.show(p.w, "x")
+            awl.sys.sleep_ns(20 * awl.sys.ns_per_s)
+            awl.os.L.exit_now(0)
+        }
+        awl.sys.close(p.w)
+        let one: [u8; 1] = [0]
+        assert awl.sys.read(p.r, mut one)? == 1
+        awl.sys.close(p.r)
+        let info = Info.init()
+        assert read_live(a.session.path, mut info)
+        assert info.alive && info.pid == pid && info.active() && shown_state(info) == .running
+        assert awl.zig.eql(info.doing(), "bash sleep 99")
+        begin(mut a) // held by a live one: not ours
+        assert a.agents.live_fd == -1
+        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+        let _ = awl.sys.wait_pid(pid)
+        assert read_live(a.session.path, mut info)
+        assert !info.alive && info.pid == pid && !info.active() && shown_state(info) == .failed
+        begin(mut a)
+        assert a.agents.live_fd >= 0
+        assert read_live(a.session.path, mut info)
+        assert info.alive && info.pid == awl.os.L.getpid() && info.kind == .sub && info.doing().len() == 0
+        end(mut a)
+        assert !read_live(a.session.path, mut info)
+        awl.session.close(mut a)
+    }
+}
+
+/// bg_ask while a child gives `answer` once the question stands in the status file.
+priv fn asked(mut a: awl.app.App, answer: [u8]) -> awl.tools.Answer needs { awl.os.Os } {
+    let jsonl = a.session.path.clone()
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let q = awl.buf.Buf.init(4096)
+        for _ in 0..2000 {
+            read_question(jsonl, mut q)
+            if awl.zig.eql(q.items(), "network: bash curl \"x\"") { break }
+            awl.sys.sleep_ns(awl.sys.ns_per_ms)
+        }
+        let ok = q.len() > 0 && put_sidecar(jsonl, ".answer", answer)
+        awl.os.L.exit_now(if ok { 0 } else { 1 })
+    }
+    let r = bg_ask(mut a)
+    assert awl.sys.wait_pid(pid) == 0
+    r
+}
+
+test "bg_ask: the question in the status file, the answer, a stale answer, a stop" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = status_dir(mut a)
+        defer awl.testing.remove_tree(d)
+        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), b"AWL_NOTIFY=off".to_vec()]
+        a.agents.enabled = true
+        a.agents.kind = .sub // writes as a bg one does, but leaves this test's stdout alone
+        begin(mut a)
+        a.tools.ask_reason = b"network".to_vec()
+        a.tools.ask_tool = b"bash".to_vec()
+        a.tools.ask_text = b"curl \"x\"".to_vec()
+        assert put_sidecar(a.session.path, ".answer", "y") // to an earlier question: dropped
+        assert asked(mut a, "n") == .no
+        assert a.agents.state == .running && !a.agents.now_ask_on && !awl.sys.exists(beside(a, ".answer"))
+        assert asked(mut a, "y") == .yes
+        assert asked(mut a, "always") == .always
+        a.tools.asking_once = true
+        assert asked(mut a, "a") == .yes
+        assert asked(mut a, "\n") == .no
+        // Ctrl-C or a stop: the signal fd is readable (a pipe stands for it)
+        let p = awl.sys.pipe(awl.os.O_NONBLOCK | awl.os.O_CLOEXEC)?
+        a.sys.sigfd = p.r
+        awl.sys.write_all(p.w, "x")?
+        assert bg_ask(mut a) == .cancel && a.agents.state == .running
+        awl.sys.close(p.r)
+        awl.sys.close(p.w)
+        a.sys.sigfd = -1
+        awl.session.close(mut a)
+        // an empty answer file is a no
+        awl.testing.write_file(awl.testing.join(d, "e.answer"), "")
+        assert take_bg_answer(mut a, awl.testing.join(d, "e.answer")) == .Some(.no)
+        assert take_bg_answer(mut a, awl.testing.join(d, "e.answer")) == .None
+    }
+}
+
+test "watch_dir and drain_watch: a rename wakes the watcher; no folder is no watch" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        assert watch_dir(awl.testing.join(d, "none"), awl.os.IN_MOVED_TO) == -1
+        let fd = watch_dir(d, awl.os.IN_MOVED_TO)
+        assert fd >= 0
+        defer awl.sys.close(fd)
+        let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(fd)]
+        assert awl.os.L.poll(mut p, 0) == 0
+        for _ in 0..40 { assert put_sidecar(awl.testing.join(d, "t.jsonl"), ".title", "x") }
+        p = [awl.os.PollFd.in_(fd)]
+        assert awl.os.L.poll(mut p, 0) == 1
+        assert !drain_watch(fd)
+        p = [awl.os.PollFd.in_(fd)]
+        assert awl.os.L.poll(mut p, 0) == 0
+    }
+}
+
+test "spawn: its command line, and what does not fit starts nothing" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let x = spawn_argv(a, "do it", .None) ?? awl.sys.unreachable_()
+        assert awl.zig.eql(x.blob, "awl\0--bg\0-p\0do it\0")
+        a.skills.project_trusted = true
+        x = spawn_argv(a, "", .Some("/s/a.jsonl")) ?? awl.sys.unreachable_()
+        assert awl.zig.eql(x.blob, "awl\0--bg\0-p\0\0-r\0/s/a.jsonl\0--trust\0")
+        assert spawn_argv(a, "p", .Some(awl.zigref.rep("r", 599))) is .Some(_)
+        assert !spawn(a, "p", .Some(awl.zigref.rep("r", 600)), "m", "auto")
+        assert !spawn(a, "p", .None, awl.zigref.rep("m", 300), "auto")
+    }
+}
+
+test "AWL_NOTIFY: off, seconds, anything else 15" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        assert notify_min_secs(a) == .Some(15)
+        awl.sys.set_envp(mut a, ["AWL_NOTIFY=off"])
+        assert notify_min_secs(a) == .None
+        bg_ended(a, .done)
+        desktop(a, "t", "b")
+        awl.sys.set_envp(mut a, ["AWL_NOTIFY=3"])
+        assert notify_min_secs(a) == .Some(3)
+        awl.sys.set_envp(mut a, ["AWL_NOTIFY=4294967296"])
+        assert notify_min_secs(a) == .Some(15)
+        bg_ended(a, .stopped)
+        a.agents.run_t0 = awl.sys.wall_sec()
+        bg_ended(a, .failed) // too short a run: nothing (no folder of sessions to look in either)
+    }
+}
+
+test "beat, elapsed, quiet, run_start, set_focused" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = status_dir(mut a)
+        defer awl.testing.remove_tree(d)
+        a.agents.enabled = true
+        a.agents.kind = .sub
+        begin(mut a)
+        assert run_start(a) == a.agents.run_t0 && run_start(a) > 0
+        let info = Info.init()
+        a.agents.cur_step = 7
+        beat(mut a) // within 2 s of the last write: none
+        assert read_live(a.session.path, mut info) && info.step == 0
+        a.agents.wrote = 0
+        beat(mut a)
+        assert read_live(a.session.path, mut info) && info.step == 7 && a.agents.wrote > 0
+        a.agents.kind = .tui
+        a.agents.wrote = 0
+        beat(mut a)
+        assert a.agents.wrote == 0
+        set_focused(mut a, true)
+        assert a.agents.focus == .in_ && read_live(a.session.path, mut info) && info.focused
+        assert tui_focused(a)
+        set_focused(mut a, false)
+        assert a.agents.focus == .out && !tui_focused(a)
+        awl.session.close(mut a)
+        let now = awl.sys.wall_sec()
+        info.secs = 5
+        info.at = now - 60
+        info.state = .running
+        assert info.elapsed() >= 65 && info.elapsed() < 70 && info.quiet() >= 60 && info.quiet() < 65
+        info.at = now - 5
+        assert info.quiet() == 0
+        info.at = now + 100
+        assert info.elapsed() == 5 && info.quiet() == 0
+        info.at = now - 60
+        info.state = .waiting
+        assert info.quiet() == 0
+        info.at = 0 - 9000000000
+        assert info.elapsed() == 4294967295
+    }
+}
+
+test "poll: past 256 agents it starts over; no folder is nothing to tell" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let none = poll(mut a, .Some(4)) { mut x, p, i => x.hooks.count += 1 }
+        assert none.events.len() == 0 && a.agents.baselined
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)])]
+        let s = awl.zig.concat([d, "/awl/sessions"])
+        awl.session.mkdirs(s)
+        for i in 0..260u64 {
+            awl.testing.write_file(awl.buf.format("{s}/{d}.live", [.S(s), .U(i)]), "{\"kind\":\"bg\",\"state\":\"done\"}")
+        }
+        let r = poll(mut a, .Some(4)) { mut x, p, i => x.hooks.count += 1 }
+        assert r.events.len() == 4 && a.hooks.count == 260
+        assert a.agents.seen_n == 4 && a.agents.seen_names.len() == 256 && a.agents.seen_state.len() == 256
+        assert a.agents.seen_state[3] == .done && a.agents.seen_names[3].len() > 0
     }
 }

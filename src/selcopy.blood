@@ -1,5 +1,4 @@
-/// awl.selcopy: SKELETON of src/selcopy.zig (copy on select). Types, State and final signatures;
-/// the bodies marked STUB are ported next (unit: this file, tests in src/selcopy_tests.blood).
+/// awl.selcopy: copy on select (Zig: src/selcopy.zig).
 ///
 /// Copy on select. Inline, awl leaves the mouse to the terminal, so its wheel scrollback and its
 /// selection keep working, and a highlight only fills PRIMARY. On Wayland a child,
@@ -62,33 +61,87 @@ pub enum Got {
 }
 
 /// Is copy on select on? AWL_COPY_SELECT=off turns it off.
-// zig: selcopy.zig:35-38   STUB
+// zig: selcopy.zig:35-38
 pub fn enabled(a: awl.app.App) -> bool {
-    true
+    let v = awl.sys.getenv(a, "AWL_COPY_SELECT") ?? return true
+    !awl.zig.eql(v, "off")
 }
 
-/// Start the watcher: Wayland only, not under tmux, screen or zellij, and only when wl-paste and
-/// wc are in a system folder (awl.sys.system_tool, never PATH).
-// zig: selcopy.zig:43-60   STUB
+/// Start the watcher: Wayland only, not under tmux, screen or zellij (a pane's focus does not follow
+/// its neighbours, and tmux copies a drag itself), and only when wl-paste and wc are in a system
+/// folder (awl.sys.system_tool, never PATH).
+// zig: selcopy.zig:43-60
 pub fn start(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.selcopy.fd >= 0 || !enabled(a) || awl.sys.getenv(a, "WAYLAND_DISPLAY") == .None { return }
+    if awl.sys.getenv(a, "TMUX") != .None || awl.sys.getenv(a, "STY") != .None || awl.sys.getenv(a, "ZELLIJ") != .None { return }
+    let pb: [u8; 4096] = [0; 4096]
+    let wb: [u8; 4096] = [0; 4096]
+    let en = awl.sys.system_tool(a, "wl-paste", mut pb) ?? return
+    let wn = awl.sys.system_tool(a, "wc", mut wb) ?? return
+    // A stop and continue is read from cont_fd: SIGCONT is blocked (it still continues awl).
+    let set = awl.os.SigSet.of([awl.os.SIGCONT])
+    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, set, 0)
+    a.selcopy.cont_fd = awl.sys.check32(awl.os.L.signalfd(-1, set, awl.os.SFD_NONBLOCK | awl.os.SFD_CLOEXEC)) ?? return
+    let argv = awl.sys.Args.new()
+    argv.add(pb[0..en])
+    argv.add("--primary")
+    argv.add("--watch")
+    argv.add(wb[0..wn])
+    argv.add("-c")
+    let p = spawn(a, argv, true) ?? return
+    a.selcopy.fd = p.fd
+    a.selcopy.pid = p.pid
+    a.selcopy.lines = 0
+    a.selcopy.part_n = 0
 }
 
 /// argv with stdout on a non-blocking pipe for awl; `own`: in its own session (the terminal's
 /// Ctrl-C is for awl) and gone when awl is.
-// zig: selcopy.zig:66-96   STUB
+// zig: selcopy.zig:66-96
 priv fn spawn(a: awl.app.App, argv: awl.sys.Args, own: bool) -> Option<Child> needs { awl.os.Os } {
-    .None
+    let p = awl.os.Pipe.none()
+    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC | awl.os.O_NONBLOCK) != 0 { return .None }
+    let env = awl.sys.child_envp(a.sys.envp, 1024)
+    let parent = awl.os.L.getpid()
+    let rc = awl.os.L.fork()
+    if rc < 0 {
+        awl.sys.close(p.r)
+        awl.sys.close(p.w)
+        return .None
+    }
+    if rc == 0 {
+        if own {
+            let _ = awl.os.L.setsid()
+            let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGTERM.to_u64(), 0, 0, 0)
+            if awl.os.L.getppid() != parent { awl.os.L.exit_now(0) } // awl died before the line above
+        }
+        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+        let _ = awl.os.L.dup2(devnull, 0)
+        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = awl.os.L.dup2(devnull, 2)
+        let _ = awl.os.L.fcntl(1, awl.os.F_SETFL, 0) // blocking for the child
+        awl.sys.unblock_all()
+        let _ = awl.sys.execve(argv.get(0), argv, env)
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(p.w)
+    return .Some(Child { fd: p.r, pid: rc })
 }
 
 /// Stop the watcher (awl is leaving).
-// zig: selcopy.zig:99-106   STUB
+// zig: selcopy.zig:99-106
 pub fn stop(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    abort(mut a)
+    if a.selcopy.fd < 0 { return }
+    awl.sys.close(a.selcopy.fd)
+    a.selcopy.fd = -1
+    let _ = awl.os.L.kill(a.selcopy.pid, awl.os.SIGTERM)
+    reap(a.selcopy.pid)
 }
 
-// zig: selcopy.zig:108-111   STUB
+// zig: selcopy.zig:108-111
 priv fn reap(p: i32) needs { awl.os.Os } {
+    let _ = awl.sys.wait_pid(p)
 }
 
 /// The fd waits poll for copy on select (-1: none): the selection being read, else the watcher.
@@ -105,64 +158,155 @@ pub fn busy(a: awl.app.App) -> bool {
 
 /// Drop everything queued: the watcher's backlog and a selection being read. On every focus
 /// change, and after a stop and continue.
-// zig: selcopy.zig:125-128   STUB
+// zig: selcopy.zig:125-128
 pub fn discard(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    abort(mut a)
+    let _ = drain(mut a)
 }
 
-// zig: selcopy.zig:130-139   STUB
+// zig: selcopy.zig:130-139
 priv fn abort(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.selcopy.cap_on { return }
+    a.selcopy.cap_on = false
+    awl.sys.close(a.selcopy.cap_fd)
+    a.selcopy.cap_fd = -1
+    a.sys.event_fd = a.selcopy.fd // waits poll the watcher again, not the closed pipe
+    let _ = awl.os.L.kill(a.selcopy.cap_pid, awl.os.SIGKILL)
+    reap(a.selcopy.cap_pid)
+    a.selcopy.cap.free()
 }
 
-/// Was awl stopped and continued (Ctrl-Z, fg) since the last look?
-// zig: selcopy.zig:144-150   STUB
+/// Was awl stopped and continued (Ctrl-Z, fg) since the last look? Then the shell had the
+/// terminal and its focus reports: the focus is unknown and what was queued is dropped. Read
+/// before a focus report is applied, so a stale stop never undoes a newer focus in.
+// zig: selcopy.zig:144-150
 pub fn resumed(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.selcopy.cont_fd < 0 { return }
+    let si: [u8; 512] = [0; 512] // four records
+    if awl.os.L.read(a.selcopy.cont_fd, mut si) < 0 { return }
+    awl.agents.set_focus(mut a, .unknown)
+    discard(mut a)
 }
 
 /// A selection read for longer than 5 s is dropped.
-// zig: selcopy.zig:153-155   STUB
+// zig: selcopy.zig:153-155
 pub fn expire(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.selcopy.cap_on && awl.sys.now_ns() >= a.selcopy.cap_until { abort(mut a) }
 }
 
 /// Read the watcher's backlog; the newest change's size (a burst is one change), none if none.
-// zig: selcopy.zig:158-181   STUB
+// zig: selcopy.zig:158-181
 priv fn drain(mut a: awl.app.App) -> Option<u64> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    if a.selcopy.fd < 0 { return .None }
+    let newest: Option<u64> = .None
+    let b: [u8; 256] = [0; 256]
+    loop {
+        let rc = awl.os.L.read(a.selcopy.fd, mut b)
+        if rc < 0 {
+            let e = awl.os.e(rc)
+            if e == awl.os.EINTR { continue }
+            if e != awl.os.EAGAIN { stop(mut a) }
+            break
+        }
+        if rc == 0 { // the watcher is gone (no compositor): no copy on select from here on
+            stop(mut a)
+            break
+        }
+        if feed(mut a, b[0..rc.to_u64()]) is .Some(n) { newest = .Some(n) }
+    }
+    return newest
 }
 
 /// The watcher's output, one byte count per line: the newest size of a line that ended, not
 /// counting the selection there was at start or a cleared one.
-// zig: selcopy.zig:185-198   STUB
+// zig: selcopy.zig:185-198
 priv fn feed(mut a: awl.app.App, data: [u8]) -> Option<u64> {
-    awl.app.clobber(mut a)
-    return .None
+    let newest: Option<u64> = .None
+    for c in data {
+        if c != '\n' {
+            if a.selcopy.part_n < 32 { a.selcopy.part[a.selcopy.part_n] = c }
+            a.selcopy.part_n += 1
+            continue
+        }
+        let size = awl.zig.parse_u64(awl.zig.trim(a.selcopy.part[0..std.num.min(a.selcopy.part_n, 32)], " \t"), 10) ?? 0
+        a.selcopy.part_n = 0
+        a.selcopy.lines += 1
+        if a.selcopy.lines > 1 && size > 0 { newest = .Some(size) }
+    }
+    return newest
 }
 
 /// The fd from `poll_fd` is readable. `keys_waiting`: the terminal has input not read yet.
-// zig: selcopy.zig:209-225   STUB
+// zig: selcopy.zig:209-225
 pub fn ready(mut a: awl.app.App, keys_waiting: bool) -> Got needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    resumed(mut a)
+    if keys_waiting { return .later } // a focus out may be among them
+    if a.selcopy.cap_on { return reading(mut a) }
+    let size = drain(mut a) ?? return .none
+    if !wanted(a.agents.focus) { return .none }
+    if size > max_bytes { return .too_large }
+    let eb: [u8; 4096] = [0; 4096]
+    let en = awl.sys.system_tool(a, "wl-paste", mut eb) ?? return .none
+    let argv = awl.sys.Args.new()
+    argv.add(eb[0..en])
+    argv.add("--primary")
+    argv.add("--no-newline")
+    argv.add("--type")
+    argv.add("text")
+    let c = spawn(a, argv, false) ?? return .none
+    a.selcopy.cap_fd = c.fd
+    a.selcopy.cap_pid = c.pid
+    a.selcopy.cap_until = awl.sys.now_ns() + cap_ns
+    a.selcopy.cap = awl.buf.Buf.init(max_bytes + 1)
+    a.selcopy.cap_on = true
     return .none
 }
 
-// zig: selcopy.zig:227-259   STUB
+// zig: selcopy.zig:227-259
 priv fn reading(mut a: awl.app.App) -> Got needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .none
+    expire(mut a)
+    if !a.selcopy.cap_on { return .none }
+    let chunk: [u8; 16384] = [0; 16384]
+    loop {
+        let rc = awl.os.L.read(a.selcopy.cap_fd, mut chunk)
+        if rc < 0 {
+            let e = awl.os.e(rc)
+            if e == awl.os.EINTR { continue }
+            if e == awl.os.EAGAIN { return .none }
+            abort(mut a)
+            return .none
+        }
+        if rc == 0 { break }
+        if a.selcopy.cap.len() + rc.to_u64() > max_bytes {
+            abort(mut a)
+            return .too_large
+        }
+        a.selcopy.cap.add(chunk[0..rc.to_u64()])
+    }
+    awl.sys.close(a.selcopy.cap_fd)
+    a.selcopy.cap_fd = -1
+    let st: i32 = 0 // as in Zig it stays 0 when there is nothing to wait for
+    while awl.os.e32(awl.os.L.wait4(a.selcopy.cap_pid, mut st, 0, 0)) == awl.os.EINTR {}
+    if st != 0 || a.selcopy.cap.len() == 0 {
+        a.selcopy.cap_on = false
+        a.selcopy.cap.free()
+        return .none
+    }
+    return .copy
 }
 
 /// The text from `.copy` is on the clipboard: free it.
-// zig: selcopy.zig:262-266   STUB
+// zig: selcopy.zig:262-266
 pub fn done(mut a: awl.app.App) {
-    awl.app.clobber(mut a)
+    if !a.selcopy.cap_on || a.selcopy.cap_fd >= 0 { return }
+    a.selcopy.cap_on = false
+    a.selcopy.cap.free()
 }
 
 /// Should a selection be copied? Only after the terminal reported focus in, and not after it
-/// reported focus out. Unknown fails closed.
+/// reported focus out. Unknown (no report yet: kitty sends none until the focus changes) fails
+/// closed: a selection in another window must never reach the clipboard, so at worst the first
+/// drag is not copied.
 // zig: selcopy.zig:272-274
 pub fn wanted(focus: awl.agents.Focus) -> bool {
     focus == .in_

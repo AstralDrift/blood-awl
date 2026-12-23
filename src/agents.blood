@@ -1,11 +1,15 @@
-/// awl.agents: SKELETON of src/agents.zig (1413 lines). Types and State are final; every function
-/// body marked `// STUB` is to be ported from the Zig lines its comment names.
+/// awl.agents: who runs, and what it is doing (Zig: src/agents.zig).
 ///
-/// Every running awl (a TUI, a background agent, a subagent) keeps a small status file next to its
-/// session, `<session>.live`, and holds a lock on it while it runs. See the Zig file's header.
+/// Every running awl (a TUI, or a background agent) keeps a small status file next to its session,
+/// `<session>.live`, and holds a lock on it while it runs. A reader that can take the lock knows the
+/// owner is gone, so "running" never outlives a crash and no pid is trusted. Background agents are
+/// detached `awl --bg -p PROMPT` processes: they read steering messages from `<session>.inbox` and
+/// approval answers from `<session>.answer`. Other sidecars: `<session>.title` (a name the user gave
+/// it), `<session>.log` (a background agent's own output). A subagent (`awl --sub`, the agent tool's)
+/// keeps a status file while it runs, so its parent's status line and the ← view can show it; how it
+/// ended is in its session (final_of).
 ///
-/// What differs from the Zig file, and why (decided by the skeleton; do not change a signature
-/// without landing every caller with it):
+/// What differs from the Zig file, and why:
 ///
 /// - Zig's `agents.State` (the enum idle/running/...) is `awl.agents.RunState`: `State` is the
 ///   module's state struct in every Blood module. `@tagName` is `x.tag_name()`,
@@ -169,10 +173,16 @@ pub fn Info.doing(i: Info) -> [u8] { i.doing }
 pub fn Info.question(i: Info) -> [u8] { i.ask }
 /// Seconds since its run started.
 // zig: agents.zig:534-536
-pub fn Info.elapsed(i: Info) -> u32 needs { awl.os.Os } { 0 } // STUB
+pub fn Info.elapsed(i: Info) -> u32 needs { awl.os.Os } {
+    // wrapping, as the release build of the Zig program: a damaged file's `at` must not stop the reader
+    awl.zig.lossy_u32(i.secs.to_i64().wrapping_add(std.num.max(awl.sys.wall_sec().wrapping_sub(i.at), 0)))
+}
 /// Seconds since it last did anything, when long enough to say so (else 0).
 // zig: agents.zig:538-541
-pub fn Info.quiet(i: Info) -> u32 needs { awl.os.Os } { 0 } // STUB
+pub fn Info.quiet(i: Info) -> u32 needs { awl.os.Os } {
+    let q = awl.sys.wall_sec().wrapping_sub(i.at)
+    if i.state == .running && i.at > 0 && q >= quiet_min { awl.zig.lossy_u32(q) } else { 0 }
+}
 /// Running or waiting in a live background agent.
 // zig: agents.zig:543-545
 pub fn Info.active(i: Info) -> bool { i.alive && i.kind == .bg && (i.state == .running || i.state == .waiting) }
@@ -217,13 +227,24 @@ pub fn Row.model(r: Row) -> [u8] { r.model }
 pub fn Row.parent(r: Row) -> [u8] { r.parent }
 /// `<session dir>/<name>` into `buf`; the length (0: no session directory, or it does not fit).
 // zig: agents.zig:797-801
-pub fn Row.path(r: Row, a: awl.app.App, mut buf: [u8]) -> u64 { 0 } // STUB
+pub fn Row.path(r: Row, a: awl.app.App, mut buf: [u8]) -> u64 {
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? return 0
+    awl.buf.buf_print(mut buf, "{s}/{s}", [.S(db[0..dn]), .S(r.name)]) ?? 0
+}
 /// Re-read only the status file. `dir` is `session.dirPath` ("" when there is none: Zig's path is
 /// then ""), `on` is `a.redact.on`.
 // zig: agents.zig:803-808
-pub fn Row.refresh_live(mut r: Row, on: bool, dir: [u8]) needs { awl.os.Os } {} // STUB
+pub fn Row.refresh_live(mut r: Row, on: bool, dir: [u8]) needs { awl.os.Os } {
+    let pb: [u8; 600] = [0; 600]
+    let pn: u64 = if dir.len() == 0 { 0 } else { awl.buf.buf_print(mut pb, "{s}/{s}", [.S(dir), .S(r.name)]) ?? 0 }
+    r.has_live = read_row_live(pb[0..pn], mut r.live)
+    r.read_final(on, pb[0..pn], true) // it had a status file: it ran
+}
 // zig: agents.zig:809-811
-pub fn Row.read_final(mut r: Row, on: bool, p: [u8], started: bool) needs { awl.os.Os } {} // STUB
+pub fn Row.read_final(mut r: Row, on: bool, p: [u8], started: bool) needs { awl.os.Os } {
+    r.final = if (r.has_live && (r.live.alive || r.live.kind != .bg)) || (!r.has_live && r.parent.len() == 0) { Final.init() } else { final_of(on, p, started) }
+}
 
 /// Running and waiting background agents, in every folder (for the status line).
 @derive(Copy, Eq)
@@ -249,88 +270,435 @@ pub struct Polled {
 
 /// `<session path minus .jsonl><ext>` in `buf`; the length (0 when it does not fit).
 // zig: agents.zig:27-30
-pub fn sidecar(path: [u8], ext: [u8], mut buf: [u8]) -> u64 { 0 } // STUB
+pub fn sidecar(path: [u8], ext: [u8], mut buf: [u8]) -> u64 {
+    let base = if awl.zig.ends_with(path, ".jsonl") { path[0..path.len() - 6] } else { path }
+    awl.buf.buf_print(mut buf, "{s}{s}", [.S(base), .S(ext)]) ?? 0
+}
 
 // zig: agents.zig:48-58
-priv fn lock_own(f: i32) -> bool needs { awl.os.Os } { false } // STUB
+priv fn lock_own(f: i32) -> bool needs { awl.os.Os } {
+    let t0 = awl.sys.now_ns()
+    while awl.os.L.flock(f, LOCK_EX | LOCK_NB) != 0 {
+        let only_readers = awl.os.L.flock(f, LOCK_SH | LOCK_NB) == 0
+        let _ = awl.os.L.flock(f, LOCK_UN)
+        if !only_readers || awl.sys.now_ns() - t0 > awl.sys.ns_per_s { return false }
+        awl.sys.sleep_ns(awl.sys.ns_per_ms)
+    }
+    true
+}
 
 /// The session file was opened (created or resumed): take its status file.
 // zig: agents.zig:61-83
-pub fn begin(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn begin(mut a: awl.app.App) needs { awl.os.Os } {
+    if !a.agents.enabled || a.session.path.len() == 0 { return }
+    end(mut a)
+    let pb: [u8; 600] = [0; 600]
+    let pn = sidecar(a.session.path, ".live", mut pb)
+    a.agents.live_path = pb[0..pn].to_vec()
+    let f = awl.sys.open(pb[0..pn], awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_CLOEXEC, 384) ?? return
+    if !lock_own(f) { // another awl has it
+        awl.sys.close(f)
+        return
+    }
+    a.agents.live_fd = f
+    a.agents.cur_step = 0
+    a.agents.now_doing = []
+    a.agents.now_ask_on = false
+    if a.agents.kind == .bg { // a background agent's output goes to <session>.log
+        let lb: [u8; 600] = [0; 600]
+        let ln = sidecar(a.session.path, ".log", mut lb)
+        let l = awl.sys.open(lb[0..ln], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384) ?? -1
+        if l >= 0 {
+            let _ = awl.os.L.dup2(l, 1)
+            let _ = awl.os.L.dup2(l, 2)
+            awl.sys.close(l)
+        }
+    }
+    set(mut a, if a.agents.kind == .tui { .idle } else { .running })
+}
 
 /// The session file is being closed.
 // zig: agents.zig:87-95
-pub fn end(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn end(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.agents.live_fd < 0 { return }
+    if a.agents.kind != .bg {
+        let zb: [u8; 600] = [0; 600]
+        let _ = awl.sys.z(mut zb, a.agents.live_path)
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0)
+    }
+    awl.sys.close(a.agents.live_fd) // releases the lock
+    a.agents.live_fd = -1
+}
 
 // zig: agents.zig:97-107
-pub fn set(mut a: awl.app.App, s: RunState) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn set(mut a: awl.app.App, s: RunState) needs { awl.os.Os } {
+    if s == .running && a.agents.state != .running && a.agents.state != .waiting {
+        a.agents.run_t0 = awl.sys.wall_sec()
+        a.agents.cur_step = 0
+    }
+    if s != .waiting { a.agents.now_ask_on = false }
+    if s != .running && s != .waiting { a.agents.now_doing = [] }
+    a.agents.state = s
+    a.agents.since = awl.sys.wall_sec()
+    write(mut a)
+}
 
 /// This awl's token totals after a model request.
 // zig: agents.zig:113-117
-pub fn tokens(mut a: awl.app.App, input: u64, output_: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn tokens(mut a: awl.app.App, input: u64, output_: u64) needs { awl.os.Os } {
+    a.agents.tok_in = input
+    a.agents.tok_out = output_
+    write_soon(mut a)
+}
 
 /// A new model request in the turn.
 // zig: agents.zig:120-124
-pub fn progress(mut a: awl.app.App, n: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn progress(mut a: awl.app.App, n: u64) needs { awl.os.Os } {
+    a.agents.cur_step = n
+    a.agents.now_doing = std.bytes.of_str("thinking")
+    write_soon(mut a)
+}
 
 /// A tool call started (from ui.tool).
 // zig: agents.zig:127-132
-pub fn activity(mut a: awl.app.App, name: [u8], summary: [u8]) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn activity(mut a: awl.app.App, name: [u8], summary: [u8]) needs { awl.os.Os } {
+    if a.agents.live_fd < 0 { return }
+    let db: [u8; 160] = [0; 160]
+    // a name longer than 159 bytes: Zig's subtraction wraps, the print does not fit, the name alone is shown
+    let k = std.num.min(summary.len(), 160u64.wrapping_sub(name.len()).wrapping_sub(1))
+    let r = try awl.buf.buf_print(mut db, "{s} {s}", [.S(name), .S(summary[0..k])])
+    let d: Vec<u8> = match r { .Ok(n) => db[0..n].to_vec(), .Err(_) => name.to_vec() }
+    // as in Zig: only the continuation bytes go, so a text that ends in a whole character keeps its lead byte
+    while d.len() > 0 && (d[d.len() - 1] & 0xC0) == 0x80 { d.truncate(d.len() - 1) }
+    a.agents.now_doing = move d
+    write_soon(mut a)
+}
 
 /// Something arrived: at most one write in 2 s.
 // zig: agents.zig:136-139
-pub fn beat(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn beat(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.agents.live_fd < 0 || a.agents.kind == .tui || awl.sys.now_ns().saturating_sub(a.agents.wrote) < 2 * awl.sys.ns_per_s { return }
+    write(mut a)
+}
 
 // zig: agents.zig:142-144
-priv fn write_soon(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn write_soon(mut a: awl.app.App) needs { awl.os.Os } {
+    write(mut a) // one small pwrite per step or tool call
+}
 
 // zig: agents.zig:146-161
-priv fn write(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn write(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.agents.live_fd < 0 { return }
+    a.agents.wrote = awl.sys.now_ns()
+    let ask_len: u64 = if a.agents.now_ask_on { a.agents.ask_mem.len() } else { 0 }
+    let b = awl.buf.Buf.init(8192 + ask_len * 6) // an escaped byte is at most 6
+    let secs: i64 = if a.agents.run_t0 > 0 { std.num.max(awl.sys.wall_sec() - a.agents.run_t0, 0) } else { 0 }
+    let focused: u64 = if a.agents.focus == .in_ && a.agents.kind == .tui { 1 } else { 0 }
+    b.print("{{\"pid\":{d},\"kind\":\"{s}\",\"state\":\"{s}\",\"step\":{d},\"since\":{d},\"at\":{d},\"secs\":{d},\"changed\":{d},\"tin\":{d},\"tout\":{d},\"focused\":{d},\"doing\":", [
+        .I(awl.os.L.getpid().to_i64()), .S(a.agents.kind.tag_name()), .S(a.agents.state.tag_name()), .U(a.agents.cur_step), .I(a.agents.since), .I(awl.sys.wall_sec()),
+        .I(secs), .U(a.tools.files_changed.count()), .U(a.agents.tok_in), .U(a.agents.tok_out), .U(focused),
+    ])
+    awl.buf.str_(mut b, a.agents.now_doing)
+    b.add(",\"ask\":")
+    if a.agents.now_ask_on { awl.buf.str_(mut b, a.agents.ask_mem.items()) } else { awl.buf.str_(mut b, "") }
+    b.add("}\n")
+    let _ = awl.os.L.pwrite(a.agents.live_fd, b.items(), 0)
+    let _ = awl.os.L.ftruncate(a.agents.live_fd, b.len().to_i64())
+}
 
 // ---- background agents ----
 
-/// The environment of an awl started from this one. `.None`: a string did not fit (see child_env_*).
-// zig: agents.zig:174-176
-pub fn child_env(a: awl.app.App, model: [u8], mode: [u8], sub: bool) -> Option<awl.sys.Args> needs { awl.os.Os } { .None } // STUB
-// zig: agents.zig:177-216
-pub fn child_env_at(a: awl.app.App, model: [u8], mode: [u8], sub: bool, srv: Option<Server>) -> Option<awl.sys.Args> needs { awl.os.Os } { .None } // STUB
+/// `std.fmt.bufPrintZ` into one of ChildEnv's buffers of `cap` bytes; `.None`: it does not fit.
+priv fn env_entry(cap: u64, fmt: [u8], x: awl.buf.Arg) -> Option<Vec<u8>> {
+    let v = awl.buf.format(fmt, [x])
+    if v.len() + 1 > cap { return .None }
+    return .Some(move v)
+}
 
-/// Start a detached background agent in this folder on `prompt`.
+/// The environment of an awl started from this one (a background agent, a subagent): ours, with
+/// the current model and `mode`, the advisor's server and key when `srv` names them, and
+/// --effort, since the child starts as plain `awl`, and AWL_AGY_MODEL when /agy model set one;
+/// a subagent (`sub`) also gets AWL_NETWORK=off. `.None`: a string did not fit (see child_env_*).
+// zig: agents.zig:174-176
+pub fn child_env(a: awl.app.App, model: [u8], mode: [u8], sub: bool) -> Option<awl.sys.Args> needs { awl.os.Os } {
+    child_env_at(a, model, mode, sub, .None)
+}
+// zig: agents.zig:177-216
+pub fn child_env_at(a: awl.app.App, model: [u8], mode: [u8], sub: bool, srv: Option<Server>) -> Option<awl.sys.Args> needs { awl.os.Os } {
+    let model_e = env_entry(child_env_mb, "AWL_MODEL={s}", .S(model)) ?? return .None
+    let mode_e = env_entry(child_env_ob, "AWL_MODE={s}", .S(mode)) ?? return .None
+    let have_srv = false
+    let own_url = false
+    let url_e: Option<Vec<u8>> = .None
+    let key_e: Option<Vec<u8>> = .None
+    let cmd_e: Option<Vec<u8>> = .None
+    if srv is .Some(x) {
+        have_srv = true
+        if x.url is .Some(u) {
+            own_url = true
+            url_e = .Some(env_entry(child_env_ub, "AWL_URL={s}", .S(u)) ?? return .None)
+        }
+        if x.key is .Some(k) { key_e = .Some(env_entry(child_env_kb, "AWL_KEY={s}", .S(k)) ?? return .None) }
+        if x.key_cmd is .Some(k) { cmd_e = .Some(env_entry(child_env_cb, "AWL_KEY_CMD={s}", .S(k)) ?? return .None) }
+    }
+    let effort_e: Option<Vec<u8>> = if have_srv || !a.agent.has_effort { .None } else { env_entry(child_env_eb, "AWL_REASONING={s}", .S(a.agent.effort)) }
+    // /agy model: a background agent runs agy on this session's model, as /model and /mode carry over.
+    let gb: [u8; 230] = [0; 230]
+    let agy_e: Option<Vec<u8>> = if awl.agy.child_env(a, mut gb) is .Some(n) { .Some(gb[0..n].to_vec()) } else { .None }
+    // AWL_DEADLINE: a subagent (the agent tool, the advisor) ends before this run's steps stop, not on a clock of its own
+    let dl_e: Option<Vec<u8>> = .None
+    if sub {
+        if awl.agent.stop_wall(a) is .Some(t) { dl_e = env_entry(child_env_db, "AWL_DEADLINE=@{d}", .U(t)) }
+    }
+    // AWL_BUDGET_TOKENS: a subagent has a share of this run's (tools.start_sub), or none, never the whole of it
+    let bt_e: Option<Vec<u8>> = if sub && a.agent.budget_tokens > 0 { env_entry(child_env_tb, "AWL_BUDGET_TOKENS={d}", .U(a.agent.budget_tokens)) } else { .None }
+    let out = awl.sys.Args.new()
+    for s in a.sys.envp {
+        if awl.zig.starts_with(s, "AWL_MODEL=") || awl.zig.starts_with(s, "AWL_MODE=") || awl.zig.starts_with(s, "AWL_FULL=") { continue }
+        if url_e != .None && awl.zig.starts_with(s, "AWL_URL=") { continue }
+        if effort_e != .None && awl.zig.starts_with(s, "AWL_REASONING=") { continue }
+        if agy_e != .None && awl.zig.starts_with(s, "AWL_AGY_MODEL=") { continue }
+        if sub && awl.zig.starts_with(s, "AWL_NETWORK=") { continue }
+        // Another server: this one's keys, auth kind and window are not the child's.
+        if own_url && (awl.zig.starts_with(s, "AWL_KEY=") || awl.zig.starts_with(s, "AWL_KEY_CMD=") || awl.zig.starts_with(s, "AWL_AUTH=") || awl.zig.starts_with(s, "AWL_CTX=")) { continue }
+        if key_e != .None && awl.zig.starts_with(s, "AWL_KEY=") { continue }
+        if cmd_e != .None && awl.zig.starts_with(s, "AWL_KEY_CMD=") { continue }
+        if dl_e != .None && awl.zig.starts_with(s, "AWL_DEADLINE=") { continue }
+        if sub && awl.zig.starts_with(s, "AWL_BUDGET_TOKENS=") { continue }
+        if out.n + 11 >= child_env_max { break }
+        out.add(s)
+    }
+    let net_e: Option<Vec<u8>> = if sub { .Some(std.bytes.of_str("AWL_NETWORK=off")) } else { .None }
+    let more: [Option<Vec<u8>>] = [.Some(move model_e), .Some(move mode_e), move url_e, move effort_e, move net_e, move key_e, move cmd_e, move agy_e, move dl_e, move bt_e]
+    for e in more {
+        if e is .Some(v) { out.add(v) }
+    }
+    return .Some(move out)
+}
+
+/// The command line of `spawn`. `.None`: the session's path does not fit (Zig: rb[600]).
+// zig: agents.zig:221-233
+priv fn spawn_argv(a: awl.app.App, prompt: [u8], resume_path: Option<[u8]>) -> Option<awl.sys.Args> {
+    let argv = awl.sys.Args.of(["awl", "--bg", "-p"])
+    argv.add(prompt)
+    if resume_path is .Some(r) {
+        if r.len() + 1 > 600 { return .None }
+        argv.add("-r")
+        argv.add(r)
+    }
+    if a.skills.project_trusted { argv.add("--trust") } // the agent sees the skills this awl does
+    return .Some(move argv)
+}
+
+/// Start a detached background agent in this folder on `prompt`; it continues the session
+/// at `resume_path` when given. It uses the current model and mode.
 // zig: agents.zig:220-252
-pub fn spawn(a: awl.app.App, prompt: [u8], resume_path: Option<[u8]>, model: [u8], mode: [u8]) -> bool needs { awl.os.Os } { false } // STUB
+pub fn spawn(a: awl.app.App, prompt: [u8], resume_path: Option<[u8]>, model: [u8], mode: [u8]) -> bool needs { awl.os.Os } {
+    let argv = spawn_argv(a, prompt, resume_path) ?? return false
+    let env = child_env(a, model, mode, false) ?? return false
+    let pid = awl.os.L.fork()
+    if pid < 0 { return false }
+    if pid != 0 { // the middle child exits at once, so the agent is nobody's zombie
+        let st: i32 = 0
+        let _ = awl.os.L.wait4(pid, mut st, 0, 0)
+        return true
+    }
+    let _ = awl.os.L.setsid() // no terminal: closing this one leaves the agent running
+    if awl.os.L.fork() != 0 { awl.os.L.exit_now(0) }
+    let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+    let _ = awl.os.L.dup2(devnull, 0)
+    let _ = awl.os.L.dup2(devnull, 1)
+    let _ = awl.os.L.dup2(devnull, 2)
+    awl.sys.unblock_all()
+    let _ = awl.sys.execve("/proc/self/exe", argv, env)
+    awl.os.L.exit_now(127)
+    false
+}
 
 /// Watch `dir` for `mask`. -1 when inotify is not available.
 // zig: agents.zig:255-266
-pub fn watch_dir(dir: [u8], mask: u32) -> i32 needs { awl.os.Os } { -1 } // STUB
+pub fn watch_dir(dir: [u8], mask: u32) -> i32 needs { awl.os.Os } {
+    let fd = awl.os.L.inotify_init1(awl.os.IN_CLOEXEC | awl.os.IN_NONBLOCK)
+    if fd < 0 { return -1 }
+    let zb: [u8; 512] = [0; 512]
+    let _ = awl.sys.z(mut zb, dir)
+    if awl.os.L.inotify_add_watch(fd, zb, mask) < 0 {
+        awl.sys.close(fd)
+        return -1
+    }
+    fd
+}
 
 /// Empty the inotify fd. True: an overflow was seen.
 // zig: agents.zig:269-288
-pub fn drain_watch(fd: i32) -> bool needs { awl.os.Os } { false } // STUB
+pub fn drain_watch(fd: i32) -> bool needs { awl.os.Os } {
+    let overflow = false
+    let b: [u8; 4096] = [0; 4096]
+    loop {
+        let rc = awl.os.L.read(fd, mut b)
+        if rc < 0 {
+            if awl.os.e(rc) == awl.os.EINTR { continue }
+            return overflow
+        }
+        if rc == 0 { return overflow }
+        let off: u64 = 0
+        while off + awl.os.INOTIFY_EVENT_SIZE <= rc.to_u64() {
+            let mask = awl.os.inotify_mask(b, off)
+            off += awl.os.INOTIFY_EVENT_SIZE + awl.os.inotify_len(b, off)
+            if mask & awl.os.IN_Q_OVERFLOW != 0 { overflow = true }
+        }
+    }
+}
 
 // zig: agents.zig:290-302
-priv fn take_bg_answer(mut a: awl.app.App, ap: [u8]) -> Option<awl.tools.Answer> needs { awl.os.Os } { awl.app.clobber(mut a); .None } // STUB
+priv fn take_bg_answer(mut a: awl.app.App, ap: [u8]) -> Option<awl.tools.Answer> needs { awl.os.Os } {
+    let fb: [u8; 16] = [0; 16]
+    let n = awl.sys.read_file(ap, mut fb) ?? return .None
+    let zb: [u8; 600] = [0; 600]
+    let _ = awl.sys.z(mut zb, ap)
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0)
+    let c: u8 = if n > 0 { fb[0] } else { 'n' }
+    set(mut a, .running)
+    return match c {
+        'y' => .Some(.yes),
+        'a' => .Some(if a.tools.asking_once { .yes } else { .always }),
+        _ => .Some(.no),
+    }
+}
 
-/// --bg: an approval question. Hook target (awl.hooks.Ask.AgentsBgAsk).
+/// --bg: an approval question. Waits for `<session>.answer` (written by the dashboard), or a stop.
+/// The session directory is watched (`IN_CLOSE_WRITE`, `IN_MOVED_TO`: a plain write and
+/// `put_sidecar`'s rename) and polled with the signal fd; no timeout. Without inotify, check
+/// the file every 5 s. Hook target (awl.hooks.Ask.AgentsBgAsk).
 // zig: agents.zig:308-337
-pub fn bg_ask(mut a: awl.app.App) -> awl.tools.Answer needs { awl.os.Os } { awl.app.clobber(mut a); .cancel } // STUB
+pub fn bg_ask(mut a: awl.app.App) -> awl.tools.Answer needs { awl.os.Os } {
+    let _ = put_sidecar(a.session.path, ".answer", "") // a second y to the last question is no answer to this one
+    a.agents.ask_mem.reset()
+    a.agents.ask_mem.print("{s}: {s} {s}", [.S(a.tools.ask_reason), .S(a.tools.ask_tool), .S(a.tools.ask_text)])
+    a.agents.now_ask_on = true
+    set(mut a, .waiting)
+    let lb: [u8; 300] = [0; 300]
+    let qb: [u8; 400] = [0; 400]
+    let ln = ask_line(a, mut lb)
+    let qn = awl.buf.buf_print(mut qb, "wants to {s} · answer with ← in awl", [.S(lb[0..ln])]) ?? 0
+    bg_notify(a, "awl agent asks", qb[0..qn])
+    let ab: [u8; 600] = [0; 600]
+    let an = sidecar(a.session.path, ".answer", mut ab)
+    let db: [u8; 400] = [0; 400]
+    let ino: i32 = if awl.session.dir_path(a, mut db) is .Some(dn) { watch_dir(db[0..dn], awl.os.IN_CLOSE_WRITE | awl.os.IN_MOVED_TO | awl.os.IN_ONLYDIR | awl.os.IN_DONT_FOLLOW) } else { -1 }
+    defer if ino >= 0 { awl.sys.close(ino) }
+    if take_bg_answer(mut a, ab[0..an]) is .Some(ans) { return ans } // written between the unlink and the watch
+    loop {
+        let p: [awl.os.PollFd; 2] = [
+            awl.os.PollFd { fd: a.sys.sigfd, events: awl.os.POLLIN, revents: 0 },
+            awl.os.PollFd { fd: ino, events: awl.os.POLLIN, revents: 0 },
+        ]
+        let _ = awl.os.L.poll(mut p, if ino >= 0 { -1 } else { 5000 })
+        if p[0].revents != 0 {
+            awl.sys.drain_signals(mut a)
+            set(mut a, .running)
+            return .cancel
+        }
+        if ino >= 0 && p[1].revents != 0 { let _ = drain_watch(ino) }
+        if take_bg_answer(mut a, ab[0..an]) is .Some(ans) { return ans }
+    }
+}
 
 /// --bg: messages sent from the dashboard. Hook target (awl.hooks.Steer.AgentsBgSteer).
 // zig: agents.zig:342-370
-pub fn bg_steer(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } { awl.app.clobber(mut a); .None } // STUB
+pub fn bg_steer(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let ip: [u8; 600] = [0; 600]
+    let tp: [u8; 600] = [0; 600]
+    let pn = sidecar(a.session.path, ".inbox", mut ip)
+    let tn = sidecar(a.session.path, ".inbox.taking", mut tp)
+    let z1: [u8; 600] = [0; 600]
+    let z2: [u8; 600] = [0; 600]
+    // A taken file still there was never read to its end (this agent was killed mid-take, or the
+    // take below gave up): it is read first, and the newer inbox waits for the next take. Only
+    // the session's one agent takes, so nothing else makes this file between the check and the rename.
+    if !awl.sys.exists(tp[0..tn]) {
+        let _ = awl.sys.z(mut z1, ip[0..pn])
+        let _ = awl.sys.z(mut z2, tp[0..tn])
+        let _ = awl.os.L.renameat(awl.os.AT_FDCWD, z1, awl.os.AT_FDCWD, z2)
+    }
+    a.agents.inbox_mem.reset()
+    let f = awl.sys.open(tp[0..tn], awl.os.O_CLOEXEC, 0) ?? return .None
+    defer awl.sys.close(f)
+    // A sender that opened the file before the rename may still be writing: it holds this lock
+    // while it does. The file is removed before the lock is let go, so a sender that gets the
+    // lock next sees a file with no name (inbox_put) and starts a new inbox.
+    if !inbox_lock(f) { return .None } // the taken file stays: the next take reads it
+    loop {
+        let got = awl.sys.read_into(mut a.agents.inbox_mem, f, 1 << 16) ?? return .None // not read to its end: it stays too
+        if got == 0 { break }
+    }
+    let _ = awl.sys.z(mut z1, tp[0..tn])
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, z1, 0)
+    let t = awl.zig.trim(a.agents.inbox_mem.items(), " \n")
+    if t.len() > 0 { return .Some(t.to_vec()) }
+    return .None
+}
 
 // ---- desktop notifications ----
 
 /// AWL_NOTIFY: `off` (.None), or the seconds a turn must run before its end is worth a notification.
 // zig: agents.zig:377-381
-pub fn notify_min_secs(a: awl.app.App) -> Option<u32> { .None } // STUB
+pub fn notify_min_secs(a: awl.app.App) -> Option<u32> {
+    let v = awl.sys.getenv(a, "AWL_NOTIFY") ?? return .Some(15)
+    if awl.zig.eql(v, "off") { return .None }
+    return .Some((awl.zig.parse_uint(v, 10, std.u32.MAX.to_u64()) ?? 15).to_u32())
+}
 
-/// `notify-send -a awl TITLE BODY` in a detached process.
+/// `notify-send -a awl TITLE BODY` in a detached process (awl.sys.system_tool finds it: never on PATH,
+/// which sandboxed commands may write). Nothing with AWL_NOTIFY=off.
 // zig: agents.zig:385-407
-pub fn desktop(a: awl.app.App, title: [u8], body: [u8]) needs { awl.os.Os } {} // STUB
+pub fn desktop(a: awl.app.App, title: [u8], body: [u8]) needs { awl.os.Os } {
+    if notify_min_secs(a) == .None { return }
+    let eb: [u8; 600] = [0; 600]
+    let en = awl.sys.system_tool(a, "notify-send", mut eb) ?? return
+    let mb: [u8; 300] = [0; 300] // one line, cut short: a whole command does not fit a notification
+    let mn = one_line(body, mut mb)
+    let argv = awl.sys.Args.new()
+    argv.add(eb[0..en])
+    argv.add("-a")
+    argv.add("awl")
+    argv.add(title)
+    argv.add(mb[0..mn])
+    let env = awl.sys.child_envp(a.sys.envp, 1024)
+    let pid = awl.os.L.fork()
+    if pid != 0 { // fork twice: the middle child exits at once and is waited for, so no zombie is left
+        let st: i32 = 0
+        if pid > 0 { let _ = awl.os.L.wait4(pid, mut st, 0, 0) }
+        return
+    }
+    if awl.os.L.fork() != 0 { awl.os.L.exit_now(0) }
+    let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
+    let _ = awl.os.L.dup2(devnull, 0)
+    let _ = awl.os.L.dup2(devnull, 1)
+    let _ = awl.os.L.dup2(devnull, 2)
+    awl.sys.unblock_all()
+    let _ = awl.sys.execve(eb[0..en], argv, env)
+    awl.os.L.exit_now(0)
+}
 
 /// `s` as one line in `buf` (a NUL after it, as Zig); the length.
 // zig: agents.zig:411-423
-priv fn one_line(s: [u8], mut buf: [u8]) -> u64 { 0 } // STUB
+priv fn one_line(s: [u8], mut buf: [u8]) -> u64 {
+    let ell = "…"
+    let fits = s.len() < buf.len()
+    let t = if fits { s } else { cut_utf8(s, buf.len() - 1 - 3) }
+    for i in 0..t.len() {
+        let c = t[i]
+        buf[i] = if c < 32 || c == 127 { ' ' } else { c }
+    }
+    let n = t.len()
+    if !fits {
+        awl.zig.copy(mut buf[n..n + 3], ell)
+        n += 3
+    }
+    buf[n] = 0
+    n
+}
 
 /// At most `max` bytes of `s`, never ending inside a UTF-8 character.
 // zig: agents.zig:426-431
@@ -343,92 +711,438 @@ pub fn cut_utf8(s: [u8], max: u64) -> [u8] {
 
 /// "<reason>: <tool> <command>" for a notification, into `buf`; the length.
 // zig: agents.zig:443-446
-pub fn ask_line(a: awl.app.App, mut buf: [u8]) -> u64 { 0 } // STUB
+pub fn ask_line(a: awl.app.App, mut buf: [u8]) -> u64 {
+    let t = cut_utf8(a.tools.ask_text, 160)
+    awl.buf.buf_print(mut buf, "{s}: {s} {s}{s}", [.S(cut_utf8(a.tools.ask_reason, 80)), .S(cut_utf8(a.tools.ask_tool, 40)), .S(t), .S(if t.len() < a.tools.ask_text.len() { "…" } else { "" })]) ?? 0
+}
 
 // zig: agents.zig:452-455
-pub fn set_focused(mut a: awl.app.App, f: bool) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn set_focused(mut a: awl.app.App, f: bool) needs { awl.os.Os } {
+    awl.selcopy.resumed(mut a) // a stop and continue before this report: it came first
+    set_focus(mut a, if f { .in_ } else { .out })
+}
+/// Every change also drops what copy on select has queued: it was selected under the old focus.
 // zig: agents.zig:457-462
-pub fn set_focus(mut a: awl.app.App, v: Focus) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn set_focus(mut a: awl.app.App, v: Focus) needs { awl.os.Os } {
+    if v == a.agents.focus { return }
+    a.agents.focus = v
+    awl.selcopy.discard(mut a)
+    write(mut a)
+}
 
+/// Is an awl TUI on this machine in the focused window (its terminal reported focus in)? Then it
+/// shows what happened, and a background agent sends no notification.
 // zig: agents.zig:466-487
-priv fn tui_focused(a: awl.app.App) -> bool needs { awl.os.Os } { false } // STUB
+priv fn tui_focused(a: awl.app.App) -> bool needs { awl.os.Os } {
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? return false
+    let dfd = awl.sys.open(db[0..dn], awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
+    defer awl.sys.close(dfd)
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return false
+        if got == 0 { return false }
+        let off: u64 = 0
+        while off < got {
+            let nm = awl.os.dirent_name(b, off).to_vec()
+            off += awl.os.dirent_reclen(b, off)
+            if !awl.zig.ends_with(nm, ".live") || nm.len() > 72 { continue }
+            let pb: [u8; 600] = [0; 600]
+            let pn = awl.buf.buf_print(mut pb, "{s}/{s}.jsonl", [.S(db[0..dn]), .S(nm[0..nm.len() - 5])]) ?? continue
+            let info = Info.init()
+            if read_live(pb[0..pn], mut info) && info.alive && info.kind == .tui && info.focused { return true }
+        }
+    }
+}
 
+/// --bg: a notification naming this agent's task, unless an awl TUI has the focus.
 // zig: agents.zig:490-497
-priv fn bg_notify(a: awl.app.App, title: [u8], what: [u8]) needs { awl.os.Os } {} // STUB
+priv fn bg_notify(a: awl.app.App, title: [u8], what: [u8]) needs { awl.os.Os } {
+    if tui_focused(a) { return }
+    let tb: [u8; 4096] = [0; 4096] // title_head
+    let title_b: [u8; 120] = [0; 120]
+    let r = title_of(a.redact.on, a.session.path, mut title_b, mut tb)
+    let mb: [u8; 600] = [0; 600]
+    let n = awl.buf.buf_print(mut mb, "“{s}” {s}", [.S(cut_utf8(title_b[r.a..r.b], 120)), .S(what)]) ?? return
+    desktop(a, title, mb[0..n])
+}
 
-/// --bg: the run ended.
+/// --bg: the run ended. A long run that finished or failed is told; a stop is the user's own doing.
 // zig: agents.zig:500-505
-pub fn bg_ended(a: awl.app.App, s: RunState) needs { awl.os.Os } {} // STUB
+pub fn bg_ended(a: awl.app.App, s: RunState) needs { awl.os.Os } {
+    if s == .stopped { return }
+    let min = notify_min_secs(a) ?? return
+    if awl.sys.wall_sec() - a.agents.run_t0 < min.to_i64() { return }
+    bg_notify(a, if s == .done { "awl agent finished" } else { "awl agent failed" }, if s == .done { "is done · ← in awl to see it" } else { "failed · ← in awl to see it" })
+}
 
 // ---- readers: the dashboard and the status line ----
 
 /// The status file of the session at `jsonl`, if it has one.
 // zig: agents.zig:551-576
-pub fn read_live(jsonl: [u8], mut out: Info) -> bool needs { awl.os.Os } { false } // STUB
+pub fn read_live(jsonl: [u8], mut out: Info) -> bool needs { awl.os.Os } {
+    let pb: [u8; 600] = [0; 600]
+    let pn = sidecar(jsonl, ".live", mut pb)
+    let f = awl.sys.open(pb[0..pn], awl.os.O_CLOEXEC, 0) ?? return false
+    defer awl.sys.close(f)
+    let b: [u8; 2048] = [0; 2048]
+    let n = awl.sys.read(f, mut b) ?? return false
+    if n < 10 || b[0] != '{' { return false }
+    let j = b[0..n]
+    out = Info.init()
+    out.alive = awl.os.L.flock(f, LOCK_SH | LOCK_NB) != 0 // held: its owner runs
+    let db: [u8; 160] = [0; 160]
+    let k = field(j, "kind", mut db)
+    out.kind = Kind.from_name(db[0..k]) ?? .tui
+    k = field(j, "state", mut db)
+    out.state = RunState.from_name(db[0..k]) ?? .idle
+    out.pid = num(j, "pid").to_i32()
+    out.step = std.num.max(num(j, "step"), 0).to_u32()
+    out.since = num(j, "since")
+    out.at = num(j, "at")
+    out.secs = std.num.max(num(j, "secs"), 0).to_u32()
+    out.changed = std.num.max(num(j, "changed"), 0).to_u32()
+    out.tin = std.num.max(num(j, "tin"), 0).to_u64()
+    out.tout = std.num.max(num(j, "tout"), 0).to_u64()
+    out.focused = num(j, "focused") == 1
+    let qb: [u8; 400] = [0; 400]
+    k = field(j, "ask", mut qb)
+    out.ask = qb[0..k].to_vec()
+    k = field(j, "doing", mut db)
+    out.doing = db[0..k].to_vec()
+    true
+}
 
-/// All of the question the session at `jsonl` waits on, into `out` (empty when there is none).
+/// All of the question the session at `jsonl` waits on, into `out` (empty when there is none, or its
+/// status file is being written right now).
 // zig: agents.zig:580-597
-pub fn read_question(jsonl: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {} // STUB
+pub fn read_question(jsonl: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
+    out.reset()
+    let pb: [u8; 600] = [0; 600]
+    let pn = sidecar(jsonl, ".live", mut pb)
+    let f = awl.sys.open(pb[0..pn], awl.os.O_CLOEXEC, 0) ?? return
+    defer awl.sys.close(f)
+    let b = awl.buf.Buf.init(out.cap * 6)
+    loop {
+        let n = awl.sys.read_into(mut b, f, 1 << 16) ?? return
+        if n == 0 { break }
+    }
+    if !awl.zig.ends_with(b.items(), "\"}\n") { return }
+    let k = out.extend(b.len())
+    let dst = out.tail_mut(k)
+    let n = field(b.items(), "ask", mut dst)
+    out.truncate(n)
+}
 
 /// Integer field `key` of a flat JSON object awl wrote (0 when missing).
 // zig: agents.zig:600-606
-pub fn num(j: [u8], key: [u8]) -> i64 { 0 } // STUB
+pub fn num(j: [u8], key: [u8]) -> i64 {
+    let v = value(j, key) ?? return 0
+    let e: u64 = 0
+    if e < v.len() && v[e] == '-' { e += 1 }
+    while e < v.len() && awl.zig.is_digit(v[e]) { e += 1 }
+    awl.zig.parse_i64(v[0..e], 10) ?? 0
+}
 
 /// What follows `"key":` (and any spaces) in `j`.
 // zig: agents.zig:609-614
-priv fn value(j: [u8], key: [u8]) -> Option<[u8]> { .None } // STUB
+priv fn value(j: [u8], key: [u8]) -> Option<[u8]> {
+    let kb: [u8; 40] = [0; 40]
+    let kn = awl.buf.buf_print(mut kb, "\"{s}\":", [.S(key)]) ?? return .None
+    let i = awl.zig.index_of(j, kb[0..kn]) ?? return .None
+    return .Some(awl.zig.trim_left(j[i + kn..], " \t\n\r"))
+}
 
 /// String field `key` of a JSON object, decoded into `out` (cut to fit); the length.
 // zig: agents.zig:617-621
-pub fn field(j: [u8], key: [u8], mut out: [u8]) -> u64 { 0 } // STUB
+pub fn field(j: [u8], key: [u8], mut out: [u8]) -> u64 {
+    let v = value(j, key) ?? return 0
+    if v.len() == 0 || v[0] != '"' { return 0 }
+    unquote(v[1..], mut out)
+}
 
 /// The body of a JSON string (starting after its opening quote), decoded into `out`; the length.
 // zig: agents.zig:624-657
-pub fn unquote(s: [u8], mut out: [u8]) -> u64 { 0 } // STUB
+pub fn unquote(s: [u8], mut out: [u8]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && n < out.len() {
+        let c = s[i]
+        if c == '"' { break }
+        if c != '\\' || i + 1 >= s.len() {
+            out[n] = c
+            n += 1
+            i += 1
+            continue
+        }
+        i += 1
+        let x = s[i]
+        if x == 'u' {
+            let cp: u32 = if i + 4 < s.len() { (awl.zig.parse_uint(s[i + 1..i + 5], 16, 0x1fffff) ?? 63).to_u32() } else { 63 }
+            i += 4
+            let eb: [u8; 4] = [0; 4]
+            let len = awl.utf8.encode(if cp >= 0xD800 && cp <= 0xDFFF { 0xFFFD } else { cp }, mut eb) ?? 1
+            if n + len > out.len() { break }
+            awl.zig.copy(mut out[n..n + len], eb[0..len])
+            n += len
+            i += 1
+            continue
+        }
+        out[n] = match x { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => x }
+        n += 1
+        i += 1
+    }
+    // whole UTF-8 characters; as in Zig: `n == out.len()` ends the loop after one byte, so a character that just
+    // fits loses its last one and keeps the rest
+    while n > 0 && n == out.len() && (out[n - 1] & 0xC0) == 0x80 { n -= 1 }
+    if n > 0 && n == out.len() && (out[n - 1] & 0xC0) == 0xC0 { n -= 1 }
+    n
+}
 
 /// The name a session goes by: its title file, else its first prompt (one line). A span of `out`.
 // zig: agents.zig:692-697
-pub fn title_of(on: bool, jsonl: [u8], mut out: [u8], mut scratch: [u8]) -> awl.zig.Span needs { awl.os.Os } { awl.zig.Span { a: 0, b: 0 } } // STUB
+pub fn title_of(on: bool, jsonl: [u8], mut out: [u8], mut scratch: [u8]) -> awl.zig.Span needs { awl.os.Os } {
+    let named = title_file(on, jsonl, mut out)
+    if named > 0 { return awl.zig.Span { a: 0, b: named } }
+    let n = awl.sys.read_file(jsonl, mut scratch) ?? return awl.zig.Span { a: 0, b: 0 }
+    first_prompt(on, scratch[0..n], mut out)
+}
 
 /// The name in a session's title file into `out`; the length (0: none).
 // zig: agents.zig:700-707
-priv fn title_file(on: bool, jsonl: [u8], mut out: [u8]) -> u64 needs { awl.os.Os } { 0 } // STUB
+priv fn title_file(on: bool, jsonl: [u8], mut out: [u8]) -> u64 needs { awl.os.Os } {
+    let pb: [u8; 600] = [0; 600]
+    let whole: [u8; 1024] = [0; 1024]
+    let pn = sidecar(jsonl, ".title", mut pb)
+    let n = awl.sys.read_file(pb[0..pn], mut whole) ?? return 0
+    let at = n - awl.zig.trim_left(whole[0..n], " \r\n\t").len()
+    let len = awl.zig.trim(whole[0..n], " \r\n\t").len()
+    if len == 0 { return 0 }
+    len = withheld(on, mut whole, at, len)
+    let k = cut_utf8(whole[at..at + len], out.len()).len()
+    awl.zig.copy(mut out[0..k], whole[at..at + k])
+    k
+}
 
 /// A user message's text as it is in the JSON, after its opening quote. `.None` for any other line.
 // zig: agents.zig:711-717
-pub fn prompt_body(line: [u8]) -> Option<[u8]> { .None } // STUB
+pub fn prompt_body(line: [u8]) -> Option<[u8]> {
+    let plain = "{\"role\":\"user\",\"content\":\""
+    let parts = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\""
+    if awl.zig.starts_with(line, plain) { return .Some(line[plain.len()..]) }
+    if awl.zig.starts_with(line, parts) { return .Some(line[parts.len()..]) }
+    return .None
+}
 
 /// A user message's text, decoded into `out`; the length.
 // zig: agents.zig:720-722
-pub fn user_text(m: [u8], mut out: [u8]) -> u64 { 0 } // STUB
+pub fn user_text(m: [u8], mut out: [u8]) -> u64 {
+    let body = prompt_body(m) ?? return 0
+    unquote(body, mut out)
+}
 
 /// The first user prompt in session text, as one line, its credentials withheld. A span of `out`.
 // zig: agents.zig:726-743
-pub fn first_prompt(on: bool, text: [u8], mut out: [u8]) -> awl.zig.Span { awl.zig.Span { a: 0, b: 0 } } // STUB
+pub fn first_prompt(on: bool, text: [u8], mut out: [u8]) -> awl.zig.Span {
+    let it = awl.zig.split_scalar('\n')
+    while it.next(text) is .Some(r) {
+        let body = prompt_body(text[r.a..r.b]) ?? continue
+        if awl.zig.starts_with(body, "[") { // a note from /undo, /mode or !cmd comes first
+            if awl.zig.index_of(body, "]\\n\\n") is .Some(k) { body = body[k + 5..] }
+        }
+        let whole: [u8; 1024] = [0; 1024] // more than a title holds: a key that the title's end cuts is seen too
+        let wn = unquote(body, mut whole)
+        wn = withheld(on, mut whole, 0, wn)
+        let n = cut_utf8(whole[0..wn], out.len()).len()
+        awl.zig.copy(mut out[0..n], whole[0..n])
+        for i in 0..n {
+            if out[i] == '\n' || out[i] == '\t' || out[i] == '\r' { out[i] = ' ' }
+        }
+        let from = n - awl.zig.trim_left(out[0..n], " ").len()
+        return awl.zig.Span { a: from, b: from + awl.zig.trim(out[0..n], " ").len() }
+    }
+    awl.zig.Span { a: 0, b: 0 }
+}
 
 /// `b[at..at + len]` with its credentials replaced, in place; the new length.
 // zig: agents.zig:746-749
-priv fn withheld(on: bool, mut b: [u8], at: u64, len: u64) -> u64 { len } // STUB
+priv fn withheld(on: bool, mut b: [u8], at: u64, len: u64) -> u64 {
+    if on { awl.redact.scan(mut b[at..at + len]).len } else { len }
+}
 
 /// `started`: a process ran in this session, so no `end` record at its end means it was killed.
 // zig: agents.zig:828-860
-pub fn final_of(on: bool, jsonl: [u8], started: bool) -> Final needs { awl.os.Os } { Final.init() } // STUB
+pub fn final_of(on: bool, jsonl: [u8], started: bool) -> Final needs { awl.os.Os } {
+    let out = Final.init()
+    let f = awl.sys.open(jsonl, awl.os.O_CLOEXEC, 0) ?? return out
+    defer awl.sys.close(f)
+    let size = awl.os.L.lseek(f, 0, awl.os.SEEK_END)
+    if size < 0 { return out }
+    let b: [u8; 12288] = [0; 12288] // an `end` record's error is at most 1 KB, each byte six at most
+    let n = awl.sys.check(awl.os.L.pread(f, mut b, size.to_u64().saturating_sub(12288).to_i64())) ?? return out
+    let text = awl.zig.trim_right(b[0..n], "\n")
+    let from: u64 = if awl.zig.last_index_of_scalar(text, '\n') is .Some(i) { i + 1 } else { 0 }
+    let line = text[from..]
+    if !awl.zig.starts_with(line, "{\"awl\":\"end\"") {
+        if started { out.state = .failed }
+        return out
+    }
+    out.ms = std.num.max(num(line, "ms"), 0).to_u64()
+    let eb: [u8; 1200] = [0; 1200]
+    let en = field(line, "error", mut eb)
+    en = withheld(on, mut eb, 0, en)
+    out.why = cut_utf8(eb[0..en], final_why_max).to_vec()
+    let ob: [u8; 16] = [0; 16]
+    let on_ = field(line, "outcome", mut ob)
+    let o = ob[0..on_]
+    out.state = if awl.zig.eql(o, "done") { .done } else if awl.zig.eql(o, "deadline") { .timed_out } else if awl.zig.eql(o, "cancelled") {
+        // its parent stops a subagent at its time limit as a user would, with SIGINT: only the time tells
+        if out.ms + 2000 >= awl.tools.sub_ms { .timed_out } else { .stopped }
+    } else if awl.zig.index_of(out.why, "(AWL_TIMEOUT)") != .None { .timed_out } else { .failed }
+    if awl.zig.eql(o, "max_steps") && out.why.len() == 0 {
+        out.why = std.bytes.of_str("it reached its step limit (AWL_MAX_STEPS)")
+    }
+    out
+}
 
 /// read_live for a list row: a subagent's status file left by one that was killed says nothing.
 // zig: agents.zig:912-914
-priv fn read_row_live(jsonl: [u8], mut out: Info) -> bool needs { awl.os.Os } { false } // STUB
+priv fn read_row_live(jsonl: [u8], mut out: Info) -> bool needs { awl.os.Os } {
+    read_live(jsonl, mut out) && (out.alive || out.kind != .sub)
+}
 
 /// Sessions newest first (at most `max`), only those started in `cwd` unless it is `.None`.
+/// Sessions with no prompt yet are skipped unless something is running in them.
 // zig: agents.zig:918-998
-pub fn scan(a: awl.app.App, cwd: Option<[u8]>, max: u64) -> Vec<Row> needs { awl.os.Os } { [] } // STUB
+pub fn scan(a: awl.app.App, cwd: Option<[u8]>, max: u64) -> Vec<Row> needs { awl.os.Os } {
+    let out: Vec<Row> = []
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? return out
+    let dfd = awl.sys.open(db[0..dn], awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return out
+    defer awl.sys.close(dfd)
+    let names = awl.buf.Buf.init(1 << 20) // names, each ending in 0
+    let count: u64 = 0
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let at = off
+            off += awl.os.dirent_reclen(b, at)
+            let nm = awl.os.dirent_name(b, at)
+            if !awl.zig.ends_with(nm, ".jsonl") || nm.len() > 72 { continue }
+            names.add(nm)
+            names.byte(0)
+            count += 1
+        }
+    }
+    // newest first: names start with the UTC time
+    let slots: Vec<Vec<u8>> = []
+    let it = awl.zig.split_scalar(0)
+    while it.next(names.items()) is .Some(r) {
+        if r.len() > 0 && slots.len() < count { slots.push(names.items()[r.a..r.b].to_vec()) }
+    }
+    slots.sort_by { x, y => std.slice.cmp(y, x) }
+    let head: Vec<u8> = Vec.filled(16384, 0)
+    for nm in slots {
+        if out.len() == max { break }
+        let pb: [u8; 600] = [0; 600]
+        let pn = awl.buf.buf_print(mut pb, "{s}/{s}", [.S(db[0..dn]), .S(nm)]) ?? continue
+        let r = Row.init()
+        r.name = nm.clone()
+        // the meta line and the first prompt are near the top
+        let f = awl.sys.open(pb[0..pn], awl.os.O_CLOEXEC, 0) ?? continue
+        let hn = awl.sys.read(f, mut head) ?? 0
+        let st = awl.os.Statx.zero()
+        if awl.os.L.statx(f, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_SIZE | awl.os.STATX_MTIME, mut st) == 0 {
+            r.mtime = st.mtime_sec
+            r.size = st.size
+        }
+        awl.sys.close(f)
+        let text = head[0..hn]
+        let meta = text[0..awl.zig.index_of_scalar(text, '\n') ?? hn]
+        let cb: [u8; 300] = [0; 300]
+        let k = field(meta, "cwd", mut cb)
+        r.cwd = cb[0..k].to_vec()
+        if cwd is .Some(c) {
+            if !awl.zig.eql(r.cwd, c) { continue }
+        }
+        let parent_b: [u8; 600] = [0; 600] // a subagent's: listed under its parent
+        k = field(meta, "parent", mut parent_b)
+        let from: u64 = if awl.zig.last_index_of_scalar(parent_b[0..k], '/') is .Some(i) { i + 1 } else { 0 }
+        r.parent = parent_b[from..from + std.num.min(k - from, 72)].to_vec()
+        let mb: [u8; 80] = [0; 80]
+        k = field(meta, "model", mut mb)
+        r.model = mb[0..k].to_vec()
+        r.has_live = read_row_live(pb[0..pn], mut r.live)
+        r.read_final(a.redact.on, pb[0..pn], awl.zig.index_of(text, "\n{\"awl\":\"start\"") != .None)
+        let tb: [u8; 160] = [0; 160]
+        let tn = title_file(a.redact.on, pb[0..pn], mut tb)
+        // as in Zig: the length of the trimmed prompt, from the start of the buffer (spaces before it count)
+        if tn == 0 { tn = first_prompt(a.redact.on, text, mut tb).len() }
+        r.title = tb[0..tn].to_vec()
+        if tn == 0 && !(r.has_live && r.live.alive) { continue }
+        out.push(move r)
+    }
+    out
+}
 
 /// Look at every status file: count what runs, and report background agents whose state changed
 /// since the last poll. `events_max: .None` is Zig's `events_ == null` (report and remember
 /// nothing); `each` gets every background agent's status (pass `{ mut x, p, i => }` for Zig's null).
 // zig: agents.zig:1016-1069
 pub fn poll(mut a: awl.app.App, events_max: Option<u64>, each: (mut awl.app.App, [u8], Info) -> ()) -> Polled needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    Polled { sum: Summary {}, events: [] } // STUB
+    let s = Summary {}
+    let events: Vec<Event> = []
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? 0
+    let dfd: i32 = if dn == 0 { -1 } else { awl.sys.open(db[0..dn], awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? -1 }
+    if dfd < 0 {
+        if events_max != .None { a.agents.baselined = true }
+        return Polled { sum: s, events: move events }
+    }
+    defer awl.sys.close(dfd)
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let nm = awl.os.dirent_name(b, off).to_vec()
+            off += awl.os.dirent_reclen(b, off)
+            if !awl.zig.ends_with(nm, ".live") || nm.len() > 72 { continue }
+            let pb: [u8; 600] = [0; 600]
+            let pn = awl.buf.buf_print(mut pb, "{s}/{s}.jsonl", [.S(db[0..dn]), .S(nm[0..nm.len() - 5])]) ?? continue
+            let info = Info.init()
+            if !read_live(pb[0..pn], mut info) || info.kind != .bg { continue }
+            let st = shown_state(info)
+            if st == .running { s.running += 1 }
+            if st == .waiting { s.waiting += 1 }
+            each(mut a, pb[0..pn], info)
+            let most = events_max ?? continue
+            let base = nm[0..nm.len() - 5]
+            let slot: Option<u64> = .None
+            for i in 0..a.agents.seen_n {
+                if awl.zig.eql(a.agents.seen_names[i], base) { slot = .Some(i) }
+            }
+            let changed = if slot is .Some(i) { a.agents.seen_state[i] != st } else { a.agents.baselined }
+            if changed && st != .running && st != .idle && events.len() < most {
+                events.push(Event { name: base.to_vec(), state: st })
+            }
+            if slot is .Some(i) {
+                a.agents.seen_state[i] = st
+            } else {
+                if a.agents.seen_n == seen_max { a.agents.seen_n = 0 } // full: start over (only notes are at stake)
+                let i = a.agents.seen_n
+                a.agents.seen_n += 1
+                awl.zig.put_at(mut a.agents.seen_names, i, base.to_vec(), Vec.new())
+                awl.zig.put_at(mut a.agents.seen_state, i, st, .idle)
+            }
+        }
+    }
+    if events_max != .None { a.agents.baselined = true }
+    Polled { sum: s, events: move events }
 }
 
 /// The wall clock when this awl's turn started.
@@ -444,26 +1158,92 @@ pub fn shown_state(i: Info) -> RunState {
 
 /// Write one sidecar file whole (title, answer); empty `text` removes it.
 // zig: agents.zig:1083-1100
-pub fn put_sidecar(jsonl: [u8], ext: [u8], text: [u8]) -> bool needs { awl.os.Os } { false } // STUB
+pub fn put_sidecar(jsonl: [u8], ext: [u8], text: [u8]) -> bool needs { awl.os.Os } {
+    let pb: [u8; 600] = [0; 600]
+    let pn = sidecar(jsonl, ext, mut pb)
+    let zb: [u8; 600] = [0; 600]
+    let _ = awl.sys.z(mut zb, pb[0..pn])
+    if text.len() == 0 { return awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0) == 0 }
+    // Written whole, then renamed into place: the agent wakes on IN_MOVED_TO and reads an
+    // empty file as "no", so an O_TRUNC write could turn a y into a decline.
+    let tb: [u8; 608] = [0; 608]
+    let tn = awl.buf.buf_print(mut tb, "{s}.tmp", [.S(pb[0..pn])]) ?? return false
+    let f = awl.sys.open(tb[0..tn], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 384) ?? return false
+    let r = try awl.sys.write_all(f, text)
+    awl.sys.close(f)
+    if r.is_err() { return false }
+    let zt: [u8; 616] = [0; 616]
+    let _ = awl.sys.z(mut zt, tb[0..tn])
+    awl.os.L.renameat(awl.os.AT_FDCWD, zt, awl.os.AT_FDCWD, zb) == 0
+}
 
-/// Queue a message for a background agent.
+/// Queue a message for a background agent (it reads its inbox before each step).
 // zig: agents.zig:1103-1112
-pub fn send_inbox(jsonl: [u8], text: [u8]) -> bool needs { awl.os.Os } { false } // STUB
+pub fn send_inbox(jsonl: [u8], text: [u8]) -> bool needs { awl.os.Os } {
+    let pb: [u8; 600] = [0; 600]
+    let pn = sidecar(jsonl, ".inbox", mut pb)
+    for _ in 0..8 {
+        let f = inbox_open(pb[0..pn]) ?? return false
+        let sent = inbox_put(f, text)
+        awl.sys.close(f)
+        if sent is .Some(ok) { return ok }
+    }
+    false
+}
 
+/// Lock an inbox file, waiting a quarter of a second at most: the holder writes or reads a few
+/// lines, and a holder that is stopped must not stop the dashboard's keys or the agent's next
+/// step with it. False when someone else still holds it. A filesystem that cannot lock counts
+/// as locked: the send and the take go on as they did before there was a lock.
 // zig: agents.zig:1118-1129
-priv fn inbox_lock(f: i32) -> bool needs { awl.os.Os } { false } // STUB
+priv fn inbox_lock(f: i32) -> bool needs { awl.os.Os } {
+    for _ in 0..50 {
+        let e = awl.os.e32(awl.os.L.flock(f, LOCK_EX | LOCK_NB))
+        if e == awl.os.EINTR { continue }
+        if e != awl.os.EAGAIN { return true }
+        awl.sys.sleep_ns(5 * awl.sys.ns_per_ms)
+    }
+    false
+}
 
 // zig: agents.zig:1131-1133
-priv fn inbox_open(p: [u8]) -> Option<i32> needs { awl.os.Os } { .None } // STUB
+priv fn inbox_open(p: [u8]) -> Option<i32> needs { awl.os.Os } {
+    let r = try awl.sys.open(p, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384)
+    return match r { .Ok(f) => .Some(f), .Err(_) => .None }
+}
 
-/// Append a message to an open inbox. `.None`: the agent took and removed the file after it was opened.
+/// Append a message to an open inbox. `.None`: the agent took and removed the file after it
+/// was opened: the bytes would land where nobody reads them and the send would still say "sent".
 // zig: agents.zig:1137-1144
-priv fn inbox_put(f: i32, text: [u8]) -> Option<bool> needs { awl.os.Os } { .None } // STUB
+priv fn inbox_put(f: i32, text: [u8]) -> Option<bool> needs { awl.os.Os } {
+    if !inbox_lock(f) { return .Some(false) }
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(f, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_NLINK, mut st) != 0 || st.nlink == 0 { return .None }
+    let r = try awl.sys.write_all(f, text)
+    if r.is_err() { return .Some(false) }
+    r = try awl.sys.write_all(f, "\n\n")
+    return .Some(!r.is_err())
+}
 
 /// Remove a session and its sidecars.
 // zig: agents.zig:1205-1212
-pub fn remove(jsonl: [u8]) needs { awl.os.Os } {} // STUB
+pub fn remove(jsonl: [u8]) needs { awl.os.Os } {
+    let zb: [u8; 600] = [0; 600]
+    for ext in [".title", ".live", ".log", ".inbox", ".inbox.taking", ".answer"] {
+        let pb: [u8; 600] = [0; 600]
+        let pn = sidecar(jsonl, ext, mut pb)
+        let _ = awl.sys.z(mut zb, pb[0..pn])
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0)
+    }
+    let _ = awl.sys.z(mut zb, jsonl)
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0)
+}
 
-/// Is another awl using this session now?
+/// Is another awl (a background agent, or a TUI in another terminal) using this session now?
 // zig: agents.zig:1215-1220
-pub fn busy_elsewhere(a: awl.app.App, jsonl: [u8]) -> Option<Info> needs { awl.os.Os } { .None } // STUB
+pub fn busy_elsewhere(a: awl.app.App, jsonl: [u8]) -> Option<Info> needs { awl.os.Os } {
+    if awl.zig.eql(jsonl, a.session.path) { return .None }
+    let info = Info.init()
+    if read_live(jsonl, mut info) && info.alive { return .Some(move info) }
+    return .None
+}
