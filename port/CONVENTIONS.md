@@ -742,7 +742,11 @@ Not achieved / open:
   none). `ld_flags: ["-Wl,--no-eh-frame-hdr"]` is refused by package.blood ("not allowed in
   'ld_flags'"); `objcopy -R .eh_frame_hdr -R .eh_frame` removes the sections but the header stays.
 - Overflow traps: Zig release builds wrap silently where Blood traps. Port `+%`, `-%`, `*%`
-  as wrapping calls (section 11) and keep plain `+` where Zig used plain `+`.
+  as wrapping calls (section 11). Plain `+`, `-`, `*` stay plain for counters, lengths and
+  indices the program bounds itself. On numbers from OUTSIDE (a session file, a server's JSON, a
+  header, a setting, TZ) they become wrapping calls too: the shipped Zig binary goes on there, and
+  one damaged file or reply must not end awl with exit 134. Take the expected values of such a
+  test from a ReleaseSmall build of the Zig code.
 
 ## 10. API reference
 
@@ -1490,6 +1494,7 @@ machine.
 | 51 | `ls a b 2>/dev/null` under `set -e` inside `( .. | sort )` in a script, one file missing | the group ends silently after the first `ls` (portbox once stopped copying new files this way) | `|| true` |
 | 52 | `fn f() -> [u8] { "lit" }`, `{ SOME_CONST }`, `return awl.zig.b(CONST)`, or a `[u8]` view of a const table's entry | check GREEN; tests: `[lower]` BorrowedReturn | return `str` (the caller writes `awl.zig.b(s)` for a byte value), or a `Vec<u8>` when another branch returns state |
 | 53 | `f(.Some(s))` with a non-Copy local `s` that is used again after the call | `s` is moved (`use_after_move`) | `.Some(s.clone())` |
+| 54 | a call of a function named `main` (`awl.log.main(..)`) | refused: "is a program root" | the entry of a subcommand is `main_` (`awl.log.main_`, `awl.quota.main_`) |
 
 blood-lang.md section 17 lists 30 more (casts, `enum X { A = 1 }`, no labelled break, no nested
 `fn`, no `const` inside a fn, `'é'`, ...).
