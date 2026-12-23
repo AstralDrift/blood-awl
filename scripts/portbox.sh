@@ -74,6 +74,9 @@ case "$1" in
     [ -d "$box" ] || { echo "portbox: no box $box" >&2; exit 1; }
     for f in "$@"; do
         [ -f "$box/$f" ] || { echo "portbox: $box/$f does not exist (name files as src/foo.blood)" >&2; exit 1; }
+        if [ -e "$HOME_TREE/$f" ] && [ ! -e "$box/.base/$f" ] && ! cmp -s "$box/$f" "$HOME_TREE/$f"; then
+            echo "portbox: $f is new here, and another box has landed a file of that name: take another name, or merge and run 'scripts/portbox.sh --merged $(basename "$box") $f'" >&2; exit 1
+        fi
         if [ -e "$HOME_TREE/$f" ] && [ -e "$box/.base/$f" ] && ! cmp -s "$box/.base/$f" "$HOME_TREE/$f"; then
             echo "portbox: $f changed in the home tree since this box saw it: merge its changes into the box's copy, run 'scripts/portbox.sh --merged $(basename "$box") $f', land again" >&2; exit 1
         fi
