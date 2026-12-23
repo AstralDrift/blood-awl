@@ -1,71 +1,292 @@
-/// Tests of awl.diff. SKELETON (sk-log): one test that reaches every type and call shape, so that
-/// what `blood check` does not look at is known to compile. The body porter replaces it with the
-/// four Zig tests of diff.zig (and keeps a test of `Mask`, which has no Zig counterpart).
+/// Tests of awl.diff: the four Zig tests of diff.zig, `Mask` (no Zig counterpart), and a comparison
+/// with the output of the Zig code itself (scripts/zigref-diff.zig).
 namespace awl.diff
 
-test "skeleton: diff's types and call shapes compile where a test reaches them" {
+test "numbers of both sides, what lies between, one row around a change" {
     let a = awl.app.App.new()
-    let b = awl.buf.Buf.init(4096)
-    let o = Opts {}
-    assert o.context == 1 && o.rows == std.u64.MAX && o.cols == 100 && o.first == 1 && o.color && !o.has_masked_file && o.path.len() == 0
-    let wide = Opts { path: "a.zig", cols: 70, color: false, has_masked_file: true, masked_file: "x\n" }
-    assert wide.cols == 70 && wide.masked_file.len() == 2
-    assert draw(a, mut b, "a\n", "b\n", o) == Facts {}
-    let st = awl.lex.State {}
-    let got = code(a, mut b, "abc", 10, awl.lex.lang_of("a.zig"), mut st, .text, .none, .None, true, false)
-    assert got[0] == 3 && got[1] == 0
-    assert most == 128 && reach == 400 && margin == 3
+    let b = awl.buf.Buf.init(1 << 16)
+    let f = bare(a, mut b, "a\nb\nc\nd\ne\nf\ng\nh\ni\n", "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\n", Opts { color: false })?
+    assert awl.zig.eql(b.items(), "      1   a\n      2 - b\n      2 + B\n      3   c\n      ⋯   5 unchanged lines\n      9   i\n     10 + j\n")
+    assert f == Facts { plus: 2, minus: 1, places: 2 }
+}
 
+test "cut at its rows; a new file has no signs; long, wide and tabbed lines" {
+    let a = awl.app.App.new()
+    let b = awl.buf.Buf.init(1 << 16)
+    let f = bare(a, mut b, "", awl.zig.concat(["one\ntwo\n", awl.zigref.rep("x\n", 6)]), Opts { rows: 2, color: false })?
+    assert awl.zig.eql(b.items(), "      1   one\n      2   two\n")
+    assert f.hidden == 6
+    f = bare(a, mut b, "x\n", "\tab漢字漢字漢字\n", Opts { cols: 24, color: false })?
+    assert awl.zig.eql(b.items(), "      1 - x\n      1 +         ab漢…\n")
+    f = bare(a, mut b, "x\n", awl.zig.concat([awl.zigref.rep("y", 40), "\n"]), Opts { cols: 30, whole: true, color: false })?
+    assert awl.zig.eql(b.items(), awl.zig.concat(["      1 - x\n      1 + ", awl.zigref.rep("y", 20), "\n          ", awl.zigref.rep("y", 20), "\n"]))
+    let same = awl.zigref.rep("same\n", 3000)
+    f = bare(a, mut b, awl.zig.concat([same, "old\n", same]), awl.zig.concat([same, "new\n", same]), Opts { context: 0, color: false })?
+    assert awl.zig.eql(b.items(), "   3001 - old\n   3001 + new\n")
+}
+
+test "line ends: hidden where both sides have CRLF, spelled where one has not; so are characters nobody sees" {
+    let a = awl.app.App.new()
+    let b = awl.buf.Buf.init(1 << 16)
+    let f = bare(a, mut b, "a\r\nb\r\n", "a\r\nB\r\n", Opts { color: false, has_masked_file: true, masked_file: "a\r\nb\r\n" })?
+    assert awl.zig.eql(b.items(), "      1   a\n      2 - b\n      2 + B\n")
+    f = bare(a, mut b, "a\r\nb\r\n", "a\nb\n", Opts { color: false })?
+    assert f == Facts { plus: 2, minus: 2, places: 1 }
+    assert awl.zig.eql(b.items(), "      1 - a\\u{d}\n      2 - b\\u{d}\n      1 + a\n      2 + b\n          \\ the 2 lines above: only line ends differ\n")
+    f = bare(a, mut b, "a\r\nb\r\n", "a\r\r\nb\r\n", Opts { color: false })?
+    assert awl.zig.eql(b.items(), "      1 - a\n      1 + a\\u{d}\n          \\ the line above: only line ends differ\n      2   b\n")
+    f = bare(a, mut b, "if x:\n\ta = 1\n\tb = 2\nend\n", "if x:\n        a = 1\n        b = 2\nEND\n", Opts { color: false })?
+    assert awl.zig.eql(b.items(), "      1   if x:\n      2 -         a = 1\n      3 -         b = 2\n      4 - end\n      2 +         a = 1\n      3 +         b = 2\n          \\ the 2 lines above: only spaces and tabs differ\n      4 + END\n")
+    f = bare(a, mut b, "a\nb", "a\nb\n", Opts { color: false })?
+    assert awl.zig.eql(b.items(), "      1   a\n      2 - b\n          \\ no newline at the end\n      2 + b\n")
+    f = bare(a, mut b, "x\n", b"a\xe2\x80\x8b\xe2\x80\xaeb\x1b\xff\tc\n", Opts { color: false })?
+    assert awl.zig.eql(b.items(), "      1 - x\n      1 + a\\u{200b}\\u{202e}b\\u{1b}\\x{ff}  c\n")
+    f = bare(a, mut b, "x\n", awl.zig.concat([awl.zigref.rep("\u{200b}", 9), "\n"]), Opts { cols: 40, color: false })?
+    assert f.cut == 1
+}
+
+test "tints: each row of a block as wide as its widest, none wider than the window; changed words stronger" {
+    let a = awl.app.App.new()
+    let b = awl.buf.Buf.init(1 << 16)
+    awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
+    let old: [u8] = "def slug(text):\n    text = fold(text).replace(' ', '-')\n    return text\n"
+    let new: [u8] = "def slug(text):\n    text = '-'.join(fold(text).split())\n    return KEEP.sub('', text)[:limit].rstrip('-') + '漢字漢字' * 3\n"
+    for cols in [50u64, 70, 200] {
+        let _ = bare(a, mut b, old, new, Opts { path: "a.py", cols })?
+        let s = awl.zig.trim_right(b.items(), "\n")
+        let it = awl.zig.split_scalar('\n')
+        let width: Option<u64> = .None
+        let seen: u64 = 0
+        while it.next(s) is .Some(r) {
+            let l = s[r.a..r.b]
+            if awl.zig.index_of(l, ";48;2;") is .None { continue }
+            let c = awl.width.cells_of(l)
+            if awl.zig.last_index_of_scalar(l, 'X') is .Some(e) {
+                let open = awl.zig.last_index_of_scalar(l[0..e], '[') ?? awl.zig.never()
+                c += awl.zig.parse_u64(l[open + 1..e], 10)?
+            }
+            if width is .Some(k) { assert c == k }
+            width = .Some(c)
+            assert c <= cols && c >= std.num.min(cols, 60) - 1
+            seen += 1
+        }
+        assert seen == 4
+    }
+    let strong = awl.look.on(a, .string, .add_word, awl.look.Style {})
+    assert awl.zig.index_of(b.items(), strong) is .Some(_)
+}
+
+test "Mask: 1024 bits, ranges set and cleared across words" {
     let m = Mask.init_empty()
     m.set_range_value(3, 70, true)
     assert !m.is_set(2) && m.is_set(3) && m.is_set(63) && m.is_set(64) && m.is_set(69) && !m.is_set(70)
     m.set_range_value(60, 66, false)
     assert m.is_set(59) && !m.is_set(60) && !m.is_set(65) && m.is_set(66) && !m.is_set(1023)
+    m.set_range_value(1000, 1024, true)
+    assert !m.is_set(999) && m.is_set(1023)
+    m.set_range_value(5, 5, false)
+    assert m.is_set(5)
+}
 
-    let at: Vec<u32> = Vec.new()
-    at.push(0)
-    at.push(2)
-    at.push(3)
-    let x = Lines { s: "a\nb", at }
-    assert x.n() == 2 && awl.zig.eql(x.get(0), "a") && awl.zig.eql(x.whole(0), "a\n") && awl.zig.eql(x.get(1), "b")
-    let at2: Vec<u32> = Vec.new()
-    at2.push(0)
-    at2.push(2)
-    let w = Walk { x, y: Lines { s: "a\n", at: at2 }, ops: Vec.new(), table: Vec.new() }
-    assert w.eq(0, 0) && !w.eq(1, 0)
-    w.op(.del, 1, 1)
-    assert w.ops.len() == 1 && w.ops[0] == Op { kind: .del, a: 1, b: 1 }
-    let k = Block {}
-    assert !k.have_n && k.values[127] == 0
-    let t = Token {}
-    assert t.a == 0 && t.b == 0
+// ---- the same steps as scripts/zigref-diff.zig ----
 
-    // the stubs that trap: never run, but lowered
-    if a.hooks.clobber {
-        let l = split("a\nb")
-        w.run()
-        let e = w.agree(0, 0)
-        w.place(0, e[0], 0, e[1])
-        let toks: [Token; 96] = [Token {}; 96]
-        let n = tokens("a b", mut toks) + part('a').to_u64() + solid("a b") + cols_of("a\tb")
-        let mx = Mask.init_empty()
-        let my = Mask.init_empty()
-        let _ = words(mut w.table, w.x.get(0), w.y.get(0), mut mx, mut my)
-        join("a b", mut mx)
-        let p = piece("a", 0, 0)
-        number(mut b, .Some(n + p.cols + l.n()), 4)
-        number(mut b, .None, 4)
-        let from: u64 = 0
-        let ml = masked_line("a", wide.has_masked_file, wide.masked_file, mut from)
-        let q = unseen("a\r", "a")
-        let _ = k.quiet(w.x, w.ops, "a", ml.text, ml.same, wide.has_masked_file, wide.masked_file)
-        let v: [u64; 8] = [0; 8]
-        let _ = hidden("a", "a", mut v)
-        let _ = hidden("a", "a", mut k.values[k.n..])
-        say(a, mut b, q, 1, 10, 60, true)
-        let _ = unended("a\r", "a\r\n", crlf("a\r\n"))
-        let r = try bare(a, mut b, "a\n", "b\n", o)
-        assert r.is_ok()
-        let _ = code(a, mut b, "abc", 10, awl.lex.lang_of("a.zig"), mut st, .text, .add, .Some(mx), true, true)
+priv fn v(s: [u8]) -> Vec<u8> { s.to_vec() }
+priv fn key1() -> Vec<u8> { awl.zig.concat(["gh", "p_", "Q7d9KfL2mN4pR6sT8vW0xY2zA4bC6eG8hJ0k"]) }
+priv fn key2() -> Vec<u8> { awl.zig.concat(["gh", "p_", "Z7d9KfL2mN4pR6sT8vW0xY2zA4bC6eG8hJ1k"]) }
+priv fn made_frags() -> Vec<Vec<u8>> {
+    [
+        v("foo"), v("bar"), v("("), v(")"), v(" = "), v("'str'"), v("\"x y\""), v("# note"),
+        v("// c"), v("123"), v("漢字"), v("é"), v("\u{200b}"), v(b"\xff"), v("\x1b[31m"), v("return "),
+        v("if "), v(" "), v("  "), v("-"), v("_"), v(","), v("/* "), v(" */"),
+        v("\"\"\""), v("\r"), v("\x07"), v("e\u{301}"), v(b"\xe6\xbc"), v("\t"), v("    "), v("def "),
+        v("a.b"), key1(), key2(), v("x"), v("Type"), v("looooooooooooooooooooooong_name"), v("\u{202e}"), v("\u{3000}"),
+        v("=>"), v("0x1f"),
+    ]
+}
+priv const PATHS: [[u8]; 8] = ["", "a.py", "a.zig", "a.c", "x.txt", "Makefile", "a.sh", "d/a.js"]
+
+priv fn any_frag(mut g: awl.zigref.Lcg, frags: [Vec<u8>], mut o: Vec<u8>) {
+    awl.zig.append(mut o, frags[g.rnd() % frags.len()])
+}
+priv fn made_line(mut g: awl.zigref.Lcg, frags: [Vec<u8>], mut o: Vec<u8>, max: u64) {
+    let n = g.rnd() % (max + 1)
+    if g.rnd() % 3 == 0 { for _ in 0..g.rnd() % 9 { o.push(' ') } }
+    for _ in 0..n {
+        any_frag(mut g, frags, mut o)
+        if g.rnd() % 2 == 0 { o.push(' ') }
     }
+}
+priv fn change(mut g: awl.zigref.Lcg, frags: [Vec<u8>], mut o: Vec<u8>, l: [u8]) {
+    let how = g.rnd() % 8
+    if how == 0 {
+        awl.zig.append(mut o, l)
+        any_frag(mut g, frags, mut o)
+    } else if how == 1 {
+        any_frag(mut g, frags, mut o)
+        awl.zig.append(mut o, l)
+    } else if how == 2 {
+        for c in l { o.push(c); if c == ' ' { o.push(c) } }
+    } else if how == 3 {
+        awl.zig.append(mut o, l)
+        o.push('\r')
+    } else if how == 4 {
+        let k = key1()
+        if awl.zig.index_of(l, k) is .Some(i) {
+            awl.zig.append(mut o, l[0..i])
+            awl.zig.append(mut o, key2())
+            awl.zig.append(mut o, l[i + k.len()..])
+        } else { awl.zig.append(mut o, l[0..l.len() / 2]) }
+    } else if how == 5 {
+        let i = g.rnd() % (l.len() + 1)
+        awl.zig.append(mut o, l[0..i])
+        any_frag(mut g, frags, mut o)
+        awl.zig.append(mut o, l[i..])
+    } else if how == 6 {
+        o.push('\t')
+        awl.zig.append(mut o, awl.zig.trim_left(l, " "))
+    } else { made_line(mut g, frags, mut o, 5) }
+}
+priv fn line_end(mut g: awl.zigref.Lcg, mut o: Vec<u8>, style: u64) {
+    if style == 1 || (style == 2 && g.rnd() % 2 == 0) { o.push('\r') }
+    o.push('\n')
+}
+priv fn masked(s: [u8]) -> Vec<u8> {
+    let t = s.to_vec()
+    let r = awl.redact.scan(mut t)
+    t.truncate(r.len)
+    t
+}
+priv fn mode(mut g: awl.zigref.Lcg, mut a: awl.app.App) {
+    a.look.mono = false
+    let k = g.rnd() % 6
+    if k <= 1 { awl.look.pretend(mut a, .None, [200, 200, 200]) } else if k == 2 { awl.look.pretend(mut a, .Some([239, 241, 245]), [76, 79, 105]) } else { awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214]) }
+    if k == 1 { a.look.mono = true }
+}
+
+/// One drawn case: what scripts/zigref-diff.zig prints for `round`.
+priv fn drawn(mut g: awl.zigref.Lcg, mut a: awl.app.App, frags: [Vec<u8>], round: u64, mut w: Vec<u8>) {
+    mode(mut g, mut a)
+    let big = round % 35 == 34
+    let words_ = if big { 2 } else { 1 + g.rnd() % 9 }
+    let dict: Vec<Vec<u8>> = Vec.new()
+    for _ in 0..1 + g.rnd() % 40 {
+        let l: Vec<u8> = Vec.new()
+        made_line(mut g, frags, mut l, words_)
+        dict.push(move l)
+    }
+    let count = if big { 100 + g.rnd() % 600 } else { g.rnd() % 30 }
+    let often = if big { 1 + g.rnd() % 3 } else { 1 + g.rnd() % 12 }
+    let old_end = g.rnd() % 4
+    let new_end = if g.rnd() % 4 == 0 { g.rnd() % 4 } else { old_end }
+    let old: Vec<u8> = Vec.new()
+    let new: Vec<u8> = Vec.new()
+    for _ in 0..count {
+        let at = g.rnd() % dict.len()
+        awl.zig.append(mut old, dict[at])
+        line_end(mut g, mut old, old_end)
+        if g.rnd() % often == 0 {
+            let how = g.rnd() % 6
+            if how == 0 { continue }
+            if how == 1 {
+                made_line(mut g, frags, mut new, words_)
+                line_end(mut g, mut new, new_end)
+                awl.zig.append(mut new, dict[at])
+            } else { change(mut g, frags, mut new, dict[at]) }
+        } else { awl.zig.append(mut new, dict[at]) }
+        line_end(mut g, mut new, new_end)
+    }
+    if g.rnd() % 5 == 0 && old.len() > 0 { old.truncate(old.len() - 1) }
+    if g.rnd() % 5 == 0 && new.len() > 0 { new.truncate(new.len() - 1) }
+    if g.rnd() % 20 == 0 { old.truncate(0) }
+    if g.rnd() % 20 == 0 { new.truncate(0) }
+    let path = PATHS[g.rnd() % PATHS.len()]
+    let context = g.rnd() % 4
+    let r = g.rnd() % 5
+    let rows = if r == 0 { g.rnd() % 4 } else if r == 1 { g.rnd() % 40 } else { std.u64.MAX }
+    let c = g.rnd() % 4
+    let cols = if c == 0 { 80 } else if c == 1 { 24 } else if c == 2 { g.rnd() % 12 } else { g.rnd() % 220 }
+    let whole = g.rnd() % 3 == 0
+    let fill = g.rnd() % 3 == 0
+    let edge = g.rnd() % 3 == 0
+    let color = g.rnd() % 3 != 0
+    let first = if g.rnd() % 3 == 0 { 1 + g.rnd() % 200000 } else { 1 }
+    let has_masked_file = g.rnd() % 2 == 0
+    let mf: Vec<u8> = Vec.new()
+    if has_masked_file {
+        let k = g.rnd() % 4
+        if k == 1 { mf = old[old.len() / 2..].to_vec() } else if k > 1 { mf = masked(old) }
+    }
+    let has_masked_new = g.rnd() % 2 == 0
+    let mn: Vec<u8> = Vec.new()
+    if has_masked_new { mn = if g.rnd() % 5 == 0 { v("foo\n\nbar") } else { masked(new) } }
+    let b = awl.buf.Buf.init(1 << 22)
+    let f = draw(a, mut b, old, new, Opts { path, context, rows, cols, whole, fill, first, color, has_masked_file, masked_file: mf, has_masked_new, masked_new: mn, edge })
+    awl.zig.append(mut w, awl.buf.format("#{d} {d} {d} {d} {d} {d}\n", [.U(round), .U(f.plus), .U(f.minus), .U(f.places), .U(f.hidden), .U(f.cut)]))
+    awl.zig.append(mut w, b.items())
+}
+
+/// The cases at the limits of `masked_line`, `words` and `pairs`.
+priv fn limits(mut a: awl.app.App, mut w: Vec<u8>) {
+    awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
+    a.look.mono = false
+    let old: Vec<u8> = Vec.new()
+    let new: Vec<u8> = Vec.new()
+    for i in 0..200 {
+        awl.zig.append(mut old, awl.buf.format("keep {d} this\n", [.U(i)]))
+        awl.zig.append(mut new, awl.buf.format("keep {d} that\n", [.U(i)]))
+    }
+    let y = awl.zigref.rep("y", 1100)
+    let commas = awl.zigref.rep("a,", 60)
+    awl.zig.append(mut old, awl.zig.concat([y, " a\n", commas, "\n"]))
+    awl.zig.append(mut new, awl.zig.concat([y, " b\n", commas, "b\n", key1(), " ", awl.zigref.rep("z", 70000), "\n"]))
+    for has_masked_new in [false, true] {
+        let b = awl.buf.Buf.init(1 << 22)
+        let f = draw(a, mut b, old, new, Opts { path: "a.c", cols: 1000, whole: true, has_masked_new })
+        awl.zig.append(mut w, awl.buf.format("{d} {d} {d} {d} {d}\n", [.U(f.plus), .U(f.minus), .U(f.places), .U(f.hidden), .U(f.cut)]))
+        awl.zig.append(mut w, b.items())
+    }
+}
+
+/// Eight lines through `code`, the lexer's state kept.
+priv fn coded(mut g: awl.zigref.Lcg, mut a: awl.app.App, frags: [Vec<u8>], round: u64, mut w: Vec<u8>) {
+    mode(mut g, mut a)
+    let lang = awl.lex.lang_of(PATHS[g.rnd() % PATHS.len()])
+    let st = awl.lex.State {}
+    let tints: [awl.look.Tint; 4] = [.none, .add, .del, .cap]
+    let bases: [awl.look.Role; 3] = [.text, .code, .quiet]
+    for _ in 0..8 {
+        let l: Vec<u8> = Vec.new()
+        made_line(mut g, frags, mut l, 12)
+        let mark = Mask.init_empty()
+        for _ in 0..3 {
+            let from = g.rnd() % 60
+            let to = from + g.rnd() % 20
+            mark.set_range_value(from, to, g.rnd() % 4 != 0)
+        }
+        let tint = tints[g.rnd() % 4]
+        let base = bases[g.rnd() % 3]
+        let cols = g.rnd() % 60
+        let has = g.rnd() % 2 == 0
+        let cut = g.rnd() % 2 == 0
+        let color = g.rnd() % 4 != 0
+        let b = awl.buf.Buf.init(1 << 16)
+        b.add("> ")
+        let m: Option<Mask> = if has { .Some(mark) } else { .None }
+        let got = code(a, mut b, l, cols, lang, mut st, base, tint, m, cut, color)
+        awl.zig.append(mut w, awl.buf.format("{d} {d} {d} {d} {d}\n", [.U(round), .U(got[0]), .U(got[1]), .U(st.triple.to_u64()), .U(if st.block { 1 } else { 0 })]))
+        awl.zig.append(mut w, b.items())
+        w.push('\n')
+    }
+}
+
+test "differential: 700 made-up pairs of texts drawn, 2000 lines coloured, as diff.zig does" {
+    let a = awl.app.App.new()
+    let g = awl.zigref.Lcg { x: 43 }
+    let frags = made_frags()
+    let w: Vec<u8> = Vec.new()
+    for round in 0..700 { drawn(mut g, mut a, frags, round, mut w) }
+    limits(mut a, mut w)
+    for round in 0..250 { coded(mut g, mut a, frags, round, mut w) }
+    assert w.len() == 2162560
+    assert awl.zigref.fnv1a(w) == 7964310125062263150
 }

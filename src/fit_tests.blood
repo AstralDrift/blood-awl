@@ -1,6 +1,69 @@
-/// Tests of awl.fit, the whole module. To be written by the body porter of src/fit.blood.
-///
-/// Zig tests to port here, in this order, same titles (fit.zig; the helper expectFit 160 goes here too):
-///   168 "add: cut at a column with …, whatever the characters are"
-///   192 "plain: what a terminal would show of the output"
+/// Tests of awl.fit, the whole module: the Zig ones in the Zig order, then what they do not reach,
+/// then the differential against fit.zig (scripts/zigref-screen.zig).
 namespace awl.fit
+
+// zig: fit.zig:160-166
+fn expect_fit(want: [u8], want_cols: u64, s: [u8], w: u64) {
+    let b = awl.buf.Buf.init(4096)
+    let n = add(mut b, s, w)
+    assert awl.zig.eql(b.items(), want)
+    assert n == want_cols
+}
+
+// zig: fit.zig:168
+test "add: cut at a column with …, whatever the characters are" {
+    expect_fit("abcdefgh", 8, "abcdefgh", 8)
+    expect_fit("abcd…", 5, "abcdefgh", 5)
+    expect_fit("…", 1, "abc", 1)
+    expect_fit("", 0, "abc", 0)
+    expect_fit("привет", 6, "привет", 6) // two bytes a letter: not cut at half the width
+    expect_fit("прив…", 5, "привет", 5)
+    expect_fit("漢字", 4, "漢字", 4)
+    expect_fit("漢…", 3, "漢字かな", 4) // half a character does not fit beside the …
+    expect_fit("a       b", 9, "a\tb", 20)
+    expect_fit("a…", 2, "a\tb", 4) // a tab that does not fit
+    expect_fit("red text", 8, "\x1b[31mred text\x1b[0m", 8) // colour codes take no room and leave nothing
+    expect_fit("ab", 2, b"a\x1b]52;c;x\x07b\xc2\x9b\x07", 9)
+    expect_fit("a b", 3, "a\nb", 9)
+    expect_fit("e\u{301}a", 2, "e\u{301}a", 2)
+    expect_fit("ab", 2, "a\u{202e}b", 9)
+    expect_fit("a?b", 3, b"a\xffb", 9)
+    expect_fit("ok", 2, "ok\x1b[3", 9) // a sequence cut in two
+    // a command: nothing of it goes unseen
+    assert awl.zig.eql(row("a\x1b]0;rm -rf\x07b", 40), "a ]0;rm -rf b")
+    assert awl.zig.eql(row("a\x1b]0;rm -rf\x07b", 6), "a ]0;…")
+    assert cols("漢字\tab") == 10
+}
+
+// zig: fit.zig:192
+test "plain: what a terminal would show of the output" {
+    let cases: [[str; 2]; 5] = [
+        ["10%\r50%\r\x1b[K100%\ndone\r\n", "100%\ndone\n"],
+        ["\x1b[1;32mPASS\x1b[0m x\n", "PASS x\n"],
+        ["\x1b]0;title\x07a\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\n", "alink\n"],
+        ["a\x1b]never closed\nnext\n", "a\nnext\n"],
+        ["50%\r", "50%"],
+    ]
+    for c in cases {
+        let b: [u8; 128] = [0; 128]
+        let n = c[0].len()
+        awl.zig.copy(mut b[0..n], c[0])
+        let k = plain(mut b[0..n])
+        assert awl.zig.eql(b[0..k], c[1])
+    }
+}
+
+test "spelled: what shows as nothing is written out, a byte that is no character too" {
+    let p = spelled("a\u{e0001}b", 1) ?? awl.zig.never()
+    assert p.len == 4 && p.cols == 9 && awl.zig.eql(p.show[0..p.show_n], "\\u{e0001}")
+    let q = spelled(b"\xff", 0) ?? awl.zig.never()
+    assert q.len == 1 && q.cols == 6 && awl.zig.eql(q.show[0..q.show_n], "\\x{ff}")
+    let r = spelled(b"\xe2\x80", 0) ?? awl.zig.never() // cut short: its first byte alone
+    assert r.len == 1 && awl.zig.eql(r.show[0..r.show_n], "\\x{e2}")
+    assert spelled("é", 0).is_none()
+}
+
+test "row: cut at 64 KB, as Zig's static buffer" {
+    let s = awl.zigref.rep("x", 70000)
+    assert row(s, 100000).len() == 65536
+}

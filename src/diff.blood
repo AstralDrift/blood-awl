@@ -1,6 +1,4 @@
 /// awl.diff: a line diff drawn as rows, with word marks and syntax colours. Port of src/diff.zig.
-/// SKELETON (sk-log): types and constants are final, function bodies are STUBS (each names its
-/// Zig lines; `draw` and `code` return a typed default so that callers' tests run, the rest trap).
 /// One unit: diff.zig:1-642, tests in src/diff_tests.blood.
 ///
 /// Parameter style: NO state. diff.zig's one file-level variable (`table`, the LCS scratch of
@@ -75,10 +73,21 @@ pub fn Lines.get(l: Lines, i: u64) -> [u8] { awl.zig.trim_right(l.whole(i), "\n"
 pub fn Lines.whole(l: Lines, i: u64) -> [u8] { l.s[l.at[i].to_u64()..l.at[i + 1].to_u64()] }
 
 // zig: diff.zig:39-47
-priv fn split(s: [u8]) -> Lines { awl.zig.never() }
+priv fn split(s: [u8]) -> Lines {
+    let i: u64 = 0
+    let at: Vec<u32> = Vec.new()
+    at.push(0)
+    while i < s.len() {
+        i = if awl.zig.index_of_scalar_pos(s, i, '\n') is .Some(e) { e + 1 } else { s.len() }
+        at.push(i.to_u32())
+    }
+    Lines { s, at }
+}
 
 pub const most: u64 = 128
 pub const reach: u64 = 400
+/// A row of `table`.
+priv const wide: u64 = 129
 
 pub struct Walk {
     pub x: Lines
@@ -92,11 +101,80 @@ pub fn Walk.op(mut w: Walk, k: Kind, a: u64, b: u64) { w.ops.push(Op { kind: k, 
 // zig: diff.zig:61-63
 pub fn Walk.eq(w: Walk, i: u64, j: u64) -> bool { awl.zig.eql(w.x.whole(i), w.y.whole(j)) }
 // zig: diff.zig:65-79
-pub fn Walk.run(mut w: Walk) { awl.zig.never() }
+pub fn Walk.run(mut w: Walk) {
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < w.x.n() && j < w.y.n() && w.eq(i, j) {
+            w.op(.same, i, j)
+            i += 1
+            j += 1
+        }
+        if i == w.x.n() && j == w.y.n() { return }
+        let e = w.agree(i, j)
+        w.place(i, e[0], j, e[1])
+        i = e[0]
+        j = e[1]
+    }
+}
 // zig: diff.zig:81-99
-pub fn Walk.agree(w: Walk, i: u64, j: u64) -> [u64; 2] { awl.zig.never() }
+pub fn Walk.agree(w: Walk, i: u64, j: u64) -> [u64; 2] {
+    let nx = w.x.n()
+    let ny = w.y.n()
+    let d: u64 = 1
+    while d <= reach {
+        let k: u64 = 0
+        while k <= d {
+            let a = i + k
+            let b = j + d - k
+            if a > nx || b > ny { k += 1; continue }
+            let m: u64 = 0
+            while m < 3 && a + m < nx && b + m < ny && w.eq(a + m, b + m) { m += 1 }
+            if m == 3 || (a + m == nx && b + m == ny) { return [a, b] }
+            k += 1
+        }
+        d += 1
+    }
+    let suf: u64 = 0
+    while suf < nx - i && suf < ny - j && w.eq(nx - 1 - suf, ny - 1 - suf) { suf += 1 }
+    [nx - suf, ny - suf]
+}
 // zig: diff.zig:101-133
-pub fn Walk.place(mut w: Walk, a0: u64, a1: u64, b0: u64, b1: u64) { awl.zig.never() }
+pub fn Walk.place(mut w: Walk, a0: u64, a1: u64, b0: u64, b1: u64) {
+    let n = a1 - a0
+    let m = b1 - b0
+    if n > most || m > most {
+        for i in a0..a1 { w.op(.del, i, b0) }
+        for j in b0..b1 { w.op(.add, a1, j) }
+        return
+    }
+    awl.zig.bytes_at_least(mut w.table, wide * wide)
+    let i = n + 1
+    while i > 0 {
+        i -= 1
+        let j = m + 1
+        while j > 0 {
+            j -= 1
+            let v: u8 = if i == n || j == m { 0 } else if w.eq(a0 + i, b0 + j) { w.table[(i + 1) * wide + j + 1] + 1 } else { std.num.max(w.table[(i + 1) * wide + j], w.table[i * wide + j + 1]) }
+            w.table[i * wide + j] = v
+        }
+    }
+    i = 0
+    let j: u64 = 0
+    while i < n || j < m {
+        if i < n && j < m && w.eq(a0 + i, b0 + j) {
+            w.op(.same, a0 + i, b0 + j)
+            i += 1
+            j += 1
+        } else if j == m || (i < n && w.table[(i + 1) * wide + j] >= w.table[i * wide + j + 1]) {
+            w.op(.del, a0 + i, b0 + j)
+            i += 1
+        } else {
+            w.op(.add, a0 + i, b0 + j)
+            j += 1
+        }
+    }
+}
 
 /// std.StaticBitSet(1024).
 @derive(Copy, Eq)
@@ -123,31 +201,177 @@ pub struct Token {
 }
 
 // zig: diff.zig:139-150. Fills `out`, returns how many.
-priv fn tokens(s: [u8], mut out: [Token; 96]) -> u64 { awl.zig.never() }
+priv fn tokens(s: [u8], mut out: [Token; 96]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && n < out.len() {
+        let a = i
+        let w = part(s[i])
+        i += 1
+        while w != 0 && i < s.len() && part(s[i]) == w { i += 1 }
+        out[n] = Token { a: a.to_u16(), b: i.to_u16() }
+        n += 1
+    }
+    n
+}
 // zig: diff.zig:151-153
-priv fn part(c: u8) -> u8 { awl.zig.never() }
+priv fn part(c: u8) -> u8 {
+    if awl.zig.is_alphanumeric(c) || c == '_' || c >= 0x80 { 1 } else if c == ' ' { 2 } else { 0 }
+}
+// zig: diff.zig:162-166 (`words`' local `eq`)
+priv fn token_eq(s: [u8], a: Token, t: [u8], b: Token) -> bool {
+    awl.zig.eql(s[a.a.to_u64()..a.b.to_u64()], t[b.a.to_u64()..b.b.to_u64()])
+}
 // zig: diff.zig:155-199. `table` is Zig's file-level scratch (see the header): the caller's
-// `Walk.table`, sized here to at least 97 * (most + 1) bytes.
-priv fn words(mut table: Vec<u8>, x: [u8], y: [u8], mut mx: Mask, mut my: Mask) -> bool { awl.zig.never() }
+// `Walk.table`, sized here too (`place` may never have run on it).
+priv fn words(mut table: Vec<u8>, x: [u8], y: [u8], mut mx: Mask, mut my: Mask) -> bool {
+    if x.len() > 1024 || y.len() > 1024 { return false }
+    let p: [Token; 96] = [Token {}; 96]
+    let q: [Token; 96] = [Token {}; 96]
+    let pn = tokens(x, mut p)
+    let qn = tokens(y, mut q)
+    if pn == p.len() || qn == q.len() { return false }
+    awl.zig.bytes_at_least(mut table, wide * wide)
+    let i = pn + 1
+    while i > 0 {
+        i -= 1
+        let j = qn + 1
+        while j > 0 {
+            j -= 1
+            let v: u8 = if i == pn || j == qn { 0 } else if token_eq(x, p[i], y, q[j]) { table[(i + 1) * wide + j + 1] + 1 } else { std.num.max(table[(i + 1) * wide + j], table[i * wide + j + 1]) }
+            table[i * wide + j] = v
+        }
+    }
+    mx = Mask.init_empty()
+    my = Mask.init_empty()
+    let kept: u64 = 0
+    i = 0
+    let j: u64 = 0
+    while i < pn || j < qn {
+        if i < pn && j < qn && token_eq(x, p[i], y, q[j]) {
+            if x[p[i].a.to_u64()] != ' ' { kept += p[i].b.to_u64() - p[i].a.to_u64() }
+            i += 1
+            j += 1
+        } else if j == qn || (i < pn && table[(i + 1) * wide + j] >= table[i * wide + j + 1]) {
+            mx.set_range_value(p[i].a.to_u64(), p[i].b.to_u64(), true)
+            i += 1
+        } else {
+            my.set_range_value(q[j].a.to_u64(), q[j].b.to_u64(), true)
+            j += 1
+        }
+    }
+    join(x, mut mx)
+    join(y, mut my)
+    mx.set_range_value(0, awl.zig.index_of_none(x, " \t") ?? x.len(), false)
+    my.set_range_value(0, awl.zig.index_of_none(y, " \t") ?? y.len(), false)
+    kept * 10 >= 4 * std.num.min(solid(x), solid(y)) && kept > 0
+}
 // zig: diff.zig:200-207
-priv fn join(s: [u8], mut m: Mask) { awl.zig.never() }
+priv fn join(s: [u8], mut m: Mask) {
+    let i: u64 = 1
+    while i < s.len() {
+        let a = i
+        while i < s.len() && s[i] == ' ' && !m.is_set(i) { i += 1 }
+        if i > a && i < s.len() && m.is_set(i) && m.is_set(a - 1) { m.set_range_value(a, i, true) }
+        i += 1
+    }
+}
 // zig: diff.zig:208-212
-priv fn solid(s: [u8]) -> u64 { awl.zig.never() }
+priv fn solid(s: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in s { if c != ' ' && c != '\t' { n += 1 } }
+    n
+}
 
 pub const margin: u64 = 3
 
 // zig: diff.zig:216-219 (awl.fit.spelled takes no buffer: a Piece holds its spelling)
-priv fn piece(s: [u8], i: u64, col: u64) -> awl.fit.Piece { awl.zig.never() }
+priv fn piece(s: [u8], i: u64, col: u64) -> awl.fit.Piece {
+    if s[i] != '\t' {
+        if awl.fit.spelled(s, i) is .Some(p) { return p }
+    }
+    awl.fit.piece(s, i, col, false)
+}
 // zig: diff.zig:221-231
-priv fn cols_of(s: [u8]) -> u64 { awl.zig.never() }
+priv fn cols_of(s: [u8]) -> u64 {
+    let col: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let p = piece(s, i, col)
+        col += p.cols
+        i += p.len
+    }
+    col
+}
+
+/// Zig: `.plain => base, inline else => |k| @field(look.Role, @tagName(k))`.
+priv fn role_of(k: awl.lex.Kind, base: awl.look.Role) -> awl.look.Role {
+    match k {
+        .plain => base,
+        .comment => .comment,
+        .string => .string,
+        .number => .number,
+        .keyword => .keyword,
+        .call => .call,
+        .type_ => .type_,
+    }
+}
 
 // zig: diff.zig:233-277. Returns { bytes of `s` taken, columns used }.
 pub fn code(a: awl.app.App, mut b: awl.buf.Buf, s: [u8], w: u64, lang: awl.lex.Lang, mut st: awl.lex.State, base: awl.look.Role, tint: awl.look.Tint, mark: Option<Mask>, cut: bool, color: bool) -> [u64; 2] {
-    [s.len(), 0]
+    let i: u64 = 0
+    let col: u64 = 0
+    let tok_end: u64 = 0
+    let kind: awl.lex.Kind = .plain
+    let role = base
+    let t = tint
+    if color { b.add(awl.look.on(a, role, t, awl.look.Style {})) }
+    let keep_at = b.len()
+    let keep_col: u64 = 0
+    let full: Option<u64> = .None
+    while i < s.len() {
+        if i == tok_end {
+            tok_end = i + awl.lex.next(s[i..], lang, mut st, mut kind)
+            if full is .Some(_) {
+                i = tok_end
+                continue
+            }
+        }
+        let p = piece(s, i, col)
+        if col + p.cols > w && col > 0 {
+            if cut {
+                b.truncate(keep_at)
+                b.add("…")
+                col = keep_col + 1
+            }
+            full = .Some(i)
+            i = tok_end
+            continue
+        }
+        let r2 = role_of(kind, base)
+        let marked = if mark is .Some(m) { i < 1024 && m.is_set(i) } else { false }
+        let t2: awl.look.Tint = if marked { if tint == .add { .add_word } else { .del_word } } else { tint }
+        if color && (r2 != role || t2 != t) { b.add(awl.look.on(a, r2, t2, awl.look.Style {})) }
+        role = r2
+        t = t2
+        awl.fit.add_piece(mut b, p, s, i)
+        col += p.cols
+        i += p.len
+        if col < w {
+            keep_at = b.len()
+            keep_col = col
+        }
+    }
+    [full ?? s.len(), col]
 }
 
 // zig: diff.zig:279-284
-priv fn number(mut b: awl.buf.Buf, n: Option<u64>, w: u64) { awl.zig.never() }
+priv fn number(mut b: awl.buf.Buf, n: Option<u64>, w: u64) {
+    let nb: [u8; 24] = [0; 24]
+    let k: u64 = if n is .Some(x) { awl.buf.buf_print(mut nb, "{d}", [.U(x)]) ?? 0 } else { 0 }
+    for _ in 0..w.saturating_sub(k) { b.byte(' ') }
+    b.add(nb[0..k])
+}
 
 /// What `masked_line` returns. `same`: the line itself is shown (Zig returned `l`, and callers
 /// compare pointers); else `text` is what to show.
@@ -156,13 +380,47 @@ pub struct Masked {
     pub text: Vec<u8>
 }
 // zig: diff.zig:286-300
-priv fn masked_line(l: [u8], has_masked_file: bool, masked_file: [u8], mut from: u64) -> Masked { awl.zig.never() }
+priv fn masked_line(l: [u8], has_masked_file: bool, masked_file: [u8], mut from: u64) -> Masked {
+    if !has_masked_file { return Masked { same: true, text: Vec.new() } }
+    let text = masked_file[from..]
+    let it = awl.zig.split_scalar('\n')
+    while it.next(text) is .Some(m) {
+        if awl.zig.eql(text[m.a..m.b], l) {
+            from = std.num.min(masked_file.len(), from + m.b + 1)
+            return Masked { same: true, text: Vec.new() }
+        }
+    }
+    let sb: Vec<u8> = l[0..std.num.min(l.len(), 64 << 10)].to_vec()
+    let r = awl.redact.scan(mut sb)
+    if r.hits > 0 {
+        sb.truncate(r.len)
+        Masked { same: false, text: move sb }
+    } else {
+        Masked { same: false, text: awl.zig.b("[REDACTED]").to_vec() }
+    }
+}
 
 @derive(Copy, Eq)
 pub enum Quiet { none, ends, blanks, both, secret }
 
 // zig: diff.zig:304-320
-priv fn unseen(x: [u8], y: [u8]) -> Quiet { awl.zig.never() }
+priv fn unseen(x: [u8], y: [u8]) -> Quiet {
+    let a = awl.zig.trim_right(x, "\r")
+    let b = awl.zig.trim_right(y, "\r")
+    if awl.zig.eql(a, b) { return .ends }
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < a.len() && (a[i] == ' ' || a[i] == '\t') { i += 1 }
+        while j < b.len() && (b[j] == ' ' || b[j] == '\t') { j += 1 }
+        if i == a.len() || j == b.len() { break }
+        if a[i] != b[j] { return .none }
+        i += 1
+        j += 1
+    }
+    if i < a.len() || j < b.len() { return .none }
+    if x.len() - a.len() == y.len() - b.len() { .blanks } else { .both }
+}
 
 pub struct Block {
     pub from: u64 = 0
@@ -176,26 +434,277 @@ pub struct Block {
 }
 // zig: diff.zig:330-353. `shown_is_raw` is Zig's `shown.ptr == raw.ptr`.
 pub fn Block.quiet(mut k: Block, x: Lines, ops: [Op], raw: [u8], shown: [u8], shown_is_raw: bool, has_masked: bool, masked: [u8]) -> Quiet {
-    awl.zig.never()
+    if !shown_is_raw {
+        if !k.have_n {
+            k.have_n = true
+            k.n = 0
+            let at = k.mask_from
+            for op in ops[k.from..std.num.min(k.to, k.from + 2 * most)] {
+                if op.kind != .del { continue }
+                let l = x.get(op.a.to_u64())
+                let m = masked_line(l, has_masked, masked, mut at)
+                if !m.same {
+                    let n0 = k.n
+                    k.n = n0 + hidden(l, m.text, mut k.values[n0..])
+                }
+            }
+        }
+        let v: [u64; 8] = [0; 8]
+        let vn = hidden(raw, shown, mut v)
+        for i in 0..vn {
+            if k.n > 0 && !k.has_value(v[i]) { return .secret }
+        }
+    }
+    let near = k.from + k.adds
+    let all = k.to - k.from <= 2 * most
+    let got: Quiet = .none
+    let lo = if all { k.from } else { near.saturating_sub(8) }
+    let hi = if all { k.to } else { std.num.min(k.to, near + 8) }
+    for op in ops[lo..hi] {
+        if op.kind != .del { continue }
+        let l = x.get(op.a.to_u64())
+        if awl.zig.eql(l, raw) { return .none }
+        if got == .none { got = unseen(l, raw) }
+    }
+    got
+}
+/// Zig: `std.mem.indexOfScalar(u64, k.values[0..k.n.?], h) != null`.
+pub fn Block.has_value(k: Block, h: u64) -> bool {
+    for i in 0..k.n { if k.values[i] == h { return true } }
+    false
 }
 
 // zig: diff.zig:356-371. Fills `out`, returns how many.
-priv fn hidden(raw: [u8], shown: [u8], mut out: [u64]) -> u64 { awl.zig.never() }
+priv fn hidden(raw: [u8], shown: [u8], mut out: [u64]) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    let it = awl.zig.split_seq(awl.redact.marker)
+    let first = true
+    while it.next(shown) is .Some(r) {
+        let l = shown[r.a..r.b]
+        let e = if it.peek(shown) is .None && !first { raw.len().saturating_sub(l.len()) } else { awl.zig.index_of_pos(raw, at, l) ?? raw.len() }
+        if !first && n < out.len() {
+            out[n] = awl.zig.wyhash(0, raw[at..std.num.max(at, e)])
+            n += 1
+        }
+        first = false
+        at = std.num.min(e.saturating_add(l.len()), raw.len())
+    }
+    n
+}
 
 // zig: diff.zig:373-389 (ui.rowEnd is awl.width.row_end)
-priv fn say(a: awl.app.App, mut b: awl.buf.Buf, q: Quiet, n: u64, at: u64, room: u64, color: bool) { awl.zig.never() }
+priv fn say(a: awl.app.App, mut b: awl.buf.Buf, q: Quiet, n: u64, at: u64, room: u64, color: bool) {
+    let what: str = match q {
+        .none => return,
+        .ends => "only line ends differ",
+        .blanks => "only spaces and tabs differ",
+        .both => "only spaces, tabs and line ends differ",
+        .secret => if n == 1 { "a masked value changed" } else { "masked values changed" },
+    }
+    // Zig's bufPrint into 96 bytes cannot fail: the longest text with a 20-digit n is 77 bytes.
+    let text = if n == 1 { awl.buf.format("\\ the line above: {s}", [.S(what)]) } else { awl.buf.format("\\ the {d} lines above: {s}", [.U(n), .S(what)]) }
+    let t: [u8] = text
+    while t.len() > 0 {
+        let k = std.num.max(awl.width.row_end(t, room), 1)
+        for _ in 0..at { b.byte(' ') }
+        if color { b.add(awl.look.on(a, .quiet, .none, awl.look.Style {})) }
+        b.add(t[0..k])
+        b.add(if color { "\x1b[0m\n" } else { "\n" })
+        t = awl.zig.trim_left(t[k..], " ")
+    }
+}
 
 // zig: diff.zig:391-393
-priv fn unended(l: [u8], line: [u8], drop: bool) -> [u8] { awl.zig.never() }
+priv fn unended(l: [u8], line: [u8], drop: bool) -> [u8] {
+    if drop && awl.zig.ends_with(line, "\r\n") && awl.zig.ends_with(l, "\r") { l[0..l.len() - 1] } else { l }
+}
 // zig: diff.zig:395-397
-priv fn crlf(s: [u8]) -> bool { awl.zig.never() }
+priv fn crlf(s: [u8]) -> bool {
+    awl.zig.count(s, "\n") == awl.zig.count(s, "\r\n")
+}
+
+/// Zig: `draw`'s local `Pair`: two changed lines (indices into the ops) that have words in common.
+@derive(Copy)
+pub struct Pair {
+    pub del: u64
+    pub add: u64
+}
 
 // zig: diff.zig:399-561
 pub fn draw(a: awl.app.App, mut b: awl.buf.Buf, old: [u8], new: [u8], o: Opts) -> Facts {
-    Facts {}
+    let w = Walk { x: split(old), y: split(new), ops: Vec.new(), table: Vec.new() }
+    w.run()
+    let nops = w.ops.len()
+    let f = Facts {}
+    let show: Vec<u8> = Vec.filled(nops, 0)
+    let same: u64 = 3
+    let total: u64 = 0
+    for i in 0..nops {
+        let op = w.ops[i]
+        if op.kind == .add { f.plus += 1 }
+        if op.kind == .del { f.minus += 1 }
+        if op.kind == .same {
+            same += 1
+            continue
+        }
+        if same > 2 { f.places += 1 }
+        if same == 1 && i > 0 { show[i - 1] = 1 }
+        same = 0
+        for k in i.saturating_sub(o.context)..std.num.min(i + o.context + 1, nops) {
+            if w.ops[k].kind != .same || o.context != 1 || awl.zig.trim(w.y.get(w.ops[k].b.to_u64()), " \t\r").len() > 0 { show[k] = 1 }
+        }
+    }
+    for v in show { total += v.to_u64() }
+    let limit = if total <= o.rows.saturating_add(4) && o.rows > 0 { total } else { o.rows }
+    let fresh = old.len() == 0
+    let drop = crlf(old) && crlf(new)
+    let last_end = !fresh && new.len() > 0 && (old[old.len() - 1] == '\n') != (new[new.len() - 1] == '\n')
+    let nw: u64 = 4
+    let top = o.first + std.num.max(w.x.n(), w.y.n())
+    while top >= 10000 { nw += 1; top = top / 10 }
+    let at = margin + nw + 3
+    let room = std.num.max(o.cols.saturating_sub(at), 10)
+    let widest: u64 = 60
+    let rows: u64 = 0
+    for i in 0..nops {
+        let op = w.ops[i]
+        if show[i] == 0 { continue }
+        rows += 1
+        if rows > limit { break }
+        let line = if op.kind == .del { w.x.whole(op.a.to_u64()) } else { w.y.whole(op.b.to_u64()) }
+        if op.kind != .same { widest = std.num.max(widest, at + cols_of(unended(awl.zig.trim_right(line, "\n"), line, drop)) + 1) }
+    }
+    widest = if o.edge { o.cols } else { std.num.min(widest, std.num.max(o.cols, 1)) }
+
+    let lang = awl.lex.lang_of(o.path)
+    let sx = awl.lex.State {}
+    let sy = awl.lex.State {}
+    let mx0 = Mask.init_empty()
+    let mx1 = Mask.init_empty()
+    let pairs: Vec<Pair> = Vec.new()
+    let pair_end: u64 = 0
+    let i: u64 = 0
+    rows = 0
+    let gap: u64 = 0
+    let masked_at: u64 = 0
+    let masked_new_at: u64 = 0
+    let block = Block {}
+    let run_q: Quiet = .none
+    let run_n: u64 = 0
+    while i < nops {
+        let op = w.ops[i]
+        let oa = op.a.to_u64()
+        let ob = op.b.to_u64()
+        let raw = if op.kind == .del { w.x.get(oa) } else { w.y.get(ob) }
+        if op.kind != .same && i >= block.to {
+            block = Block { from: i, to: i, mask_from: masked_at }
+            while block.to < nops && w.ops[block.to].kind != .same { block.to += 1 }
+        }
+        if show[i] == 0 || rows >= limit {
+            if show[i] != 0 { f.hidden += 1 } else { gap += 1 }
+            if op.kind != .add { awl.lex.skip(w.x.get(oa), lang, mut sx) }
+            if op.kind != .del { awl.lex.skip(raw, lang, mut sy) }
+            i += 1
+            continue
+        }
+        let l = if op.kind == .add { masked_line(raw, o.has_masked_new, o.masked_new, mut masked_new_at) } else { masked_line(raw, o.has_masked_file, o.masked_file, mut masked_at) }
+        let text: [u8] = if l.same { raw } else { l.text }
+        let q: Quiet = if op.kind == .add && !fresh { block.quiet(w.x, w.ops, raw, text, l.same, o.has_masked_file, o.masked_file) } else { .none }
+        if op.kind == .add { block.adds += 1 }
+        if q != run_q {
+            say(a, mut b, run_q, run_n, at, room, o.color)
+            run_q = q
+            run_n = 0
+        }
+        run_n += 1
+        if gap > 0 && rows > 0 {
+            b.byte(' ')
+            if o.color { b.add(awl.look.on(a, .quiet, .none, awl.look.Style {})) }
+            for _ in 0..margin + nw - 2 { b.byte(' ') }
+            b.print("⋯   {d} unchanged line{s}{s}\n", [.U(gap), .S(if gap == 1 { "" } else { "s" }), .S(if o.color { "\x1b[0m" } else { "" })])
+        }
+        gap = 0
+        rows += 1
+        if op.kind != .same && i >= pair_end {
+            pairs.truncate(0)
+            pair_end = i
+            while pair_end < nops && w.ops[pair_end].kind != .same { pair_end += 1 }
+            let from = i
+            for d in i..pair_end {
+                if w.ops[d].kind != .del { continue }
+                let k = std.num.max(from, d + 1)
+                while k < std.num.min(pair_end, d + 64) && pairs.len() < most {
+                    if w.ops[k].kind == .add && words(mut w.table, w.x.get(w.ops[d].a.to_u64()), w.y.get(w.ops[k].b.to_u64()), mut mx0, mut mx1) {
+                        pairs.push(Pair { del: d, add: k })
+                        from = k + 1
+                        break
+                    }
+                    k += 1
+                }
+            }
+        }
+        let mark: Option<Mask> = .None
+        for p in pairs {
+            if op.kind != .same && (p.del == i || p.add == i) {
+                let _ = words(mut w.table, w.x.get(w.ops[p.del].a.to_u64()), w.y.get(w.ops[p.add].b.to_u64()), mut mx0, mut mx1)
+                mark = if !l.same { .None } else if p.add == i { .Some(mx1) } else { .Some(mx0) }
+            }
+        }
+        let tint: awl.look.Tint = if fresh { .none } else {
+            match op.kind {
+                .same => .none,
+                .del => .del,
+                .add => .add,
+            }
+        }
+        let rest = unended(text, if op.kind == .del { w.x.whole(oa) } else { w.y.whole(ob) }, drop)
+        let first = true
+        let st = if op.kind == .del { sx } else { sy }
+        while first || rest.len() > 0 {
+            for _ in 0..margin { b.byte(' ') }
+            if o.color {
+                let sign: awl.look.Role = if op.kind == .del { .bad } else if op.kind == .add && !fresh { .ok } else { .quiet }
+                b.add(awl.look.on(a, sign, tint, awl.look.Style {}))
+            }
+            let num: Option<u64> = if !first { .None } else { .Some(o.first + if op.kind == .del { oa } else { ob }) }
+            number(mut b, num, nw)
+            b.add(if !first || op.kind == .same || fresh { "   " } else if op.kind == .del { " - " } else { " + " })
+            let here: Option<Mask> = if first { mark } else { .None }
+            let got = code(a, mut b, rest, room, lang, mut st, .text, tint, here, !o.whole, o.color)
+            if awl.look.tinted(a, tint) && o.color {
+                let left = widest.saturating_sub(at + got[1])
+                if left > 0 {
+                    b.add(awl.look.on(a, .text, tint, awl.look.Style {}))
+                    if o.fill {
+                        for _ in 0..left { b.byte(' ') }
+                    } else {
+                        b.print("\x1b[{d}X", [.U(left)])
+                    }
+                }
+            }
+            b.add(if o.color { "\x1b[0m\n" } else { "\n" })
+            first = false
+            if !o.whole && got[0] < rest.len() { f.cut += 1 }
+            rest = if o.whole { rest[got[0]..] } else { awl.zig.b("") }
+        }
+        if last_end && op.kind != .same && !awl.zig.ends_with(if op.kind == .del { w.x.whole(oa) } else { w.y.whole(ob) }, "\n") {
+            for _ in 0..at { b.byte(' ') }
+            if o.color { b.add(awl.look.on(a, .quiet, .none, awl.look.Style {})) }
+            b.print("\\ no newline at the end{s}\n", [.S(if o.color { "\x1b[0m" } else { "" })])
+        }
+        if op.kind != .add {
+            if op.kind == .del { sx = st } else { awl.lex.skip(w.x.get(oa), lang, mut sx) }
+        }
+        if op.kind != .del { sy = st }
+        i += 1
+    }
+    say(a, mut b, run_q, run_n, at, room, o.color)
+    f
 }
 
 // zig: diff.zig:564-567 (the tests' helper)
 priv fn bare(a: awl.app.App, mut b: awl.buf.Buf, old: [u8], new: [u8], o: Opts) -> Facts fails { awl.err.Err } {
-    awl.zig.never()
+    b.truncate(0)
+    draw(a, mut b, old, new, o)
 }

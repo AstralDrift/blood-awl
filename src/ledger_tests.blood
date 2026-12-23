@@ -1,30 +1,132 @@
-/// Tests of awl.ledger. SKELETON (sk-log): one test that reaches every type and call shape. The
-/// body porter replaces it with the two Zig tests of ledger.zig.
+/// Tests of awl.ledger: the two Zig tests of ledger.zig, and a comparison with the output of the
+/// Zig code itself (scripts/zigref-ledger.zig).
 namespace awl.ledger
 
-test "skeleton: ledger's types and call shapes compile where a test reaches them" {
+test "a row: columns, the measure, what gives way when it is narrow" {
     let a = awl.app.App.new()
-    let b = awl.buf.Buf.init(4096)
+    let b = awl.buf.Buf.init(1 << 12)
+    let r = Row { mark: "✓", verb: "run", text: "make wheel", result: [Part { s: "215 lines" }], ms: .Some(14200), color: false }
+    row(a, mut b, r, 60)
+    assert awl.zig.eql(b.items(), awl.zig.concat([" ✓ run      make wheel", awl.zigref.rep(" ", 21), "215 lines  14.2s"]))
+    assert awl.fit.cols(b.items()) == 59
+    b.truncate(0)
+    row(a, mut b, r, 200)
+    assert awl.fit.cols(b.items()) == 80
+    b.truncate(0)
+    let long = awl.zigref.rep("word ", 30)
+    row(a, mut b, Row { verb: "run", text: long, ms: .Some(14200), color: false }, 200)
+    assert awl.fit.cols(b.items()) == 103
+    b.truncate(0)
+    row(a, mut b, r, 30)
+    assert awl.zig.eql(b.items(), " ✓ run      make wheel")
+    b.truncate(0)
+    let han = awl.zigref.rep("漢字", 20)
+    row(a, mut b, Row { mark: "✓", verb: "run", text: han, result: [Part { s: "215 lines" }], ms: .Some(100), color: false }, 60)
+    assert awl.zig.index_of(b.items(), "…") is .Some(_) && awl.fit.cols(b.items()) == 59
+}
+
+test "times, searches, the lines that matter" {
+    let tb: [u8; 16] = [0; 16]
+    assert secs(mut tb, 20) == 0
+    let n = secs(mut tb, 580)
+    assert awl.zig.eql(tb[0..n], "0.6s")
+    n = secs(mut tb, 125000)
+    assert awl.zig.eql(tb[0..n], "2m05s")
+    assert is_search("rg -n foo src") && !is_search("rg foo | wc -l") && !is_search("rgx") && !is_search("find . -delete")
+    let ib: [u64; 6] = [0; 6]
+    assert matter("collected 3\nE  ValueError: x\n\n1 failed in 0.4s\n", mut ib) >= 2
+    assert ib[0] == 1 && ib[1] == 3
+    assert matter("0\n1\n2\n3\n4\n5\n6\n7\n", mut ib) == 6
+    assert ib == [2, 3, 4, 5, 6, 7]
+    assert matter("\n\n", mut ib) == 0
+}
+
+test "the fixed numbers other modules read" {
     assert measure(0) == 0 && measure(80) == 79 && measure(500) == 103
     assert margin == 3 && quote == 5 && object == 12 && time_cols == 7 && near == 80
-    let r = Row { verb: "run", text: "ls" }
-    assert awl.zig.eql(r.mark, "·") && r.role == .quiet && r.text_role == .text && r.result.len() == 0 && r.ms == .None && r.color && !r.keep && !r.clock && !r.italic
-    let res: Vec<Part> = Vec.new()
-    res.push(Part { s: "3 lines" })
-    res.push(Part { s: "exit 1", role: .bad, bold: true })
-    let full = Row { mark: "!", role: .you, verb: "model", text: "x", more: "+2", result: res, ms: .Some(1500), clock: true, keep: true, color: false }
-    assert full.result.len() == 2 && full.result[0].role == .quiet && !full.result[0].bold
-    row(a, mut b, r, 80)
-    row(a, mut b, full, 40)
+}
+
+// ---- the same steps as scripts/zigref-ledger.zig ----
+
+priv fn v(s: [u8]) -> Vec<u8> { s.to_vec() }
+priv fn made_frags() -> Vec<Vec<u8>> {
+    [
+        v("make "), v("wheel"), v("漢字"), v("é"), v("\t"), v("\x1b[31m"), v("\n"), v(" "),
+        v("215 lines"), v("exit 1"), v("\r"), v("rg "), v("grep"), v("find . "), v("fd"), v("ls "),
+        v("-exec"), v(" -delete"), v("$("), v("|"), v("$"), v(";"), v("E  "), v("Error"),
+        v("FAILED"), v("no such"), v("Not Found"), v("\n\n"), v("ok"), v("a/long/path/to/some/file.zig"), v("\u{200b}"), v(b"\xff"),
+        v("panic"), v("cannot"), v("\n \t\n"), v("x\n"),
+    ]
+}
+priv const MARKS: [[u8]; 4] = ["·", "✓", "!", "&"]
+priv const VERBS: [[u8]; 6] = ["run", "", "search", "a_long_tool_name", "job 1", "漢字漢字"]
+priv const TIMES: [u64; 6] = [60, 3000, 70000, 4000000, 400000000, 2147483648]
+
+priv fn made_text(mut g: awl.zigref.Lcg, frags: [Vec<u8>], n: u64) -> Vec<u8> {
+    let o: Vec<u8> = Vec.new()
+    for _ in 0..g.rnd() % (n + 1) { awl.zig.append(mut o, frags[g.rnd() % frags.len()]) }
+    o
+}
+priv fn made_time(mut g: awl.zigref.Lcg) -> u64 {
+    let big = TIMES[g.rnd() % 6]
+    g.rnd() % big
+}
+priv fn any_role(mut g: awl.zigref.Lcg) -> awl.look.Role { awl.look.ROLES[g.rnd() % 15] }
+
+test "differential: 4000 made-up rows, times and texts give what ledger.zig gives" {
+    let a = awl.app.App.new()
+    awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
+    let g = awl.zigref.Lcg { x: 43 }
+    let frags = made_frags()
+    let w: Vec<u8> = Vec.new()
     let tb: [u8; 16] = [0; 16]
-    assert clock(mut tb, 0) == 0 && secs(mut tb, 0) == 0
-    let f = first_line("a\nb")
-    assert f.more == 0 || f.more == 1
-    assert !is_search("rm x")
-    let out: [u64; 6] = [0; 6]
-    assert matter("", mut out) == 0
-    if a.hooks.clobber {
-        sgr(a, mut b, r, .quiet, awl.look.Style {})
-        assert names("E  x")
+    for _ in 0..4000 {
+        let t = made_text(mut g, frags, 9)
+        let m = made_text(mut g, frags, 2)
+        let n = g.rnd() % 4
+        let texts: Vec<Vec<u8>> = Vec.new()
+        let looks: Vec<awl.look.Role> = Vec.new()
+        let bolds: Vec<bool> = Vec.new()
+        for _ in 0..n {
+            texts.push(made_text(mut g, frags, 2))
+            looks.push(any_role(mut g))
+            bolds.push(g.rnd() % 2 == 0)
+        }
+        let result: Vec<Part> = Vec.new()
+        for i in 0..n { result.push(Part { s: texts[i], role: looks[i], bold: bolds[i] }) }
+        let mark = MARKS[g.rnd() % 4]
+        let role = any_role(mut g)
+        let verb = VERBS[g.rnd() % 6]
+        let text_role = any_role(mut g)
+        let italic = g.rnd() % 2 == 0
+        let more: [u8] = if g.rnd() % 2 == 0 { m } else { awl.zig.b("") }
+        let ms: Option<u64> = if g.rnd() % 4 != 0 { .Some(made_time(mut g)) } else { .None }
+        let clock_ = g.rnd() % 2 == 0
+        let keep = g.rnd() % 2 == 0
+        let color = g.rnd() % 2 == 0
+        let cols = g.rnd() % 130
+        let b = awl.buf.Buf.init(1 << 16)
+        row(a, mut b, Row { mark, role, verb, text: t, text_role, italic, more, result, ms, clock: clock_, keep, color }, cols)
+        awl.zig.append(mut w, awl.buf.format("{d} {d}\n", [.U(cols), .U(measure(cols))]))
+        awl.zig.append(mut w, b.items())
+        let ms2 = made_time(mut g)
+        let k = secs(mut tb, ms2)
+        awl.zig.append(mut w, awl.buf.format("\n{s}|", [.S(tb[0..k])]))
+        k = clock(mut tb, ms2 / 100)
+        awl.zig.append(mut w, awl.buf.format("{s}|", [.S(tb[0..k])]))
+        let s = made_text(mut g, frags, 14)
+        let f = first_line(s)
+        awl.zig.append(mut w, awl.buf.format("{s}|{d}|{d}|", [.S(f.line), .U(f.more), .U(if is_search(s) { 1 } else { 0 })]))
+        let out: [u64; 6] = [0; 6]
+        for i in 0..matter(s, mut out) { awl.zig.append(mut w, awl.buf.format("{d} ", [.U(out[i])])) }
+        w.push('\n')
     }
+    for ms in [0u64, 49, 50, 59949, 59950, 3599499, 3599500, 3600000, 4611686018427387904] {
+        let k = secs(mut tb, ms)
+        awl.zig.append(mut w, awl.buf.format("{s}|", [.S(tb[0..k])]))
+        k = clock(mut tb, ms / 1000)
+        awl.zig.append(mut w, awl.buf.format("{s}\n", [.S(tb[0..k])]))
+    }
+    assert w.len() == 608760
+    assert awl.zigref.fnv1a(w) == 8776029039411332136
 }
