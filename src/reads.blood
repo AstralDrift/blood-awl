@@ -2,7 +2,6 @@
 /// stat and a hash of what it held. The files are checked before and after a tool runs, and one
 /// changed by something other than awl's own write and edit is named once in the next tool
 /// result: "[changed since you read it: src/a.py]". Cleared whenever messages leave the context.
-/// SKELETON: types and State are final, function bodies are STUBS.
 /// One unit: reads.zig:1-392; tests in src/reads_tests.blood (the test helpers `tpath`, `put`,
 /// `call` and the test-only `tb`, reads.zig:240-260, go there).
 ///
@@ -11,12 +10,14 @@
 /// What differs from Zig, by CONVENTIONS.md:
 /// - `files: [64]File` (98 KB inline) is a `Vec<File>` that starts EMPTY and holds at most
 ///   `files_max`: a place that is not there yet is a free place (Zig: seq == 0). `saw` pushes while
-///   there are fewer than 64, then replaces the oldest (the smallest seq), as Zig does.
+///   there are fewer than 64 and none of them is free, else it takes the first with the smallest
+///   seq: the place Zig takes, so a note names the files in the same order.
 /// - `*File` is the index: `find` returns `Option<u64>`, `touch(mut a, fi)`, `cur: Option<u64>`.
 /// - `File.show_b` + `show_n`, `real_b` + `real_n` are owners `show`, `real` (the method `show`
 ///   returns the view, as in Zig); `saw` refuses a path over 512 / a real over 1024 as Zig does.
 /// - `File.state`'s anonymous enum is `Told`.
-/// - `Sig.mtime` / `ctime` are i64 nanoseconds (Zig: i128; i64 holds until 2262).
+/// - `Sig.mtime` / `ctime` are i64 nanoseconds (Zig: i128). i64 holds 1677 to 2262; a time outside
+///   (`touch -d 2400-01-01`) is held at the end of the range (`ns_of`) and does not trap.
 /// - hashFile's static `S.b` (64 KiB) is `a.reads.hash_file_b`, sized where it is filled
 ///   (`awl.zig.bytes_at_least`), so `hash_file` takes `mut a`.
 /// - `words` returns an owner and takes no allocator.
@@ -81,49 +82,262 @@ pub fn Sig.eql(a_: Sig, b: Sig) -> bool {
 pub fn File.show(f: File) -> [u8] { f.show }
 
 // zig: reads.zig:41-45
-pub fn File.holds(mut f: File, size: u64, hash: Option<u64>, sig: Option<Sig>) {}
+pub fn File.holds(mut f: File, size: u64, hash: Option<u64>, sig: Option<Sig>) {
+    f.size = size
+    f.hash = hash
+    f.sig = .None
+    if sig is .Some(s) {
+        if s.settled || hash.is_none() { f.sig = .Some(s) }
+    }
+}
 
 // zig: reads.zig:53-56
-pub fn clear(mut a: awl.app.App) { awl.app.clobber(mut a) }
+pub fn clear(mut a: awl.app.App) {
+    for f in mut a.reads.files { f.seq = 0 }
+    a.reads.cur = .None
+}
+
+/// Zig: the local `ns` of `sign` (header: the range of an i64).
+priv fn ns_of(sec: i64, nsec: i64) -> i64 {
+    if sec > 9223372035 { return std.i64.MAX }
+    if sec < -9223372035 { return std.i64.MIN }
+    sec * 1000000000 + nsec
+}
 
 // zig: reads.zig:58-71
-pub fn sign(path: [u8]) -> Option<Sig> needs { awl.os.Os } { .None }
+pub fn sign(path: [u8]) -> Option<Sig> needs { awl.os.Os } {
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(awl.os.AT_FDCWD, awl.sys.zs(path), 0, awl.os.STATX_BASIC_STATS, mut st) < 0 { return .None }
+    let now = awl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_REALTIME, mut now)
+    let mtime = ns_of(st.mtime_sec, st.mtime_nsec.to_i64())
+    let ctime = ns_of(st.ctime_sec, st.ctime_nsec.to_i64())
+    let last = std.num.max(mtime, ctime)
+    .Some(Sig {
+        ino: st.ino,
+        dev: (st.dev_major.to_u64() << 32) | st.dev_minor.to_u64(),
+        size: st.size,
+        mtime,
+        ctime,
+        settled: ns_of(now.sec, now.nsec).saturating_sub(last) > 20 * 1000000,
+    })
+}
 
 // zig: reads.zig:73-75
-priv fn hash_of(b: [u8]) -> Option<u64> { .None }
+priv fn hash_of(b: [u8]) -> Option<u64> {
+    if b.len() > hash_max { return .None }
+    .Some(awl.zig.wyhash(0, b))
+}
 
+/// hash_of a file on disk, read in pieces: another program may cut it short meanwhile, and a
+/// mapped page past its end would be a SIGBUS.
 // zig: reads.zig:79-96
-priv fn hash_file(mut a: awl.app.App, path: [u8]) -> Option<u64> needs { awl.os.Os } { awl.app.clobber(mut a); .None }
+priv fn hash_file(mut a: awl.app.App, path: [u8]) -> Option<u64> needs { awl.os.Os } {
+    let fd = awl.sys.open(path, awl.os.O_RDONLY | awl.os.O_CLOEXEC | awl.os.O_NONBLOCK, 0) ?? return .None
+    defer awl.sys.close(fd)
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_TYPE, mut st) < 0 || !awl.os.S_ISREG(st.mode) { return .None }
+    awl.zig.bytes_at_least(mut a.reads.hash_file_b, 65536)
+    let h = awl.zig.Wyhash.init(0)
+    let total: u64 = 0
+    while total <= hash_max {
+        let n = awl.sys.read(fd, mut a.reads.hash_file_b) ?? return .None
+        if n == 0 { return .Some(h.final_()) }
+        h.update(a.reads.hash_file_b[0..n])
+        total += n
+    }
+    .None
+}
 
 // zig: reads.zig:98-101. The index into a.reads.files.
-priv fn find(a: awl.app.App, real: [u8]) -> Option<u64> { .None }
+priv fn find(a: awl.app.App, real: [u8]) -> Option<u64> {
+    for i in 0..a.reads.files.len() {
+        if a.reads.files[i].seq > 0 && awl.zig.eql(a.reads.files[i].real, real) { return .Some(i) }
+    }
+    .None
+}
 
+/// Files awl writes itself: the session view changes with every message, a command's log as it runs.
 // zig: reads.zig:104-109. getpid: needs the OS.
-priv fn awls_own(a: awl.app.App, real: [u8]) -> bool needs { awl.os.Os } { false }
+priv fn awls_own(a: awl.app.App, real: [u8]) -> bool needs { awl.os.Os } {
+    let logs = awl.buf.format("/tmp/awl-{d}-", [.I(awl.os.L.getpid().to_i64())])
+    if awl.zig.starts_with(real, logs) { return true }
+    a.session.view_path.len() > 0 && awl.zig.eql(awl.zig.basename(real), awl.zig.basename(a.session.view_path))
+}
 
+/// `saw`'s place for a file that has none: the first with the smallest seq (Zig's `old`); a place
+/// not pushed yet is a free one after all those that are there.
+priv fn oldest(mut a: awl.app.App) -> u64 {
+    let old: u64 = 0
+    let len = a.reads.files.len()
+    for i in 0..len {
+        if a.reads.files[i].seq < a.reads.files[old].seq { old = i }
+    }
+    if len < files_max && (len == 0 || a.reads.files[old].seq > 0) {
+        a.reads.files.push(File.init())
+        return len
+    }
+    old
+}
+
+/// `read` opened `path` (`real`: links followed) and found `b` in it; `sig` is from before it was
+/// opened. The 64 files read last are kept.
 // zig: reads.zig:113-129
-pub fn saw(mut a: awl.app.App, path: [u8], real: [u8], sig: Option<Sig>, b: [u8]) needs { awl.os.Os } { awl.app.clobber(mut a) }
+pub fn saw(mut a: awl.app.App, path: [u8], real: [u8], sig: Option<Sig>, b: [u8]) needs { awl.os.Os } {
+    if path.len() > 512 || real.len() > 1024 || awls_own(a, real) { return }
+    let fi: u64 = 0
+    if find(a, real) is .Some(i) {
+        fi = i
+    } else {
+        fi = oldest(mut a)
+        a.reads.files[fi].state = .same
+    }
+    a.reads.files[fi].show = path.to_vec()
+    a.reads.files[fi].real = real.to_vec()
+    touch(mut a, fi)
+    a.reads.files[fi].holds(b.len(), hash_of(b), sig)
+}
 
+/// awl's own write or edit put `parts` in the file `real`: that is no change to tell. The next
+/// check reads it once, so a program that wrote over it at the same moment is still seen.
 // zig: reads.zig:133-143
-pub fn wrote(mut a: awl.app.App, real: [u8], parts: [[u8]]) needs { awl.os.Os } { awl.app.clobber(mut a) }
+pub fn wrote(mut a: awl.app.App, real: [u8], parts: [[u8]]) needs { awl.os.Os } {
+    let fi = find(a, real) ?? return
+    let h = awl.zig.Wyhash.init(0)
+    let n: u64 = 0
+    for p in parts {
+        h.update(p)
+        n += p.len()
+    }
+    touch(mut a, fi)
+    if n > hash_max {
+        let sig = sign(a.reads.files[fi].show)
+        a.reads.files[fi].holds(n, .None, sig)
+    } else {
+        a.reads.files[fi].holds(n, .Some(h.final_()), .None)
+    }
+}
 
 // zig: reads.zig:145-150
-priv fn touch(mut a: awl.app.App, fi: u64) { awl.app.clobber(mut a) }
+priv fn touch(mut a: awl.app.App, fi: u64) {
+    a.reads.clock += 1
+    a.reads.files[fi].seq = a.reads.clock
+    if a.reads.files[fi].state == .told { a.reads.files[fi].state = .same } // .changed stays: it is said with this call's result
+    a.reads.cur = .Some(fi)
+}
 
+/// Compare the files with what the model knows of them. `known`: texts the model wrote or gets with
+/// this result (a command, a list of changed files); a change to a file one of them names is no news.
 // zig: reads.zig:154-173. `.None`: Zig's null (every change is known); `.Some([])`: none is.
-pub fn check(mut a: awl.app.App, known: Option<[[u8]]>) needs { awl.os.Os } { awl.app.clobber(mut a) }
+pub fn check(mut a: awl.app.App, known: Option<[[u8]]>) needs { awl.os.Os } {
+    for i in 0..a.reads.files.len() {
+        if a.reads.files[i].seq == 0 || a.reads.files[i].state != .same { continue }
+        let show = a.reads.files[i].show.clone()
+        let now = sign(show)
+        if now is .Some(s) {
+            if a.reads.files[i].sig is .Some(had) {
+                if s.eql(had) { continue }
+            }
+        }
+        let told = true
+        if known is .Some(ks) {
+            told = false
+            for k in ks {
+                if names(k, show) {
+                    told = true
+                    break
+                }
+            }
+        }
+        let s = now ?? {
+            a.reads.files[i].state = if told { .told } else { .changed } // gone
+            continue
+        }
+        if !told && s.size != a.reads.files[i].size { // no need to read it
+            a.reads.files[i].state = .changed
+            continue
+        }
+        let h = hash_file(mut a, show)
+        if told || (h.is_some() && h == a.reads.files[i].hash && s.size == a.reads.files[i].size) {
+            a.reads.files[i].holds(s.size, h, .Some(s))
+        } else {
+            a.reads.files[i].state = .changed
+        }
+    }
+}
 
+/// A call's JSON arguments as `check` matches them: each string decoded (a name after a line break,
+/// or written \u00e9, is a word there), on lines of their own. As they are when they are no JSON.
 // zig: reads.zig:177-189. An owner (Zig: `args` itself, or text in the allocator).
-pub fn words(args: [u8]) -> Vec<u8> { args.to_vec() }
+pub fn words(args: [u8]) -> Vec<u8> {
+    if awl.zig.index_of_scalar(args, '\\').is_none() { return args.to_vec() }
+    let out: Vec<u8> = []
+    let val: Vec<u8> = []
+    let sc = awl.js.Scanner.init_complete_input()
+    loop {
+        let tok = sc.next_alloc(args, mut val) ?? return args.to_vec()
+        match tok {
+            .string(_) | .allocated_string => {
+                awl.zig.append(mut out, awl.js.text(args, tok, val))
+                out.push('\n')
+            },
+            .end_of_document => { return out },
+            _ => {},
+        }
+    }
+}
 
+/// `text` has the file's name as a word of its own, or a pattern for its kind (*.py).
 // zig: reads.zig:192-206
-priv fn names(text: [u8], path: [u8]) -> bool { false }
+priv fn names(text: [u8], path: [u8]) -> bool {
+    let name = awl.zig.basename(path)
+    let ext = awl.zig.extension(name)
+    let from: u64 = 0
+    while awl.zig.index_of_pos(text, from, name) is .Some(i) {
+        let after = text[i + name.len()..]
+        let more = after.len() > 0 && (word(after[0]) || (after[0] == '.' && after.len() > 1 && word(after[1])))
+        if !more && (i == 0 || !(word(text[i - 1]) || text[i - 1] == '.')) { return true }
+        from = i + 1
+    }
+    from = 0
+    if ext.len() > 1 {
+        while awl.zig.index_of_pos(text, from, ext) is .Some(i) {
+            if i > 0 && text[i - 1] == '*' && (i + ext.len() == text.len() || !word(text[i + ext.len()])) { return true }
+            from = i + 1
+        }
+    }
+    false
+}
 
 // zig: reads.zig:208-210
 priv fn word(c: u8) -> bool { awl.zig.is_alphanumeric(c) || c == '_' || c == '-' || c >= 0x80 }
 
+/// Before a tool runs: what changed since the last one (the user's editor, a background job).
 // zig: reads.zig:213-216
-pub fn begin(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
+pub fn begin(mut a: awl.app.App) needs { awl.os.Os } {
+    a.reads.cur = .None
+    check(mut a, .Some([]))
+}
 
+/// Name the changed files not named yet at the end of a tool's result. `tool` and `ok`: the call's,
+/// for the file it worked on, whose lines in this very result are the new ones.
 // zig: reads.zig:220-237
-pub fn note(mut a: awl.app.App, mut out: awl.buf.Buf, tool: [u8], ok: bool) needs { awl.os.Os } { awl.app.clobber(mut a) }
+pub fn note(mut a: awl.app.App, mut out: awl.buf.Buf, tool: [u8], ok: bool) needs { awl.os.Os } {
+    let n: u64 = 0
+    for i in 0..a.reads.files.len() {
+        if a.reads.files[i].seq == 0 || a.reads.files[i].state != .changed { continue }
+        a.reads.files[i].state = .told
+        n += 1
+        if n > listed_max { continue }
+        out.add(if n == 1 { "\n[changed since you read it: " } else { ", " })
+        for c in a.reads.files[i].show { out.byte(if c < 0x20 || c == 0x7f { ' ' } else { c }) } // no line of its own from a name
+        if a.reads.cur == .Some(i) && ok {
+            a.reads.files[i].state = .same // the model has it as it is now: watch it again
+            out.add(if awl.zig.eql(tool, "read") { " (shown here as it is now)" } else if awl.zig.eql(tool, "edit") { " (before this edit)" } else { " (before this write replaced it)" })
+        } else if sign(a.reads.files[i].show).is_none() {
+            out.add(" (gone)")
+        }
+    }
+    if n > listed_max { out.print(", and {d} more", [.U(n - listed_max)]) }
+    if n > 0 { out.byte(']') }
+}

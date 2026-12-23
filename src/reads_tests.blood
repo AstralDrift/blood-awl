@@ -1,0 +1,530 @@
+/// Tests of awl.reads (reads.zig:240-392, and what no Zig test reaches).
+///
+/// Five of the seven Zig tests go through awl.tools.run (and awl.undo): they wait below as PENDING.
+/// The tests titled `direct: ..` take the same steps now, on real files, with the calls
+/// awl.tools.run makes around a tool (begin, the tool, check, note). The texts titled
+/// `zig 0.16: ..` are what reads.zig itself printed for the same steps.
+///
+/// Changed from Zig: `tpath` puts the file in a folder of the test's own (awl.testing.tmp_dir), which
+/// the test removes; Zig's are all in /tmp/awl-test-PID and stay there. `put` is the same.
+namespace awl.reads
+
+// zig: reads.zig:243-248 (no `tb`: an owner)
+priv fn tpath(d: [u8], name: [u8]) -> Vec<u8> { awl.testing.join(d, name) }
+
+/// As an editor that writes in place.
+// zig: reads.zig:249-253
+priv fn put(path: [u8], text: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+    let fd = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 420)?
+    defer awl.sys.close(fd)
+    awl.sys.write_all(fd, text)?
+}
+
+// PENDING: needs awl.tools.run (src/tools.blood, src/tools_run.blood, src/tools_files.blood,
+// src/tools_edit.blood; the /undo test also awl.tools.undo_last and src/undo*.blood; the last one
+// also `bash`, src/tools_spawn.blood)
+//
+// // zig: reads.zig:254-262
+// priv fn call(mut a: awl.app.App, name: [u8], f: [u8], args: [awl.buf.Arg]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+//     let out = awl.buf.Buf.init(1 << 20)
+//     let _ = awl.tools.run(mut a, name, awl.buf.format(f, args), mut out)?
+//     out.items().to_vec()
+// }
+// priv fn has(s: [u8], n: [u8]) -> bool { awl.zig.index_of(s, n).is_some() }
+//
+// test "a file the model read that something else changed is named once, until it is read again" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         let p = tpath(d, "r1.txt")
+//         put(p, "one\n")?
+//         let want = awl.buf.format("\n[changed since you read it: {s}]", [.S(p)])
+//         assert awl.zig.eql(call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?, "1→one\n")
+//         assert !has(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "changed since")
+//         put(p, "two\n")? // the same size, at once: the times alone may not tell
+//         assert awl.zig.ends_with(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, want)
+//         put(p, "three\n")?
+//         assert !has(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "changed since")
+//         assert awl.zig.eql(call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?, "1→three\n")
+//         put(p, "four\n")?
+//         let got = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         assert awl.zig.starts_with(got, "1→four\n\n[changed since you read it: ")
+//         assert awl.zig.ends_with(got, "r1.txt (shown here as it is now)]")
+//         put(p, "five\n")? // read again since: watched again
+//         assert awl.zig.ends_with(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, want)
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0)
+//         assert awl.zig.ends_with(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "r1.txt (gone)]")
+//     }
+// }
+//
+// test "awl's own write and edit are no change to tell; one made before them is" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         let p = tpath(d, "r2.txt")
+//         put(p, "one\ntwo\n")?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         assert !has(call(mut a, "edit", "{{\"path\":\"{s}\",\"old_string\":\"one\",\"new_string\":\"1\"}}", [.S(p)])?, "changed since")
+//         assert !has(call(mut a, "write", "{{\"path\":\"{s}\",\"content\":\"one\\ntwo\\n\"}}", [.S(p)])?, "changed since")
+//         assert !has(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "changed since")
+//         put(p, "one\n2\n")?
+//         assert awl.zig.ends_with(call(mut a, "edit", "{{\"path\":\"{s}\",\"old_string\":\"one\",\"new_string\":\"1\"}}", [.S(p)])?, "r2.txt (before this edit)]")
+//         put(p, "x\n")?
+//         assert awl.zig.ends_with(call(mut a, "write", "{{\"path\":\"{s}\",\"content\":\"y\"}}", [.S(p)])?, "r2.txt (before this write replaced it)]")
+//         put(p, "z\n")?
+//         assert awl.zig.ends_with(call(mut a, "edit", "{{\"path\":\"{s}\",\"old_string\":\"y\",\"new_string\":\"1\"}}", [.S(p)])?, "r2.txt]") // the edit failed
+//     }
+// }
+//
+// test "/undo: the files it puts back are no change to tell, another file's change before it is" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         let p = tpath(d, "u1.txt")
+//         let q = tpath(d, "u2.txt")
+//         put(p, "one\n")?
+//         put(q, "one\n")?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(q)])?
+//         awl.undo.new_turn(mut a)
+//         let _ = call(mut a, "edit", "{{\"path\":\"{s}\",\"old_string\":\"one\",\"new_string\":\"1\"}}", [.S(p)])?
+//         put(q, "two\n")?
+//         let o = awl.buf.Buf.init(1 << 16)
+//         assert awl.tools.undo_last(mut a, mut o) == 1
+//         assert awl.zig.ends_with(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, awl.buf.format("\n[changed since you read it: {s}]", [.S(q)]))
+//     }
+// }
+//
+// test "a file written again with what it held, or touched, did not change" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         let p = tpath(d, "r3.txt")
+//         put(p, "same\n")?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         put(p, "same\n")?
+//         let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(p), 384, 0)
+//         assert !has(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "changed since")
+//     }
+// }
+//
+// (seventh in reads.zig, after the two tests that run below)
+// test "a command's names are matched as the shell gets them, not as JSON escapes them" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         let p = tpath(d, "\u{e9}1.txt")
+//         let q = tpath(d, "w1.txt")
+//         put(p, "one\n")?
+//         put(q, "one\n")?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(p)])?
+//         let _ = call(mut a, "read", "{{\"path\":\"{s}\"}}", [.S(q)])?
+//         let got = call(mut a, "bash", "{{\"command\":\"cd {s}\\nsed -i s/one/two/ \\\\\\n\\tw1.txt \\u00e91.txt; echo done\"}}", [.S(d)])?
+//         assert has(got, "done")
+//         assert !has(got, "changed since")
+//         put(q, "three\n")?
+//         assert awl.zig.ends_with(call(mut a, "fetch", "{{\"url\":\"x:\"}}", [])?, "w1.txt]") // still watched
+//     }
+// }
+// END PENDING
+
+/// What the `read` tool does with a whole file: the stat first, then the bytes.
+priv fn seen(mut a: awl.app.App, p: [u8]) needs { awl.os.Os } {
+    let sig = sign(p)
+    let b = awl.testing.read_file(p)
+    saw(mut a, p, p, sig, b)
+}
+
+/// What awl.tools.run puts around a tool that only names `args`: the note it ends with.
+priv fn other(mut a: awl.app.App, args: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    begin(mut a)
+    check(mut a, .Some([args]))
+    noted(mut a, "fetch", true)
+}
+
+priv fn noted(mut a: awl.app.App, tool: [u8], ok: bool) -> Vec<u8> needs { awl.os.Os } {
+    let out = awl.buf.Buf.init(1 << 16)
+    note(mut a, mut out, tool, ok)
+    out.items().to_vec()
+}
+
+priv fn changed(p: [u8], more: [u8]) -> Vec<u8> { awl.buf.format("\n[changed since you read it: {s}{s}]", [.S(p), .S(more)]) }
+
+test "direct: a file the model read that something else changed is named once, until it is read again" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "r1.txt")
+        put(p, "one\n")?
+        begin(mut a)
+        seen(mut a, p)
+        assert noted(mut a, "read", true).len() == 0
+        assert other(mut a, "x:").len() == 0
+        put(p, "two\n")? // the same size, at once: the times alone may not tell
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+        assert a.reads.files[0].state == .told
+        put(p, "three\n")?
+        assert other(mut a, "x:").len() == 0
+        begin(mut a)
+        seen(mut a, p)
+        assert noted(mut a, "read", true).len() == 0
+        assert a.reads.files[0].state == .same
+        put(p, "four\n")?
+        begin(mut a)
+        assert a.reads.files[0].state == .changed
+        seen(mut a, p)
+        assert awl.zig.eql(noted(mut a, "read", true), changed(p, " (shown here as it is now)"))
+        put(p, "five\n")? // read again since: watched again
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+        begin(mut a)
+        seen(mut a, p)
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0)
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, " (gone)"))
+        assert a.reads.files.len() == 1
+    }
+}
+
+test "direct: awl's own write and edit are no change to tell; one made before them is" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "r2.txt")
+        put(p, "one\ntwo\n")?
+        begin(mut a)
+        seen(mut a, p)
+        begin(mut a)
+        put(p, "1\ntwo\n")?
+        wrote(mut a, p, ["1", "\ntwo\n"])
+        assert a.reads.cur == .Some(0)
+        assert noted(mut a, "edit", true).len() == 0
+        assert a.reads.files[0].size == 6 && a.reads.files[0].hash == hash_of("1\ntwo\n") && a.reads.files[0].sig.is_none()
+        assert other(mut a, "x:").len() == 0
+        put(p, "one\n2\n")?
+        begin(mut a)
+        put(p, "1\n2\n")?
+        wrote(mut a, p, ["1\n2\n"])
+        assert awl.zig.eql(noted(mut a, "edit", true), changed(p, " (before this edit)"))
+        put(p, "x\n")?
+        begin(mut a)
+        put(p, "y")?
+        wrote(mut a, p, ["y"])
+        assert awl.zig.eql(noted(mut a, "write", true), changed(p, " (before this write replaced it)"))
+        put(p, "z\n")?
+        begin(mut a)
+        assert awl.zig.eql(noted(mut a, "edit", false), changed(p, "")) // the edit failed
+        // a program that wrote over it at the same moment is still seen
+        begin(mut a)
+        seen(mut a, p)
+        put(p, "other\n")?
+        wrote(mut a, p, ["mine\n"])
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+        // a file the model has not read is none of ours
+        wrote(mut a, tpath(d, "new.txt"), ["mine\n"])
+        assert a.reads.files.len() == 1
+    }
+}
+
+test "direct: /undo: check with no list knows every change made up to it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "u1.txt")
+        let q = tpath(d, "u2.txt")
+        let g = tpath(d, "u3.txt")
+        for f in [p.clone(), q.clone(), g.clone()] {
+            put(f, "one\n")?
+            seen(mut a, f)
+        }
+        put(q, "two\n")?
+        begin(mut a) // awl.tools.undo_last: begin, the undo, check(null)
+        put(p, "back again\n")?
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(g), 0)
+        check(mut a, .None)
+        assert a.reads.files[0].state == .same && a.reads.files[0].size == 11
+        assert a.reads.files[2].state == .told // gone, and known
+        assert awl.zig.eql(other(mut a, "x:"), changed(q, ""))
+        put(p, "later\n")? // still watched
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+    }
+}
+
+test "direct: a file written again with what it held, or touched, did not change" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "r3.txt")
+        put(p, "same\n")?
+        seen(mut a, p)
+        put(p, "same\n")?
+        let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(p), 384, 0)
+        assert other(mut a, "x:").len() == 0
+        // settled: the stat is kept, and an equal one is enough
+        awl.sys.sleep_ns(60 * awl.sys.ns_per_ms)
+        assert other(mut a, "x:").len() == 0
+        assert a.reads.files[0].sig.is_some()
+        a.reads.files[0].hash = .Some(1) // shows whether the file is read again
+        assert other(mut a, "x:").len() == 0
+        put(p, "same\n")?
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+    }
+}
+
+test "names: a command's own files, by name or by *.ext" {
+    assert names("sed -i s/a/b/ src/a.py", "src/a.py")
+    assert names("cd src && black a.py;", "/w/src/a.py")
+    assert names("sed -i s/a/b/ src/*.py", "src/a.py")
+    assert names("make fmt", "src/a.py") == false
+    assert names("sed -i x data.py", "src/a.py") == false
+    assert names("cat a.py.bak a.pyc", "src/a.py") == false
+    assert names("cat *.pyc", "src/a.py") == false
+    assert names("cat *", "Makefile") == false
+}
+
+test "the 64 files read last are kept; a note lists 20 and counts the rest; clear forgets" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        for i in 0..66 {
+            let p = tpath(d, awl.buf.format("m{d}\n", [.U(i)])) // a newline in the name
+            put(p, "a")?
+            let sig = sign(p)
+            saw(mut a, p, p, sig, "a")
+        }
+        for i in 0..66 { put(tpath(d, awl.buf.format("m{d}\n", [.U(i)])), "bb")? }
+        begin(mut a)
+        let out = awl.buf.Buf.init(1 << 16)
+        note(mut a, mut out, "bash", true)
+        assert awl.zig.ends_with(out.items(), ", and 44 more]")
+        assert awl.zig.count(out.items(), "\n") == 1 // the note's own line start
+        for i in 0..66 { let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(tpath(d, awl.buf.format("m{d}\n", [.U(i)]))), 0) }
+        assert a.reads.files.len() == 64
+        clear(mut a)
+        out.reset()
+        begin(mut a)
+        note(mut a, mut out, "bash", true)
+        assert out.len() == 0
+    }
+}
+
+test "direct: a command's names are matched as the shell gets them, not as JSON escapes them" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "\u{e9}1.txt")
+        let q = tpath(d, "w1.txt")
+        for f in [p.clone(), q.clone()] {
+            put(f, "one\n")?
+            seen(mut a, f)
+        }
+        let args = b"{\"command\":\"cd x\\nsed -i s/one/two/ \\\\\\n\\tw1.txt \\u00e91.txt; echo done\"}"
+        begin(mut a)
+        put(p, "two\n")?
+        put(q, "two\n")?
+        // as they stand, the escapes hide both names
+        assert !names(args, p) && !names(args, q)
+        let w = words(args)
+        check(mut a, .Some(["", w]))
+        assert noted(mut a, "bash", true).len() == 0
+        put(q, "three\n")?
+        assert awl.zig.eql(other(mut a, "x:"), changed(q, "")) // still watched
+    }
+}
+
+test "zig 0.16: words" {
+    assert awl.zig.eql(words("{\"command\":\"plain a.py\"}"), "{\"command\":\"plain a.py\"}")
+    assert awl.zig.eql(words(b"{\"command\":\"cd x\\nsed \\u00e91.txt \\\"q\\\" \\ud83d\\ude00\",\"n\":12,\"l\":[\"a\\tb\",true,null,\"c\"]}"), "command\ncd x\nsed \u{e9}1.txt \"q\" \u{1f600}\nn\nl\na\tb\nc\n")
+    for s in ["not json \\ here", "{\"a\":\"x\\n\",\"b\":", "{\"a\":\"\\ud800\"}", "{\"a\":\"\\n\"} x"] { assert awl.zig.eql(words(s), s) }
+    assert awl.zig.eql(words("\"\\\\\""), "\\\n")
+    assert awl.zig.eql(words("{\"\\u0061\":{\"\":\"\"}}"), "a\n\n\n")
+}
+
+test "zig 0.16: names on 20000 made-up texts" {
+    let toks: Vec<Vec<u8>> = []
+    for s in ["a.py", "a", ".py", "*", ".", "/", " ", "b", "_", "-", "\u{e9}", ".bashrc", "Makefile", "x.tar.gz", ".gz", "\n", "py"] { toks.push(std.bytes.of_str(s)) }
+    let paths: Vec<Vec<u8>> = []
+    for s in ["src/a.py", "a", ".bashrc", "/w/Makefile", "x.tar.gz", "\u{e9}.py", "d/b.", "a.py/"] { paths.push(std.bytes.of_str(s)) }
+    let r = awl.zigref.Lcg { x: 7 }
+    let hits: u64 = 0
+    let all: Vec<u8> = []
+    for _ in 0..20000 {
+        let text: Vec<u8> = []
+        let k = r.rnd() % 8
+        for _ in 0..k { awl.zig.append(mut text, toks[r.rnd() % toks.len()]) }
+        let yes = names(text, paths[r.rnd() % paths.len()])
+        if yes { hits += 1 }
+        all.push(if yes { '1' } else { '0' })
+    }
+    assert hits == 600
+    assert awl.zigref.fnv1a(all) == 13853122387666098695
+}
+
+priv fn sig0(size: u64) -> Sig { Sig { ino: 1, dev: 1, size, mtime: 1, ctime: 1, settled: true } }
+priv fn none(i: u64) -> Vec<u8> { awl.buf.format("/nonexistent-awl/f{d}", [.U(i)]) }
+priv fn saw_none(mut a: awl.app.App, i: u64) needs { awl.os.Os } { saw(mut a, none(i), none(i), .Some(sig0(1)), "x") }
+
+test "zig 0.16: the place a file takes, seen in the order of a note" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        // three places used, then free again: they are taken before the table grows
+        for i in 0..5 { saw_none(mut a, 100 + i) }
+        clear(mut a)
+        assert a.reads.cur.is_none() && find(a, none(100)).is_none()
+        for i in 0..70 {
+            saw_none(mut a, i)
+            if i % 7 == 3 { saw_none(mut a, i / 2) }
+        }
+        assert a.reads.files.len() == 64 && a.reads.clock == 85
+        begin(mut a)
+        let want: Vec<u8> = std.bytes.of_str("\n[changed since you read it: ")
+        let first = true
+        for i in [64u64, 67, 65, 66, 68, 5, 69, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] {
+            if !first { awl.zig.append(mut want, ", ") }
+            first = false
+            awl.zig.append(mut want, none(i))
+            awl.zig.append(mut want, " (gone)")
+        }
+        awl.zig.append(mut want, ", and 44 more]")
+        assert awl.zig.eql(noted(mut a, "bash", true), want)
+        // the ones only counted are told too
+        assert noted(mut a, "bash", true).len() == 0
+    }
+}
+
+test "zig 0.16: note: what it says of the file the call worked on" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        for tool in ["read", "edit", "write"] {
+            for ok in [true, false] {
+                clear(mut a)
+                saw(mut a, b"/nonexistent-awl/a\tb\x7f\xc3\xa9", "/r1", .Some(sig0(1)), "x")
+                saw(mut a, "/", "/r2", .Some(sig0(1)), "x")
+                begin(mut a)
+                a.reads.cur = find(a, "/r2")
+                let end = if !ok { "]" } else if tool == "read" { " (shown here as it is now)]" } else if tool == "edit" { " (before this edit)]" } else { " (before this write replaced it)]" }
+                let got = noted(mut a, tool, ok)
+                assert awl.zig.eql(got, awl.zig.concat(["\n[changed since you read it: /nonexistent-awl/a b \u{e9} (gone), /", end]))
+            }
+        }
+    }
+}
+
+test "saw: one record a file; awl's own files and names too long are not kept" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        saw(mut a, "a.txt", "/w/a.txt", .None, "one")
+        saw(mut a, "./link", "/w/a.txt", .Some(sig0(4)), "four")
+        assert a.reads.files.len() == 1 && a.reads.clock == 2 && a.reads.cur == .Some(0)
+        let f = a.reads.files[0].clone()
+        assert awl.zig.eql(f.show(), "./link") && awl.zig.eql(f.real, "/w/a.txt")
+        assert f.seq == 2 && f.size == 4 && f.hash == hash_of("four") && f.sig.is_some() && f.state == .same
+        saw(mut a, "log", awl.buf.format("/tmp/awl-{d}-3.log", [.I(awl.os.L.getpid().to_i64())]), .None, "x")
+        a.session.view_path = std.bytes.of_str("/state/s1.md")
+        saw(mut a, "v", "/elsewhere/s1.md", .None, "x")
+        saw(mut a, awl.zigref.rep("p", 513), "/w/b", .None, "x")
+        saw(mut a, "b", awl.zigref.rep("r", 1025), .None, "x")
+        assert a.reads.files.len() == 1 && a.reads.clock == 2
+        a.session.view_path = Vec.new()
+        saw(mut a, "v", "/elsewhere/s1.md", .None, "x")
+        saw(mut a, awl.zigref.rep("p", 512), awl.zigref.rep("r", 1024), .None, "x")
+        assert a.reads.files.len() == 3
+    }
+}
+
+test "File.holds: a stat is kept when it is settled, or when there is no hash" {
+    let f = File.init()
+    let s = sig0(3)
+    f.holds(3, .Some(9), .Some(s))
+    assert f.size == 3 && f.hash == .Some(9) && f.sig.is_some()
+    s.settled = false
+    f.holds(3, .Some(9), .Some(s))
+    assert f.sig.is_none()
+    f.holds(3, .None, .Some(s))
+    assert f.sig.is_some() && f.hash.is_none()
+    f.holds(3, .None, .None)
+    assert f.sig.is_none()
+    let t = sig0(3)
+    assert s.eql(t) // `settled` is no part of it
+    t.ctime = 2
+    assert !s.eql(t)
+}
+
+test "sign: a file as stat sees it; times no i64 of nanoseconds holds" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "s.txt")
+        assert sign(p).is_none()
+        put(p, "12345")?
+        let s = sign(p) ?? awl.zig.never()
+        assert s.size == 5 && s.ino != 0 && s.mtime > 1700000000000000000
+        awl.sys.sleep_ns(60 * awl.sys.ns_per_ms)
+        let s2 = sign(p) ?? awl.zig.never()
+        assert s2.settled && s2.eql(s)
+        let out: [u8; 8] = [0; 8]
+        let err: [u8; 64] = [0; 64]
+        let en: u64 = 0
+        assert awl.auth.run(mut a, awl.buf.format("touch -d 2400-01-01 {s}", [.S(p)]), mut out, mut err, mut en).is_some()
+        let far = sign(p) ?? awl.zig.never()
+        assert far.mtime == std.i64.MAX && !far.settled // Zig: a time to come is not settled either
+        assert ns_of(9223372035, 999999999) == 9223372035999999999 && ns_of(9223372036, 0) == std.i64.MAX
+        assert ns_of(-9223372036, 0) == std.i64.MIN && ns_of(-1, 5) == -999999995
+    }
+}
+
+test "hash_file: hash_of what it holds; no regular file, no hash" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        assert hash_of("") == .Some(290873116282709081) && hash_of("one\n") == .Some(13470546882745154098) // Zig's
+        let p = tpath(d, "big")
+        for n in [0u64, 4, 65535, 65536, 65537, 200001] {
+            let b = awl.zigref.rep("0123456789\n", n / 11 + 1)
+            b.truncate(n)
+            put(p, b)?
+            assert hash_file(mut a, p) == hash_of(b)
+        }
+        assert a.reads.hash_file_b.len() == 65536
+        assert hash_file(mut a, d).is_none() && hash_file(mut a, tpath(d, "none")).is_none()
+        let out: [u8; 8] = [0; 8]
+        let err: [u8; 64] = [0; 64]
+        let en: u64 = 0
+        assert awl.auth.run(mut a, awl.buf.format("mkfifo {s}/fifo", [.S(d)]), mut out, mut err, mut en).is_some()
+        assert hash_file(mut a, tpath(d, "fifo")).is_none() // and does not wait for a writer
+        // over 64 MiB there is no hash
+        assert hash_of(Vec.filled(hash_max + 1, 0u8)).is_none()
+    }
+}
+
+test "a file over 64 MiB: a new stat alone counts as a change" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let p = tpath(d, "huge")
+        let fd = awl.sys.open(p, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_CLOEXEC, 420)?
+        defer awl.sys.close(fd)
+        assert awl.os.L.ftruncate(fd, (hash_max + 1).to_i64()) == 0 // sparse
+        let sig = sign(p)
+        saw(mut a, p, p, sig, Vec.filled(hash_max + 1, 0u8))
+        assert a.reads.files[0].hash.is_none() && a.reads.files[0].sig.is_some() // kept, settled or not
+        assert other(mut a, "x:").len() == 0
+        assert awl.os.L.ftruncate(fd, (hash_max + 2).to_i64()) == 0
+        assert awl.zig.eql(other(mut a, "x:"), changed(p, ""))
+    }
+}

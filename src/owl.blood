@@ -1,6 +1,4 @@
-/// awl.owl: SKELETON of src/owl.zig (the start-up emblem and its animation). Types, constants and
-/// final signatures; the bodies marked STUB are ported next (unit: this file, tests in
-/// src/owl_tests.blood).
+/// awl.owl: port of src/owl.zig, the start-up emblem and its animation. Tests in src/owl_tests.blood.
 ///
 /// Parameter style: the module has no state of its own. `row_at` and `paint` only READ the
 /// colours of awl.ui, so they take `a: awl.app.App`; `print` writes through `awl.ui.raw` and
@@ -54,26 +52,83 @@ pub const packed_cells: [u8; 98] = [
 pub const frames: u64 = 40 // 40 ms each
 pub const reveal: u64 = 24 // frames of the climb; the shimmer runs in the rest
 
-// zig: owl.zig:45-54   STUB
+// zig: owl.zig:45-54
 priv fn levels() -> [[u8; 25]; 15] {
-    [[0; 25]; 15]
+    let g: [[u8; 25]; 15] = [[0; 25]; 15]
+    for r in 0..h {
+        for c in 0..half {
+            let i = r * half + c
+            let lv = (packed_cells[i / 2] >> (i % 2 * 4).to_u8()) & 15
+            g[r][c] = lv
+            g[r][w - 1 - c] = lv
+        }
+    }
+    g
 }
 
 /// Room for the emblem, the text under it, the prompt and some of the conversation.
 // zig: owl.zig:60-62
 pub fn fits(rows: u64, cols: u64) -> bool {
-    rows >= h + 13 && cols >= w + 2 + 2
+    rows >= h + 13 && cols >= w + indent.len() + 2
 }
 
-// zig: owl.zig:64-87   STUB. `row` is one row of levels() (w bytes).
+// zig: owl.zig:64-87. `row` is one row of levels() (w bytes).
 priv fn row_at(a: awl.app.App, mut b: awl.buf.Buf, row: [u8], r: u64, t: u64) {
+    b.add(indent)
+    let cur: u8 = 0 // 0 none, 1 muted, 2 accent, 3 bright
+    for c in 0..row.len() {
+        let l = row[c]
+        let dx = if c > mid { c - mid } else { mid - c }
+        let delay = (r * 2 + dx) / 3
+        let shown = if t >= frames { l.to_u64() } else { std.num.min(l.to_u64(), t.saturating_sub(delay)) }
+        let band = r + dx / 2 // the shimmer's diagonal: a V down from the top
+        let pos = t.saturating_sub(reveal) * 2
+        let lit = t >= reveal && t < frames && band + 2 >= pos && band <= pos
+        let want: u8 = if shown == 0 { cur } else if lit { 3 } else if l <= 3 { 1 } else { 2 }
+        if want != cur {
+            b.add(awl.ui.plain(a))
+            b.add(match want {
+                1 => awl.ui.muted(a),
+                2 => awl.ui.accent(a),
+                _ => awl.ui.fg(a),
+            })
+            cur = want
+        }
+        b.byte(awl.zig.b(ramp)[shown])
+    }
+    b.add(awl.ui.plain(a))
 }
 
-// zig: owl.zig:89-98   STUB
+// zig: owl.zig:89-98
 pub fn print(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let g = levels()
+    let b = awl.buf.Buf.init(4096)
+    for r in 0..h {
+        b.truncate(0)
+        row_at(a, mut b, g[r], r, frames)
+        awl.ui.raw(mut a, b.items())
+    }
 }
 
-// zig: owl.zig:100-121   STUB
+// zig: owl.zig:100-121
 pub fn paint(a: awl.app.App, mut b: awl.buf.Buf, t: u64, was: u64, up: u64) {
+    let g = levels()
+    let x = awl.buf.Buf.init(4096)
+    let down: u64 = 0
+    let any = false
+    for r in 0..h {
+        x.truncate(0)
+        row_at(a, mut x, g[r], r, was)
+        let n = x.len()
+        row_at(a, mut x, g[r], r, t)
+        if awl.zig.eql(x.items()[0..n], x.items()[n..]) {
+            down += 1
+            continue
+        }
+        if !any { b.print("\x1b[?2026h\x1b7\x1b[?25l\x1b[{d}A\r", [.U(up - down)]) } else { b.print("\x1b[{d}B\r", [.U(down)]) }
+        any = true
+        b.add(x.items()[n..])
+        down = 1
+    }
+    if any { b.add("\x1b8\x1b[?25h\x1b[?2026l") }
 }

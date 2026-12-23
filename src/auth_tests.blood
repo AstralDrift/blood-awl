@@ -1,0 +1,290 @@
+/// Tests of awl.auth (auth.zig:168-221, and what no Zig test reaches).
+///
+/// The three Zig tests make their Urls with awl.http.parse_url: they wait below as PENDING. The
+/// tests titled `direct: ..` check the same things now, on Urls built by hand as parseUrl gives them.
+/// The texts titled `zig 0.16: ..` are what auth.zig itself printed for the same commands.
+namespace awl.auth
+
+// PENDING: needs awl.http.parse_url (src/http.blood)
+//
+// test "init: AWL_KEY first, the gateway key to this machine only, no Google key picked up" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         let key: Option<Vec<u8>> = .None
+//         // GEMINI_API_KEY is not awl's: a Google host gets AWL_KEY, or nothing.
+//         awl.sys.set_envp(mut a, ["GEMINI_API_KEY=gk"])
+//         let u1 = awl.http.parse_url(mut a, "https://generativelanguage.googleapis.com/v1beta/openai")?
+//         assert init(mut a, u1, mut key, .Some("gw"))
+//         assert key.is_none() && !refreshable(a) && a.auth.google
+//         let u2 = awl.http.parse_url(mut a, "http://127.0.0.1:12434")?
+//         assert init(mut a, u2, mut key, .Some("gw"))
+//         assert key_is(key, "gw")
+//         assert !a.auth.google
+//         awl.sys.set_envp(mut a, ["AWL_KEY=mine", "GEMINI_API_KEY=gk"])
+//         let u3 = awl.http.parse_url(mut a, "https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi")?
+//         assert init(mut a, u3, mut key, .None)
+//         assert key_is(key, "mine")
+//         assert !refreshable(a)
+//     }
+// }
+//
+// test "init: the gateway key goes to this machine only" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         for s in ["http://127.0.0.1:12434", "http://localhost:9", "http://127.0.0.2:9"] {
+//             let key: Option<Vec<u8>> = .None
+//             let u = awl.http.parse_url(mut a, s)?
+//             assert init(mut a, u, mut key, .Some("gw"))
+//             assert key_is(key, "gw")
+//         }
+//         for s in ["https://api.example.com", "http://127.0.0.1.example.com", "http://192.168.1.5:12434"] {
+//             let key: Option<Vec<u8>> = .None
+//             let u = awl.http.parse_url(mut a, s)?
+//             assert init(mut a, u, mut key, .Some("gw"))
+//             assert key.is_none()
+//         }
+//     }
+// }
+//
+// test "AWL_KEY_CMD: the first line, fetched again on force" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         awl.sys.set_envp(mut a, ["AWL_KEY_CMD=printf 'tok-1\\nignored\\n'", "PATH=/usr/bin:/bin"])
+//         let key: Option<Vec<u8>> = .None
+//         let u = awl.http.parse_url(mut a, "http://127.0.0.1:9")?
+//         assert init(mut a, u, mut key, .None)
+//         assert key_is(key, "tok-1")
+//         assert refreshable(a)
+//         assert fresh(mut a, mut key, true)
+//         assert key_is(key, "tok-1")
+//         awl.sys.set_envp(mut a, ["AWL_KEY_CMD=echo oops >&2; exit 3", "PATH=/usr/bin:/bin"])
+//         assert !fresh(mut a, mut key, true)
+//         assert awl.zig.index_of(a.auth.detail, "oops").is_some()
+//     }
+// }
+// END PENDING
+
+priv fn key_is(key: Option<Vec<u8>>, want: [u8]) -> bool {
+    if key is .Some(k) { awl.zig.eql(k, want) } else { false }
+}
+
+/// What parseUrl gives for a host: `named` for a name (its ip is not looked up yet).
+priv fn url(name: [u8], named: bool, ip: [u8; 4]) -> awl.http.Url {
+    let u = awl.http.Url.init()
+    u.host = name.to_vec()
+    u.name = name.to_vec()
+    u.named = named
+    u.ip = ip
+    u
+}
+
+test "direct: AWL_KEY first, the gateway key to this machine only, no Google key picked up" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let key: Option<Vec<u8>> = .None
+        awl.sys.set_envp(mut a, ["GEMINI_API_KEY=gk"])
+        assert init(mut a, url("generativelanguage.googleapis.com", true, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key.is_none() && !refreshable(a) && a.auth.google
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key_is(key, "gw")
+        assert !a.auth.google
+        // a key left from another server does not stay
+        assert init(mut a, url("api.example.com", true, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key.is_none()
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
+        assert key.is_none()
+        awl.sys.set_envp(mut a, ["AWL_KEY=mine", "AWL_KEY_CMD=echo cmd", "GEMINI_API_KEY=gk"])
+        assert init(mut a, url("aiplatform.googleapis.com", true, [127, 0, 0, 1]), mut key, .None)
+        assert key_is(key, "mine")
+        assert !refreshable(a) && a.auth.google
+        // set to nothing is set
+        awl.sys.set_envp(mut a, ["AWL_KEY="])
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key_is(key, "")
+    }
+}
+
+test "direct: the gateway key goes to this machine only" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        for u in [url("127.0.0.1", false, [127, 0, 0, 1]), url("localhost", false, [127, 0, 0, 1]), url("127.0.0.2", false, [127, 0, 0, 2])] {
+            let key: Option<Vec<u8>> = .None
+            assert init(mut a, u, mut key, .Some("gw"))
+            assert key_is(key, "gw")
+        }
+        // a name keeps parseUrl's 127.0.0.1 until it is looked up: `named` alone tells
+        for u in [url("api.example.com", true, [127, 0, 0, 1]), url("127.0.0.1.example.com", true, [127, 0, 0, 1]), url("192.168.1.5", false, [192, 168, 1, 5]), url("evil.googleapis.com.example", true, [127, 0, 0, 1])] {
+            let key: Option<Vec<u8>> = .None
+            assert init(mut a, u, mut key, .Some("gw"))
+            assert key.is_none() && !a.auth.google
+        }
+    }
+}
+
+test "direct: AWL_KEY_CMD: the first line, fetched again on force; the state holds it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["AWL_KEY_CMD=printf 'tok-1\\nignored\\n'", "PATH=/usr/bin:/bin"])
+        let key: Option<Vec<u8>> = .None
+        let before = awl.sys.wall_sec()
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key_is(key, "tok-1")
+        assert awl.zig.eql(a.auth.tok, "tok-1") && a.auth.source == .cmd
+        assert a.auth.expires >= before + 1800 && a.auth.expires <= awl.sys.wall_sec() + 1800
+        assert refreshable(a)
+        assert fresh(mut a, mut key, true)
+        assert key_is(key, "tok-1")
+        awl.sys.set_envp(mut a, ["AWL_KEY_CMD=echo oops >&2; exit 3", "PATH=/usr/bin:/bin"])
+        assert !fresh(mut a, mut key, true)
+        assert awl.zig.eql(a.auth.detail, "`echo oops >&2; exit 3` failed: oops")
+        assert key_is(key, "tok-1") && awl.zig.eql(a.auth.tok, "tok-1")
+        // the first fetch fails: init says so and leaves the key alone
+        let other: Option<Vec<u8>> = .Some(std.bytes.of_str("old"))
+        assert !init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut other, .Some("gw"))
+        assert key_is(other, "old") && refreshable(a)
+    }
+}
+
+test "fresh: a fixed key cannot be fetched; a token is, 300 seconds before it ends" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let key: Option<Vec<u8>> = .Some(std.bytes.of_str("k"))
+        assert fresh(mut a, mut key, false) && !fresh(mut a, mut key, true)
+        assert fetch(mut a)
+        assert key_is(key, "k") && a.auth.detail.len() == 0
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        a.auth.default_cmd = .Some(std.bytes.of_str("echo one"))
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .Some("gw"))
+        assert key_is(key, "one") && refreshable(a)
+        a.auth.default_cmd = .Some(std.bytes.of_str("echo two"))
+        a.auth.expires = awl.sys.wall_sec() + 330
+        assert fresh(mut a, mut key, false)
+        assert key_is(key, "one")
+        a.auth.expires = awl.sys.wall_sec() + 300
+        assert fresh(mut a, mut key, false)
+        assert key_is(key, "two") && a.auth.expires > awl.sys.wall_sec() + 1700
+        // AWL_KEY_CMD goes before the account's command
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_KEY_CMD=echo three"])
+        assert fresh(mut a, mut key, true)
+        assert key_is(key, "three")
+    }
+}
+
+/// One command through from_cmd: the token ("" for none) and the message.
+priv fn try_cmd(cmd: [u8], tok: [u8], detail: [u8]) needs { awl.os.Os } {
+    let a = awl.app.App.new()
+    awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_KEY=sk-secret", "HOME=/h"])
+    let ok = from_cmd(mut a, cmd)
+    assert ok == (tok.len() > 0)
+    assert awl.zig.eql(a.auth.tok, tok)
+    assert awl.zig.eql(a.auth.detail, detail)
+    assert (a.auth.expires > 0) == ok
+}
+
+test "zig 0.16: from_cmd: the token and the message of each kind of command" {
+    provide { awl.os.Os } {
+        // what it printed on stdout is not in the message
+        try_cmd("echo tok-secret; echo ' why ' >&2; echo >&2; exit 3", "", "`echo tok-secret; echo ' why ' >&2; echo >&2; exit 3` failed: why")
+        try_cmd("echo; echo later; echo no >&2", "", "`echo; echo later; echo no >&2` printed no token: no")
+        try_cmd("true", "", "`true` printed no token: ")
+        try_cmd(r#"printf ' \t two words \r\n'"#, "two words", "")
+        try_cmd("printf 'no newline'", "no newline", "")
+        try_cmd(r#"kill -9 $$"#, "", r#"`kill -9 $$` failed: "#)
+        try_cmd("awl-no-such-program", "", "`awl-no-such-program` failed: /bin/sh: 1: awl-no-such-program: not found")
+        try_cmd("env", "HOME=/h", "")
+        try_cmd(r#"cat; echo $0"#, "/bin/sh", "")
+        try_cmd("yes x | head -c 20000", "x", "")
+        // cut at the sizes of tok_b (8192), the stderr buffer (400), detail_b (600) and sys.z (4095)
+        let long = awl.zigref.rep("0123456789abcde", 547)
+        try_cmd(r#"yes 0123456789abcde | tr -d '\n' | head -c 20000"#, long[0..8192], "")
+        let es = awl.zigref.rep("e\n", 200)
+        try_cmd("yes e | head -c 5000 >&2; exit 1", "", awl.zig.concat(["`yes e | head -c 5000 >&2; exit 1` failed: ", es[0..399]]))
+        try_cmd(awl.zig.concat(["exit 1 # ", awl.zigref.rep("c", 600)]), "", "could not get a token")
+        try_cmd(awl.zig.concat([": ", awl.zigref.rep("d", 4200), "; echo cut"]), "", "could not get a token")
+    }
+}
+
+test "a refetch that fails after it printed something leaves the key as it was" {
+    provide { awl.os.Os } {
+        // auth.zig prints "BAD\n-token" here (the file header says why): not ported
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        a.auth.default_cmd = .Some(std.bytes.of_str("echo good-token"))
+        let key: Option<Vec<u8>> = .None
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
+        a.auth.default_cmd = .Some(std.bytes.of_str("echo BAD; exit 1"))
+        assert !fresh(mut a, mut key, true)
+        assert key_is(key, "good-token") && awl.zig.eql(a.auth.tok, "good-token")
+        assert awl.zig.eql(a.auth.detail, "`echo BAD; exit 1` failed: ")
+    }
+}
+
+test "run: both outputs, cut at the buffers; no AWL_* in the child; no fd left open" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_KEY=sk-secret", "AWL_KEY_CMD=x", "LEFT=1"])
+        let p0 = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        awl.sys.close(p0.r)
+        awl.sys.close(p0.w)
+        let out: [u8; 256] = [0; 256]
+        let err: [u8; 8] = [0; 8]
+        let en: u64 = 99
+        let n = run(mut a, "env; echo err >&2", mut out, mut err, mut en) ?? 0
+        assert awl.zig.index_of(out[0..n], "LEFT=1").is_some()
+        assert awl.zig.index_of(out[0..n], "AWL_").is_none() && awl.zig.index_of(out[0..n], "sk-").is_none()
+        assert awl.zig.eql(err[0..en], "err\n")
+        let small: [u8; 4] = [0; 4]
+        assert run(mut a, "printf 1234567; printf abcdefghijk >&2", mut small, mut err, mut en) == .Some(4)
+        assert awl.zig.eql(small, "1234") && en == 8 && awl.zig.eql(err, "abcdefgh")
+        // a failure still gives what it said; the count starts again at each call
+        assert run(mut a, "printf no >&2; exit 1", mut small, mut err, mut en).is_none()
+        assert awl.zig.eql(err[0..en], "no")
+        assert run(mut a, "true", mut small, mut err, mut en) == .Some(0)
+        assert en == 0
+        let p1 = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        assert p1.r == p0.r && p1.w == p0.w
+        awl.sys.close(p1.r)
+        awl.sys.close(p1.w)
+    }
+}
+
+/// Is process `pid` gone (or a zombie nobody has reaped yet)?
+priv fn gone(pid: [u8]) -> bool needs { awl.os.Os } {
+    let st = awl.testing.read_file(awl.buf.format("/proc/{s}/stat", [.S(pid)]))
+    st.len() == 0 || awl.zig.index_of(st, ") Z ").is_some()
+}
+
+test "run: Ctrl-C stops the command and all it started" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        // A pipe stands for the signalfd: the command itself writes a SIGINT record into it.
+        let p = awl.os.Pipe.none()
+        assert awl.os.L.pipe2(mut p, awl.os.O_NONBLOCK) == 0
+        defer awl.sys.close(p.r)
+        defer awl.sys.close(p.w)
+        let rec: [u8; 128] = [0; 128]
+        rec[0] = awl.os.SIGINT.to_u8()
+        awl.testing.write_file(awl.testing.join(d, "rec"), rec)
+        a.sys.sigfd = p.r
+        let cmd = awl.buf.format("cd {s}; sleep 20 & printf $! >pid; cat rec >/proc/self/fd/{d}; wait", [.S(d), .I(p.w.to_i64())])
+        let out: [u8; 16] = [0; 16]
+        let err: [u8; 64] = [0; 64]
+        let en: u64 = 0
+        let t0 = awl.sys.now_ns()
+        assert run(mut a, cmd, mut out, mut err, mut en).is_none()
+        assert awl.sys.now_ns() - t0 < 10 * awl.sys.ns_per_s
+        let pid = awl.testing.read_file(awl.testing.join(d, "pid"))
+        assert pid.len() > 0
+        let tries: u64 = 0
+        while !gone(pid) && tries < 100 {
+            awl.sys.sleep_ns(20 * awl.sys.ns_per_ms)
+            tries += 1
+        }
+        assert gone(pid)
+        // drained: the next command runs
+        assert run(mut a, "echo ok", mut out, mut err, mut en) == .Some(3)
+    }
+}

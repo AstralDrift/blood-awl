@@ -1,0 +1,118 @@
+/// Tests of awl.owl: every test of src/owl.zig, then the drawing against the bytes of owl.zig itself
+/// (scripts/zigref-image.zig, families owl-*).
+namespace awl.owl
+
+test "the emblem is symmetric, in the ramp, and packed in half" {
+    for row in art {
+        let full: [u8; 25] = [' '; 25]
+        for i in 0..row.len() { full[i] = awl.zig.b(row)[i] }
+        let rev = full
+        awl.zig.reverse(mut rev)
+        assert full == rev
+    }
+    assert packed_cells.len() == 98 // half the cells, two to a byte
+    let g = levels()
+    for r in 0..h { // the packing loses nothing
+        for c in 0..w {
+            let want: u8 = if c < art[r].len() { awl.zig.b(art[r])[c] } else { ' ' }
+            assert awl.zig.b(ramp)[g[r][c].to_u64()] == want
+        }
+    }
+    assert g[6][mid - 2] == 0 // an eye: a hole
+    assert g[9][mid] == 9 // the awl point, darkest...
+    assert g[14][mid] == 1 // ...fading to its tip
+}
+
+test "the animation climbs to the art and ends on it; a frame writes only the rows that differ" {
+    let a = awl.app.App.new()
+    a.ui.color = false
+    let g = levels()
+    let b = awl.buf.Buf.init(4096)
+    for r in 0..h {
+        let prev: [u8; 27] = [' '; 27]
+        for t in 0..frames + 1 { // every cell's character only climbs the ramp
+            b.truncate(0)
+            row_at(a, mut b, g[r], r, t)
+            assert b.len() == 27
+            if t == 0 { assert b.items().eq(prev) }
+            for i in 0..27 {
+                let now = awl.zig.index_of_scalar(ramp, b.items()[i]) ?? awl.zig.never()
+                let then = awl.zig.index_of_scalar(ramp, prev[i]) ?? awl.zig.never()
+                assert now >= then
+            }
+            awl.zig.copy(mut prev, b.items())
+            if t >= reveal - 1 { assert awl.zig.eql(awl.zig.trim_right(prev[indent.len()..], " "), art[r]) }
+        }
+    }
+    b.truncate(0)
+    paint(a, mut b, 1, 0, 20)
+    assert b.len() == 0
+    paint(a, mut b, frames, frames - 1, 20)
+    assert b.len() == 0
+    paint(a, mut b, frames, 0, 20)
+    assert awl.zig.starts_with(b.items(), "\x1b[?2026h\x1b7\x1b[?25l\x1b[20A\r  .#")
+    assert awl.zig.ends_with(b.items(), ".\x1b8\x1b[?25h\x1b[?2026l") || awl.zig.ends_with(b.items(), " \x1b8\x1b[?25h\x1b[?2026l")
+    assert awl.zig.count(b.items(), "\x1b[1B\r") == h - 1
+}
+
+test "fits wants room for the emblem and the text" {
+    assert fits(40, 100)
+    assert !fits(24, 80)
+    assert !fits(40, 26)
+}
+
+// ---- beyond the Zig tests ----
+
+test "fits: the exact edge" {
+    assert fits(28, 29) && !fits(27, 29) && !fits(28, 28)
+}
+
+/// Every step of the animation from every other: `owls` in scripts/zigref-image.zig.
+priv fn all_paints(a: awl.app.App) -> awl.buf.Buf {
+    let o = awl.buf.Buf.init(64 << 20)
+    for was in 0..frames + 2 {
+        for t in was..frames + 2 {
+            paint(a, mut o, t, was, 15 + (was + t) % 9)
+            o.byte('\n')
+        }
+    }
+    o
+}
+
+test "zig 0.16: every frame against every earlier one, without colours" {
+    let a = awl.app.App.new()
+    a.ui.color = false
+    let o = all_paints(a)
+    assert o.len() == 257031
+    assert awl.zigref.fnv1a(o.items()) == 10445557560689172769
+}
+
+// PENDING: needs src/ui.blood (load_theme and the colour functions)
+// test "zig 0.16: every frame against every earlier one, in the terminal's own colours" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         a.ui.color = true
+//         awl.ui.load_theme(mut a)
+//         let o = all_paints(a)
+//         assert o.len() == 688162
+//         assert awl.zigref.fnv1a(o.items()) == 10832049223822305999
+//     }
+// }
+
+// PENDING: needs src/ui.blood (load_theme, the colour functions) and src/ui_ask.blood (raw)
+// test "zig 0.16: print writes the whole emblem, without and with colours" {
+//     provide { awl.os.Os } {
+//         let a = awl.app.App.new()
+//         a.ui.color = false
+//         a.ui.capture_on = true
+//         print(mut a)
+//         assert a.ui.capture.len() == 420
+//         assert awl.zigref.fnv1a(a.ui.capture.items()) == 14032337495681756031
+//         a.ui.capture.free()
+//         a.ui.color = true
+//         awl.ui.load_theme(mut a)
+//         print(mut a)
+//         assert a.ui.capture.len() == 1117
+//         assert awl.zigref.fnv1a(a.ui.capture.items()) == 8772015029603716774
+//     }
+// }
