@@ -251,22 +251,23 @@ test "keep: the texts of the table are counted against 1 MiB" {
     assert keep(mut a, "").is_some() && keep(mut a, "x").is_none() && a.skills.stored == store_cap
 }
 
-// PENDING: needs src/sandbox_hide.blood (user_hidden, show_skill, mount) and src/sandbox_exec.blood (resolve, absolute)
-// Not a Zig test: that scan asks AWL_SANDBOX_HIDE, and shows a listed skill's folder to the sandbox.
-//
-// test "a skill under a hidden path is neither counted nor listed; a listed one's folder is mounted" {
-//     provide { awl.os.Os } {
-//         let a = awl.app.App.new()
-//         let base = awl.testing.tmp_dir()
-//         defer awl.testing.remove_tree(base)
-//         put(base, "s/open/SKILL.md", "---\ndescription: d\n---\n")
-//         put(base, "s/shut/SKILL.md", "---\ndescription: d\n---\n")
-//         a.sandbox.hide.push(awl.testing.join(base, "s/shut"))
-//         let d = awl.testing.join(base, "s")
-//         assert count(mut a, d) == 1 && a.sandbox.mounts.len() == 0
-//         let head = awl.buf.Buf.init(4096)
-//         assert add(mut a, mut head, [d]) == 1
-//         assert find(a, "open").is_some() && find(a, "shut").is_none()
-//         assert a.sandbox.mounts.len() == 1
-//     }
-// }
+test "a skill under a hidden path is neither counted nor listed; a listed one's folder is mounted" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        // a closed home outside /tmp: what commands can write already is never mounted
+        let base = awl.buf.format("/var/tmp/awl-skills-{d}", [.I(awl.os.L.getpid().to_i64())])
+        awl.sys.check32(awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(base), 448))?
+        defer awl.testing.remove_tree(base)
+        a.sandbox.home = base.clone()
+        a.sandbox.closed = true
+        put(base, "s/open/SKILL.md", "---\ndescription: d\n---\n")
+        put(base, "s/shut/SKILL.md", "---\ndescription: d\n---\n")
+        a.sandbox.hide.push(awl.testing.join(base, "s/shut"))
+        let d = awl.testing.join(base, "s")
+        assert count(mut a, d) == 1 && a.sandbox.mounts.len() == 0
+        let head = awl.buf.Buf.init(4096)
+        assert add(mut a, mut head, [d]) == 1
+        assert find(a, "open").is_some() && find(a, "shut").is_none()
+        assert a.sandbox.mounts.len() == 1 && awl.zig.eql(a.sandbox.mounts[0].real, awl.testing.join(d, "open")) && !a.sandbox.mounts[0].rw
+    }
+}
