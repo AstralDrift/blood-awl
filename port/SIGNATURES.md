@@ -14,6 +14,7 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `Usage.add` (priv) | - |  |  | `fn add(u: *Usage, r: Usage) void` |
 | `count_sub` | mut a | Os |  | `pub fn countSub(input: u64, output: u64, cached: u64, requests: u64) void` |
 | `start_turn_use` (priv) | mut a |  |  | `fn startTurnUse(text: []const u8) void` |
+| `load_prompt` | mut a | Os |  | `pub noinline fn loadPrompt() ?[]const u8` |
 | `read_prompt` (priv) | mut a | Os |  | `fn readPrompt(label: []const u8, path: []const u8, b: *[prompt_max + 1]u8, why: *[]const u8) ?PromptFile` |
 | `user_prompt` (priv) | mut a | Os |  | `fn userPrompt(name: []const u8, i: usize) []const u8` |
 | `prompt_report` | a | Os |  | `pub fn promptReport(o: *Buf) void` |
@@ -697,9 +698,12 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `die` (priv) | mut a | Os |  | `fn die(comptime f: []const u8, a: anytype) noreturn` |
 | `take_arg` (priv) | - | Os |  | `fn takeArg(arg: [*:0]const u8) []const u8` |
 | `main` | mut a | Os |  | `pub fn main(init: std.process.Init.Minimal) u8` |
+| `trust_project` (priv) | mut a | Os |  | `noinline fn trustProject(root: []const u8, cwd: []const u8, flag: bool, ask: bool) void` |
+| `trust_existing` (priv) | mut a | Os |  | `noinline fn trustExisting(root: []const u8, na: usize, ask: bool) void` |
 | `ask_trust` (priv) | mut a | Os |  | `fn askTrust(root: []const u8, n: usize, np: usize, na: usize, trust_path: []const u8) bool` |
 | `background` (priv) | mut a | Os |  | `fn background(prompt: []const u8) u8` |
 | `json_result` (priv) | mut a | Os |  | `fn jsonResult(o: agent.Outcome, t0: u64) void` |
+| `sandbox_gate` (priv) | mut a | Os |  | `noinline fn sandboxGate(json: bool) void` |
 | `no_model` (priv) | mut a | Os |  | `fn noModel(no_server: bool) noreturn` |
 | `slow_server` (priv) | mut a | Os |  | `fn slowServer() void` |
 | `gateway_key` (priv) | a | Os |  | `fn gatewayKey(buf: []u8) ?[]const u8` |
@@ -719,8 +723,11 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `get` | - | Os |  | `pub fn get(a: std.mem.Allocator, obj: ?[]const u8, key: []const u8) ?[]const u8` |
 | `str_` | - |  |  | `pub fn str(a: std.mem.Allocator, v: ?[]const u8) ?[]const u8` |
 | `valid_name` (priv) | - |  |  | `fn validName(n: []const u8) bool` |
+| `load` | mut a | Os |  | `pub noinline fn load(root: []const u8) void` |
 | `user_path` (priv) | a |  |  | `fn userPath(b: []u8) []const u8` |
+| `replaceable` | mut a | Os |  | `pub noinline fn replaceable(p: []const u8) ?[]const u8` |
 | `hide` | mut a | Os |  | `pub fn hide() void` |
+| `read_file` (priv) | mut a | Os |  | `noinline fn readFile(path: []const u8) void` |
 | `parse` (priv) | mut a | Os |  | `fn parse(a: std.mem.Allocator, path: []const u8, text: []const u8) void` |
 | `setup` (priv) | a | Os |  | `fn setup(a: std.mem.Allocator, s: *Server, cmd: []const u8, c: []const u8) ?[]const u8` |
 | `program` (priv) | a | Os | Err | `fn program(a: std.mem.Allocator, cmd: []const u8, path_env: []const u8) error{ Relative, Writable, NotFound, OutOfMemory }![:0]const u8` |
@@ -955,6 +962,7 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | Blood name | state | os | fails | Zig |
 |---|---|---|---|---|
 | `show_config` | a | Os |  | `pub fn showConfig(d: []const u8) void` |
+| `lock_settings` | mut a | Os |  | `pub noinline fn lockSettings() ?[]const u8` |
 | `trust_open` | a |  |  | `pub fn trustOpen() bool` |
 | `lock_all` (priv) | mut a | Os |  | `fn lockAll() ?[]const u8` |
 | `lock_prompts` (priv) | mut a | Os |  | `fn lockPrompts() ?[]const u8` |
@@ -971,6 +979,7 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `common` (priv) | a | Os |  | `fn common(v: []const u8) bool` |
 | `open` (priv) | a |  |  | `fn open(d: []const u8) bool` |
 | `changeable` (priv) | - | Os |  | `fn changeable(d: []const u8) bool` |
+| `walk_settings` (priv) | mut a | Os |  | `noinline fn walkSettings(p: []const u8, at: *[4400]u8, make: bool) ?Settings` |
 | `unsure` (priv) | mut a | Os |  | `fn unsure(p: []const u8, what: []const u8) ?Settings` |
 | `second_name` (priv) | a | Os |  | `fn secondName(p: []const u8) bool` |
 | `named_in` (priv) | - | Os |  | `fn namedIn(dir: i32, name: []const u8, id: [2]u64, but: []const u8, depth: usize) bool` |
@@ -984,10 +993,13 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `mount` (priv) | mut a | Os |  | `fn mount(path: []const u8, how: enum { ro, rw, named }) void` |
 | `ignored` (priv) | - | Os |  | `fn ignored(name: []const u8, e: []const u8, why: []const u8) void` |
 | `find_hidden` | mut a | Os |  | `pub fn findHidden(why: []u8) ?[]const u8` |
+| `hide_entry` (priv) | mut a | Os |  | `noinline fn hideEntry(e: []const u8, why: []u8, used: *usize) ?[]const u8` |
+| `walk_links` (priv) | - | Os |  | `noinline fn walkLinks(p: []const u8, out: []u8) Walk` |
 | `add_hidden` (priv) | mut a |  |  | `fn addHidden(p: []const u8, used: *usize) bool` |
 | `link_sig` (priv) | - | Os |  | `fn linkSig(h: []const u8) u64` |
 | `hide_bad` (priv) | mut a |  |  | `fn hideBad(why: []u8, e: []const u8, what: []const []const u8) []const u8` |
-| `hide_problem` | a |  |  | `pub fn hideProblem() ?[]const u8` |
+| `hide_problem` | a | Os |  | `pub fn hideProblem() ?[]const u8` |
+| `hide_problems` (priv) | - | Os |  | `noinline fn hideProblems() ?[]const u8 { // (out of line: see hideEntry) var w: std.Io.Writer = .fixed(&hide_mem.problem); for (hide[0..hide_n], hi...` |
 | `say` (priv) | - |  |  | `fn say(w: *std.Io.Writer, parts: []const []const u8) void` |
 | `put` (priv) | - |  |  | `fn put(w: *std.Io.Writer, parts: []const []const u8) bool` |
 | `walk_failed` (priv) | - |  |  | `fn walkFailed(w: *std.Io.Writer, p: []const u8) bool` |
@@ -996,7 +1008,8 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `in_hide` (priv) | a | Os |  | `fn inHide(p: []const u8) bool` |
 | `file_id` (priv) | - | Os |  | `fn fileId(p: []const u8) ?[2]u64` |
 | `note_ids` (priv) | a | Os |  | `fn noteIds() void` |
-| `hide_links` | a |  |  | `pub fn hideLinks() []const u8` |
+| `hide_links` | a | Os |  | `pub fn hideLinks() []const u8` |
+| `links_followed` (priv) | a | Os |  | `noinline fn linksFollowed() []const u8 { // (out of line: see hideEntry) var w: std.Io.Writer = .fixed(&hide_mem.followed); for (hide[0..hide_n], h...` |
 | `in_project` (priv) | a |  |  | `fn inProject(p: []const u8) []const u8` |
 | `hidden_in_git` | a |  |  | `pub fn hiddenInGit() []const u8` |
 | `git_knows` (priv) | mut a | Os |  | `fn gitKnows() []const u8` |
@@ -1014,9 +1027,15 @@ Names are the mechanical ones of CONVENTIONS.md section 3; `(priv)` marks a func
 | `why_hidden` | a | Os |  | `pub fn whyHidden(abs: []const u8, buf: []u8) []const u8` |
 | `wsl_add` (priv) | mut a | Os |  | `fn wslAdd(used: *usize, p: []const u8) void` |
 | `find_wsl` (priv) | mut a | Os |  | `fn findWsl() void` |
+| `wsl_drives` (priv) | mut a | Os |  | `noinline fn wslDrives(used: *usize) void` |
 | `wsl_masked` (priv) | a |  |  | `fn wslMasked(p: []const u8) bool` |
+| `hide_start` (priv) | mut a | Os |  | `noinline fn hideStart() void` |
+| `hide_notes` (priv) | mut a | Os |  | `noinline fn hideNotes(repo: bool) void` |
 | `setup` | mut a | Os |  | `pub fn setup(project_root: []const u8) void` |
+| `docker_setup` (priv) | mut a | Os |  | `noinline fn dockerSetup() void` |
+| `docker_prepare` (priv) | mut a | Os |  | `noinline fn dockerPrepare() void` |
 | `scratch` | a | Os |  | `pub fn scratch(buf: []u8, name: []const u8) ?[:0]const u8` |
+| `own_config` (priv) | a | Os |  | `noinline fn ownConfig() void { // (out of line, as hideStart) var pb: [4200]u8 = undefined; var rb: [4096]u8 = undefined; for (&in_config, 0..) \|*...` |
 | `guarded_at` (priv) | a |  |  | `fn guardedAt(buf: []u8, g: []const u8) ?[]const u8` |
 | `read_link` (priv) | - | Os |  | `fn readLink(p: []const u8, out: []u8) ?[]const u8` |
 | `git_pointer` (priv) | - | Os |  | `fn gitPointer(file: []const u8, prefix: []const u8, base: []const u8, out: []u8) ?[]const u8` |

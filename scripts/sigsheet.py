@@ -79,7 +79,7 @@ for path in sorted(glob.glob(os.path.join(src, '*.zig'))):
         if re.search(r'\bfn \(', rest): m['hooks'].add(v)
     mods[mod] = m
     # functions: top-level and one level of nesting (struct methods)
-    for mm in re.finditer(r'^( *)(pub )?(?:inline )?fn (\w+)\(', text, re.M):
+    for mm in re.finditer(r'^( *)(pub )?(?:noinline |inline )?fn (\w+)\(', text, re.M):
         ind = mm.group(1)
         if len(ind) not in (0, 4): continue
         end = text.find('\n' + ind + '}', mm.end())

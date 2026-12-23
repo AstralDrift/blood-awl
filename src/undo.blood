@@ -21,9 +21,10 @@
 ///   (`at(a.undo.log.items(), off)`), so a record of a log taken out of state (CONVENTIONS 4.6)
 ///   or of a test's own bytes reads the same way. Hold no `Rec` of `a.undo.log` across a `mut a` call.
 /// - A function-pointer parameter is a closure parameter that is handed the App
-///   (CONVENTIONS 5): `write` (`(mut a, mut why: Buf, path, parts) -> bool`, the shape of
-///   awl.tools.write by the out-buffer rule), `had_read`, `each_entry`'s `f`.
-/// - `out: *Buf` comes directly after the App. `run_git`'s `out: ?*Buf` is `mut out` +
+///   (CONVENTIONS 5): `write` (`(mut a, path, parts, mut out) -> bool`) and `had_read`
+///   (`(a, gitpath) -> bool`) have the shapes of awl.tools.write and awl.tools.had_read, which
+///   are passed by name; `each_entry`'s `f`.
+/// - Parameters keep the ZIG ORDER, `out` too. `run_git`'s `out: ?*Buf` is `mut out` +
 ///   `has_out` (pass a `Buf.init(0)` and false for none); its `in: ?[*:0]const u8` is `Option<[u8]>`.
 /// - `[:0]const u8` results that Zig formats into a caller's buffer (`in_shadow`, `own`,
 ///   `left_file`, `leaf_of`) return the LENGTH written into `buf` (0: it did not fit).
@@ -195,13 +196,13 @@ pub fn newest(a: awl.app.App) -> u32 { 0 }
 // zig: undo.zig:46-49
 priv fn live(r: Rec) -> bool { awl.zig.never() }
 
-// zig: undo.zig:51-58. `write(mut a, mut why, path, parts) -> bool` is tools.zig's `write`.
-pub fn undo_from(mut a: awl.app.App, mut out: awl.buf.Buf, from: u32, write: (mut awl.app.App, mut awl.buf.Buf, [u8], [[u8]]) -> bool) -> u64 needs { awl.os.Os } {
+// zig: undo.zig:51-58. `write(mut a, path, parts, mut out) -> bool` is awl.tools.write.
+pub fn undo_from(mut a: awl.app.App, from: u32, write: (mut awl.app.App, [u8], [[u8]], mut awl.buf.Buf) -> bool, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     let n: u64 = 0
     // a turn whose commands' part could not be undone is passed over on the next call (give_up)
     let guard: u64 = 0
     while from > 0 && a.undo.log.len() > 0 && newest(a) >= from && guard < 1048576 {
-        n += undo(mut a, mut out, write)
+        n += undo(mut a, write, mut out)
         guard += 1
     }
     n
@@ -217,7 +218,7 @@ pub fn snapshot(mut a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
 }
 
 // zig: undo.zig:122-190
-pub fn undo(mut a: awl.app.App, mut out: awl.buf.Buf, write: (mut awl.app.App, mut awl.buf.Buf, [u8], [[u8]]) -> bool) -> u64 needs { awl.os.Os } {
+pub fn undo(mut a: awl.app.App, write: (mut awl.app.App, [u8], [[u8]], mut awl.buf.Buf) -> bool, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     awl.app.clobber(mut a)
     0
 }
@@ -278,7 +279,7 @@ priv fn spawn_wait(argv: awl.sys.Args) needs { awl.os.Os } { awl.zig.never() }
 
 // zig: undo.zig:409-477. args: git's arguments after argv[0]. `in_`: the file that is git's
 // stdin. `out` is filled only when `has_out`. The exit code, or .None.
-priv fn run_git(mut a: awl.app.App, mut out: awl.buf.Buf, has_out: bool, args: [[u8]], in_: Option<[u8]>, deadline: u64) -> Option<u8> needs { awl.os.Os } {
+priv fn run_git(mut a: awl.app.App, args: [[u8]], in_: Option<[u8]>, mut out: awl.buf.Buf, has_out: bool, deadline: u64) -> Option<u8> needs { awl.os.Os } {
     awl.app.clobber(mut a)
     awl.zig.never()
 }

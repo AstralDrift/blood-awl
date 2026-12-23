@@ -10,7 +10,7 @@
 namespace awl.undo
 
 // zig: undo.zig:1198-1203. The `write` of the tests: the parts, one after the other, into `path`.
-priv fn fake_write(mut a: awl.app.App, mut why: awl.buf.Buf, path: [u8], parts: [[u8]]) -> bool needs { awl.os.Os } {
+priv fn fake_write(mut a: awl.app.App, path: [u8], parts: [[u8]], mut why: awl.buf.Buf) -> bool needs { awl.os.Os } {
     awl.app.clobber(mut a)
     awl.zig.never()
 }
@@ -44,18 +44,18 @@ pub fn Fix.deinit(f: Fix, mut a: awl.app.App) needs { awl.os.Os } {
     awl.zig.never()
 }
 // zig: undo.zig:1328-1334. One turn: `cmd` as the turn's command, then /undo; its output.
-pub fn Fix.turn_undo(f: Fix, mut a: awl.app.App, mut out: awl.buf.Buf, cmd: [u8]) -> u64 needs { awl.os.Os } {
+pub fn Fix.turn_undo(f: Fix, mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     awl.app.clobber(mut a)
     awl.zig.never()
 }
 
 // zig: undo.zig:1915-1917
-priv fn never_read(mut a: awl.app.App, p: [u8]) -> bool { false }
+priv fn never_read(a: awl.app.App, p: [u8]) -> bool { false }
 // zig: undo.zig:1918-1920
-priv fn read_a(mut a: awl.app.App, p: [u8]) -> bool { awl.zig.eql(p, "a.txt") || awl.zig.eql(p, "src/a.py") }
+priv fn read_a(a: awl.app.App, p: [u8]) -> bool { awl.zig.eql(p, "a.txt") || awl.zig.eql(p, "src/a.py") }
 
 // zig: undo.zig:1922-1930
-priv fn note_after(f: Fix, mut a: awl.app.App, mut out: awl.buf.Buf, cmd: [u8], had: (mut awl.app.App, [u8]) -> bool) needs { awl.os.Os } {
+priv fn note_after(f: Fix, mut a: awl.app.App, cmd: [u8], had: (awl.app.App, [u8]) -> bool, mut out: awl.buf.Buf) needs { awl.os.Os } {
     awl.app.clobber(mut a)
     awl.zig.never()
 }
@@ -67,8 +67,8 @@ test "skeleton: undo's shapes compile where a test reaches them" {
         new_turn(mut a)
         assert current(a) == 1
         assert newest(a) == 0
-        assert undo_from(mut a, mut out, 1, fake_write) == 0
-        assert undo_from(mut a, mut out, 1) { mut x, mut why, path, parts => x.undo.turn > 0 && why.len() == 0 && path.len() + parts.len() > 0 } == 0
+        assert undo_from(mut a, 1, fake_write, mut out) == 0
+        assert undo_from(mut a, 1, { mut x, path, parts, mut why => x.undo.turn > 0 && why.len() == 0 && path.len() + parts.len() > 0 }, mut out) == 0
         let tb: [u8; 40] = [0; 40]
         assert !copy_last(a, mut tb)
         append_changes(mut a, mut out, tb, tb, never_read)
@@ -104,9 +104,9 @@ test "skeleton: undo's shapes compile where a test reaches them" {
             let seen: u64 = n
             each_entry(mut a, "/d") { mut x, dfd, name => seen += name.len() + x.undo.turn.to_u64() + dfd.to_u64() }
             spawn_wait(awl.sys.Args.of(["/bin/true"]))
-            let got = run_git(mut a, mut out, true, ["write-tree"], .None, 0) ?? 9
+            let got = run_git(mut a, ["write-tree"], .None, mut out, true, 0) ?? 9
             let inp: [u8] = "/p"
-            let _ = run_git(mut a, mut out, false, ["update-index", "-z"], .Some(inp), seen + got.to_u64())
+            let _ = run_git(mut a, ["update-index", "-z"], .Some(inp), mut out, false, seen + got.to_u64())
             let _ = tree(mut a, mut tb) && leave_out(mut a, 0)
             let _ = probe(a.undo, "d/x") == .small
             let _ = exclude_line(mut out, "a b") && in_list("a\x00", "a") && covered("ign/\x00", "ign/a") && empty_dir(a.undo, "d")
@@ -121,7 +121,7 @@ test "skeleton: undo's shapes compile where a test reaches them" {
             f.sh("true")
             let nr = f.read("a.txt", mut zb)?
             let _ = f.has("a.txt") && ok && nr > 0 && f.path("a.txt").len() > 0
-            let _ = f.turn_undo(mut a, mut out, "true")
+            let _ = f.turn_undo(mut a, "true", mut out)
             f.deinit(mut a)
         }
     }

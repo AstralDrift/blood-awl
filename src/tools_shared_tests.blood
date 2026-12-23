@@ -107,3 +107,29 @@ test "shared test helpers: keys, tmpdir, proc_alive, gone_soon, leaks" {
         leaks("-----BEGIN RSA $word KEY-----", k[4])?
     }
 }
+
+// Issue #70: awl.tools hands three of its functions to awl.undo and awl.sandbox by name, puts a
+// started subagent into spawn, and finds an ended job by index. The branch is never taken, but
+// lowered: a skeleton or body that drifts from these shapes is refused here.
+test "shapes: write, had_read, op_moved, spawn's sub and end_at fit their callers" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(4096)
+        if a.hooks.clobber {
+            let tb: [u8; 40] = [0; 40]
+            let _ = awl.undo.undo(mut a, write, mut out)
+            let _ = awl.undo.undo_from(mut a, 1, write, mut out)
+            awl.undo.append_changes(mut a, mut out, tb, tb, had_read)
+            awl.sandbox.sweep_ops(mut a, op_moved)
+            let s = Sub.init()
+            let _ = try spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))
+            end_sub(mut a, mut s, mut out, true)
+        }
+        // ui.zig:2800-2815: the caller zeroes the entry's id in the table, then reads the entry
+        a.tools.ends.push(End { id: 990, code: 2 })
+        if end_at(a, "[background job 990 (") is .Some(i) {
+            a.tools.ends[i].id = 0
+            assert a.tools.ends[i].code == 2
+        }
+    }
+}
