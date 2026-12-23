@@ -1,8 +1,7 @@
 /// awl.llm: port of src/llm.zig. OpenAI-compatible chat streaming: SSE events -> content,
 /// reasoning, tool calls.
 ///
-/// SKELETON (sk-net): State, types and signatures are final, function bodies are STUBS (`// zig:`
-/// names the lines to port). Two units, both `namespace awl.llm`:
+/// Two units, both `namespace awl.llm` (`// zig:` names the lines a function ports):
 ///   src/llm.blood      + src/llm_tests.blood       llm.zig:1-616 and the tests of 1157-1571
 ///                                                  (types, said, the kept connection, stream,
 ///                                                  event, the repeat guards, looping)
@@ -39,9 +38,11 @@
 /// - `TextCall` OWNS `format` and `name` (the caller keeps it across `mut a` calls).
 /// - `Says.jsonParse` / `Arch.jsonParse` are `Says.json_parse(mut sc, s)` on awl.js.Scanner, as
 ///   awl.jint's are.
-/// - `Chunk` (the typed parse of one event) has no struct here: `event` reads the fields with the
-///   awl.js steps (CONVENTIONS 10.6), keeping std.json's rules (ignore_unknown_fields, duplicate
-///   field = error, a missing `choices` = empty).
+/// - `Chunk` (one event) is read by `parse_chunk` with the awl.js steps (CONVENTIONS 10.6), keeping
+///   std.json's rules (ignore_unknown_fields, duplicate field = error, a missing `choices` = empty).
+///   Zig parses an event of up to 64 KB in the 256 KB `scratch`: one of thousands of tool calls or
+///   choices runs out of it there and fails the reply; here it is read.
+/// - `defer release(&r)` in `stream` is a call after `stream_reply`, which holds the rest.
 /// - Errors are `awl.err.Err`: awl.http's, plus .Status, .Server, .Budget.
 /// - `delta` (a helper of the tests, llm.zig:1364-1367) belongs to src/llm_tests.blood.
 namespace awl.llm
@@ -224,27 +225,58 @@ pub const need_key: str = "the server wants a key: export AWL_KEY=YOUR_KEY"
 
 /// The last failure as a person reads it: the message out of the server's JSON when `detail`
 /// holds one, else `detail` as it is. Zig returned a slice of a static buffer.
-// zig: llm.zig:166-185  (awl.agents.unquote, awl.fit.add_row, awl.redact.scan_buf)
+// zig: llm.zig:166-185
 pub fn said(a: awl.app.App) -> Vec<u8> {
-    []
+    let d: [u8] = a.llm.detail
+    let at = awl.zig.index_of(d, "\"message\"") ?? return d.to_vec()
+    let body = awl.zig.index_of_scalar(d, '{') ?? return d.to_vec()
+    if body > at { return d.to_vec() }
+    let i = at + "\"message\"".len()
+    while i < d.len() && (d[i] == ' ' || d[i] == ':') { i += 1 }
+    if i >= d.len() || d[i] != '"' { return d.to_vec() }
+    let m: [u8; 512] = [0; 512]
+    let mn = awl.agents.unquote(d[i + 1..], mut m)
+    let text = awl.zig.trim(m[0..mn], " \r\n")
+    if text.len() == 0 { return d.to_vec() }
+    let b = awl.buf.Buf.init(4096)
+    let _ = awl.fit.add_row(mut b, d[0..body], std.u64.MAX)
+    let _ = awl.fit.add_row(mut b, text, std.u64.MAX)
+    awl.redact.scan_buf(mut b, a.redact.on)
+    return b.items().to_vec()
 }
 
 /// Keep `s`, what the server said, for the screen and the session's records. Servers quote the
-/// key they refuse: it is withheld whatever its shape (8 bytes or more), and so are the shapes
-/// awl.redact knows, before the text is cut (at detail_cap).
+/// key they refuse: it is withheld whatever its shape (8 bytes or more: a stand-in such as "none"
+/// is no secret), and so are the shapes awl.redact knows, before the text is cut (at detail_cap).
 // zig: llm.zig:208-224
 priv fn set_detail(mut a: awl.app.App, s: [u8]) {
-    awl.app.clobber(mut a)
+    let b = awl.buf.Buf.init(s.len() * 2)
+    let rest: [u8] = s
+    if a.llm.key.len() >= 8 {
+        while awl.zig.index_of(rest, a.llm.key) is .Some(i) {
+            b.add(rest[0..i])
+            b.add(awl.redact.marker)
+            rest = rest[i + a.llm.key.len()..]
+        }
+    }
+    b.add(rest)
+    awl.redact.scan_buf(mut b, a.redact.on)
+    a.llm.detail = b.items()[0..std.num.min(b.len(), detail_cap)].to_vec()
 }
 
-/// A connection idle longer is not reused.
+/// A connection idle longer is not reused: one a NAT, a network change or a suspend killed
+/// silently looks idle to poll, and a request on it would wait out AWL_TIMEOUT instead of the 15 s
+/// a new connect is allowed. Within an agent's loop turns come far faster; llama.cpp closes idle
+/// connections after 5 s anyway.
 // zig: llm.zig:234
 priv const max_idle_ns: u64 = 30000000000
 
 /// CLOCK_BOOTTIME in ns.
 // zig: llm.zig:236-240
 priv fn boot_ns() -> u64 needs { awl.os.Os } {
-    0
+    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_BOOTTIME, mut ts)
+    return ts.sec.to_u64() * awl.sys.ns_per_s + ts.nsec.to_u64()
 }
 
 /// Zig: the anonymous `struct { fd: sys.fd_t, reused: bool }` of `open`.
@@ -257,102 +289,604 @@ pub struct Opened {
 /// A socket to the model server and whether it was kept from an earlier request.
 // zig: llm.zig:246-262
 priv fn open(mut a: awl.app.App, u: awl.http.Url) -> Opened needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Connect }
+    if a.llm.kept_fd >= 0 {
+        if a.llm.kept_tls == u.tls && a.llm.kept_port == u.port && awl.zig.eql(a.llm.kept_host, u.host) &&
+            (!u.tls || a.tls.epoch == a.llm.kept_epoch) && boot_ns().saturating_sub(a.llm.kept_at) < max_idle_ns && idle(a.llm.kept_fd) { return Opened { fd: a.llm.kept_fd, reused: true } }
+        drop(mut a)
+    }
+    let fd = awl.http.connect(mut a, u)?
+    a.llm.kept_fd = fd
+    a.llm.kept_epoch = a.tls.epoch
+    a.llm.kept_tls = u.tls
+    a.llm.kept_port = u.port
+    a.llm.kept_host = u.host[0..std.num.min(u.host.len(), 256)].to_vec()
+    return Opened { fd, reused: false }
 }
 
-/// Nothing to read on a kept socket: the server has not closed it and sent nothing out of turn.
+/// Nothing to read on a kept socket: the server has not closed it (a server ends idle connections
+/// after its own timeout, llama.cpp's after 5 s) and sent nothing out of turn.
 // zig: llm.zig:264-269
 priv fn idle(fd: i32) -> bool needs { awl.os.Os } {
-    false
+    let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(fd)]
+    let n = awl.sys.check32(awl.os.L.poll(mut p, 0)) ?? return false
+    return n == 0
 }
 
 // zig: llm.zig:271-274
 priv fn drop(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.llm.kept_fd >= 0 { shut(a.llm.kept_fd) }
+    a.llm.kept_fd = -1
 }
 
-/// End the connection for the server too (shutdown, then close).
+/// End the connection for the server too: a forked waiter (awl.sandbox.exec_in, a background job's
+/// drainer) holds a copy of the socket, and a close alone would leave the server generating (and
+/// billing) the reply nobody reads.
 // zig: llm.zig:276-281
 priv fn shut(fd: i32) needs { awl.os.Os } {
+    let _ = awl.os.L.shutdown(fd, awl.os.SHUT_RDWR)
+    awl.sys.close(fd)
 }
 
 /// After a request: keep the socket when the response was read to its end, else close it.
 // zig: llm.zig:283-293
 priv fn release(mut a: awl.app.App, mut r: awl.http.Response) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if r.fd == a.llm.kept_fd && r.reusable(a) {
+        r.fd = -1
+        a.llm.kept_at = boot_ns()
+    } else if r.fd >= 0 {
+        if r.fd == a.llm.kept_fd { a.llm.kept_fd = -1 }
+        let _ = awl.os.L.shutdown(r.fd, awl.os.SHUT_RDWR) // r.deinit closes it
+    }
+    r.deinit()
 }
 
 /// Send the request and read the response head. A kept connection the server closed in the
 /// meantime fails before any byte of a response: the request goes again on a new connection, at once.
 // zig: llm.zig:295-313
 priv fn request(mut a: awl.app.App, cfg: Cfg, method: [u8], path: [u8], body: [[u8]]) -> awl.http.Response needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    let c = open(mut a, cfg.url)?
+    let r = awl.http.Response.init(c.fd)
+    r.tls = cfg.url.tls
+    let got = try send_head(mut a, cfg, mut r, method, path, body)
+    if got is .Err(x) {
+        // the server closed it while idle: end of file (Closed), or EPIPE / ECONNRESET (Sys)
+        let stale = c.reused && r.status == 0 && (x.e == .Closed || x.e == .Sys)
+        release(mut a, mut r)
+        if !stale { fail x }
+    } else { return move r }
+    let c2 = open(mut a, cfg.url)?
+    let r2 = awl.http.Response.init(c2.fd)
+    r2.tls = cfg.url.tls
+    let again = try send_head(mut a, cfg, mut r2, method, path, body)
+    if again is .Err(x) {
+        release(mut a, mut r2)
+        fail x
+    }
+    return move r2
 }
 
 // zig: llm.zig:315-318
 priv fn send_head(mut a: awl.app.App, cfg: Cfg, mut r: awl.http.Response, method: [u8], path: [u8], body: [[u8]]) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    let key: Option<[u8]> = if cfg.key is .Some(k) { .Some(k) } else { .None }
+    awl.http.send(mut a, r.fd, cfg.url, method, path, key, body, true)?
+    r.read_head(mut a)?
 }
 
 /// One chat request: `body` is the request's JSON in pieces; the reply streams into `t`.
 /// `cfg`, `body` and `t` are not places of `a` (CONVENTIONS 5.5: the agent takes them out).
 // zig: llm.zig:320-380
 pub fn stream(mut a: awl.app.App, cfg: Cfg, body: [[u8]], mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed }
+    a.llm.last_status = 0
+    a.llm.retry_ms = .None
+    a.llm.spent = false
+    a.llm.template_err = false
+    a.llm.err_event = false
+    a.llm.lasting = false
+    a.llm.key = cfg.key.clone() ?? []
+    let r = request(mut a, cfg, "POST", "/chat/completions", body)?
+    let got = try stream_reply(mut a, mut r, mut t)
+    release(mut a, mut r) // Zig: `defer release(&r)`
+    got?
+}
+/// The part of `stream` that Zig's `defer release(&r)` covers.
+// zig: llm.zig:330-380
+priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+    if r.status != 200 {
+        let eb = awl.buf.Buf.init(4096)
+        eb.print("HTTP {d}: ", [.U(r.status.to_u64())])
+        while r.body(mut a)? is .Some(b) {
+            eb.add(b)
+            if eb.full() { break }
+        }
+        set_detail(mut a, eb.items())
+        a.llm.last_status = r.status
+        a.llm.retry_ms = if r.retry_ms is .Some(ms) { .Some(ms) } else { hint_ms(eb.items()) }
+        a.llm.spent = quota_gone(eb.items()) // the whole body read: detail keeps 512 bytes, the code may come after
+        a.llm.template_err = awl.zig.index_of(eb.items(), "Jinja Exception").is_some()
+        fail awl.err.Err { e: .Status }
+    }
+    let events: u64 = 0
+    let first: Vec<u8> = [] // the first line's start, at most 200 bytes
+    while r.next_line(mut a)? is .Some(line) {
+        if first.len() == 0 && line.len() > 0 { first = line[0..std.num.min(line.len(), 200)].to_vec() }
+        if !awl.zig.starts_with(line, "data:") { continue }
+        events += 1
+        let data: Vec<u8> = awl.zig.trim(line[5..], " ").to_vec() // no view of `r` across the calls below
+        if awl.zig.eql(data, "[DONE]") {
+            // the body's end (a chunked stream's last chunk), so the connection can be kept; a body that ends
+            // only when the server closes is never kept, so it is not waited for
+            // A server that holds the stream open after [DONE] costs at most 250 ms: then the connection is
+            // dropped (not done, so not kept) and the turn goes on.
+            if r.chunked || r.left.is_some() {
+                let was = a.http.idle_ms
+                a.http.idle_ms = 250
+                let end = try drain(mut a, mut r)
+                a.http.idle_ms = was
+                if end is .Err(x) { if x.e == .Cancel { fail x } }
+            }
+            break
+        }
+        event(mut a, data, mut t)?
+        if t.overflow || t.think_cut || t.repeat != .none { break } // closing the connection makes the server stop generating
+    }
+    if events == 0 { // a 200 that is not an event stream (stream: true ignored, a proxy's page): not an empty reply
+        let tmp: [u8; 300] = [0; 300]
+        let r_ = try awl.buf.buf_print(mut tmp, "the server sent no event stream (not SSE): {s}", [.S(first)])
+        match r_ {
+            .Ok(n) => set_detail(mut a, tmp[0..n]),
+            .Err(_) => set_detail(mut a, "no event stream"),
+        }
+        fail awl.err.Err { e: .Server }
+    }
+}
+/// The rest of a body, unread. Zig: `while (r.body() catch ..) |_| {}`.
+// zig: llm.zig:363-366
+priv fn drain(mut a: awl.app.App, mut r: awl.http.Response) needs { awl.os.Os } fails { awl.err.Err } {
+    while r.body_span(mut a)?.is_some() {}
 }
 
-/// A token count as the server gave it, 32 bits at most.
+/// A token count as the server gave it, 32 bits at most: every sum and product made of counts (the
+/// budget, the meter, the context's share) stays far inside 64.
 // zig: llm.zig:382-386
 priv fn token_count(n: awl.jint.Int) -> u64 {
     std.num.min(n.v, 4294967295)
 }
 
-/// One SSE event's data into `t` (the typed parse of Zig's `Chunk`, llm.zig:112-138, written out
-/// with the awl.js steps). Calls awl.agents.beat, awl.ui.reasoning / content / forming.
-// zig: llm.zig:388-480
-priv fn event(mut a: awl.app.App, data: [u8], mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Server }
+/// Zig: the item of `Chunk.choices[].delta.tool_calls`. `function` is `has_function` + `name` +
+/// `arguments`; `extra_content.google.thought_signature` is `sig`, null at any level.
+priv struct CallDelta {
+    pub index: Option<u64> = .None
+    pub id: Option<Vec<u8>> = .None
+    pub has_function: bool = false
+    pub name: Option<Vec<u8>> = .None
+    pub arguments: Option<Vec<u8>> = .None
+    pub sig: Option<Vec<u8>> = .None
+}
+/// Zig: `Chunk.choices[].delta`. `tool_calls` null and empty say the same.
+priv struct Delta {
+    pub content: Option<Vec<u8>> = .None
+    pub reasoning_content: Option<Vec<u8>> = .None
+    pub reasoning: Option<Vec<u8>> = .None
+    pub tool_calls: Vec<CallDelta>
+}
+priv struct Choice {
+    pub delta: Delta
+    pub finish_reason: Option<Vec<u8>> = .None
+}
+/// Zig: `Chunk.usage`; the two details structs are their one field, null at either level.
+priv struct Usage {
+    pub prompt_tokens: awl.jint.Int
+    pub completion_tokens: awl.jint.Int
+    pub reasoning_tokens: Option<awl.jint.Int> = .None
+    pub cached_tokens: Option<awl.jint.Int> = .None
+    pub prompt_cache_hit_tokens: Option<awl.jint.Int> = .None
+}
+/// One SSE event. Zig's `error: ?struct { message }` is `has_error` + `message`.
+// zig: llm.zig:112-138
+priv struct Chunk {
+    pub choices: Vec<Choice>
+    pub usage: Option<Usage> = .None
+    pub has_error: bool = false
+    pub message: Option<Vec<u8>> = .None
+}
+priv fn opt_str(mut sc: awl.js.Scanner, s: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
+    if awl.js.parse_null(mut sc, s)? { return .None }
+    let x = awl.jint.Str.json_parse(mut sc, s)?
+    return .Some(move x.v)
+}
+priv fn opt_int(mut sc: awl.js.Scanner, s: [u8]) -> Option<awl.jint.Int> fails { awl.err.Err } {
+    if awl.js.parse_null(mut sc, s)? { return .None }
+    return .Some(awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?)
+}
+/// `?struct { FIELD: ?Str = null }`: FIELD's text, null at either level.
+priv fn opt_in_str(mut sc: awl.js.Scanner, s: [u8], name: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
+    if awl.js.parse_null(mut sc, s)? { return .None }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    let out: Option<Vec<u8>> = .None
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, name) {
+            awl.js.once(mut seen, 0)?
+            out = opt_str(mut sc, s)?
+        } else { sc.skip_value(s)? }
+    }
+    return move out
+}
+/// `?struct { FIELD: ?Int(u64) = null }`: FIELD's number, null at either level.
+priv fn opt_in_int(mut sc: awl.js.Scanner, s: [u8], name: [u8]) -> Option<awl.jint.Int> fails { awl.err.Err } {
+    if awl.js.parse_null(mut sc, s)? { return .None }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    let out: Option<awl.jint.Int> = .None
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, name) {
+            awl.js.once(mut seen, 0)?
+            out = opt_int(mut sc, s)?
+        } else { sc.skip_value(s)? }
+    }
+    return out
+}
+priv fn parse_call_delta(mut sc: awl.js.Scanner, s: [u8]) -> CallDelta fails { awl.err.Err } {
+    let c = CallDelta {}
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, "index") {
+            awl.js.once(mut seen, 0)?
+            let n = opt_int(mut sc, s)?
+            c.index = if n is .Some(x) { .Some(x.v) } else { .None }
+        } else if awl.zig.eql(key, "id") {
+            awl.js.once(mut seen, 1)?
+            c.id = opt_str(mut sc, s)?
+        } else if awl.zig.eql(key, "function") {
+            awl.js.once(mut seen, 2)?
+            if !awl.js.parse_null(mut sc, s)? {
+                c.has_function = true
+                let k: Vec<u8> = []
+                let fseen: u64 = 0
+                awl.js.object_begin(mut sc, s)?
+                while awl.js.next_field(mut sc, s, mut k)? {
+                    if awl.zig.eql(k, "name") {
+                        awl.js.once(mut fseen, 0)?
+                        c.name = opt_str(mut sc, s)?
+                    } else if awl.zig.eql(k, "arguments") {
+                        awl.js.once(mut fseen, 1)?
+                        c.arguments = opt_str(mut sc, s)?
+                    } else { sc.skip_value(s)? }
+                }
+            }
+        } else if awl.zig.eql(key, "extra_content") {
+            awl.js.once(mut seen, 3)?
+            if !awl.js.parse_null(mut sc, s)? {
+                let k: Vec<u8> = []
+                let xseen: u64 = 0
+                awl.js.object_begin(mut sc, s)?
+                while awl.js.next_field(mut sc, s, mut k)? {
+                    if awl.zig.eql(k, "google") {
+                        awl.js.once(mut xseen, 0)?
+                        c.sig = opt_in_str(mut sc, s, "thought_signature")?
+                    } else { sc.skip_value(s)? }
+                }
+            }
+        } else { sc.skip_value(s)? }
+    }
+    return move c
+}
+priv fn parse_delta(mut sc: awl.js.Scanner, s: [u8]) -> Delta fails { awl.err.Err } {
+    let d = Delta { tool_calls: [] }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, "content") {
+            awl.js.once(mut seen, 0)?
+            d.content = opt_str(mut sc, s)?
+        } else if awl.zig.eql(key, "reasoning_content") {
+            awl.js.once(mut seen, 1)?
+            d.reasoning_content = opt_str(mut sc, s)?
+        } else if awl.zig.eql(key, "reasoning") {
+            awl.js.once(mut seen, 2)?
+            d.reasoning = opt_str(mut sc, s)?
+        } else if awl.zig.eql(key, "tool_calls") {
+            awl.js.once(mut seen, 3)?
+            if !awl.js.parse_null(mut sc, s)? {
+                awl.js.array_begin(mut sc, s)?
+                while awl.js.array_next(mut sc, s)? {
+                    let c = parse_call_delta(mut sc, s)?
+                    d.tool_calls.push(move c)
+                }
+            }
+        } else { sc.skip_value(s)? }
+    }
+    return move d
+}
+priv fn parse_choice(mut sc: awl.js.Scanner, s: [u8]) -> Choice fails { awl.err.Err } {
+    let c = Choice { delta: Delta { tool_calls: [] } }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, "delta") {
+            awl.js.once(mut seen, 0)?
+            c.delta = parse_delta(mut sc, s)?
+        } else if awl.zig.eql(key, "finish_reason") {
+            awl.js.once(mut seen, 1)?
+            c.finish_reason = opt_str(mut sc, s)?
+        } else { sc.skip_value(s)? }
+    }
+    return move c
+}
+priv fn parse_usage(mut sc: awl.js.Scanner, s: [u8]) -> Usage fails { awl.err.Err } {
+    let u = Usage { prompt_tokens: awl.jint.Int { v: 0 }, completion_tokens: awl.jint.Int { v: 0 } }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, "prompt_tokens") {
+            awl.js.once(mut seen, 0)?
+            u.prompt_tokens = awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
+        } else if awl.zig.eql(key, "completion_tokens") {
+            awl.js.once(mut seen, 1)?
+            u.completion_tokens = awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
+        } else if awl.zig.eql(key, "completion_tokens_details") {
+            awl.js.once(mut seen, 2)?
+            u.reasoning_tokens = opt_in_int(mut sc, s, "reasoning_tokens")?
+        } else if awl.zig.eql(key, "prompt_tokens_details") { // OpenAI, OpenRouter, vLLM
+            awl.js.once(mut seen, 3)?
+            u.cached_tokens = opt_in_int(mut sc, s, "cached_tokens")?
+        } else if awl.zig.eql(key, "prompt_cache_hit_tokens") { // DeepSeek
+            awl.js.once(mut seen, 4)?
+            u.prompt_cache_hit_tokens = opt_int(mut sc, s)?
+        } else { sc.skip_value(s)? }
+    }
+    return u
+}
+/// Zig: `std.json.parseFromSliceLeaky(Chunk, alloc, data, .{ .ignore_unknown_fields = true })`.
+// zig: llm.zig:112-138, 397-400
+priv fn parse_chunk(s: [u8]) -> Chunk fails { awl.err.Err } {
+    let sc = awl.js.Scanner.init_complete_input()
+    let c = Chunk { choices: [] }
+    let key: Vec<u8> = []
+    let seen: u64 = 0
+    awl.js.object_begin(mut sc, s)?
+    while awl.js.next_field(mut sc, s, mut key)? {
+        if awl.zig.eql(key, "choices") {
+            awl.js.once(mut seen, 0)?
+            awl.js.array_begin(mut sc, s)?
+            while awl.js.array_next(mut sc, s)? {
+                let ch = parse_choice(mut sc, s)?
+                c.choices.push(move ch)
+            }
+        } else if awl.zig.eql(key, "usage") {
+            awl.js.once(mut seen, 1)?
+            if !awl.js.parse_null(mut sc, s)? { c.usage = .Some(parse_usage(mut sc, s)?) }
+        } else if awl.zig.eql(key, "error") {
+            awl.js.once(mut seen, 2)?
+            if awl.js.parse_null(mut sc, s)? { continue }
+            c.has_error = true
+            let k: Vec<u8> = []
+            let eseen: u64 = 0
+            awl.js.object_begin(mut sc, s)?
+            while awl.js.next_field(mut sc, s, mut k)? {
+                if awl.zig.eql(k, "message") {
+                    awl.js.once(mut eseen, 0)?
+                    c.message = opt_str(mut sc, s)?
+                } else { sc.skip_value(s)? }
+            }
+        } else { sc.skip_value(s)? }
+    }
+    awl.js.end_of_document(mut sc, s)?
+    return move c
+}
+priv fn has_text(x: Option<Vec<u8>>) -> bool {
+    if x is .Some(s) { return s.len() > 0 }
+    return false
 }
 
-/// A call's arguments loop for this many bytes, whatever the tool: the reply is stopped.
+/// One SSE event's data into `t`.
+// zig: llm.zig:388-480
+priv fn event(mut a: awl.app.App, data: [u8], mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+    awl.agents.beat(mut a)
+    let c = parse_chunk(data) ?? {
+        set_detail(mut a, data)
+        fail awl.err.Err { e: .Server }
+    }
+    if c.has_error {
+        if c.message is .Some(x) { set_detail(mut a, x) } else { set_detail(mut a, data) }
+        a.llm.err_event = true
+        a.llm.retry_ms = hint_ms(data)
+        a.llm.spent = quota_gone(data)
+        fail awl.err.Err { e: .Server }
+    }
+    if c.usage is .Some(u) {
+        t.prompt_tokens = token_count(u.prompt_tokens)
+        t.completion_tokens = token_count(u.completion_tokens)
+        if u.reasoning_tokens is .Some(x) { t.reasoning_tokens = token_count(x) }
+        if u.cached_tokens is .Some(x) { t.cached_tokens = token_count(x) }
+        if u.prompt_cache_hit_tokens is .Some(x) { t.cached_tokens = token_count(x) }
+    }
+    for ch in c.choices {
+        choice(mut a, ch, mut t)?
+        if t.overflow || t.think_cut || t.repeat != .none { return } // where Zig returns from inside its loop
+    }
+}
+/// One choice of an event (Zig: the body of event's loop). A `return` that ends the event in Zig is
+/// always one that has set `overflow`, `think_cut` or `repeat`.
+// zig: llm.zig:418-479
+priv fn choice(mut a: awl.app.App, ch: Choice, mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+    let on = a.llm.repeat_on
+    // Zig: d.reasoning_content orelse d.reasoning
+    let has_rs = ch.delta.reasoning_content.is_some() || ch.delta.reasoning.is_some()
+    let rs_text = if ch.delta.reasoning_content.is_some() { has_text(ch.delta.reasoning_content) } else { has_text(ch.delta.reasoning) }
+    // A role-only or empty delta comes before the server has generated anything: not the first token.
+    if ch.delta.tool_calls.len() > 0 || rs_text || has_text(ch.delta.content) {
+        t.last_ns = awl.sys.now_ns()
+        if t.first_ns == 0 { t.first_ns = t.last_ns }
+    }
+    if has_rs {
+        let s: Vec<u8> = (if ch.delta.reasoning_content.is_some() { ch.delta.reasoning_content.clone() } else { ch.delta.reasoning.clone() }) ?? []
+        t.reasoning_bytes += s.len()
+        t.reasoning.add(s)
+        awl.ui.reasoning(mut a, s)
+        if a.llm.think_max > 0 && t.reasoning_bytes > a.llm.think_max && t.n == 0 && t.content.len() == 0 {
+            t.think_cut = true
+            return
+        }
+        if stuck(on, mut t, .reasoning) { return }
+    }
+    if ch.delta.content is .Some(s) {
+        if s.len() > 0 {
+            t.content.add(s)
+            awl.ui.content(mut a, s)
+            if stuck(on, mut t, .content) { return }
+        }
+    }
+    for tc in ch.delta.tool_calls {
+        // No index (Gemini, some others): a delta with a new id, or a name when the last call has one
+        // already (Gemini sends each call whole, its id sometimes empty), opens the next call; the
+        // rest continue the last one.
+        // An id for a last call that has none yet is that call's id, arriving after its name.
+        let new_id = false
+        if tc.id is .Some(id) { new_id = id.len() > 0 && t.n > 0 && t.calls[t.n - 1].id.n > 0 && !awl.zig.eql(t.calls[t.n - 1].id.get(), id) }
+        let named = has_text(tc.name)
+        let new_name = named && t.n > 0 && t.calls[t.n - 1].name.n > 0
+        let i: u64 = if tc.index is .Some(x) { x } else if t.n == 0 { 0 } else if new_id || new_name { t.n } else { t.n - 1 }
+        if i >= max_calls {
+            t.overflow = true
+            return
+        }
+        if i >= t.n { t.n = i + 1 }
+        let fits = true
+        if tc.id is .Some(id) { if t.calls[i].id.n == 0 { fits = t.calls[i].id.add(id) } }
+        if tc.sig is .Some(sg) { t.calls[i].sig.add(sg) }
+        if tc.has_function {
+            if tc.name is .Some(n) { fits = t.calls[i].name.add(n) && fits }
+            if tc.arguments is .Some(x) {
+                t.calls[i].args.add(x)
+                if fits && stuck_call(on, mut t, i) { return }
+            }
+            awl.ui.forming(mut a, t.calls[i].name.get(), t.calls[i].args.len())
+        }
+        if !fits { // nothing a tool call needs is this long: a broken or hostile server
+            set_detail(mut a, "a tool call id or name longer than 1 MB")
+            a.llm.lasting = true
+            fail awl.err.Err { e: .Server }
+        }
+    }
+    if ch.finish_reason is .Some(f) { if awl.zig.eql(f, "length") { t.length_cut = true } }
+}
+
+/// A call's arguments loop for this many bytes, whatever the tool: the reply is stopped. High on
+/// purpose, since a call can carry any data (zeros, a table's blank rows): twice what Linux takes as
+/// one bash command, so repetition that a command could still carry runs, while a loop with no end
+/// is stopped.
 pub const rep_args: u64 = 262144
 
 /// After the arguments of call `ci` of `t` grew: stop the stream when they are stuck repeating,
-/// before any call of the reply runs. `on`: a.llm.repeat_on.
+/// before any call of the reply runs. Either the repeated run is rep_args long, or a bash command
+/// ends in a loop and is already too long to start. `on`: a.llm.repeat_on.
 // zig: llm.zig:490-503
 priv fn stuck_call(on: bool, mut t: Turn, ci: u64) -> bool needs { awl.os.Os } {
-    false
+    let argv_max = 32 * awl.os.L.page_size().to_u64()
+    let bash = awl.zig.eql(t.calls[ci].name.get(), "bash")
+    let len = t.calls[ci].args.len()
+    let floor: u64 = if bash { std.num.min(argv_max, rep_args) } else { rep_args }
+    if !on || len < std.num.max(floor, t.calls[ci].rep_next) { return false }
+    t.calls[ci].rep_next = len + rep_span
+    let l = looping(t.calls[ci].args.items()) ?? return false
+    let w: Where = if bash && too_large(t.calls[ci].args.items(), argv_max) { .bash } else if len - l.start >= rep_args { .args } else { return false }
+    t.repeat = w
+    t.repeat_block = l.block
+    return true
 }
 
-/// Bash receives the command as one argv entry. Linux limits it to 32 pages including NUL.
+/// Bash receives the command as one argv entry. Linux limits it to 32 pages including NUL. Only
+/// count the first command string, conservatively counting JSON escapes, so even a long encoded
+/// fixture can still run.
 // zig: llm.zig:505-538
 priv fn too_large(args: [u8], limit: u64) -> bool {
-    false
+    let ws = " \t\n\r"
+    let rest: [u8] = awl.zig.trim_left(args, ws)
+    if rest.len() == 0 || rest[0] != '{' { return false }
+    loop {
+        rest = awl.zig.trim_left(rest[1..], ws)
+        if rest.len() == 0 || rest[0] != '"' { return false }
+        let end = value_end(rest, 0) ?? return false
+        let command = awl.zig.eql(rest[0..end], "\"command\"")
+        rest = awl.zig.trim_left(rest[end..], ws)
+        if rest.len() == 0 || rest[0] != ':' { return false }
+        rest = awl.zig.trim_left(rest[1..], ws)
+        if command {
+            if rest.len() == 0 || rest[0] != '"' { return false }
+            rest = rest[1..]
+            break
+        }
+        let ve = value_end(rest, 0) ?? return false
+        rest = awl.zig.trim_left(rest[ve..], ws)
+        if rest.len() == 0 || rest[0] != ',' { return false }
+    }
+    let count: u64 = 0
+    while rest.len() != 0 {
+        if rest[0] == '"' { break }
+        let n: u64 = if rest[0] != '\\' { 1 } else if rest.len() > 1 && rest[1] == 'u' { 6 } else { 2 }
+        if rest.len() < n { break }
+        rest = rest[n..]
+        count += 1
+        if count >= limit { return true }
+    }
+    return false
 }
 
-// A reply stuck in a loop (AWL_REPEAT): llm.zig:551-561
+// A reply stuck in a loop (AWL_REPEAT): the tail of its reasoning or text is one block of at least
+// rep_block bytes back to back, rep_copies times or more, over at least rep_span bytes. Prose, tables
+// and code repeat lines, not kilobytes of the same passage word for word; a loop runs on to the token
+// cap (a Qwen reply ran 69K tokens). The span's floor keeps a short line said many times (a log's
+// same line, a zero-filled array) under it. llm.zig:551-561
 pub const rep_block: u64 = 200
 pub const rep_copies: u64 = 4
 pub const rep_span: u64 = 4096
 /// The span for a block made of a shorter unit (a JSON array of one object, a blank grid).
 pub const rep_span_short: u64 = 16384
-/// The longest block looked for.
+/// The longest block looked for (a looping paragraph is a few hundred bytes to 2 KB).
 priv const rep_max: u64 = 8192
-/// Bytes between looks.
+/// Bytes between looks: each costs about rep_max, so the stream pays about 16 times its length.
 priv const rep_every: u64 = 512
 priv const rep_needle: u64 = 32
 
-/// After `t.reasoning` (w == .reasoning) or `t.content` (w == .content) grew: stop the stream
-/// when its tail is stuck repeating (no call started yet), cutting it after the block's first
-/// copy. `on`: a.llm.repeat_on.
+/// After `t.reasoning` or `t.content` (by `w`) grew: stop the stream when its tail is stuck
+/// repeating (no call started yet: a call's text is not looked at), cutting that buffer after the
+/// block's first copy. `on`: a.llm.repeat_on.
 // zig: llm.zig:563-583
 priv fn stuck(on: bool, mut t: Turn, w: Where) -> bool {
-    false
+    let k = w.code() - 1
+    let len = if w == .reasoning { t.reasoning.len() } else { t.content.len() }
+    if !on || t.n > 0 || len < t.rep_next[k] { return false }
+    t.rep_next[k] = len + rep_every
+    let l = (if w == .reasoning { looping(t.reasoning.items()) } else { looping(t.content.items()) }) ?? return false
+    let keep = if w == .reasoning { cut_at(t.reasoning.items(), l) } else { cut_at(t.content.items(), l) }
+    t.repeat_cut += len - keep // generated (and billed) but not kept: the token estimate counts it
+    if w == .reasoning { t.reasoning.truncate(keep) } else { t.content.truncate(keep) }
+    t.repeat = w
+    t.repeat_block = l.block
+    return true
+}
+/// Where `stuck` cuts `x`. Any rotation of the block repeats, so the run may start a few bytes into
+/// the text before it (". " before a copy that ends ". "): the cut moves on to just after a space
+/// or newline, 64 bytes at most, then a whole character.
+// zig: llm.zig:570-577
+priv fn cut_at(x: [u8], l: Loop) -> u64 {
+    let keep = l.start + l.block
+    let m: u64 = 0
+    while keep < x.len() && m < 64 && !awl.zig.is_whitespace(x[keep - 1]) {
+        keep += 1
+        m += 1
+    }
+    if m == 64 && !awl.zig.is_whitespace(x[keep - 1]) { keep -= 64 }
+    while keep < x.len() && x[keep] & 0xC0 == 0x80 { keep += 1 }
+    return keep
 }
 
 /// start: where the repeated run begins.
@@ -363,8 +897,33 @@ pub struct Loop {
     pub start: u64
 }
 
-/// The tail of `b` is one block repeated: the block's length and where the run of copies starts.
+/// The tail of `b` is one block repeated (the rule above): the block's length and where the run of
+/// copies starts. Candidate lengths are the distances back to earlier copies of the last rep_needle
+/// bytes, shortest first.
 // zig: llm.zig:587-614
 pub fn looping(b: [u8]) -> Option<Loop> {
-    .None
+    let n = b.len()
+    if n < rep_span { return .None }
+    let end = n - rep_needle
+    let needle = b[end..]
+    let lo = end.saturating_sub(rep_max)
+    let at = n - rep_block // an earlier copy must start rep_block or more before `end`
+    for _ in 0..256 {
+        let i = lo + (awl.zig.last_index_of(b[lo..at], needle) ?? return .None)
+        let p = end - i
+        let span = std.num.max(rep_copies * p, rep_span)
+        if span > n { return .None } // a longer block needs a longer span still
+        if awl.zig.eql(b[n - span + p..], b[n - span..n - p]) {
+            // A block whose own period is under rep_block (one byte, "ab", a JSON object or a grid row said over
+            // and over) is what a table, a fixture or ASCII art is made of: a loop only past rep_span_short.
+            let q: u64 = 1
+            while q < rep_block && !awl.zig.eql(b[n - span + q..], b[n - span..n - q]) { q += 1 }
+            if q < rep_block && (n < rep_span_short || !awl.zig.eql(b[n - rep_span_short + q..], b[n - rep_span_short..n - q])) { return .None }
+            let s = n - span
+            while s > 0 && b[s - 1] == b[s - 1 + p] { s -= 1 }
+            return .Some(Loop { block: p, start: s })
+        }
+        at = i + rep_needle - 1
+    }
+    return .None
 }

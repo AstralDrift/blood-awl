@@ -1,0 +1,276 @@
+/// Tests of awl.llm's second unit (src/llm_text.blood): the four of src/llm.zig:984-1155, a
+/// differential against the Zig code (scripts/zigref-llm.zig), and the listing read over a socket.
+namespace awl.llm
+
+/// Zig: the test's `T.name` ("" for null; no call has an empty name).
+priv fn t_name(text: [u8]) -> Vec<u8> {
+    if text_tool_call(text) is .Some(c) { return c.name.clone() }
+    return []
+}
+/// Zig: the test's `T.format`.
+priv fn t_format(text: [u8]) -> Vec<u8> {
+    if text_tool_call(text) is .Some(c) { return c.format.clone() }
+    return []
+}
+
+// zig: llm.zig:984-1060
+test "textToolCall: a call written into the text that ends the reply" {
+    // Hermes / Qwen
+    assert awl.zig.eql(t_name("Let me run the tests.\n<tool_call>\n{\"name\": \"bash\", \"arguments\": {\"command\": \"make\"}}\n</tool_call>\n"), "bash")
+    assert awl.zig.eql(t_format("<tool_call>{\"name\":\"read\",\"arguments\":{\"path\":\"a\"}}</tool_call>"), "tool_call")
+    assert awl.zig.eql(t_name("<tool_call>{\"name\": \"read\", \"arguments\": {\"path\": \"a\""), "read") // cut short: still the end of the reply
+    assert awl.zig.eql(t_name("<tool_call>\n{\"name\": \"read\", \"arguments\": {}}"), "read") // no closing tag, the object ends the reply
+    assert awl.zig.eql(t_name("<tool_call>\n{\"name\": \"read\"}\n</tool_call>\n<tool_call>\n{\"name\": \"edit\"}\n</tool_call>"), "edit") // the last one
+    assert awl.zig.eql(t_name("<tool_call>\n{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": {}}}\n</tool_call>"), "bash") // OpenAI-shaped
+    // Qwen3-Coder, with and without <tool_call> around it
+    assert awl.zig.eql(t_name("I will check.\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>"), "bash")
+    assert awl.zig.eql(t_format("<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>"), "function")
+    assert awl.zig.eql(t_name("<tool_call>\n<function=write>\n<parameter=path>\na.txt\n</parameter>\n</function>\n</tool_call>"), "write")
+    assert awl.zig.eql(t_format("<tool_call>\n<function=write>\n</function>\n</tool_call>"), "tool_call+function")
+    assert awl.zig.eql(t_name("<function=write>\n<parameter=content>\nsee <function=foo> in the docs\n</parameter>\n</function>"), "write") // a value naming another
+    assert awl.zig.eql(t_name("Mentions <tool_call> tags.\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>"), "bash")
+    // a bare JSON object on its own lines, in a code fence too
+    assert awl.zig.eql(t_name("Running it now.\n{\"name\": \"bash\", \"arguments\": {\"command\": \"pytest\"}}"), "bash")
+    assert awl.zig.eql(t_format("```json\n{\n  \"name\": \"read\",\n  \"parameters\": {\"path\": \"x\"}\n}\n```\n"), "json")
+    assert awl.zig.eql(t_name("{\"name\": \"bash\", \"arguments\": {}}\n{\"name\": \"read\", \"arguments\": {\"path\": \"a\"}}"), "read") // the last line
+    assert awl.zig.eql(t_name("{\"name\": \"bash\", \"arguments\": {\"command\": \"echo '}'\"}}"), "bash") // a brace in a string
+    // GLM, Mistral's [TOOL_CALLS], a bare array, a call before </think>, <function= after text on its line
+    assert awl.zig.eql(t_name("<tool_call>bash\n<arg_key>command</arg_key>\n<arg_value>ls</arg_value>\n</tool_call>"), "bash")
+    assert awl.zig.eql(t_format("<tool_call>read\n<arg_key>path</arg_key>\n<arg_value>a</arg_value>\n</tool_call>"), "tool_call+glm")
+    assert awl.zig.eql(t_name("[TOOL_CALLS][{\"name\": \"bash\", \"arguments\": {\"command\": \"ls\"}}]"), "bash")
+    assert awl.zig.eql(t_name("Checking.\n[{\"name\": \"bash\", \"arguments\": {}}, {\"name\": \"read\", \"arguments\": {\"path\": \"a\"}}]"), "read")
+    assert awl.zig.eql(t_name("<think>plan\n<tool_call>\n{\"name\": \"bash\", \"arguments\": {}}\n</tool_call>\n</think>"), "bash")
+    assert awl.zig.eql(t_name("Let me check.<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>"), "bash")
+    assert awl.zig.eql(t_name("<function=write>\n<parameter=content>\n<function=foo>\n</parameter>\n</function>"), "write") // a line in a value naming another
+    // an argument's value that holds the format's own tags; Mistral v11; Llama 3
+    assert awl.zig.eql(t_name("<tool_call>{\"name\":\"write\",\"arguments\":{\"content\":\"<tool_call>x</tool_call>\"}}</tool_call>"), "write")
+    assert awl.zig.eql(t_name("<tool_call>\n<function=write>\n<parameter=content>\nfoo <tool_call> bar\n</parameter>\n</function>\n</tool_call>"), "write")
+    assert awl.zig.eql(t_name("<tool_call>bash\n<arg_key>command</arg_key>\n<arg_value>see <tool_call> here</arg_value>\n</tool_call>"), "bash")
+    assert awl.zig.eql(t_name("<function=write>\n<parameter=content>\na </function> b\n</parameter>\n</function>"), "write")
+    assert awl.zig.eql(t_name("[TOOL_CALLS]bash[ARGS]{\"command\": \"ls\"}"), "bash")
+    assert awl.zig.eql(t_name("<|python_tag|>{\"name\": \"bash\", \"parameters\": {\"command\": \"ls\"}}"), "bash")
+    assert text_tool_call("<tool_call>{\"name\": \"bash\"}</tool_call> was the old format.\n<tool_call>not a call</tool_call>").is_none() // an example, prose, then a tag
+    assert text_tool_call("GLM writes <tool_call>bash<arg_key>command</arg_key><arg_value>ls</arg_value></tool_call> and the value closes it. A placeholder: <tool_call>NAME ... </arg_value></tool_call>").is_none()
+    assert text_tool_call("Example: <tool_call><function=bash><parameter=command>ls</parameter></function></tool_call>. The template is <tool_call><function={name}>...</function></tool_call>").is_none()
+    assert text_tool_call("Here is the format:\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\n\nAll tests pass; the block closes with </function>").is_none()
+    assert text_tool_call("<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\nand the placeholder form is:\n<function={name}>...</function>").is_none()
+    assert awl.zig.eql(t_name("[TOOL_CALLS] bash[ARGS]{\"command\": \"ls\"}"), "bash")
+    assert awl.zig.eql(t_name("<tool_call>write\n<arg_key>content</arg_key>\n<arg_value>see <tool_call>x</tool_call> here</arg_value>\n</tool_call>"), "write")
+    assert awl.zig.eql(t_name("<tool_call>\n<function=write>\n<parameter=content>\nfoo <tool_call>x</tool_call> bar\n</parameter>\n</function>\n</tool_call>"), "write")
+    assert text_tool_call("Here is the format:\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\n\nIt closes with </parameter></function>").is_none()
+    assert text_tool_call("<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\nNote the order:\n</parameter>\n</function>").is_none()
+    // not calls
+    assert text_tool_call("<tool_call>{\"name\": \"bash\"}</tool_call>\nThat is the format awl expects.").is_none() // prose after
+    assert text_tool_call("awl reads <tool_call>{\"name\": \"bash\"} blocks now. All tests pass.").is_none()
+    assert text_tool_call("Example:\n```\n<tool_call>{\"name\":\"bash\",\"arguments\":{\"command\":\"rm -rf build\"}}</tool_call>\n```").is_none() // fenced example
+    assert text_tool_call("The result is:\n{\"name\": \"Ada\", \"age\": 36}").is_none() // no arguments
+    assert text_tool_call("Call it like {\"name\": \"bash\", \"arguments\": {}}").is_none() // inside a sentence
+    assert text_tool_call("{\"name\": \"bash\", \"arguments\": {}}\nand then the tests pass\n{\"ok\": true}").is_none() // the last object is not a call
+    assert text_tool_call("{\"name\":\"read\",\"description\":\"Read a file\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}").is_none() // a schema
+    assert text_tool_call("{\"name\":\"read\",\"parameters\":{\"type\":\"object\"}}").is_none() // a schema without its description
+    assert text_tool_call("{\"model\": \"m\", \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"parameters\": {}}}]}").is_none() // a request body
+    assert text_tool_call("{\"users\": [{\"name\": \"agent\"}], \"arguments\": 3}").is_none() // name not at the top level
+    assert text_tool_call("type Call struct {\n\tArgs string `json:\"arguments\"`\n}").is_none()
+    assert text_tool_call("[1, 2, 3]").is_none()
+    assert text_tool_call("Results:\n[{\"name\": \"Ada\"}, {\"name\": \"Bo\"}]").is_none()
+    assert text_tool_call("<tool_call>bash and more words</tool_call>").is_none()
+    assert text_tool_call("{\"function\": {\"function\": {\"name\": \"bash\", \"arguments\": {}}}}").is_none() // one level only
+    assert text_tool_call("All 12 tests pass. Changed: src/a.py").is_none()
+    assert text_tool_call("").is_none()
+    assert text_tool_call("<tool_call>{\"name\": \"rm -rf /\"}</tool_call>").is_none() // not an identifier
+    assert text_tool_call("Use <function=bash> tags.").is_none()
+    // odd and short inputs never read past the end
+    for s in ["<tool_call>", "<function=", "<function=</function>", "</function>", "{\"name\"", "{\"name\":", "}", "]", "[", "```", "<tool_call></tool_call>", "{\"name\":\"a\",", "{\"a\":\"\\", "{\"name\":\"bash\",\"arguments\":[}", "[TOOL_CALLS]", "[TOOL_CALLS]]", "[,]", "\n}", "</think>", "[TOOL_CALLS]\nfoo}", "<|python_tag|>\n}", "[TOOL_CALLS] \n]", "[TOOL_CALLS]<|python_tag|>\n}", "[TOOL_CALLS][ARGS]{}"] { let _ = text_tool_call(s) }
+}
+
+// zig: llm.zig:1062-1084
+test "parseModels: whether a model takes images, when the listing says" {
+    // llama.cpp: a "models" list beside "data", with capabilities
+    let l = parse_models("{\"models\":[{\"name\":\"q.gguf\",\"model\":\"q.gguf\",\"capabilities\":[\"completion\"]}],\"data\":[{\"id\":\"q\"}]}", 4)?
+    assert l[0].vision == .Some(false)
+    l = parse_models("{\"models\":[{\"name\":\"q\",\"capabilities\":[\"completion\",\"multimodal\"]}],\"data\":[{\"id\":\"q\"}]}", 4)?
+    assert l[0].vision == .Some(true)
+    // OpenRouter: architecture.input_modalities
+    l = parse_models("{\"data\":[{\"id\":\"a\",\"architecture\":{\"input_modalities\":[\"text\",\"image\"]}},{\"id\":\"b\",\"architecture\":{\"input_modalities\":[\"text\"]}}]}", 4)?
+    assert l[0].vision == .Some(true)
+    assert l[1].vision == .Some(false)
+    // most servers: id, object, owned_by
+    l = parse_models("{\"data\":[{\"id\":\"qwen4_fast\",\"object\":\"model\",\"owned_by\":\"x\"}]}", 4)?
+    assert l[0].vision == .None
+    // another shape: the models are still listed, vision unknown
+    l = parse_models("{\"data\":[{\"id\":\"a\",\"architecture\":\"llama\"}],\"models\":null}", 4)?
+    assert awl.zig.eql(l[0].id, "a")
+    assert l[0].vision == .None
+    l = parse_models("{\"models\":[{\"name\":\"q\",\"capabilities\":[1,2]}],\"data\":[{\"id\":\"q\"}]}", 4)?
+    assert l[0].vision == .None
+}
+
+// zig: llm.zig:1096-1115
+test "a spent quota is told from a rate limit by its code" {
+    assert quota_gone("HTTP 429: {\"error\":{\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}")
+    assert quota_gone("{\"type\":\"error\",\"error\":{\"type\":\"FreeUsageLimitError\"}}")
+    assert quota_gone("{\"error\":{\"code\":\"organization_usage_limit_exceeded\"}}")
+    assert quota_gone("{\"error\":{\"code\":\"usage_not_included\"}}")
+    // throttles that are waited out: their messages name quotas and billing, their codes do not
+    assert !quota_gone("HTTP 429: You exceeded your current quota, please check your plan and billing details. Please retry in 33.5s.")
+    assert !quota_gone("{\"error\":{\"message\":\"Rate limit reached on requests per min. Please try again in 20s. Visit https://platform.openai.com/account/billing.\",\"type\":\"requests\",\"code\":\"rate_limit_exceeded\"}}")
+    assert !quota_gone("HTTP 429: code: insufficient_quota, as a word in the message")
+}
+
+// zig: llm.zig:1143-1155
+test "the wait an error's text names" {
+    assert hint_ms("Rate limit reached for gpt-4o. Please try again in 1.5s. Visit") == .Some(1500)
+    assert hint_ms("Please try again in 20ms.") == .Some(20)
+    assert hint_ms("please try again in 1m30s") == .Some(90000)
+    assert hint_ms("You exceeded your current quota. Please retry in 33.5s.") == .Some(33500)
+    assert hint_ms("try again in 2h") == .Some(7200000)
+    assert hint_ms("Please try again in a moment.") == .None
+    assert hint_ms("try again in 5 minutes") == .None // no unit right after the number
+    assert hint_ms("overloaded") == .None
+}
+
+// ---- the same inputs through the Zig code: scripts/zigref-llm.zig ------------------------------------
+
+priv fn one(mut g: awl.zigref.Lcg, frags: [Vec<u8>]) -> [u8] { frags[g.rnd() % frags.len()] }
+priv fn glue(mut g: awl.zigref.Lcg, mut b: awl.buf.Buf, n: u64, frags: [Vec<u8>]) {
+    for _ in 0..n { b.add(one(mut g, frags)) }
+}
+priv fn list(xs: [str]) -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in xs { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn opt(mut w: Vec<u8>, v: Option<u64>) {
+    if v is .Some(n) { awl.zig.append(mut w, awl.buf.format("{d}\n", [.U(n)])) } else { awl.zig.append(mut w, "-\n") }
+}
+priv fn bit(v: bool) -> awl.buf.Arg { .U(if v { 1 } else { 0 }) }
+
+priv fn call_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["<tool_call>", "<tool_call>", "</tool_call>", "</tool_call>", "<function=bash>", "<function=", "</function>", "</function>", "<parameter=a>", "</parameter>", "<arg_key>k</arg_key>", "<arg_value>", "</arg_value>", "[TOOL_CALLS]", "[ARGS]", "<|python_tag|>", "</think>", "```", "\n", "\n", " ", "\t", "bash", "re.ad-1", "a b", "{", "}", "[", "]", ",", ":", "\"name\":\"bash\"", "\"name\"", "\"x\"", "\"arguments\":{}", "\"arguments\"", "\"parameters\":{\"type\":\"object\"}", "\"parameters\":{\"properties\":1}", "\"parameters\":{\"a\":\"}\\\"\"}", "\"description\":1", "\"function\":{\"name\":\"f\",\"arguments\":1}", "1", "{\"name\":\"bash\",\"arguments\":{}}", "{\"name\": \"read\", \"parameters\": {\"p\": \"]\"}}", "\\", "\"", ">", "true"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn hint_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["try again in ", "Try Again IN ", "retry in ", "1", "30", ".", ".5", "2.25", "ms", "s", "m", "h", " ", "x", "99999999999999999999", "\"insufficient_quota\"", "UsageLimitError", "\""] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn cmd_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["{", "}", "\"command\"", "\"a\"", ":", ":", ",", "\"", "\"", "abc", "\\n", "\\u0061", "\\", " ", "[1,2]", "{\"command\":\"x\"}", "12", "\"command\":\"abcdefgh"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn loop_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["The same line again. ", "a", "xy", "0123456789abcdef", "\n"] { v.push(std.bytes.of_str(x)) }
+    v.push(awl.zigref.rep("Wait, no. ", 25))
+    for x in ["é", "| 1 | 2 |\n"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn id_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["\"id\":\"a\"", "\"id\":\"models/g-1\"", "\"id\":\"b\\u00e9\"", "\"id\":1", "\"id\":\"a\",\"context_length\":8192", "\"id\":\"b\",\"max_model_len\":\"4096\",\"context_length\":7", "\"id\":\"c\",\"context_length\":null", "\"id\":\"d\",\"context_length\":1.5", "\"object\":\"model\""] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn arch_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["", "", ",\"architecture\":\"llama\"", ",\"architecture\":null", ",\"architecture\":{}", ",\"architecture\":{\"x\":[1],\"input_modalities\":[\"text\",\"image\"]}", ",\"architecture\":{\"input_modalities\":[\"text\"]}", ",\"architecture\":{\"input_modalities\":\"image\"}", ",\"architecture\":{\"input_modalities\":[\"image\",{\"a\":1}]}", ",\"architecture\":{\"input_modalities\":[\"image\"],\"input_modalities\":[]}"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn named_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["{\"name\":\"a\"}", "{\"name\":\"a\",\"capabilities\":[\"vision\"]}", "{\"model\":\"b\\u00e9\",\"capabilities\":[\"completion\"]}", "{\"model\":\"models/g-1\",\"capabilities\":[\"multimodal\"]}", "{\"name\":null}", "{\"capabilities\":{\"a\":[]},\"other\":1}", "{\"capabilities\":[\"vision\"]}", "7"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+
+priv fn text_out() -> Vec<u8> {
+    let g = awl.zigref.Lcg { x: 71 }
+    let w: Vec<u8> = []
+    let b = awl.buf.Buf.init(1 << 20)
+    let calls = call_frags()
+    for _ in 0..60000 {
+        b.reset()
+        let n = g.rnd() % 14
+        glue(mut g, mut b, n, calls)
+        if text_tool_call(b.items()) is .Some(c) { awl.zig.append(mut w, awl.buf.format("{s} {s}\n", [.S(c.format), .S(c.name)])) } else { awl.zig.append(mut w, "-\n") }
+    }
+    let hints = hint_frags()
+    for _ in 0..8000 {
+        b.reset()
+        let n = g.rnd() % 9
+        glue(mut g, mut b, n, hints)
+        opt(mut w, hint_ms(b.items()))
+        awl.zig.append(mut w, awl.buf.format("{d}\n", [bit(quota_gone(b.items()))]))
+    }
+    let cmds = cmd_frags()
+    for _ in 0..8000 {
+        b.reset()
+        if g.rnd() % 4 > 0 { b.add("{") }
+        let n = g.rnd() % 10
+        glue(mut g, mut b, n, cmds)
+        let limit = 1 + g.rnd() % 8
+        awl.zig.append(mut w, awl.buf.format("{d}\n", [bit(too_large(b.items(), limit))]))
+    }
+    let loops = loop_frags()
+    for _ in 0..3000 {
+        b.reset()
+        let n = g.rnd() % 40
+        glue(mut g, mut b, n, loops)
+        let at = b.len()
+        let m = 1 + g.rnd() % 12
+        glue(mut g, mut b, m, loops)
+        let k = std.num.min(b.len() - at, 4096)
+        let unit: Vec<u8> = b.items()[at..at + k].to_vec()
+        let to = g.rnd() % 20000
+        while b.len() < to { b.add(unit) }
+        if g.rnd() % 4 == 0 { glue(mut g, mut b, 1, loops) }
+        if looping(b.items()) is .Some(l) { awl.zig.append(mut w, awl.buf.format("{d} {d}\n", [.U(l.block), .U(l.start)])) } else { awl.zig.append(mut w, "-\n") }
+    }
+    let ids = id_frags()
+    let archs = arch_frags()
+    let nameds = named_frags()
+    let ends = list(["]}", "]}", "]}", "]}", "]} ", "]", "]}x", "],\"data\":[]}", "],\"z\":{\"y\":[1,2]}}"])
+    for _ in 0..6000 {
+        b.reset()
+        b.add("{")
+        if g.rnd() % 2 == 0 {
+            b.add("\"models\":")
+            if g.rnd() % 8 == 0 { b.add("null") } else {
+                b.add("[")
+                for i in 0..g.rnd() % 3 {
+                    if i > 0 { b.add(",") }
+                    b.add(one(mut g, nameds))
+                }
+                b.add("]")
+            }
+            b.add(",")
+        }
+        b.add("\"data\":[")
+        for i in 0..g.rnd() % 4 {
+            if i > 0 { b.add(",") }
+            b.add("{")
+            if g.rnd() % 3 > 0 { b.add(ids[g.rnd() % 3]) } else { b.add(one(mut g, ids)) }
+            b.add(one(mut g, archs))
+            b.add("}")
+        }
+        b.add(one(mut g, ends))
+        let got = try parse_models(b.items(), 2)
+        match got {
+            .Ok(l) => {
+                for m in l {
+                    let vis: u64 = if m.vision is .Some(v) { if v { 1 } else { 0 } } else { 2 }
+                    awl.zig.append(mut w, awl.buf.format("{s} {d} {d};", [.S(m.id), .U(m.ctx), .U(vis)]))
+                }
+                w.push('\n')
+            },
+            .Err(e) => awl.zig.append(mut w, awl.buf.format("{s}\n", [.S(awl.err.name(e.e))])),
+        }
+    }
+    w
+}
+
+test "differential: calls written as text, waits, spent quotas, commands, loops and listings are what the Zig code makes of them" {
+    let w = text_out()
+    assert w.len() == 248751
+    assert awl.zigref.fnv1a(w) == 5957419439910795792
+}

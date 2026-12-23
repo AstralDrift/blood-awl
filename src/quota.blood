@@ -1,5 +1,12 @@
 /// awl.quota: what the user's model accounts have used and how much is left (Zig: src/quota.zig;
-/// docs/quota.md). SKELETON: types and State are final, function bodies are STUBS.
+/// docs/quota.md), read from each account's own usage APIs with the user's own login. One source so
+/// far, Google Cloud:
+///   - BigQuery: the user's tokens by day and model, from a view of the project's Vertex AI
+///     request-response logs (`usage_table`), as SESSION_USER() or `user`
+///   - Service Usage: the project's consumer quota limits for aiplatform.googleapis.com in `region`
+///   - Cloud Monitoring: the busiest minute of the last 24 h by model, and HTTP 429 counts
+/// The account file is ~/.config/awl/accounts.json (AWL_ACCOUNTS=FILE or off). Nothing is read or
+/// fetched at startup beyond that small file; nothing stays resident after a report.
 /// One unit: quota.zig:1-936; tests in src/quota_tests.blood.
 ///
 /// Parameter style: `a` / `mut a` (the module calls awl.sandbox, awl.auth, awl.http, awl.agy).
@@ -15,7 +22,17 @@
 ///   `window_name` gives Zig's @tagName, `window_from_name` is std.meta.stringToEnum.
 /// - `Report`: `days` + `n_days`, `models` + `n_models`, `quotas` + `n_quotas` are `Vec`s of at
 ///   most `max_rows`; rows OWN their key, so `strs` is gone and `keep` only cuts at 120 bytes.
-/// - `Scratch` (an arena for the JSON reader) is gone: awl.js needs no allocator.
+/// - `Scratch` (an arena for the JSON reader) is gone: awl.js needs no allocator. So are the fixed
+///   regions of `parse` (16 KB) and `failure` (8 KB): an error message with escapes that does not
+///   fit 8 KB is left out by Zig and shown (its first 400 bytes) here.
+/// - A reply is walked while the Report is written: `r.reply` is taken out and put back
+///   (`walk_rows`, `walk_quotas`, `walk_series` are the loops of the functions named beside them).
+/// - `api` is `api` + `api_call` (what Zig's `defer`s on awl.http's idle_ms and api_head cover).
+/// - `main` is `main_`: Blood refuses a call to any function named `main` (a program root).
+/// - A reply to the usage query without rows (nothing used in the window) is a report of zeros. Zig's
+///   sort loop counts from 1 to 0 there and the release build ends with a segmentation fault.
+/// - Sums and products of the servers' numbers wrap (wrapping_add, wrapping_mul), as in Zig's
+///   release build; a plain operator would end the program here.
 /// - `time_series(.., ctx, each)`: `each` is a closure handed the Report back; what Zig kept in
 ///   `ctx` are locals the closure captures.
 /// - `Gcp.region` is `region_` (a Blood keyword).
@@ -145,49 +162,303 @@ priv const usage_text: str = r#"usage: awl quota [doctor] [--window 24h|7d|30d] 
   the accounts are in ~/.config/awl/accounts.json (AWL_ACCOUNTS=FILE)
 "#
 
-// zig: quota.zig:43-45. Sets `a.quota.why` (cut as bufPrint into why_b[700]: on overflow the text is
-// "the accounts file could not be read").
-priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) { awl.app.clobber(mut a) }
-
-// zig: quota.zig:49-66
-pub fn load(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
-
-// zig: quota.zig:68-83
-priv fn read_file(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) }
-
-// zig: quota.zig:85-113 (with the local `k.v`). Errors: BadJson, NoProject, BadName. No OS.
-priv fn parse(mut a: awl.app.App, text: [u8]) fails { awl.err.Err } { awl.app.clobber(mut a) }
-
-// zig: quota.zig:116-120
-priv fn name(s: [u8], dots: bool) -> bool { false }
-
-// zig: quota.zig:123-129
-pub fn setup_hint(a: awl.app.App, mut out: awl.buf.Buf) {}
-
-// zig: quota.zig:136-149. An owner (Zig: a slice of url_b[600]). Writes a.auth.default_cmd.
-pub fn vertex_url(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } { awl.app.clobber(mut a); .None }
-
-// zig: quota.zig:160-178. An owner (Zig: tok_b[0..tok_n]); `.None`: a.quota.tok_why says why.
-priv fn token(mut a: awl.app.App, c: Gcp) -> Option<Vec<u8>> needs { awl.os.Os } { awl.app.clobber(mut a); .None }
-
-// zig: quota.zig:184-235. Fails only with Cancel.
-priv fn api(mut a: awl.app.App, c: Gcp, svc: Svc, method: [u8], target: [u8], req: [u8], mut body: awl.buf.Buf) -> u16 needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    0
+/// What went wrong with the accounts file. Cut as bufPrint into why_b[700].
+// zig: quota.zig:43-45
+priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
+    let b: [u8; 700] = [0; 700]
+    let r = try awl.buf.buf_print(mut b, f, args)
+    a.quota.why = match r {
+        .Ok(n) => b[0..n].to_vec(),
+        .Err(_) => std.bytes.of_str("the accounts file could not be read"),
+    }
 }
 
+/// Read the accounts file once. The token command in it runs as the user, outside the sandbox, so
+/// a file the model's commands could write (or swap) is not read.
+// zig: quota.zig:49-66
+pub fn load(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.quota.loaded { return }
+    a.quota.loaded = true
+    if awl.sys.getenv_in(a.sys.envp, "AWL_ACCOUNTS") is .Some(x) {
+        let v = x.to_vec()
+        if v.len() > 0 {
+            if awl.zig.eql(v, "off") {
+                note(mut a, "AWL_ACCOUNTS=off", [])
+                return
+            }
+            if v[0] != '/' || !awl.sandbox.plain_file(v) {
+                note(mut a, "AWL_ACCOUNTS must be an absolute path to a file or off, not \"{s}\"", [.S(v)])
+                return
+            }
+            a.quota.path = move v
+            read_file(mut a)
+            return
+        }
+    }
+    let path_b: [u8; 4200] = [0; 4200]
+    let n = awl.sys.config_path(a, mut path_b, "awl/accounts.json")
+    a.quota.path = path_b[0..n].to_vec()
+    read_file(mut a)
+}
+
+// zig: quota.zig:68-83
+priv fn read_file(mut a: awl.app.App) needs { awl.os.Os } {
+    let path = a.quota.path.clone()
+    if path.len() == 0 || !awl.sys.exists(path) { return }
+    if awl.sandbox.exposed(a, path) {
+        let more: [u8] = if a.sandbox.paths_only { ". Run awl quota in another folder, one that does not hold that file" } else { "" }
+        note(mut a, "{s} not read: the model's commands can write it, and its token_cmd runs outside the sandbox{s}", [.S(path), .S(more)])
+        return
+    }
+    let cfg_b: [u8; 16384] = [0; 16384] // cfg_cap
+    let got = try awl.sys.read_file(path, mut cfg_b)
+    let n: u64 = 0
+    match got {
+        .Ok(k) => { n = k },
+        .Err(_) => {
+            note(mut a, "{s}: cannot read it (or it is over 16 KB)", [.S(path)])
+            return
+        },
+    }
+    let r = try parse(mut a, cfg_b[0..n])
+    if r is .Err(x) {
+        let what: [u8] = if x.e == .NoProject { "\"gcp\" needs \"project\"" } else if x.e == .BadName { "a project, region, location or usage_table with characters other than letters, digits, - _ . (usage_table: DATASET.TABLE)" } else { "not valid JSON, or a key that is not a string" }
+        note(mut a, "{s}: {s}", [.S(path), .S(what)])
+    }
+}
+
+/// Zig's `jget(al, obj, key)`: null for a null `obj` too.
+priv fn jget(obj: Option<[u8]>, key: [u8]) -> Option<[u8]> {
+    let o = obj ?? return .None
+    return awl.mcp.get(o, key)
+}
+/// Zig's `jstr(al, v)`: null for a null `v` too.
+priv fn jstr(v: Option<[u8]>) -> Option<Vec<u8>> {
+    let x = v ?? return .None
+    return awl.mcp.str_(x)
+}
+/// `jstr(..) orelse dflt`.
+priv fn jstr_or(v: Option<[u8]>, dflt: [u8]) -> Vec<u8> {
+    if jstr(v) is .Some(x) { return x.clone() }
+    return dflt.to_vec()
+}
+
+/// A setting's text, null when it is not there. Zig: the local `k.v` of parse.
+// zig: quota.zig:93-98
+priv fn setting(o: [u8], key: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
+    let x = awl.mcp.get(o, key) ?? return .None
+    let v = awl.mcp.str_(x) ?? fail awl.err.Err { e: .BadJson } // a key that is not a string
+    return .Some(move v)
+}
+
+// zig: quota.zig:85-113
+priv fn parse(mut a: awl.app.App, text: [u8]) fails { awl.err.Err } {
+    if !awl.js.validate(text) { fail awl.err.Err { e: .BadJson } }
+    let g = awl.mcp.get(text, "gcp") ?? return
+    if awl.js.J.open(g, false).is_none() { fail awl.err.Err { e: .BadJson } }
+    let c = Gcp.init()
+    if setting(g, "project")? is .Some(v) { c.project = v.clone() }
+    if setting(g, "region")? is .Some(v) { c.region_ = v.clone() }
+    if setting(g, "location")? is .Some(v) { c.location = v.clone() }
+    if setting(g, "usage_table")? is .Some(v) { c.usage_table = v.clone() }
+    if setting(g, "user")? is .Some(v) { c.user = v.clone() }
+    if setting(g, "token_cmd")? is .Some(v) { if v.len() > 0 { c.token_cmd = v.clone() } }
+    if setting(g, "endpoint")? is .Some(v) { c.endpoint = awl.zig.trim_right(v, "/").to_vec() }
+    if c.project.len() == 0 { fail awl.err.Err { e: .NoProject } }
+    // These go into URLs and the query's FROM: plain names only.
+    if !name(c.project, false) || !name(c.region_, false) || !name(c.location, false) || (c.usage_table.len() > 0 && !name(c.usage_table, true)) { fail awl.err.Err { e: .BadName } }
+    if c.usage_table.len() > 0 && awl.zig.count(c.usage_table, ".") != 1 { fail awl.err.Err { e: .BadName } }
+    a.quota.gcp = move c
+    a.quota.have_gcp = true
+}
+
+/// Letters, digits, - and _ (and . when `dots`; a trailing * for a wildcard table), not empty.
+// zig: quota.zig:116-120
+priv fn name(s: [u8], dots: bool) -> bool {
+    if s.len() == 0 || s.len() > 200 { return false }
+    for i in 0..s.len() {
+        let ch = s[i]
+        if !(awl.zig.is_alphanumeric(ch) || ch == '-' || ch == '_' || (dots && ch == '.') || (dots && ch == '*' && i == s.len() - 1)) { return false }
+    }
+    return true
+}
+
+/// Where the accounts file goes, for a message when there is none.
+// zig: quota.zig:123-129
+pub fn setup_hint(a: awl.app.App, mut out: awl.buf.Buf) {
+    if a.quota.why.len() > 0 {
+        out.print("no account: {s}", [.S(a.quota.why)])
+        return
+    }
+    out.print("no account: write {s} with {{\"gcp\":{{\"project\":\"PROJECT\"}}}} (docs/quota.md)", [.S(if a.quota.path.len() > 0 { a.quota.path } else { "~/.config/awl/accounts.json" })])
+}
+
+// ---- AWL_URL=gcp ----
+
+/// AWL_URL=gcp: Vertex AI's OpenAI-compatible endpoint in the account's project and location, with
+/// the account's token command unless AWL_KEY or AWL_KEY_CMD is set. Null without an account. An
+/// owner (Zig: a slice of url_b[600]).
+// zig: quota.zig:136-149
+pub fn vertex_url(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+    load(mut a)
+    if !a.quota.have_gcp { return .None }
+    let c = a.quota.gcp.clone()
+    let hb: [u8; 200] = [0; 200]
+    let host: Vec<u8> = []
+    if c.endpoint.len() > 0 { host = c.endpoint.clone() } else if awl.zig.eql(c.location, "global") {
+        host = std.bytes.of_str("https://aiplatform.googleapis.com")
+    } else if awl.zig.eql(c.location, "us") || awl.zig.eql(c.location, "eu") { // the multi-regions have their own host
+        let n = awl.buf.buf_print(mut hb, "https://aiplatform.{s}.rep.googleapis.com", [.S(c.location)]) ?? return .None
+        host = hb[0..n].to_vec()
+    } else {
+        let n = awl.buf.buf_print(mut hb, "https://{s}-aiplatform.googleapis.com", [.S(c.location)]) ?? return .None
+        host = hb[0..n].to_vec()
+    }
+    if awl.sys.getenv_in(a.sys.envp, "AWL_KEY").is_none() && awl.sys.getenv_in(a.sys.envp, "AWL_KEY_CMD").is_none() { a.auth.default_cmd = .Some(c.token_cmd.clone()) }
+    let url_b: [u8; 600] = [0; 600]
+    let n = awl.buf.buf_print(mut url_b, "{s}/v1/projects/{s}/locations/{s}/endpoints/openapi", [.S(host), .S(c.project), .S(c.location)]) ?? return .None
+    return .Some(url_b[0..n].to_vec())
+}
+
+// ---- requests ----
+
+/// The account's access token: token_cmd's first line, kept 30 minutes. Null when it failed
+/// (a.quota.tok_why). An owner (Zig: tok_b[0..tok_n]).
+// zig: quota.zig:160-178
+priv fn token(mut a: awl.app.App, c: Gcp) -> Option<Vec<u8>> needs { awl.os.Os } {
+    if a.quota.tok.len() > 0 && awl.sys.wall_sec() - a.quota.tok_at < 30 * 60 { return .Some(a.quota.tok.clone()) }
+    let tok_b: [u8; 8192] = [0; 8192] // tok_cap
+    let eb: [u8; 400] = [0; 400]
+    let en: u64 = 0
+    let r = awl.auth.run(mut a, c.token_cmd, mut tok_b, mut eb, mut en)
+    let why_b: [u8; 500] = [0; 500] // tok_why_cap
+    if r.is_none() {
+        let k = try awl.buf.buf_print(mut why_b, "`{s}` failed: {s}", [.S(c.token_cmd), .S(awl.zig.trim(eb[0..en], " \r\n"))])
+        a.quota.tok_why = if k is .Ok(n) { why_b[0..n].to_vec() } else { std.bytes.of_str("token_cmd failed") }
+        return .None
+    }
+    let n = r ?? 0
+    let end = awl.zig.index_of_scalar(tok_b[0..n], '\n') ?? n
+    let line = awl.zig.trim(tok_b[0..end], " \r\t")
+    if line.len() == 0 {
+        let k = try awl.buf.buf_print(mut why_b, "`{s}` printed no token", [.S(c.token_cmd)])
+        a.quota.tok_why = if k is .Ok(m) { why_b[0..m].to_vec() } else { std.bytes.of_str("no token") }
+        return .None
+    }
+    a.quota.tok = line.to_vec()
+    a.quota.tok_at = awl.sys.wall_sec()
+    return .Some(a.quota.tok.clone())
+}
+
+/// One request to a Google API: the status (0 when there was no answer; `body` then says why) and
+/// the reply in `body`. Fails only with Cancel, for Ctrl-C.
+// zig: quota.zig:184-235
+priv fn api(mut a: awl.app.App, c: Gcp, svc: Svc, method: [u8], target: [u8], req: [u8], mut body: awl.buf.Buf) -> u16 needs { awl.os.Os } fails { awl.err.Err } {
+    body.reset()
+    let tok: Vec<u8> = []
+    if token(mut a, c) is .Some(t) { tok = t.clone() } else {
+        body.add(a.quota.tok_why)
+        return 0
+    }
+    let base: Vec<u8> = if c.endpoint.len() > 0 { c.endpoint.clone() } else { awl.buf.format("https://{s}.googleapis.com", [.S(svc_name(svc))]) }
+    let u = awl.http.parse_url(mut a, base) ?? {
+        body.print("endpoint {s} is not an http:// or https:// URL", [.S(base)])
+        return 0
+    }
+    u.base = target.to_vec()
+    let got = try awl.http.resolve(mut u)
+    if got.is_err() {
+        body.print("cannot resolve {s}", [.S(u.name)])
+        return 0
+    }
+    let keep_idle = a.http.idle_ms
+    a.http.idle_ms = 30000
+    a.http.api_head = awl.buf.format("X-Goog-User-Project: {s}\r\n", [.S(c.project)]) // at most 223 bytes (Zig: hb[300])
+    let r = try api_call(mut a, u, method, tok, req, mut body)
+    a.http.api_head = []
+    a.http.idle_ms = keep_idle
+    return r?
+}
+/// The connection, the request and the reply.
+// zig: quota.zig:206-234
+priv fn api_call(mut a: awl.app.App, u: awl.http.Url, method: [u8], tok: [u8], req: [u8], mut body: awl.buf.Buf) -> u16 needs { awl.os.Os } fails { awl.err.Err } {
+    let conn = try awl.http.connect(mut a, u)
+    let fd: i32 = -1
+    match conn {
+        .Ok(f) => { fd = f },
+        .Err(x) => {
+            if x.e == .Cancel { fail x }
+            let sep: [u8] = if x.e == .Tls { ": " } else { "" }
+            let why: [u8] = if x.e == .Tls { a.tls.detail } else { "" }
+            body.print("cannot connect to {s}{s}{s}", [.S(u.name), .S(sep), .S(why)])
+            return 0
+        },
+    }
+    let r = awl.http.Response.init(fd)
+    r.tls = u.tls
+    defer r.deinit()
+    let sent = try awl.http.send(mut a, fd, u, method, "", .Some(tok), [req], false)
+    if sent is .Err(x) {
+        if x.e == .Cancel { fail x }
+        body.print("the request to {s} failed", [.S(u.name)])
+        return 0
+    }
+    let head = try r.read_head(mut a)
+    if head is .Err(x) {
+        if x.e == .Cancel { fail x }
+        body.print("no HTTP reply from {s}", [.S(u.name)])
+        return 0
+    }
+    loop {
+        let part = try r.body_span(mut a)
+        match part {
+            .Ok(p) => {
+                let sp = p ?? break
+                if body.len() + sp.len() > 32 << 20 { break }
+                body.add(r.buf[sp.a..sp.b])
+            },
+            .Err(x) => {
+                if x.e == .Cancel { fail x }
+                body.reset()
+                body.print("the reply from {s} broke off", [.S(u.name)])
+                return 0
+            },
+        }
+    }
+    if r.status == 401 { a.quota.tok = [] } // fetched again next time
+    return r.status
+}
+
+/// Why a request failed, one line: Google's error message, with what to do for the common ones.
 // zig: quota.zig:238-256
-priv fn failure(what: [u8], status: u16, body: [u8], mut out: awl.buf.Buf) {}
+priv fn failure(what: [u8], status: u16, body: [u8], mut out: awl.buf.Buf) {
+    out.print("{s}: ", [.S(what)])
+    if status == 0 {
+        out.add(body)
+        return
+    }
+    let msg = jstr_or(jget(jget(.Some(body), "error"), "message"), "")
+    if awl.zig.index_of(body, "VPC_SERVICE_CONTROLS").is_some() || awl.zig.index_of(body, "vpcServiceControls").is_some() {
+        out.add("refused by VPC Service Controls: your organization's perimeter decides this (an access level or an ingress rule for you), not your IAM role")
+        return
+    }
+    let m = awl.zig.trim(msg[0..std.num.min(msg.len(), 400)], " \r\n")
+    out.print("HTTP {d}{s}{s}", [.U(status.to_u64()), .S(if m.len() > 0 { ": " } else { "" }), .S(m)])
+    if status == 401 { out.add(" (the token was refused: sign in again, for example `gcloud auth login`)") }
+    if status == 403 && awl.zig.index_of(msg, "quota project").is_none() { out.add(" (your account needs read access in the project: docs/quota.md lists the roles)") }
+}
+
+// ---- the report ----
 
 // zig: quota.zig:269-271
-pub fn Row.thinking(r: Row) -> u64 { r.total.saturating_sub(r.input + r.output) }
+pub fn Row.thinking(r: Row) -> u64 { r.total.saturating_sub(r.input.wrapping_add(r.output)) }
 
 // zig: quota.zig:272-277
 pub fn Row.add(mut r: Row, o: Row) {
-    r.requests += o.requests
-    r.input += o.input
-    r.output += o.output
-    r.total += o.total
+    r.requests = r.requests.wrapping_add(o.requests)
+    r.input = r.input.wrapping_add(o.input)
+    r.output = r.output.wrapping_add(o.output)
+    r.total = r.total.wrapping_add(o.total)
 }
 
 // zig: quota.zig:298-302
@@ -197,89 +468,654 @@ pub fn Report.deinit(mut r: Report) {
 }
 
 // zig: quota.zig:303-307. Owned: `s` cut at 120 bytes (Zig: appended to r.strs).
-pub fn Report.keep(mut r: Report, s: [u8]) -> Vec<u8> { s[0..std.num.min(s.len(), 120)].to_vec() }
+pub fn Report.keep(mut r: Report, s: [u8]) -> Vec<u8> { kept(s) }
+priv fn kept(s: [u8]) -> Vec<u8> { s[0..std.num.min(s.len(), 120)].to_vec() }
 
 // zig: quota.zig:308-311 (Zig: `fail`, a name Blood refuses)
-pub fn Report.fail_(mut r: Report, what: [u8], status: u16) {}
+pub fn Report.fail_(mut r: Report, what: [u8], status: u16) {
+    failure(what, status, r.reply.items(), mut r.errs)
+    r.errs.byte('\n')
+}
 
-// zig: quota.zig:315-320. Fails only with Cancel.
+/// Read every part. `quotas_only` skips BigQuery (the brief lines). Fails only with Cancel, for Ctrl-C.
+// zig: quota.zig:315-320
 pub fn read(mut a: awl.app.App, c: Gcp, w: Window, user: [u8], quotas_only: bool, mut r: Report) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
+    r.window = w
+    if !quotas_only && c.usage_table.len() > 0 { read_usage(mut a, c, w, user, mut r)? }
+    read_quotas(mut a, c, mut r)?
+    read_throttles(mut a, c, mut r)?
 }
 
 // zig: quota.zig:332-354
-priv fn usage_sql(c: Gcp, mut out: awl.buf.Buf, hours: u32, dry: bool) {}
+priv fn usage_sql(c: Gcp, mut out: awl.buf.Buf, hours: u32, dry: bool) {
+    let dot = awl.zig.index_of_scalar(c.usage_table, '.') ?? awl.zig.never()
+    out.add("{\"useLegacySql\":false,\"timeoutMs\":30000,\"parameterMode\":\"NAMED\"")
+    if dry { out.add(",\"dryRun\":true") }
+    out.add(",\"query\":")
+    let q = awl.buf.Buf.init(8 << 10)
+    q.add("SELECT FORMAT_TIMESTAMP('%Y-%m-%d', timestamp, @tz) AS day, COALESCE(labels.model, 'unknown') AS model, COUNT(1) AS requests,\n")
+    let m: [u8] = "jsonpayload_v1_inferenceresponselog.metadata."
+    let i: u64 = 0
+    for col in ["prompttokencount", "candidatestokencount", "totaltokencount"] {
+        q.print("  SUM(COALESCE(SAFE_CAST({s}{s} AS INT64), 0)){s}\n", [.S(m), .S(col), .S(if i < 2 { "," } else { "" })])
+        i += 1
+    }
+    q.print("FROM `{s}.{s}.{s}`\n", [.S(c.project), .S(c.usage_table[0..dot]), .S(c.usage_table[dot + 1..])])
+    q.add("WHERE (labels.user_id = CONCAT('user:', IF(@user_email = '', SESSION_USER(), @user_email)) OR labels.user_id = IF(@user_email = '', SESSION_USER(), @user_email))\n")
+    q.add("  AND timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @hours HOUR)\n")
+    if awl.zig.ends_with(c.usage_table, "*") { q.add("  AND _TABLE_SUFFIX >= FORMAT_DATE('%Y%m%d', DATE(TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @hours HOUR)))\n") }
+    q.add("GROUP BY day, model ORDER BY day DESC, model")
+    awl.buf.str_(mut out, q.items())
+    out.add(",\"queryParameters\":[")
+    out.print("{{\"name\":\"hours\",\"parameterType\":{{\"type\":\"INT64\"}},\"parameterValue\":{{\"value\":\"{d}\"}}}},", [.U(hours.to_u64())])
+    out.add("{\"name\":\"tz\",\"parameterType\":{\"type\":\"STRING\"},\"parameterValue\":{\"value\":\"UTC\"}},")
+    out.add("{\"name\":\"user_email\",\"parameterType\":{\"type\":\"STRING\"},\"parameterValue\":{\"value\":")
+    awl.buf.str_(mut out, c.user)
+    out.add("}}]}")
+}
 
 // zig: quota.zig:356-397
 priv fn read_usage(mut a: awl.app.App, c: Gcp, w: Window, user: [u8], mut r: Report) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
+    let cc = c.clone()
+    if user.len() > 0 { cc.user = user.to_vec() }
+    let req = awl.buf.Buf.init(64 << 10)
+    usage_sql(cc, mut req, w.hours(), false)
+    let tb: [u8; 300] = [0; 300]
+    let n = awl.buf.buf_print(mut tb, "/bigquery/v2/projects/{s}/queries", [.S(c.project)]) ?? return
+    let st = api(mut a, c, .bigquery, "POST", tb[0..n], req.items(), mut r.reply)?
+    if st != 200 {
+        r.fail_("BigQuery", st)
+        return
+    }
+    let reply = std.mem.replace(mut r.reply, awl.buf.Buf.init(0))
+    walk_rows(reply.items(), mut r)
+    r.reply = move reply
+}
+/// The rows of a query's reply.
+// zig: quota.zig:367-396
+priv fn walk_rows(body: [u8], mut r: Report) {
+    if awl.js.J.open(body, false).is_none() {
+        r.errs.add("BigQuery: a reply that is not the query's rows\n")
+        return
+    }
+    if !awl.zig.eql(awl.mcp.get(body, "jobComplete") ?? awl.zig.b(""), "true") {
+        r.errs.add("BigQuery: the query took over 30 seconds; try a shorter --window\n")
+        return
+    }
+    r.usage = true
+    let list = awl.mcp.get(body, "rows") ?? awl.zig.b("[]")
+    let rows = awl.js.J.open(list, true) ?? return
+    while rows.item(list) is .Some(rs) {
+        let f: Vec<Vec<u8>> = []
+        let cl = awl.mcp.get(list[rs.a..rs.b], "f") ?? continue
+        let cells = awl.js.J.open(cl, true) ?? continue
+        let n: u64 = 0
+        while cells.item(cl) is .Some(cs) {
+            if n < 6 { f.push(jstr_or(awl.mcp.get(cl[cs.a..cs.b], "v"), "")) }
+            n += 1
+        }
+        if n < 6 { continue }
+        let one = Row { key: [], requests: num(f[2]), input: num(f[3]), output: num(f[4]), total: num(f[5]) }
+        r.sum.add(one)
+        if f[0].len() > 0 { into(mut r.days, f[0], one) } else { into(mut r.days, "?", one) }
+        if f[1].len() > 0 { into(mut r.models, f[1], one) } else { into(mut r.models, "unknown", one) }
+    }
+    for i in 1..r.models.len() { // the biggest first (at most 64)
+        let j = i
+        while j > 0 && r.models[j - 1].total < r.models[j].total {
+            let lo = r.models[j - 1].clone()
+            r.models[j - 1] = r.models[j].clone()
+            r.models[j] = move lo
+            j -= 1
+        }
+    }
 }
 
 // zig: quota.zig:399-408. Zig: into(r, &r.days, &r.n_days, key, one); `r` was only `keep`.
-priv fn into(mut rows: Vec<Row>, key: [u8], one: Row) {}
+priv fn into(mut rows: Vec<Row>, key: [u8], one: Row) {
+    for i in 0..rows.len() {
+        if awl.zig.eql(rows[i].key, key) {
+            rows[i].add(one)
+            return
+        }
+    }
+    if rows.len() == max_rows { return }
+    let x = one.clone()
+    x.key = kept(key)
+    rows.push(move x)
+}
 
 // zig: quota.zig:410-454
 priv fn read_quotas(mut a: awl.app.App, c: Gcp, mut r: Report) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
+    let page_tok: Vec<u8> = []
+    for _ in 0..30 {
+        let tb: [u8; 1024] = [0; 1024]
+        let n = awl.buf.buf_print(mut tb, "/v1beta1/projects/{s}/services/aiplatform.googleapis.com/consumerQuotaMetrics?view=FULL&pageSize=100{s}{s}", [.S(c.project), .S(if page_tok.len() > 0 { "&pageToken=" } else { "" }), .S(page_tok)]) ?? return
+        let st = api(mut a, c, .serviceusage, "GET", tb[0..n], "", mut r.reply)?
+        if st != 200 {
+            r.fail_("Service Usage (quota limits)", st)
+            return
+        }
+        let reply = std.mem.replace(mut r.reply, awl.buf.Buf.init(0))
+        let next = walk_quotas(c, reply.items(), mut r)
+        r.reply = move reply
+        page_tok = next ?? return
+        if page_tok.len() == 0 { break }
+    }
+    read_peaks(mut a, c, mut r)?
+}
+/// One page of limits. The next page's token ("" for none, or one over 512 bytes); null where Zig
+/// returns from read_quotas.
+// zig: quota.zig:423-450
+priv fn walk_quotas(c: Gcp, body: [u8], mut r: Report) -> Option<Vec<u8>> {
+    if awl.js.J.open(body, false).is_none() {
+        r.errs.add("Service Usage (quota limits): a reply that is not a list of quotas\n")
+        return .None
+    }
+    r.quota_read = true
+    let list = awl.mcp.get(body, "metrics") ?? awl.zig.b("[]")
+    let ms = awl.js.J.open(list, true) ?? return .None
+    while ms.item(list) is .Some(sp) {
+        let m = list[sp.a..sp.b]
+        // per-minute generate-content limits: the ones a model call runs into
+        let metric = jstr(awl.mcp.get(m, "metric")) ?? continue
+        if awl.zig.index_of(metric, "generate_content").is_none() { continue }
+        let kind: [u8] = if awl.zig.index_of(metric, "input_token").is_some() { "input tokens" } else if awl.zig.index_of(metric, "output_token").is_some() { "output tokens" } else if awl.zig.index_of(metric, "token").is_some() { "tokens" } else if awl.zig.index_of(metric, "request").is_some() { "requests" } else { continue }
+        let lt = awl.mcp.get(m, "consumerQuotaLimits") ?? continue
+        let ls = awl.js.J.open(lt, true) ?? continue
+        while ls.item(lt) is .Some(lp) {
+            let l = lt[lp.a..lp.b]
+            if !awl.zig.starts_with(jstr_or(awl.mcp.get(l, "unit"), ""), "1/min") { continue }
+            let bt = awl.mcp.get(l, "quotaBuckets") ?? continue
+            let bs = awl.js.J.open(bt, true) ?? continue
+            while bs.item(bt) is .Some(bp) {
+                let b = bt[bp.a..bp.b]
+                let d = awl.mcp.get(b, "dimensions")
+                if jstr(jget(d, "region")) is .Some(reg) { if !awl.zig.eql(reg, c.region_) { continue } }
+                let lim = awl.zig.parse_i64(jstr_or(awl.mcp.get(b, "effectiveLimit"), "-1"), 10) ?? -1
+                if lim <= 0 { continue } // -1: unlimited
+                add_quota(mut r, kind, jstr_or(jget(d, "base_model"), "all models"), lim.to_u64())
+            }
+        }
+    }
+    let next = jstr_or(awl.mcp.get(body, "nextPageToken"), "")
+    if next.len() > 512 { return .Some([]) }
+    return .Some(move next)
 }
 
+/// One limit per kind and model: the smallest is the one that binds.
 // zig: quota.zig:456-465
-priv fn add_quota(mut r: Report, kind: [u8], model: [u8], lim: u64) {}
+priv fn add_quota(mut r: Report, kind: [u8], model: [u8], lim: u64) {
+    for i in 0..r.quotas.len() {
+        if awl.zig.eql(r.quotas[i].kind, kind) && awl.zig.eql(r.quotas[i].model, model) {
+            r.quotas[i].limit = std.num.min(r.quotas[i].limit, lim)
+            return
+        }
+    }
+    if r.quotas.len() == max_rows { return }
+    r.quotas.push(Quota { kind: kind.to_vec(), model: kept(model), limit: lim })
+}
 
-// zig: quota.zig:467-481. Into `out`; the length. Needs the OS for the clock (sys.wallSec).
-priv fn ts_target(c: Gcp, filter: [u8], secs: i64, period: i64, by_model: bool, mut out: [u8]) -> Option<u64> needs { awl.os.Os } { .None }
+/// Monitoring's time-series query string for `filter`, over the last `secs`, summed per `period`.
+/// Into `out`; the length. Needs the OS for the clock.
+// zig: quota.zig:467-481
+priv fn ts_target(c: Gcp, filter: [u8], secs: i64, period: i64, by_model: bool, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+    let w = awl.buf.Buf.init(16 << 10)
+    w.print("/v3/projects/{s}/timeSeries?filter=", [.S(c.project)])
+    pct(mut w, filter)
+    let s0: [u8; 24] = [0; 24]
+    let s1: [u8; 24] = [0; 24]
+    let now = awl.sys.wall_sec()
+    let n0 = awl.session.stamp((now - secs) * 1000, mut s0)
+    let n1 = awl.session.stamp(now * 1000, mut s1)
+    w.print("&interval.startTime={s}&interval.endTime={s}", [.S(s0[0..n0]), .S(s1[0..n1])])
+    w.print("&aggregation.alignmentPeriod={d}s&aggregation.perSeriesAligner=ALIGN_SUM&aggregation.crossSeriesReducer=REDUCE_SUM", [.I(period)])
+    if by_model { w.add("&aggregation.groupByFields=resource.label.model_user_id") }
+    if w.len() > out.len() { return .None }
+    awl.zig.copy(mut out[0..w.len()], w.items())
+    return .Some(w.len())
+}
 
 // zig: quota.zig:483-485
-priv fn pct(mut out: awl.buf.Buf, s: [u8]) {}
+priv fn pct(mut out: awl.buf.Buf, s: [u8]) {
+    for ch in s {
+        if awl.zig.is_alphanumeric(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~' { out.byte(ch) } else { out.print("%{X:0>2}", [.U(ch.to_u64())]) }
+    }
+}
 
-// zig: quota.zig:488-518. `each(mut r, model, peak, sum)` per series; Zig's `ctx` is what the closure captures.
+/// A time series request: each series' model label and the largest and summed point, by `each`.
+/// Zig's `ctx` is what the closure captures.
+// zig: quota.zig:488-518
 priv fn time_series(mut a: awl.app.App, c: Gcp, target: [u8], mut r: Report, each: (mut Report, [u8], u64, u64) -> ()) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    false
+    let st = api(mut a, c, .monitoring, "GET", target, "", mut r.reply)?
+    if st != 200 {
+        r.fail_("Cloud Monitoring", st)
+        return false
+    }
+    let reply = std.mem.replace(mut r.reply, awl.buf.Buf.init(0))
+    let good = walk_series(reply.items(), mut r, each)
+    r.reply = move reply
+    return good
+}
+/// The series of a reply.
+// zig: quota.zig:496-517
+priv fn walk_series(body: [u8], mut r: Report, each: (mut Report, [u8], u64, u64) -> ()) -> bool {
+    if awl.js.J.open(body, false).is_none() {
+        r.errs.add("Cloud Monitoring: a reply that is not a time series\n")
+        return false
+    }
+    let list = awl.mcp.get(body, "timeSeries") ?? awl.zig.b("[]")
+    let ss = awl.js.J.open(list, true) ?? return true
+    while ss.item(list) is .Some(sp) {
+        let s = list[sp.a..sp.b]
+        let model = jstr_or(jget(jget(awl.mcp.get(s, "resource"), "labels"), "model_user_id"), "")
+        let peak: u64 = 0
+        let sum: u64 = 0
+        let pt = awl.mcp.get(s, "points") ?? awl.zig.b("[]")
+        if awl.js.J.open(pt, true).is_some() {
+            let ps = awl.js.J.open(pt, true) ?? awl.zig.never()
+            while ps.item(pt) is .Some(pp) {
+                let v = num(jstr_or(jget(awl.mcp.get(pt[pp.a..pp.b], "value"), "int64Value"), "0"))
+                peak = std.num.max(peak, v)
+                sum = sum.wrapping_add(v)
+            }
+        }
+        each(mut r, model, peak, sum)
+    }
+    return true
 }
 
 // zig: quota.zig:520-522
-priv fn num(s: [u8]) -> u64 { 0 }
+priv fn num(s: [u8]) -> u64 {
+    awl.zig.parse_u64(s, 10) ?? 0
+}
 
+/// The busiest minute of the last 24 h, by model: tokens (token_count) and requests
+/// (model_invocation_count).
 // zig: quota.zig:540-571
 priv fn read_peaks(mut a: awl.app.App, c: Gcp, mut r: Report) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
+    if r.quotas.len() == 0 { return }
+    for k in 0..4 {
+        let kind: [u8] = if k == 0 { "input tokens" } else if k == 1 { "output tokens" } else if k == 2 { "tokens" } else { "requests" }
+        let metric: [u8] = if k == 3 { "model_invocation_count" } else { "token_count" }
+        let label: [u8] = if k == 0 { " AND metric.label.type=\"input\"" } else if k == 1 { " AND metric.label.type=\"output\"" } else { "" }
+        let want = false
+        for i in 0..r.quotas.len() { want = want || awl.zig.eql(r.quotas[i].kind, kind) }
+        if !want { continue }
+        let fbuf: [u8; 600] = [0; 600]
+        let fnn = awl.buf.buf_print(mut fbuf, "metric.type=\"aiplatform.googleapis.com/publisher/online_serving/{s}\" AND resource.type=\"aiplatform.googleapis.com/PublisherModel\" AND resource.label.location=\"{s}\"{s}", [.S(metric), .S(c.region_), .S(label)]) ?? return
+        let tb: [u8; 16384] = [0; 16384]
+        let tn = ts_target(c, fbuf[0..fnn], 24 * 3600, 60, true, mut tb) ?? return
+        let all: u64 = 0
+        let good = time_series(mut a, c, tb[0..tn], mut r) { mut x, model, peak, _sum =>
+            all = std.num.max(all, peak)
+            for i in 0..x.quotas.len() {
+                if awl.zig.eql(x.quotas[i].kind, kind) && awl.zig.eql(x.quotas[i].model, model) { x.quotas[i].peak = .Some(std.num.max(x.quotas[i].peak ?? 0, peak)) }
+            }
+        }?
+        if !good { return }
+        // a limit seen, no traffic for its model: a peak of 0; a limit for all models: the busiest model's
+        for i in 0..r.quotas.len() {
+            if awl.zig.eql(r.quotas[i].kind, kind) && r.quotas[i].peak.is_none() {
+                r.quotas[i].peak = .Some(if awl.zig.eql(r.quotas[i].model, "all models") { all } else { 0 })
+            }
+        }
+    }
 }
 
+/// HTTP 429s from Vertex AI in the last 24 h and 7 days.
 // zig: quota.zig:573-586
 priv fn read_throttles(mut a: awl.app.App, c: Gcp, mut r: Report) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
+    let filter: [u8] = "metric.type=\"serviceruntime.googleapis.com/api/request_count\" AND resource.type=\"consumed_api\" AND resource.label.service=\"aiplatform.googleapis.com\" AND metric.label.response_code=\"429\""
+    for i in 0..2 {
+        let secs: i64 = if i == 0 { 24 * 3600 } else { 7 * 24 * 3600 }
+        let tb: [u8; 16384] = [0; 16384]
+        let tn = ts_target(c, filter, secs, secs, false, mut tb) ?? return
+        let n: u64 = 0
+        let good = time_series(mut a, c, tb[0..tn], mut r) { mut _x, _model, _peak, sum =>
+            n = n.wrapping_add(sum)
+        }?
+        if !good { return }
+        r.thr[i] = .Some(n)
+    }
 }
 
+// ---- output ----
+
 // zig: quota.zig:590-592. agent.fmtTokens(n, b): into `b`; the length.
-priv fn tk(n: u64, mut b: [u8]) -> u64 { 0 }
+priv fn tk(n: u64, mut b: [u8]) -> u64 { awl.agent.fmt_tokens(n, mut b) }
+/// `tk` as an owned text.
+priv fn tk_text(n: u64) -> Vec<u8> {
+    let b: [u8; 16] = [0; 16]
+    let k = tk(n, mut b)
+    b[0..k].to_vec()
+}
 
+/// The panel, as text (the TUI, `awl quota`, the quota tool).
 // zig: quota.zig:595-651
-pub fn render(c: Gcp, r: Report, mut out: awl.buf.Buf) {}
+pub fn render(c: Gcp, r: Report, mut out: awl.buf.Buf) {
+    out.print("Google Cloud: {s}, {s}, last {s}\n", [.S(c.project), .S(c.region_), .S(window_name(r.window))])
+    if c.usage_table.len() == 0 {
+        out.add("your tokens: set usage_table in the accounts file (a BigQuery view of the project's Vertex AI logs) to see them\n")
+    } else if r.usage {
+        out.add("your tokens: ")
+        out.add(tk_text(r.sum.input))
+        out.add(" in, ")
+        out.add(tk_text(r.sum.output))
+        out.add(" out, ")
+        out.add(tk_text(r.sum.thinking()))
+        out.print(" thinking; {d} requests\n", [.U(r.sum.requests)])
+        if r.days.len() > 0 {
+            table(mut out, r.days, true)
+            table(mut out, r.models, false)
+        }
+    }
+    if r.quota_read {
+        if r.quotas.len() == 0 { out.print("project quota: no per-minute generate-content limits in {s}\n", [.S(c.region_)]) } else {
+            out.print("project quota: peak 1-minute use in the last 24h against the limit in {s}\n", [.S(c.region_)])
+            for q in r.quotas {
+                out.add("  ")
+                out.add(q.kind)
+                pad(mut out, " per minute", 26 - q.kind.len(), false)
+                pad(mut out, q.model, 22, false)
+                out.byte(' ')
+                if q.peak is .Some(p) {
+                    pad(mut out, awl.buf.format("{s} of {s}", [.S(tk_text(p)), .S(tk_text(q.limit))]), 16, true) // (two of at most 16 fit Zig's 40)
+                    let lb: [u8; 16] = [0; 16]
+                    let n = awl.buf.buf_print(mut lb, "{d}%", [.U(p.wrapping_mul(100) / q.limit)]) ?? 0
+                    pad(mut out, lb[0..n], 5, true)
+                } else {
+                    out.add("limit ")
+                    out.add(tk_text(q.limit))
+                }
+                out.byte('\n')
+            }
+        }
+    }
+    if r.thr[0].is_some() || r.thr[1].is_some() {
+        out.add("throttled (HTTP 429): ")
+        if r.thr[0] is .Some(n) { out.print("{d} in 24h", [.U(n)]) }
+        if r.thr[1] is .Some(n) { out.print("{s}{d} in 7d", [.S(if r.thr[0].is_some() { ", " } else { "" }), .U(n)]) }
+        out.byte('\n')
+    }
+    out.add(r.errs.items())
+}
+/// The table of days, or of models: one turn of render's loop over the two.
+// zig: quota.zig:615-623
+priv fn table(mut out: awl.buf.Buf, rows: [Row], days: bool) {
+    let kw: u64 = if days { 12 } else { 22 }
+    cols(mut out, if days { "day" } else { "model" }, kw, ["requests", "in", "out", "thinking", "total"], days)
+    for d in rows {
+        let req = awl.buf.format("{d}", [.U(d.requests)])
+        if req.len() > 16 { req = [] } // Zig: bufPrint into 16 bytes, `catch ""`
+        let in_ = tk_text(d.input)
+        let out_ = tk_text(d.output)
+        let th = tk_text(d.thinking())
+        let tot = tk_text(d.total)
+        cols(mut out, d.key, kw, [req, in_, out_, th, tot], days)
+    }
+}
 
+/// `s` padded with spaces to `w` columns (on the left when `right`).
 // zig: quota.zig:653-658
-priv fn pad(mut out: awl.buf.Buf, s: [u8], w: u64, right: bool) {}
+priv fn pad(mut out: awl.buf.Buf, s: [u8], w: u64, right: bool) {
+    let n = awl.utf8.count_or_len(s)
+    if !right { out.add(s) }
+    for _ in n..std.num.max(n, w) { out.byte(' ') }
+    if right { out.add(s) }
+}
 
+/// A table row: `key` in `kw` columns, then each value right-aligned in 9 ("thinking" left out of
+/// the day table).
 // zig: quota.zig:661-666
-priv fn cols(mut out: awl.buf.Buf, key: [u8], kw: u64, vals: [[u8]], days: bool) {}
+priv fn cols(mut out: awl.buf.Buf, key: [u8], kw: u64, vals: [[u8]], days: bool) {
+    out.add("  ")
+    pad(mut out, key, kw, false)
+    for i in 0..vals.len() { if !(days && i == 3) { pad(mut out, vals[i], 9, true) } }
+    out.byte('\n')
+}
 
-// zig: quota.zig:669-690. Fails only with Cancel.
-pub fn brief(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a) }
+/// A line or two for the agy tool's quota error and /agy: the busiest limit and the throttling.
+/// Fails only with Cancel.
+// zig: quota.zig:669-690
+pub fn brief(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } {
+    load(mut a)
+    if !a.quota.have_gcp { return }
+    let c = a.quota.gcp.clone()
+    let r = Report.init()
+    read(mut a, c, .d7, "", true, mut r)?
+    brief_text(c, r, mut out)
+}
+/// What brief prints.
+// zig: quota.zig:675-690
+priv fn brief_text(c: Gcp, r: Report, mut out: awl.buf.Buf) {
+    let top: Option<u64> = .None // the index of Zig's `top`
+    for i in 0..r.quotas.len() {
+        if r.quotas[i].peak is .Some(p) {
+            let more = true
+            if top is .Some(t) { more = p.wrapping_mul(1000) / r.quotas[i].limit > (r.quotas[t].peak ?? 0).wrapping_mul(1000) / r.quotas[t].limit }
+            if more { top = .Some(i) }
+        }
+    }
+    out.print("project {s} ({s}):", [.S(c.project), .S(c.region_)])
+    if top is .Some(t) {
+        let p = r.quotas[t].peak ?? 0
+        out.print(" busiest limit {s} per minute for {s}, peak {s} of {s} ({d}%) in the last 24h;", [.S(r.quotas[t].kind), .S(r.quotas[t].model), .S(tk_text(p)), .S(tk_text(r.quotas[t].limit)), .U(p.wrapping_mul(100) / r.quotas[t].limit)])
+    }
+    if r.thr[0] is .Some(n) { out.print(" throttled (HTTP 429) {d} times in 24h", [.U(n)]) }
+    if r.thr[1] is .Some(n) { out.print(", {d} in 7d", [.U(n)]) }
+    if r.errs.len() > 0 {
+        out.add(" (")
+        out.add(awl.zig.trim_right(r.errs.items(), "\n"))
+        out.add(")")
+    }
+    out.byte('\n')
+}
 
 // zig: quota.zig:692-737
-priv fn json(c: Gcp, r: Report, mut out: awl.buf.Buf) {}
+priv fn json(c: Gcp, r: Report, mut out: awl.buf.Buf) {
+    out.add("{\"gcp\":{\"project\":")
+    awl.buf.str_(mut out, c.project)
+    out.add(",\"region\":")
+    awl.buf.str_(mut out, c.region_)
+    out.print(",\"window\":\"{s}\"", [.S(window_name(r.window))])
+    if r.usage {
+        out.print(",\"tokens\":{{\"requests\":{d},\"input\":{d},\"output\":{d},\"thinking\":{d},\"total\":{d}}}", [.U(r.sum.requests), .U(r.sum.input), .U(r.sum.output), .U(r.sum.thinking()), .U(r.sum.total)])
+        json_rows(mut out, r.days, true)
+        json_rows(mut out, r.models, false)
+    }
+    if r.quota_read {
+        out.add(",\"quotas\":[")
+        for j in 0..r.quotas.len() {
+            out.print("{s}{{\"kind\":\"{s}\",\"model\":", [.S(if j > 0 { "," } else { "" }), .S(r.quotas[j].kind)])
+            awl.buf.str_(mut out, r.quotas[j].model)
+            out.print(",\"limit\":{d}", [.U(r.quotas[j].limit)])
+            if r.quotas[j].peak is .Some(p) { out.print(",\"peak\":{d}", [.U(p)]) }
+            out.byte('}')
+        }
+        out.byte(']')
+    }
+    if r.thr[0].is_some() || r.thr[1].is_some() {
+        out.add(",\"throttled\":{")
+        if r.thr[0] is .Some(n) { out.print("\"24h\":{d}", [.U(n)]) }
+        if r.thr[1] is .Some(n) { out.print("{s}\"7d\":{d}", [.S(if r.thr[0].is_some() { "," } else { "" }), .U(n)]) }
+        out.byte('}')
+    }
+    out.add(",\"errors\":[")
+    let it = awl.zig.tokenize_scalar('\n')
+    let j: u64 = 0
+    while it.next(r.errs.items()) is .Some(l) {
+        if j > 0 { out.byte(',') }
+        awl.buf.str_(mut out, r.errs.items()[l.a..l.b])
+        j += 1
+    }
+    out.add("]}}\n")
+}
+/// One turn of json's loop over the days and the models.
+// zig: quota.zig:701-710
+priv fn json_rows(mut out: awl.buf.Buf, rows: [Row], days: bool) {
+    out.add(if days { ",\"days\":[" } else { ",\"models\":[" })
+    for j in 0..rows.len() {
+        out.add(if j > 0 { ",{" } else { "{" })
+        out.add(if days { "\"day\":" } else { "\"model\":" })
+        awl.buf.str_(mut out, rows[j].key)
+        out.print(",\"requests\":{d},\"input\":{d},\"output\":{d},\"thinking\":{d},\"total\":{d}}}", [.U(rows[j].requests), .U(rows[j].input), .U(rows[j].output), .U(rows[j].thinking()), .U(rows[j].total)])
+    }
+    out.byte(']')
+}
 
-// zig: quota.zig:740-751. Fails only with Cancel.
-pub fn panel(mut a: awl.app.App, w: Window, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); false }
+/// The quota tool and /quota: the panel for `w`, or how to set up an account. False when a part
+/// failed. Fails only with Cancel.
+// zig: quota.zig:740-751
+pub fn panel(mut a: awl.app.App, w: Window, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    load(mut a)
+    if !a.quota.have_gcp {
+        setup_hint(a, mut out)
+        return false
+    }
+    let c = a.quota.gcp.clone()
+    let r = Report.init()
+    read(mut a, c, w, "", false, mut r)?
+    render(c, r, mut out)
+    return r.errs.len() == 0
+}
+
+// ---- doctor ----
 
 // zig: quota.zig:767-774, doctor's local `step.f`.
-priv fn doctor_step(mut o: awl.buf.Buf, mut ok: bool, pass: bool, what: [u8], fmt: [u8], args: [awl.buf.Arg]) {}
+priv fn doctor_step(mut o: awl.buf.Buf, mut ok: bool, pass: bool, what: [u8], fmt: [u8], args: [awl.buf.Arg]) {
+    o.print("{s} {s}: ", [.S(if pass { "ok  " } else { "FAIL" }), .S(what)])
+    o.print(fmt, args)
+    o.byte('\n')
+    ok = ok && pass
+}
+/// `failure` without what failed: the text after its ": ".
+// zig: quota.zig:793-796, 804-807, 816-819
+priv fn why_failed(status: u16, body: [u8]) -> Vec<u8> {
+    let e = awl.buf.Buf.init(4096)
+    failure("", status, body, mut e)
+    e.items()[2..].to_vec()
+}
 
-// zig: quota.zig:756-829. Fails only with Cancel.
-pub fn doctor(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); false }
+/// Each step from the account file to agy: "ok", "FAIL" or "skip" and what to do. False when one
+/// failed. Fails only with Cancel.
+// zig: quota.zig:756-829
+pub fn doctor(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    load(mut a)
+    if !a.quota.have_gcp {
+        out.add("FAIL account: ")
+        setup_hint(a, mut out)
+        out.byte('\n')
+        return false
+    }
+    let c = a.quota.gcp.clone()
+    let good = true
+    let r = Report.init()
+    doctor_step(mut out, mut good, true, "account", "{s}: project {s}, region {s}", [.S(a.quota.path), .S(c.project), .S(c.region_)])
+    if token(mut a, c).is_none() {
+        doctor_step(mut out, mut good, false, "token", "{s}", [.S(a.quota.tok_why)])
+        return false
+    }
+    doctor_step(mut out, mut good, true, "token", "`{s}` printed one", [.S(c.token_cmd)])
+    let tb: [u8; 1024] = [0; 1024]
+    if c.usage_table.len() == 0 { out.add("skip BigQuery: no usage_table in the account file (your tokens by day and model need one)\n") } else {
+        let req = awl.buf.Buf.init(64 << 10)
+        usage_sql(c, mut req, 1, true)
+        let n = awl.buf.buf_print(mut tb, "/bigquery/v2/projects/{s}/queries", [.S(c.project)]) ?? 0
+        let st = api(mut a, c, .bigquery, "POST", tb[0..n], req.items(), mut r.reply)?
+        if st == 200 { doctor_step(mut out, mut good, true, "BigQuery", "{s}.{s} can be queried (a dry run)", [.S(c.project), .S(c.usage_table)]) } else {
+            doctor_step(mut out, mut good, false, "BigQuery", "{s}", [.S(why_failed(st, r.reply.items()))])
+        }
+    }
+    {
+        let filter: [u8] = "metric.type=\"serviceruntime.googleapis.com/api/request_count\" AND resource.type=\"consumed_api\" AND resource.label.service=\"aiplatform.googleapis.com\""
+        let tsb: [u8; 16384] = [0; 16384]
+        let n = ts_target(c, filter, 3600, 3600, false, mut tsb) ?? 0
+        let st = api(mut a, c, .monitoring, "GET", tsb[0..n], "", mut r.reply)?
+        if st == 200 { doctor_step(mut out, mut good, true, "Cloud Monitoring", "the project's Vertex AI metrics can be read", []) } else {
+            doctor_step(mut out, mut good, false, "Cloud Monitoring", "{s}", [.S(why_failed(st, r.reply.items()))])
+        }
+    }
+    {
+        let n = awl.buf.buf_print(mut tb, "/v1/projects/{s}/services/aiplatform.googleapis.com", [.S(c.project)]) ?? 0
+        let st = api(mut a, c, .serviceusage, "GET", tb[0..n], "", mut r.reply)?
+        let enabled = st == 200 && awl.zig.index_of(r.reply.items(), "\"ENABLED\"").is_some()
+        if enabled { doctor_step(mut out, mut good, true, "Service Usage", "Vertex AI is enabled in {s} and its quotas can be read", [.S(c.project)]) } else if st == 200 { doctor_step(mut out, mut good, false, "Service Usage", "Vertex AI (aiplatform.googleapis.com) is not enabled in {s}", [.S(c.project)]) } else {
+            doctor_step(mut out, mut good, false, "Service Usage", "{s}", [.S(why_failed(st, r.reply.items()))])
+        }
+    }
+    if a.agy.path.len() == 0 { awl.agy.find(mut a) }
+    if a.agy.path.len() == 0 { out.print("skip agy: {s}\n", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not } else { "Antigravity's agy CLI is not installed" })]) } else {
+        let cb: [u8; 4200] = [0; 4200]
+        let o: [u8; 4096] = [0; 4096]
+        let eb: [u8; 400] = [0; 400]
+        let en: u64 = 0
+        let n = awl.buf.buf_print(mut cb, "'{s}' login --status", [.S(a.agy.path)]) ?? 0
+        let signed = awl.auth.run(mut a, cb[0..n], mut o, mut eb, mut en).is_some()
+        doctor_step(mut out, mut good, signed, "agy", "{s} {s}", [.S(a.agy.path), .S(if signed { "is signed in" } else { "is not signed in: run agy once in a terminal and sign in" })])
+    }
+    return good
+}
 
-// zig: quota.zig:841-892. `awl quota ...`: args are those after "quota".
-pub fn main(mut a: awl.app.App, args: [Vec<u8>]) -> u8 needs { awl.os.Os } { awl.app.clobber(mut a); 0 }
+// ---- awl quota ----
+
+/// `awl quota ...`: 0, 1 when a part could not be read, 2 for bad arguments or no account. `args` are
+/// those after "quota". (Zig: `main`; see the header.)
+// zig: quota.zig:841-892
+pub fn main_(mut a: awl.app.App, args: [Vec<u8>]) -> u8 needs { awl.os.Os } {
+    awl.sys.setup_signals(mut a)
+    let w: Window = .d7
+    let user: Vec<u8> = []
+    let as_json = false
+    let doc = false
+    let i: u64 = 0
+    while i < args.len() {
+        let more = i + 1 < args.len()
+        if awl.zig.eql(args[i], "doctor") && i == 0 {
+            doc = true
+        } else if awl.zig.eql(args[i], "--json") {
+            as_json = true
+        } else if awl.zig.eql(args[i], "--window") && more {
+            i += 1
+            w = window_from_name(args[i]) ?? return bad()
+        } else if awl.zig.eql(args[i], "--user") && more {
+            i += 1
+            user = args[i].clone()
+        } else if awl.zig.eql(args[i], "-h") || awl.zig.eql(args[i], "--help") {
+            let _ = try awl.sys.write_all(awl.sys.stdout, usage_text)
+            return 0
+        } else { return bad() }
+        i += 1
+    }
+    // the same answer as a session here gives to whether commands could write the accounts file
+    let cb: [u8; 4096] = [0; 4096]
+    let cwd: [u8] = if awl.os.L.getcwd(mut cb) != 0 { awl.os.cstr(cb) } else { "." }
+    a.sandbox.paths_only = true
+    awl.sandbox.setup(mut a, awl.agent.project_root(cwd))
+    awl.mcp.hide(mut a)
+    load(mut a)
+    let out = awl.buf.Buf.init(64 << 20)
+    if !a.quota.have_gcp {
+        setup_hint(a, mut out)
+        out.byte('\n')
+        let _ = try awl.sys.write_all(awl.sys.stderr, out.items())
+        return 2
+    }
+    let c = a.quota.gcp.clone()
+    if doc {
+        let good = doctor(mut a, mut out) ?? return 130
+        let _ = try awl.sys.write_all(awl.sys.stdout, out.items())
+        return if good { 0 } else { 1 }
+    }
+    let r = Report.init()
+    read(mut a, c, w, user, false, mut r) ?? return 130
+    if as_json { json(c, r, mut out) } else { render(c, r, mut out) }
+    let _ = try awl.sys.write_all(awl.sys.stdout, out.items())
+    return if r.errs.len() == 0 { 0 } else { 1 }
+}
 
 // zig: quota.zig:894-897
-priv fn bad() -> u8 needs { awl.os.Os } { 2 }
+priv fn bad() -> u8 needs { awl.os.Os } {
+    let _ = try awl.sys.write_all(awl.sys.stderr, usage_text)
+    return 2
+}

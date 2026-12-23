@@ -1,0 +1,591 @@
+/// Tests of awl.quota: the three of src/quota.zig:899-936, a differential against the Zig code
+/// (scripts/zigref-quota.zig), and `main_` in a child.
+namespace awl.quota
+
+priv fn parse_error(mut a: awl.app.App, text: [u8]) -> awl.err.E {
+    let r = try parse(mut a, text)
+    match r { .Ok(_) => .Sys, .Err(x) => x.e }
+}
+
+// zig: quota.zig:899-911
+test "accounts file: defaults, names checked, usage_table is DATASET.TABLE" {
+    let a = awl.app.App.new()
+    parse(mut a, "{\"gcp\":{\"project\":\"p-1\"}}")?
+    assert a.quota.have_gcp
+    assert awl.zig.eql(a.quota.gcp.region_, "us-east4")
+    assert awl.zig.eql(a.quota.gcp.token_cmd, "gcloud auth print-access-token")
+    parse(mut a, "{\"gcp\":{\"project\":\"p\",\"usage_table\":\"ds.t_*\",\"endpoint\":\"http://h:1/\"}}")?
+    assert awl.zig.eql(a.quota.gcp.endpoint, "http://h:1")
+    assert parse_error(mut a, "{\"gcp\":{\"region\":\"x\"}}") == .NoProject
+    assert parse_error(mut a, "{\"gcp\":{\"project\":\"p/../x\"}}") == .BadName
+    assert parse_error(mut a, "{\"gcp\":{\"project\":\"p\",\"usage_table\":\"t` OR 1\"}}") == .BadName
+    assert parse_error(mut a, "{\"gcp\":{\"project\":\"p\",\"usage_table\":\"a.b.c\"}}") == .BadName
+}
+
+// zig: quota.zig:913-926
+test "the usage query: the table quoted once, parameters named, a dry run asks for nothing" {
+    let b = awl.buf.Buf.init(64 << 10)
+    let c = Gcp.init()
+    c.project = b"p".to_vec()
+    c.usage_table = b"ds.v".to_vec()
+    c.user = b"a\"b".to_vec()
+    usage_sql(c, mut b, 1, true)
+    assert awl.zig.eql(awl.mcp.get(b.items(), "dryRun") ?? awl.zig.b(""), "true")
+    assert awl.zig.index_of(jstr_or(awl.mcp.get(b.items(), "query"), ""), "FROM `p.ds.v`").is_some()
+    let list = awl.mcp.get(b.items(), "queryParameters") ?? awl.zig.b("")
+    let ps = awl.js.J.open(list, true) ?? awl.zig.never()
+    let _ = ps.item(list)
+    let _ = ps.item(list)
+    let last = ps.item(list) ?? awl.zig.Span { a: 0, b: 0 }
+    assert awl.zig.eql(jstr_or(jget(awl.mcp.get(list[last.a..last.b], "parameterValue"), "value"), ""), "a\"b")
+}
+
+// zig: quota.zig:928-936
+test "a Google error: VPC Service Controls named, the message otherwise" {
+    let b = awl.buf.Buf.init(4096)
+    failure("BigQuery", 403, "{\"error\":{\"code\":403,\"message\":\"Request is prohibited\",\"details\":[{\"violations\":[{\"type\":\"VPC_SERVICE_CONTROLS\"}]}]}}", mut b)
+    assert awl.zig.index_of(b.items(), "VPC Service Controls").is_some()
+    b.reset()
+    failure("BigQuery", 404, "{\"error\":{\"code\":404,\"message\":\"Not found: Table p:ds.v\"}}", mut b)
+    assert awl.zig.eql(b.items(), "BigQuery: HTTP 404: Not found: Table p:ds.v")
+}
+
+// ---- the same inputs through the Zig code: scripts/zigref-quota.zig ----------------------------------
+
+priv fn one(mut g: awl.zigref.Lcg, frags: [Vec<u8>]) -> [u8] { frags[g.rnd() % frags.len()] }
+priv fn list(xs: [str]) -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in xs { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn line(mut w: Vec<u8>, fmt: [u8], args: [awl.buf.Arg]) { awl.zig.append(mut w, awl.buf.format(fmt, args)) }
+
+priv fn key_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["\"project\":\"p-1\"", "\"project\":\"p-1\"", "\"project\":\"\"", "\"project\":\"p/x\"", "\"project\":7", "\"region\":\"eu-w1\"", "\"region\":\"\"", "\"region\":\"a.b\"", "\"location\":\"us\"", "\"location\":\"eu\"", "\"location\":\"global\"", "\"location\":\"asia-e1\""] { v.push(std.bytes.of_str(x)) }
+    v.push(awl.zig.concat(["\"location\":\"", awl.zigref.rep("l", 170), "\""]))
+    for x in ["\"usage_table\":\"ds.t_*\"", "\"usage_table\":\"ds.t\"", "\"usage_table\":\"d.s.t\"", "\"usage_table\":\"d*.t\"", "\"usage_table\":\"\"", "\"usage_table\":\"t` OR 1\"", "\"user\":\"a\\\"b@c\"", "\"user\":null", "\"token_cmd\":\"\"", "\"token_cmd\":\"echo \\u00e9\"", "\"endpoint\":\"http://h:1//\""] { v.push(std.bytes.of_str(x)) }
+    v.push(awl.zig.concat(["\"endpoint\":\"https://x/", awl.zigref.rep("e", 480), "\""]))
+    for x in ["\"other\":[1,{}]"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn text_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["{\"gcp\":[]}", "[]", "{}", "{\"gcp\":null}", "", "{\"gcp\":{\"project\":\"p\"}", "\"gcp\"", "{\"a\":1,\"gcp\":{\"project\":\"p\"}}"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn body_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["", "{}", "<html>", "{\"error\":\"x\"}", "{\"error\":{\"message\":\" no access \\n\"}}", "{\"error\":{\"message\":\"set a quota project first\"}}", "{\"error\":{\"message\":\"\"}}", "{\"error\":{\"message\":5}}"] { v.push(std.bytes.of_str(x)) }
+    v.push(awl.zig.concat(["{\"error\":{\"code\":403,\"message\":\"", awl.zigref.rep("m\\u00e9 ", 150), "\"}}"]))
+    for x in ["{\"error\":{\"message\":\"p\",\"details\":[\"VPC_SERVICE_CONTROLS\"]}}", "vpcServiceControlsUniqueIdentifier"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn num_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["0", "7", "999", "1000", "41000", "99999", "2000000", "123456789", "9223372036854775807", "9223372036854775808", "18446744073709551615", "18446744073709551616", "-1", "+5", "1_000", "x", ""] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn day_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["2026-12-16", "2026-12-15", "", "2026-12-14"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn model_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["gemini-3-pro", "gemini-3-flash", "g\\u00e9", "", "all models"] { v.push(std.bytes.of_str(x)) }
+    v.push(awl.zigref.rep("m", 130))
+    v
+}
+priv fn metric_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["generate_content_input_tokens_per_minute", "generate_content_output_token_x", "generate_content_tokens", "generate_content_requests", "generate_content_requests", "generate_content_other", "training_jobs"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn unit_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["1/min/{project}", "1/min/{project}", "1/min/{project}", "1/min", "1/d", ""] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn limit_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["600", "2000000", "1", "9223372036854775807", "-1", "0", "9223372036854775808", "5", "x"] { v.push(std.bytes.of_str(x)) }
+    v
+}
+priv fn err_frags() -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    for x in ["{\"error\":{\"message\":\"Permission denied\"}}", "{\"error\":{\"message\":\"Request is prohibited\",\"d\":\"VPC_SERVICE_CONTROLS\"}}", "nope", ""] { v.push(std.bytes.of_str(x)) }
+    v
+}
+
+priv fn text_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+    let g = awl.zigref.Lcg { x: 81 }
+    let a = awl.app.App.new()
+    let w: Vec<u8> = []
+    let b = awl.buf.Buf.init(1 << 16)
+    let out = awl.buf.Buf.init(1 << 20)
+    let texts = text_frags()
+    let keys = key_frags()
+    let filters = list(["a=\"b\" AND c~d_e.f-g", "é /:%"])
+    for i in 0..12000 {
+        b.reset()
+        if g.rnd() % 12 == 0 { b.add(one(mut g, texts)) } else {
+            b.add("{\"gcp\":{")
+            for k in 0..1 + g.rnd() % 5 {
+                if k > 0 { b.add(",") }
+                if k == 0 { b.add(keys[g.rnd() % 2]) } else { b.add(one(mut g, keys)) }
+            }
+            b.add("}}")
+        }
+        a.quota.have_gcp = false
+        let r = try parse(mut a, b.items())
+        if r is .Err(x) {
+            line(mut w, "{s}\n", [.S(awl.err.name(x.e))])
+            continue
+        }
+        if !a.quota.have_gcp {
+            awl.zig.append(mut w, "-\n")
+            continue
+        }
+        let c = a.quota.gcp.clone()
+        line(mut w, "{s} {s} {s} {s} {s} {s} {s}\n", [.S(c.project), .S(c.region_), .S(c.location), .S(c.usage_table), .S(c.user), .S(c.token_cmd), .S(c.endpoint)])
+        a.quota.loaded = true
+        a.auth.default_cmd = .None
+        if g.rnd() % 2 == 0 { awl.sys.set_envp(mut a, []) } else { awl.sys.set_envp(mut a, ["AWL_KEY=k"]) }
+        let u = vertex_url(mut a) ?? b"-".to_vec()
+        let cmd = a.auth.default_cmd.clone() ?? b"-".to_vec()
+        line(mut w, "{s} {s}\n", [.S(u), .S(cmd)])
+        if c.usage_table.len() > 0 {
+            out.reset()
+            let hours = (g.rnd() % 800).to_u32()
+            let dry = g.rnd() % 2 == 0
+            usage_sql(c, mut out, hours, dry)
+            line(mut w, "{s}\n", [.S(out.items())])
+        }
+        // the query string without its two times
+        let f = one(mut g, filters)
+        let by_model = g.rnd() % 2 == 0
+        let nb: [u8; 16384] = [0; 16384]
+        let n = ts_target(c, f, 3600, (60 + i % 7).to_i64(), by_model, mut nb) ?? 0
+        let t = nb[0..n]
+        let s0 = (awl.zig.index_of(t, "startTime=") ?? 0) + 10
+        let s1 = (awl.zig.index_of(t, "endTime=") ?? 0) + 8
+        line(mut w, "{s}{s}{s}\n", [.S(t[0..s0]), .S(t[s0 + 24..s1]), .S(t[s1 + 24..])])
+    }
+    let bodies = body_frags()
+    let whats = list(["BigQuery", ""])
+    for _ in 0..3000 {
+        out.reset()
+        let st: [u16; 7] = [0, 200, 401, 403, 403, 404, 503]
+        let s = st[g.rnd() % 7]
+        let what = one(mut g, whats)
+        let body = one(mut g, bodies)
+        failure(what, s, body, mut out)
+        line(mut w, "{s}\n", [.S(out.items())])
+    }
+    w
+}
+
+test "differential: accounts, URLs, queries and errors are what the Zig code makes of them" {
+    provide { awl.os.Os } {
+        let w = text_out()?
+        assert w.len() == 5005724
+        assert awl.zigref.fnv1a(w) == 14860675454435294858
+    }
+}
+
+// ---- whole reports, over a socket ----
+
+priv struct Frags {
+    pub num: Vec<Vec<u8>>
+    pub day: Vec<Vec<u8>>
+    pub model: Vec<Vec<u8>>
+    pub metric: Vec<Vec<u8>>
+    pub unit: Vec<Vec<u8>>
+    pub limit: Vec<Vec<u8>>
+    pub err: Vec<Vec<u8>>
+}
+priv fn frags_new() -> Frags {
+    Frags { num: num_frags(), day: day_frags(), model: model_frags(), metric: metric_frags(), unit: unit_frags(), limit: limit_frags(), err: err_frags() }
+}
+priv fn row(mut g: awl.zigref.Lcg, f: Frags, mut b: awl.buf.Buf) {
+    b.add("{\"f\":[")
+    let n: u64 = if g.rnd() % 12 == 0 { 4 + g.rnd() % 4 } else { 6 }
+    for i in 0..n {
+        if i > 0 { b.add(",") }
+        if g.rnd() % 60 == 0 {
+            b.add("{\"v\":null}")
+            continue
+        }
+        b.add("{\"v\":\"")
+        if i == 0 { b.add(one(mut g, f.day)) } else if i == 1 { b.add(one(mut g, f.model)) } else { number(mut g, f, mut b) }
+        b.add("\"}")
+    }
+    b.add("]}")
+}
+priv fn number(mut g: awl.zigref.Lcg, f: Frags, mut b: awl.buf.Buf) {
+    if g.rnd() % 6 == 0 { b.add(one(mut g, f.num)) } else { b.add(f.num[g.rnd() % 8]) }
+}
+priv fn metrics(mut g: awl.zigref.Lcg, f: Frags, mut b: awl.buf.Buf) {
+    b.add("{\"metrics\":[")
+    for i in 0..g.rnd() % 5 {
+        if i > 0 { b.add(",") }
+        b.add("{\"metric\":\"")
+        b.add(one(mut g, f.metric))
+        b.add("\",\"consumerQuotaLimits\":[")
+        for k in 0..1 + g.rnd() % 2 {
+            if k > 0 { b.add(",") }
+            b.add("{\"unit\":\"")
+            b.add(one(mut g, f.unit))
+            b.add("\",\"quotaBuckets\":[")
+            for j in 0..g.rnd() % 4 {
+                if j > 0 { b.add(",") }
+                b.add("{\"effectiveLimit\":\"")
+                b.add(one(mut g, f.limit))
+                b.add("\"")
+                if g.rnd() % 5 > 0 {
+                    b.add(",\"dimensions\":{\"region\":\"")
+                    b.add(if g.rnd() % 5 == 0 { "eu" } else { "us-east4" })
+                    b.add("\"")
+                    if g.rnd() % 5 > 0 {
+                        b.add(",\"base_model\":\"")
+                        b.add(one(mut g, f.model))
+                        b.add("\"")
+                    }
+                    b.add("}")
+                }
+                b.add("}")
+            }
+            b.add("]}")
+        }
+        b.add("]}")
+    }
+    b.add("]")
+    if g.rnd() % 3 == 0 {
+        let long = awl.zig.concat([",\"nextPageToken\":\"", awl.zigref.rep("t", 513), "\""])
+        match g.rnd() % 3 {
+            0 => b.add(",\"nextPageToken\":\"page2\""),
+            1 => b.add(",\"nextPageToken\":\"\""),
+            _ => b.add(long),
+        }
+    }
+    b.add("}")
+}
+priv fn series(mut g: awl.zigref.Lcg, f: Frags, mut b: awl.buf.Buf) {
+    b.add("{\"timeSeries\":[")
+    for i in 0..g.rnd() % 4 {
+        if i > 0 { b.add(",") }
+        b.add("{\"resource\":{\"labels\":{\"model_user_id\":\"")
+        b.add(one(mut g, f.model))
+        b.add("\"}}")
+        if g.rnd() % 8 > 0 {
+            b.add(",\"points\":[")
+            for k in 0..g.rnd() % 4 {
+                if k > 0 { b.add(",") }
+                b.add("{\"value\":{\"int64Value\":\"")
+                number(mut g, f, mut b)
+                b.add("\"}}")
+            }
+            b.add("]")
+        }
+        b.add("}")
+    }
+    b.add("]}")
+}
+priv const n_cases: u64 = 250
+priv const n_slots: u64 = 11
+
+priv fn wire(mut g: awl.zigref.Lcg, f: Frags, slot: u64) -> Vec<u8> {
+    let b = awl.buf.Buf.init(1 << 20)
+    let body = awl.buf.Buf.init(1 << 20)
+    if g.rnd() % 14 == 0 {
+        b.add("HTTP/1.1 ")
+        b.add(one(mut g, list(["401 X", "403 X", "404 X", "500 X", "200 OK", "200 OK"])))
+        body.add(one(mut g, f.err))
+    } else {
+        b.add("HTTP/1.1 200 OK")
+        if slot == 0 {
+            body.add(if g.rnd() % 12 == 0 { "{\"jobComplete\":false" } else { "{\"jobComplete\":true" })
+            body.add(",\"rows\":[")
+            for i in 0..g.rnd() % 9 {
+                if i > 0 { body.add(",") }
+                row(mut g, f, mut body)
+            }
+            body.add("]}")
+        } else if slot <= 2 { metrics(mut g, f, mut body) } else if slot == 9 { body.add(one(mut g, list(["{\"state\":\"ENABLED\"}", "{\"state\":\"DISABLED\"}"]))) } else { series(mut g, f, mut body) }
+    }
+    b.print("\r\nContent-Length: {d}\r\n\r\n", [.U(body.len())])
+    b.add(body.items())
+    if g.rnd() % 40 == 0 { b.truncate(g.rnd() % b.len()) }
+    b.items().to_vec()
+}
+priv fn has(s: [u8], n: [u8]) -> bool { awl.zig.index_of(s, n).is_some() }
+priv fn slot_of(s: [u8]) -> u64 {
+    if has(s, "/queries") { return 0 }
+    if has(s, "consumerQuotaMetrics") { return if has(s, "pageToken=") { 2 } else { 1 } }
+    if !has(s, "timeSeries") { return 9 }
+    if has(s, "type%3D%22input") { return 3 }
+    if has(s, "type%3D%22output") { return 4 }
+    if has(s, "token_count") { return 5 }
+    if has(s, "model_invocation_count") { return 6 }
+    if has(s, "Period=86400s") { return 7 }
+    if has(s, "Period=604800s") { return 8 }
+    return 10
+}
+/// Answers each connection's one request; the case is the number in the project's name. A request
+/// without the token or the project's header is refused.
+priv fn serve(ls: i32, wires: [Vec<u8>]) needs { awl.os.Os } {
+    let buf: [u8; 32768] = [0; 32768]
+    loop {
+        let fd = awl.os.L.accept4(ls, 0, 0, awl.os.SOCK_CLOEXEC)
+        if fd < 0 { return }
+        defer awl.sys.close(fd)
+        let n: u64 = 0
+        loop {
+            let k = awl.sys.read(fd, mut buf[n..]) ?? 0
+            n += k
+            if k == 0 { break }
+            let h = awl.zig.index_of(buf[0..n], "\r\n\r\n") ?? continue
+            if buf[0] == 'G' || (n > h + 4 && awl.zig.ends_with(buf[0..n], "}}]}")) { break }
+        }
+        let rq = buf[0..n]
+        let p = (awl.zig.index_of(rq, "/projects/p-") ?? continue) + 12
+        let e = awl.zig.index_of_scalar_pos(rq, p, '/') ?? continue
+        let c = awl.zig.parse_u64(rq[p..e], 10) ?? continue
+        let first = rq[0..awl.zig.index_of_scalar(rq, '\n') ?? 0]
+        let good = has(rq, "\r\nAuthorization: Bearer tok\r\n") && has(rq, awl.buf.format("\r\nX-Goog-User-Project: p-{d}\r\n", [.U(c)])) && has(rq, "\r\nAccept: application/json\r\n") && has(rq, "\r\nConnection: close\r\n")
+        let _ = if good { try awl.sys.write_all(fd, wires[c * n_slots + slot_of(first)]) } else { try awl.sys.write_all(fd, "HTTP/1.1 418 X\r\nContent-Length: 0\r\n\r\n") }
+    }
+}
+/// A socket listening on 127.0.0.1, and its port.
+priv fn listener() -> (i32, u64) needs { awl.os.Os } fails { awl.err.Err } {
+    let ls = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0))?
+    let _ = awl.sys.check32(awl.os.L.bind_in(ls, awl.os.SockAddrIn.v4([127, 0, 0, 1], 0), awl.os.SOCKADDR_IN_LEN))?
+    let me = awl.os.SockAddrIn.v4([0; 4], 0)
+    let len = awl.os.SOCKADDR_IN_LEN
+    let _ = awl.sys.check32(awl.os.L.getsockname_in(ls, mut me, mut len))?
+    let _ = awl.sys.check32(awl.os.L.listen(ls, 16))?
+    return (ls, (((me.port_be & 255) << 8) | (me.port_be >> 8)).to_u64())
+}
+priv fn stop(pid: i32) needs { awl.os.Os } {
+    let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+    let _ = awl.sys.wait_pid(pid)
+}
+
+/// `full`: panel and brief; else the report as JSON, and doctor.
+priv fn report_out(full: bool) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+    let g = awl.zigref.Lcg { x: 82 }
+    let a = awl.app.App.new()
+    let f = frags_new()
+    let wires: Vec<Vec<u8>> = []
+    for i in 0..n_cases * n_slots { wires.push(wire(mut g, f, i % n_slots)) }
+    awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_AGY=off"])
+    awl.sys.setup_signals(mut a)
+    let (ls, port) = listener()?
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        serve(ls, wires)
+        awl.os.L.exit_now(0)
+    }
+    defer stop(pid)
+    awl.sys.close(ls)
+    let w: Vec<u8> = []
+    a.quota.loaded = true
+    a.quota.path = b"/etc/accounts".to_vec()
+    for i in 0..n_cases {
+        let c = Gcp.init()
+        c.project = awl.buf.format("p-{d}", [.U(i)])
+        c.usage_table = if g.rnd() % 10 == 0 { [] } else { b"ds.t".to_vec() }
+        c.token_cmd = b"echo tok".to_vec()
+        c.endpoint = awl.buf.format("http://127.0.0.1:{d}", [.U(port)])
+        let win: Window = match g.rnd() % 3 { 0 => .h24, 1 => .d7, _ => .d30 }
+        let out = awl.buf.Buf.init(1 << 20)
+        out.print("{d}\n", [.U(i)])
+        a.quota.gcp = c.clone()
+        a.quota.have_gcp = true
+        if !full {
+            let r = Report.init()
+            read(mut a, c, win, "u@x", g.rnd() % 8 == 0, mut r)?
+            json(c, r, mut out)
+            r.deinit()
+            let good = doctor(mut a, mut out)?
+            out.print("{d}\n", [.U(if good { 1 } else { 0 })])
+        } else {
+            let good = panel(mut a, win, mut out)?
+            out.print("{d}\n", [.U(if good { 1 } else { 0 })])
+            brief(mut a, mut out)?
+        }
+        assert a.http.idle_ms == 600000 && a.http.api_head.len() == 0
+        awl.zig.append(mut w, out.items())
+    }
+    awl.sys.close(a.sys.sigfd)
+    awl.sys.unblock_all()
+    w
+}
+
+// Numbers up to 2^64 - 1 among them: the sums wrap as in Zig's release build.
+test "differential: 250 reports as JSON, and what doctor says, are what the Zig code writes" {
+    provide { awl.os.Os } {
+        let w = report_out(false)?
+        assert w.len() == 239784
+        assert awl.zigref.fnv1a(w) == 8881547841313855491
+    }
+}
+
+// PENDING: needs awl.agent.fmt_tokens (src/agent_usage.blood). It passed with that function's body
+// written out in a private copy of the tree.
+// test "differential: 250 panels, and the brief lines, are what the Zig code writes" {
+//     provide { awl.os.Os } {
+//         let w = report_out(true)?
+//         assert w.len() == 201107
+//         assert awl.zigref.fnv1a(w) == 5961859351433677575
+//     }
+// }
+
+test "render, brief and panel where no token count is shown" {
+    provide { awl.os.Os } {
+        let c = Gcp.init()
+        c.project = b"p".to_vec()
+        let r = Report.init()
+        let out = awl.buf.Buf.init(4096)
+        r.window = .d30
+        r.quota_read = true
+        r.thr[1] = .Some(18446744073709551615)
+        r.errs.add("x: y\n")
+        render(c, r, mut out)
+        assert awl.zig.eql(out.items(), "Google Cloud: p, us-east4, last 30d\nyour tokens: set usage_table in the accounts file (a BigQuery view of the project's Vertex AI logs) to see them\nproject quota: no per-minute generate-content limits in us-east4\nthrottled (HTTP 429): 18446744073709551615 in 7d\nx: y\n")
+        out.reset()
+        brief_text(c, r, mut out)
+        assert awl.zig.eql(out.items(), "project p (us-east4):, 18446744073709551615 in 7d (x: y)\n")
+        // no rows at all: no models to sort (the Zig program ends with a segmentation fault here)
+        walk_rows("{\"jobComplete\":true}", mut r)
+        assert r.usage && r.models.len() == 0 && r.days.len() == 0
+        r.quotas.push(Quota { kind: r.keep("k"), model: r.keep(awl.zigref.rep("m", 121)), limit: 1 })
+        assert r.quotas[0].model.len() == 120
+        let a = awl.app.App.new()
+        a.quota.loaded = true
+        out.reset()
+        brief(mut a, mut out)?
+        assert out.len() == 0
+        assert !panel(mut a, .d7, mut out)?
+        out.byte('|')
+        assert !doctor(mut a, mut out)?
+        let none: [u8] = "no account: write ~/.config/awl/accounts.json with {\"gcp\":{\"project\":\"PROJECT\"}} (docs/quota.md)"
+        assert awl.zig.eql(out.items(), awl.zig.concat([none, "|FAIL account: ", none, "\n"]))
+    }
+}
+
+/// `main_` in a child: its exit code, stdout and stderr back to back.
+priv fn ran(env: [str], args: [str]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+    let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
+    let argv: Vec<Vec<u8>> = list(args)
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, env)
+        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = awl.os.L.dup2(p.w, 2)
+        awl.os.L.exit_now(main_(mut a, argv).to_i32())
+    }
+    awl.sys.close(p.w)
+    let out: Vec<u8> = []
+    let b: [u8; 4096] = [0; 4096]
+    loop {
+        let n = awl.sys.read(p.r, mut b)?
+        if n == 0 { break }
+        awl.zig.append(mut out, b[0..n])
+    }
+    awl.sys.close(p.r)
+    awl.zig.concat([awl.buf.format("{d}|", [.U(awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)).to_u64())]), out])
+}
+
+test "awl quota: help, bad arguments, no account" {
+    provide { awl.os.Os } {
+        let off = ["HOME=/nonexistent-awl", "AWL_ACCOUNTS=off"]
+        assert awl.zig.eql(ran(off, ["-h"])?, awl.zig.concat(["0|", usage_text]))
+        assert awl.zig.eql(ran(off, ["--json", "--help"])?, awl.zig.concat(["0|", usage_text]))
+        assert awl.zig.eql(ran(off, ["--window"])?, awl.zig.concat(["2|", usage_text]))
+        assert awl.zig.eql(ran(off, ["--user"])?, awl.zig.concat(["2|", usage_text]))
+        assert awl.zig.eql(ran(off, ["x"])?, awl.zig.concat(["2|", usage_text]))
+        assert awl.zig.eql(ran(off, ["--window", "9y"])?, awl.zig.concat(["2|", usage_text]))
+        assert awl.zig.eql(ran(off, ["--json", "doctor"])?, awl.zig.concat(["2|", usage_text])) // only first
+        assert awl.zig.eql(ran(off, ["doctor", "--window", "30d", "--user", "a@b", "--json"])?, "2|no account: AWL_ACCOUNTS=off\n")
+        assert awl.zig.eql(ran(["HOME=/nonexistent-awl"], [])?, "2|no account: write /nonexistent-awl/.config/awl/accounts.json with {\"gcp\":{\"project\":\"PROJECT\"}} (docs/quota.md)\n")
+        assert awl.zig.eql(ran(["HOME=/nonexistent-awl", "AWL_ACCOUNTS=x"], [])?, "2|no account: AWL_ACCOUNTS must be an absolute path to a file or off, not \"x\"\n")
+    }
+}
+
+/// What load says about an accounts file that holds `text`.
+priv fn why(dir: [u8], text: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let a = awl.app.App.new()
+    let p = awl.testing.join(dir, "a.json")
+    awl.testing.write_file(p, text)
+    a.sys.envp = [awl.zig.concat(["AWL_ACCOUNTS=", p])]
+    a.sandbox.enforce = false // no sandbox: any file is read
+    load(mut a)
+    assert awl.zig.eql(a.quota.path, p)
+    let w = a.quota.why.clone()
+    awl.testing.write_file(p, "")
+    load(mut a) // once only
+    assert awl.zig.eql(a.quota.why, w)
+    if a.quota.have_gcp { return awl.zig.concat(["read ", a.quota.gcp.project]) }
+    if awl.zig.starts_with(w, p) { return w[p.len()..].to_vec() }
+    w
+}
+
+test "load: what is wrong with the file; a failed token command, a request that cannot go out" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        assert awl.zig.eql(why(dir, "{\"gcp\":{\"project\":\"p\"}}"), "read p")
+        assert awl.zig.eql(why(dir, "{}"), "")
+        assert awl.zig.eql(why(dir, "{"), ": not valid JSON, or a key that is not a string")
+        assert awl.zig.eql(why(dir, "{\"gcp\":{\"project\":1}}"), ": not valid JSON, or a key that is not a string")
+        assert awl.zig.eql(why(dir, "{\"gcp\":{}}"), ": \"gcp\" needs \"project\"")
+        assert awl.zig.eql(why(dir, "{\"gcp\":{\"project\":\"a b\"}}"), ": a project, region, location or usage_table with characters other than letters, digits, - _ . (usage_table: DATASET.TABLE)")
+        // a file the model's commands can write
+        let a = awl.app.App.new()
+        a.sandbox.enforce = true
+        a.sandbox.lock_why = b"x".to_vec()
+        a.quota.path = awl.testing.join(dir, "a.json")
+        read_file(mut a)
+        assert awl.zig.eql(a.quota.why, awl.zig.concat([a.quota.path, " not read: the model's commands can write it, and its token_cmd runs outside the sandbox"]))
+        a.sandbox.paths_only = true
+        read_file(mut a)
+        assert awl.zig.ends_with(a.quota.why, "outside the sandbox. Run awl quota in another folder, one that does not hold that file")
+        a.sandbox.enforce = false
+        a.quota.path = dir.clone()
+        read_file(mut a)
+        assert awl.zig.eql(a.quota.why, awl.zig.concat([dir, ": cannot read it (or it is over 16 KB)"]))
+
+        let c = Gcp.init()
+        c.project = b"p".to_vec()
+        let body = awl.buf.Buf.init(4096)
+        c.token_cmd = b"echo no >&2; exit 3".to_vec()
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), "`echo no >&2; exit 3` failed: no")
+        c.token_cmd = b"echo; echo x".to_vec()
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), "`echo; echo x` printed no token")
+        c.token_cmd = awl.zig.concat(["false ", awl.zigref.rep("x", 500)])
+        assert token(mut a, c).is_none()
+        assert awl.zig.eql(a.quota.tok_why, "token_cmd failed")
+        c.token_cmd = b"echo ' tok '".to_vec()
+        c.endpoint = b"ftp://h".to_vec()
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), "endpoint ftp://h is not an http:// or https:// URL")
+        assert awl.zig.eql(a.quota.tok, "tok")
+        c.endpoint = awl.zig.concat(["http://", awl.zigref.rep("h", 254)]) // refused before any name server is asked
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), awl.zig.concat(["cannot resolve ", awl.zigref.rep("h", 254)]))
+        let (ls, port) = listener()?
+        awl.sys.close(ls)
+        c.endpoint = awl.buf.format("http://127.0.0.1:{d}", [.U(port)])
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), "cannot connect to 127.0.0.1")
+        c.endpoint = awl.buf.format("https://127.0.0.1:{d}", [.U(port)])
+        assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
+        assert awl.zig.eql(body.items(), "cannot connect to 127.0.0.1")
+        assert awl.zig.eql(svc_name(.monitoring), "monitoring") && awl.zig.eql(svc_name(.serviceusage), "serviceusage")
+    }
+}
