@@ -1,0 +1,134 @@
+/// Tests of awl.session, unit 2 (Zig: the tests of src/session.zig:591-1030's functions).
+/// What Zig itself writes is compared in src/session_diff_tests.blood.
+namespace awl.session
+
+test "slurp: a file that fits is read whole; one that does not is reported cut" {
+    provide { awl.os.Os } {
+        let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        awl.sys.write_all(p.w, awl.zigref.rep("x", 5000))?
+        awl.sys.close(p.w)
+        let small = awl.buf.Buf.init(4096) // rounded to a page
+        defer small.free()
+        let whole = slurp(p.r, mut small)?
+        awl.sys.close(p.r)
+        assert whole == (small.cap >= 5000)
+        assert small.len() == std.num.min(small.cap, 5000)
+    }
+}
+
+test "session age from a UTC file name" {
+    let b: [u8; 32] = [0; 32]
+    // 2026-10-22 15:26:14 UTC = 1792682774
+    assert awl.zig.eql(b[0..ago("20261022-152614-9.jsonl", 1792682774 + 30, mut b)], "just now")
+    assert awl.zig.eql(b[0..ago("20261022-152614-9.jsonl", 1792682774 + 300, mut b)], "5 min ago")
+    assert awl.zig.eql(b[0..ago("20261022-152614-9.jsonl", 1792682774 + 3 * 3600 + 5, mut b)], "3 h ago")
+    assert awl.zig.eql(b[0..ago("20261022-152614-9.jsonl", 1792682774 + 2 * 86400, mut b)], "2 d ago")
+    assert awl.zig.eql(b[0..ago("20260101-000000-1.jsonl", 1767225600 + 31 * 86400, mut b)], "31 d ago")
+}
+
+test "flockOn: the flock on the session's inode and device, not a POSIX lock or a waiter" {
+    let locks = "1: POSIX  ADVISORY  READ 3181502 00:37:6140619 128 128\n2: FLOCK  ADVISORY  WRITE 1092981 00:20:605418 0 EOF\n2: -> FLOCK  ADVISORY  WRITE 7 00:20:605418 0 EOF\n3: FLOCK  ADVISORY  WRITE 4242 103:02:77 0 EOF\n4: FLOCK  ADVISORY  READ 99 00:20:256 0 EOF\n5: FLOCK  ADVISORY  WRITE 5151 00:3d:605418 0 EOF"
+    assert on_pid(locks, 0, "103:02", 77) == 4242
+    assert on_pid(locks, 0, "00:20", 605418) == 1092981
+    assert on_pid(locks, 0, "00:3d", 605418) == 5151
+    assert on_pid(locks, 0, "00:37", 6140619) == -1
+    let mine = flock_on(locks, 99, "", 256) ?? awl.zig.never()
+    assert awl.zig.eql(mine.dev, "00:20") // this awl's lock on the folder
+    assert on_pid(locks, 98, "", 256) == -1
+}
+/// The pid flock_on finds; -1 for null.
+priv fn on_pid(locks: [u8], pid: i32, dev: [u8], ino: u64) -> i32 {
+    if flock_on(locks, pid, dev, ino) is .Some(f) { return f.pid }
+    -1
+}
+
+test "lockPid: the pid that holds a flock on a real file, on this filesystem" {
+    provide { awl.os.Os } {
+        let dir_ = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir_)
+        let p = awl.testing.join(dir_, "locktest")
+        let f = awl.sys.open(p, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_CLOEXEC, 384)?
+        defer awl.sys.close(f)
+        assert lock_pid(p) == 0
+        assert !locked(p)
+        assert awl.os.L.flock(f, LOCK_EX | LOCK_NB) == 0
+        assert lock_pid(p) == awl.os.L.getpid()
+        assert locked(p)
+        assert awl.zig.eql(busy_note(p), awl.buf.format("that session is in use by another awl (pid {d}, awl -p); wait for it to finish, or start a new session", [.I(awl.os.L.getpid().to_i64())]))
+    }
+}
+
+test "isChild: a subagent of this conversation, named by any path to it, or after a rewind" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let root = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(root)
+        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])]
+        set_meta(mut a, "m", "/w")
+        let meta = a.session.start_meta.clone()
+        create(mut a, meta)
+        let first = a.session.path.clone()
+        let child = new_child(mut a, first) ?? awl.sys.unreachable_()
+        assert is_child(a, child, a.session.path)
+        assert is_child(a, child, awl.zig.concat(["../state/awl/sessions/", base_name(a.session.path)])) // -r by a relative path
+        assert restart_copy(mut a, 2) // /rewind: a new file
+        assert is_child(a, child, a.session.path)
+        assert restart_copy(mut a, 2) // and again
+        assert !awl.zig.eql(a.session.path, first) && is_child(a, child, a.session.path)
+        restart(mut a) // /new: another conversation
+        assert !is_child(a, child, a.session.path)
+        close(mut a)
+    }
+}
+
+// ---- beyond the Zig tests ----
+
+test "busy_text: each note, and what stands in for one that does not fit" {
+    provide { awl.os.Os } {
+        assert awl.zig.eql(busy_text("/s/a.jsonl", 0), "that session is in use by another awl, or by a process one left (fuser -v /s/a.jsonl names it); wait for it to finish, or start a new session")
+        assert awl.zig.eql(busy_text("/s/a.jsonl", 2147483646), "that session is locked by a process left by awl pid 2147483646, which is no longer running; it is free once that process ends (fuser -v /s/a.jsonl names it)")
+        let long = awl.zigref.rep("p", 4500)
+        assert awl.zig.eql(busy_text(long, 0), "that session is in use by another awl; wait for it to finish, or start a new session")
+        assert awl.zig.eql(busy_text(long, 2147483646), "that session is locked")
+    }
+}
+
+test "restart_copy, load: no file; a file that cannot be written is read and said" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        assert !restart_copy(mut a, 3) // no session
+        a.session.path = std.bytes.of_str("/nonexistent/x.jsonl")
+        assert !restart_copy(mut a, 3)
+        let r = try load(mut a, "/nonexistent/x.jsonl") { mut x, m, r => x.hooks.count += 100 }
+        assert r.is_err() && a.hooks.count == 0
+        assert !locked("/nonexistent/x.jsonl")
+        // /dev/null: nothing in it, a new session's first run
+        a.session.on_start = .Count
+        assert load(mut a, "/dev/null") { mut x, m, r => x.hooks.count += 100 }? == 0
+        assert a.hooks.count == 1 && a.session.lines == 0 && awl.zig.eql(a.session.path, "/dev/null")
+        close(mut a)
+    }
+}
+
+test "Entry: its file, prompt, age and path" {
+    provide { awl.os.Os } {
+        let e = Entry {}
+        awl.zig.copy(mut e.name[0..23], "20200101-000000-1.jsonl")
+        e.name_n = 23
+        awl.zig.copy(mut e.first[0..2], "hi")
+        e.first_n = 2
+        assert awl.zig.eql(e.file(), "20200101-000000-1.jsonl") && awl.zig.eql(e.prompt(), "hi")
+        let b: [u8; 64] = [0; 64]
+        assert awl.zig.ends_with(b[0..e.age(mut b)], " d ago")
+        let a = awl.app.App.new()
+        assert path_of(a, e, mut b) == .None && latest(a, mut b) == .None
+        let es: [Entry; 2] = [Entry {}; 2]
+        assert list(a, "/w", mut es) == 0
+        awl.sys.set_envp(mut a, ["XDG_STATE_HOME=/s"])
+        let n = path_of(a, e, mut b) ?? 0
+        assert awl.zig.eql(b[0..n], "/s/awl/sessions/20200101-000000-1.jsonl")
+        n = history_path(a, mut b) ?? 0
+        assert awl.zig.eql(b[0..n], "/s/awl/history")
+        assert path_of(a, e, mut b[0..20]) == .None
+    }
+}

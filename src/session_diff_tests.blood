@@ -1,0 +1,499 @@
+/// awl.session against the Zig code: scripts/zigref-session.zig (its header says how to run it) does the
+/// same steps with src/session.zig. `pure`: the length and FNV-1a of its output; the session files: the
+/// text itself, bytes as Zig wrote them, with what changes from run to run replaced (the folder @D,
+/// a session's name @1, @2 .., awl's version @V, a NUL @0). Change both sides together.
+namespace awl.session
+
+priv fn toks_t() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    let t: [[u8]] = ["a", "bc", " ", "\n", "\r", "é", "✓", "😀", "\\n", "\\\"", "\\u0041", "\\", "\"", "{\"n\":", "todo", "7", b"\xc3", b"\x80", "[x]\\n\\n", "/", ","]
+    for x in t { o.push(x.to_vec()) }
+    o
+}
+priv fn lines_t() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    let t: [[u8]] = ["{\"role\":\"user\",\"content\":\"hi there\"}",
+    "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:x\"}},{\"type\":\"zz\"},{\"text\":null},{\"text\":\"\"}]}",
+    "{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"hm\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]}",
+    "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}},{\"id\":\"c2\",\"function\":{\"name\":\"todo\"}},{\"id\":\"c1\"}]}",
+    "{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"out\\nput\"}",
+    "{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":\"done\"}",
+    "{\"role\":\"assistant\",\"content\":\"ok\",\"tool_calls\":[]}",
+    "{\"awl\":\"prompt\",\"t\":\"x\"}",
+    "{\"role\":\"assistant\",\"tool_call_id\":\"c2\",\"tool_calls\":[{\"id\":\"c2\"}],\"extra\":[1,{\"a\":2.5}]}",
+    "{\"role\":\"assistant\",\"tool_calls\":[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]}"]
+    for x in t { o.push(x.to_vec()) }
+    o
+}
+priv fn bits_t() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    let t: [[u8]] = ["\"", "{", "}", "[", "]", ",", ":", "null", "\\", "c1", "c2", "\\ud83d\\ude00", "é", b"\xff", " ", "\"id\":\"c1\",", "\"content\":null,", "\"role\":\"tool\",", "1"]
+    for x in t { o.push(x.to_vec()) }
+    o
+}
+priv fn locks_t() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    let t: [[u8]] = ["1: FLOCK  ADVISORY  WRITE 12 00:20:77 0 EOF\n2: POSIX  ADVISORY  READ 12 00:20:77 0 0\n", "2: -> FLOCK  ADVISORY  WRITE 7 00:20:77 0 EOF\n3: FLOCK  ADVISORY  READ 7 103:02:77 0 EOF"]
+    for x in t { o.push(x.to_vec()) }
+    o
+}
+priv fn lbits_t() -> Vec<Vec<u8>> {
+    let o: Vec<Vec<u8>> = []
+    let t: [[u8]] = [" ", "\n", ":", "7", "FLOCK", "-", "+", "_"]
+    for x in t { o.push(x.to_vec()) }
+    o
+}
+
+priv fn text_of(mut g: awl.zigref.Lcg, toks: [Vec<u8>], max: u64) -> Vec<u8> {
+    let o: Vec<u8> = []
+    let times = g.rnd() % (max + 1)
+    for _ in 0..times { awl.zig.append(mut o, toks[g.rnd() % toks.len()]) }
+    o
+}
+
+priv fn mutate(mut g: awl.zigref.Lcg, from: [u8], alpha: [Vec<u8>], times: u64) -> Vec<u8> {
+    let s: Vec<u8> = from.to_vec()
+    for _ in 0..times {
+        let op = g.rnd() % 3
+        let pos = g.rnd() % (s.len() + 1)
+        let x = g.rnd() % alpha.len()
+        if op == 0 { // drop one or two bytes
+            let k = std.num.min(1 + g.rnd() % 2, s.len() - pos)
+            let t = s[0..pos].to_vec()
+            awl.zig.append(mut t, s[pos + k..])
+            s = move t
+        } else { // put one of `alpha` in
+            let t = s[0..pos].to_vec()
+            awl.zig.append(mut t, alpha[x])
+            awl.zig.append(mut t, s[pos..])
+            s = move t
+        }
+    }
+    s
+}
+
+priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// zigref-session.zig's `pure`.
+priv fn pure_out() -> awl.buf.Buf {
+    let w = awl.buf.Buf.init(1 << 28)
+    let g = awl.zigref.Lcg { x: 11 }
+    let toks = toks_t()
+    let o: [u8; 1024] = [0; 1024]
+    for i in 0..3000u64 {
+        let b: [u8; 24] = [0; 24]
+        let x = g.rnd()
+        let v = (x * (g.rnd() % 130000)).to_i64() - (if i % 5 == 0 { 1i64 << 47 } else { 0 })
+        let n = stamp(v, mut b)
+        w.print("{s}\n", [.S(b[0..n])])
+    }
+    for _ in 0..10000 {
+        let name = text_of(mut g, toks, 4)
+        let args = text_of(mut g, toks, 12)
+        let cap = if g.rnd() % 4 == 0 { 320 } else { 1 + g.rnd() % 24 }
+        let n = call_line(Call { name, args }, mut o[0..cap])
+        w.print("{s}|", [.S(o[0..n])])
+    }
+    for _ in 0..10000 {
+        let d = awl.buf.Buf.init(4096)
+        defuse(mut d, text_of(mut g, toks, 14))
+        w.print("{s}|", [.S(d.items())])
+    }
+    for _ in 0..10000 {
+        let s = text_of(mut g, toks, 14)
+        let cap = 1 + g.rnd() % 30
+        let n = unescape(s, mut o[0..cap])
+        w.print("{s}|", [.S(o[0..n])])
+    }
+    let digits = b"0123456789012345678901234567890123456789-_+x "
+    for _ in 0..10000 {
+        let t: [u8; 20] = [0; 20]
+        let n = 13 + g.rnd() % 6
+        for i in 0..n { t[i] = digits[g.rnd() % digits.len()] }
+        if g.rnd() % 2 == 0 { awl.zig.copy(mut t[0..5], "20260") }
+        let k = ago(t[0..n], 1767225600 + (g.rnd() % 40000000).to_i64(), mut o)
+        w.print("{s}|", [.S(o[0..k])])
+    }
+    let locks = locks_t()
+    let lbits = lbits_t()
+    for _ in 0..5000 {
+        let base = g.rnd() % 2
+        let times = g.rnd() % 3
+        let l = mutate(mut g, locks[base], lbits, times)
+        let dev: [u8] = if g.rnd() % 2 == 0 { awl.zig.b("") } else { awl.zig.b("00:20") }
+        let pid: i32 = if g.rnd() % 2 == 0 { 0 } else { 7 }
+        if flock_on(l, pid, dev, 77) is .Some(k) { w.print("{d} {s}|", [.I(k.pid.to_i64()), .S(k.dev)]) } else { w.add("-|") }
+    }
+    let p = Parser.init()
+    let lines = lines_t()
+    let bits = bits_t()
+    for _ in 0..40000 {
+        let base = g.rnd() % lines.len()
+        let times = if g.rnd() % 2 == 0 { 0 } else { 1 + g.rnd() % 2 }
+        let l = mutate(mut g, lines[base], bits, times)
+        if p.step(l) {
+            let m = p.view()
+            w.print("{s}|{s}", [.S(m.role), .S(m.text)])
+            for c in m.calls { w.print("|{s}|{s}", [.S(c.name), .S(c.args)]) }
+            if m.of is .Some(c) { w.print("|of {s}{s}", [.S(c.name), .S(c.args)]) }
+            w.print("|{d}{d}{d}|{s}\n", [.U(bit(p.orphan)), .U(bit(p.wide)), .U(bit(is_todo(m))), .S(p.due.items())])
+        } else {
+            w.add("null\n")
+        }
+    }
+    w
+}
+
+test "zig 0.16: stamps, call lines, the view's text, ages, lock tables and session lines" {
+    let w = pure_out()
+    assert w.len() == 2936827
+    assert awl.zigref.fnv1a(w.items()) == 4039444603973826765
+}
+
+// ---- files ----
+
+/// The run's output, and what `put` replaces in it.
+priv struct Out { w: awl.buf.Buf, dir: Vec<u8>, names: Vec<Vec<u8>> }
+
+priv fn put(mut o: Out, s: [u8]) {
+    let i: u64 = 0
+    let v = awl.zig.concat(["{\"awl\":\"", awl.build_options.version, "\""])
+    while i < s.len() {
+        let r = s[i..]
+        if awl.zig.starts_with(r, o.dir) {
+            o.w.add("@D")
+            i += o.dir.len()
+            continue
+        }
+        let hit = false
+        for k in 0..o.names.len() {
+            if awl.zig.starts_with(r, o.names[k]) {
+                o.w.print("@{d}", [.U(k + 1)])
+                i += o.names[k].len()
+                hit = true
+                break
+            }
+        }
+        if hit { continue }
+        if awl.zig.starts_with(r, v) {
+            o.w.add("{\"awl\":\"@V\"")
+            i += v.len()
+            continue
+        }
+        if s[i] == 0 { o.w.add("@0") } else { o.w.byte(s[i]) }
+        i += 1
+    }
+}
+priv fn dump(mut o: Out, title: [u8], p: [u8]) needs { awl.os.Os } {
+    o.w.print("== {s}\n", [.S(title)])
+    put(mut o, awl.testing.read_file(p))
+    o.w.add("==\n")
+}
+priv fn rec_line(mut w: awl.buf.Buf, r: Rec) {
+    w.print("rec {d} {d} {d} {d}{d}\n", [.U(r.n.to_u64()), .U(r.at.to_u64()), .U(r.len.to_u64()), .U(bit(r.todo)), .U(bit(r.awl))])
+}
+/// A key split in two, so that this file holds none.
+priv fn key() -> Vec<u8> { awl.zig.concat(["sk-ant-", "api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_abcdefgh"]) }
+
+priv const old_a: str = "{\"awl\":\"0.1\",\"model\":\"m\",\"cwd\":\"/w\"}\n{\"role\":\"user\",\"content\":\"one\"}\n{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"a\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}},{\"id\":\"b\",\"type\":\"function\",\"function\":{\"name\":\"todo\",\"arguments\":\"{}\"}}]}\n{\"role\":\"tool\",\"tool_call_id\":\"b\",\"content\":\"listed\"}\n\n{\"awl\":\"prompt\",\"t\":\"2026-10-22T15:26:14.007Z\",\"by\":\"awl\"}\n{\"role\":\"user\",\"content\":\"go on "
+priv const old_b: str = "\"}\n{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"late\"}\n{\"role\":\"assistant\",\"content\":\"x\",\"tool_calls\":[{\"id\":\"z\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}\n{\"role\":\"user\",\"content\":\"tor"
+
+/// zigref-session.zig's `files`.
+priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let a = awl.app.App.new()
+    a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}/files", [.S(d)])]
+    let o = Out { w: awl.buf.Buf.init(1 << 20), dir: d.to_vec(), names: [] }
+    a.session.on_start = .Count
+    a.session.view_on = true
+    a.redact.on = true
+    set_meta(mut a, "mo\"del é", "/w/x\\y")
+    let meta = a.session.start_meta.clone()
+    create(mut a, meta)
+    o.names.push(base_name(a.session.path).to_vec())
+    o.w.print("lines {d} starts {d}\n", [.U(a.session.lines.to_u64()), .U(a.hooks.count)])
+    let r = record(mut a, "{\"role\":\"user\",\"content\":\"hé\\n{\\\"n\\\":1}\"}", Msg { role: "user", text: "hé\n{\"n\":1}", calls: [] })
+    rec_line(mut o.w, r)
+    if event(mut a, "request", 1792682774007) {
+        a.session.rec.print(",\"in\":{d},\"out\":{d},\"cached\":{d},\"error\":\"{s}\"", [.U(12), .U(345), .U(6), .S(key())])
+        event_end(mut a)
+    }
+    let ls: [u8] = "{\"command\":\"ls\n-l\"}"
+    r = record(mut a, "{\"role\":\"assistant\",\"content\":\"\"}", Msg { role: "assistant", text: "", calls: [Call { name: "bash", args: ls }, Call { name: "todo", args: "{}" }] })
+    rec_line(mut o.w, r)
+    r = record(mut a, "{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"a\\n\"}", Msg { role: "tool", text: "a\n", calls: [], of: .Some(Call { name: "bash", args: ls }) })
+    rec_line(mut o.w, r)
+    if event(mut a, "tool", 0) {
+        for _ in 0..70000 { a.session.rec.byte('x') }
+        event_end(mut a) // left out
+    }
+    r = record(mut a, "{\"role\":\"tool\",\"tool_call_id\":\"c2\",\"content\":\"b\"}", Msg { role: "tool", text: "b", calls: [], of: .Some(Call { name: "todo", args: "{}" }) })
+    rec_line(mut o.w, r)
+    if event(mut a, "prompt", 1792682775000) {
+        a.session.rec.add(",\"by\":\"user\"")
+        event_end(mut a)
+    }
+    r = record_json(mut a, "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:x\"}}]}")
+    rec_line(mut o.w, r)
+    r = record_json(mut a, "not json")
+    rec_line(mut o.w, r)
+    dump(mut o, "session", a.session.path)
+    dump(mut o, "view", a.session.view_path)
+    let first = a.session.path.clone()
+    let child = new_child(mut a, first) ?? awl.sys.unreachable_()
+    o.names.push(base_name(child).to_vec())
+    dump(mut o, "child", child)
+    let q = awl.testing.join(d, "usage.jsonl")
+    awl.testing.write_file(q, "{\"awl\":\"request\",\"in\":12,\"out\":345,\"cached\":6}\n{\"role\":\"user\"}\n{\"awl\":\"request\",\"in\":100,\"out\":x,\"cached\":99999999999999999999}\n{\"awl\":\"request\",\"in\":7")
+    let u = usage_since(q, 0)
+    let uf = usage_since(q, 1)
+    o.w.print("size {d} {d}\n", [.U(size(q)), .U(size("/nonexistent/x"))])
+    o.w.print("usage {d} {d} {d} {d}; {d} {d} {d} {d}\n", [.U(u.requests), .U(u.in_), .U(u.out), .U(u.cached), .U(uf.requests), .U(uf.in_), .U(uf.out), .U(uf.cached)])
+    // rewind to the message on line 8: its `prompt` record goes too
+    o.w.print("copy {d}", [.U(bit(restart_copy(mut a, 8)))])
+    o.names.push(base_name(a.session.path).to_vec())
+    o.w.print(" lines {d} starts {d} child {d}\n", [.U(a.session.lines.to_u64()), .U(a.hooks.count), .U(bit(is_child(a, child, a.session.path)))])
+    dump(mut o, "session", a.session.path)
+    dump(mut o, "view", a.session.view_path)
+    o.w.print("copy {d}", [.U(bit(restart_copy(mut a, 3)))])
+    o.names.push(base_name(a.session.path).to_vec())
+    o.w.print(" lines {d} child {d}\n", [.U(a.session.lines.to_u64()), .U(bit(is_child(a, child, a.session.path)))])
+    dump(mut o, "session", a.session.path)
+    close(mut a)
+    // a file from before: calls with no result, a late result, a key, a torn end
+    let p = awl.testing.join(d, "old.jsonl")
+    awl.testing.write_file(p, awl.zig.concat([old_a, key(), old_b]))
+    let count = load(mut a, p) { mut x, m, r1 =>
+        o.w.add("msg ")
+        put(mut o, m)
+        o.w.byte('\n')
+        rec_line(mut o.w, r1)
+    } ?? 99
+    o.w.print("loaded {d} filled {d} dropped {d} cut {d} lines {d} starts {d} locked {d}\n", [.U(count), .U(a.session.filled), .U(a.session.dropped), .U(bit(a.session.cut)), .U(a.session.lines.to_u64()), .U(a.hooks.count), .U(bit(locked(p)))])
+    let again = try load(mut a, p) { mut x, m, r1 => x.hooks.count += 100 }
+    match again {
+        .Ok(_) => o.w.add("?\n"),
+        .Err(x) => o.w.print("{s}\n", [.S(awl.err.name(x.e))]),
+    }
+    dump(mut o, "view", a.session.view_path)
+    r = record(mut a, "{\"role\":\"user\",\"content\":\"next\"}", Msg { role: "user", text: "next", calls: [] })
+    rec_line(mut o.w, r)
+    dump(mut o, "old", p)
+    restart(mut a)
+    o.names.push(base_name(a.session.path).to_vec())
+    dump(mut o, "new", a.session.path)
+    close(mut a)
+    drop_view(mut a)
+    // the history: whole entries, the newest 256 KB
+    append_history(a, "first é\nline")
+    append_history(a, "")
+    append_history(a, "last")
+    let h = awl.buf.Buf.init(1 << 20)
+    h.add("kept:")
+    load_history(a, mut h)
+    put(mut o, h.items())
+    o.w.byte('\n')
+    let big = awl.zigref.rep("a", 200000)
+    append_history(a, big)
+    big[0] = 'b'
+    append_history(a, big)
+    append_history(a, "end")
+    h.reset()
+    load_history(a, mut h)
+    o.w.print("history {d} {c}{c} ", [.U(h.len()), .C(h.items()[0]), .C(h.items()[1])])
+    put(mut o, h.items()[h.len() - 6..])
+    o.w.byte('\n')
+    o.w.items().to_vec()
+}
+
+priv const files_zig: str = r##"lines 1 starts 1
+rec 2 2 2 00
+rec 4 5 2 00
+rec 5 8 1 00
+rec 6 10 1 10
+rec 8 12 2 00
+rec 9 0 0 00
+== session
+{"awl":"@V","model":"mo\"del é","cwd":"/w/x\\y"}
+{"role":"user","content":"hé\n{\"n\":1}"}
+{"awl":"request","t":"2026-10-22T15:26:14.007Z","in":12,"out":345,"cached":6,"error":"[REDACTED]"}
+{"role":"assistant","content":""}
+{"role":"tool","tool_call_id":"c1","content":"a\n"}
+{"role":"tool","tool_call_id":"c2","content":"b"}
+{"awl":"prompt","t":"2026-10-22T15:26:15.000Z","by":"user"}
+{"role":"user","content":[{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"data:x"}}]}
+not json
+==
+== view
+{"n":2,"role":"user"}
+hé
+ {"n":1}
+{"n":4,"role":"assistant"}
+→ bash {"command":"ls -l"}
+→ todo {}
+{"n":5,"role":"tool","call":"bash {\"command\":\"ls -l\"}"}
+a
+{"n":6,"role":"tool","call":"todo {}"}
+b
+{"n":8,"role":"user"}
+see
+[image]
+==
+== child
+{"awl":"@V","model":"mo\"del é","parent":"@D/files/awl/sessions/@1","cwd":"/w/x\\y"}
+==
+size 151 0
+usage 3 119 345 6; 2 107 0 0
+copy 1 lines 6 starts 2 child 1
+== session
+{"awl":"@V","model":"mo\"del é","from":["@1"],"cwd":"/w/x\\y"}
+{"role":"user","content":"hé\n{\"n\":1}"}
+{"awl":"request","t":"2026-10-22T15:26:14.007Z","in":12,"out":345,"cached":6,"error":"[REDACTED]"}
+{"role":"assistant","content":""}
+{"role":"tool","tool_call_id":"c1","content":"a\n"}
+{"role":"tool","tool_call_id":"c2","content":"b"}
+==
+== view
+{"n":2,"role":"user"}
+hé
+ {"n":1}
+{"n":4,"role":"assistant"}
+{"n":5,"role":"tool"}
+a
+{"n":6,"role":"tool"}
+b
+==
+copy 1 lines 2 child 1
+== session
+{"awl":"@V","model":"mo\"del é","from":["@1","@3"],"cwd":"/w/x\\y"}
+{"role":"user","content":"hé\n{\"n\":1}"}
+==
+msg {"role":"user","content":"one"}
+rec 2 2 1 00
+msg {"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"bash","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"todo","arguments":"{}"}}]}
+rec 3 4 2 00
+msg {"role":"tool","tool_call_id":"b","content":"listed"}
+rec 4 7 1 10
+msg {"role":"tool","tool_call_id":"a","content":"[no result: awl was stopped (killed or crashed) before this call finished; it may have run in part or not at all. Check before running it again.]"}
+rec 0 0 0 00
+msg {"role":"user","content":"go on [REDACTED]"}
+rec 7 9 1 01
+msg {"role":"assistant","content":"x","tool_calls":[{"id":"z","type":"function","function":{"name":"read","arguments":"{}"}}]}
+rec 9 13 2 00
+msg {"role":"tool","tool_call_id":"z","content":"[no result: awl was stopped (killed or crashed) before this call finished; it may have run in part or not at all. Check before running it again.]"}
+rec 0 0 0 00
+loaded 5 filled 2 dropped 1 cut 0 lines 10 starts 4 locked 1
+Busy
+== view
+{"n":2,"role":"user"}
+one
+{"n":3,"role":"assistant"}
+→ bash {}
+→ todo {}
+{"n":4,"role":"tool","call":"todo {} "}
+listed
+{"n":7,"role":"user"}
+go on [REDACTED]
+{"n":8,"role":"tool"}
+late
+{"n":9,"role":"assistant"}
+x
+→ read {}
+==
+rec 11 16 1 00
+== old
+{"awl":"0.1","model":"m","cwd":"/w"}
+{"role":"user","content":"one"}
+{"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"bash","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"todo","arguments":"{}"}}]}
+{"role":"tool","tool_call_id":"b","content":"listed"}
+
+{"awl":"prompt","t":"2026-10-22T15:26:14.007Z","by":"awl"}
+{"role":"user","content":"go on @K"}
+{"role":"tool","tool_call_id":"a","content":"late"}
+{"role":"assistant","content":"x","tool_calls":[{"id":"z","type":"function","function":{"name":"read","arguments":"{}"}}]}
+{"role":"user","content":"tor
+{"role":"user","content":"next"}
+==
+== new
+{"awl":"@V","model":"mo\"del é","cwd":"/w/x\\y"}
+==
+kept:first é
+line@0@0last@0
+history 200005 ba a@0end@0
+"##
+
+test "zig 0.16: session files, the view, a rewind, a load and the history, byte for byte" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        // the key is not redacted in an old file: `@K` is where `key()` stands in what Zig wrote
+        let at = awl.zig.index_of(files_zig, "@K") ?? awl.zig.never()
+        let z = awl.zig.b(files_zig)
+        assert awl.zig.eql(files_out(d), awl.zig.concat([z[0..at], key(), z[at + 2..]]))
+    }
+}
+
+// PENDING: needs src/agents.blood (awl.agents.prompt_body, a stub that answers .None). The test is finished: it
+// passed here with the real body (agents.zig:711-717) in place. To turn it on, take the `// ` off the lines below.
+// /// zigref-session.zig's `list`.
+// priv fn list_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
+//     let a = awl.app.App.new()
+//     a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}/list", [.S(d)])]
+//     a.redact.on = true
+//     let o = Out { w: awl.buf.Buf.init(1 << 20), dir: d.to_vec(), names: [] }
+//     let s = awl.zig.concat([d, "/list/awl/sessions"])
+//     mkdirs(s)
+//     let meta = "{\"awl\":\"0.1\",\"model\":\"m\",\"cwd\":\"/w\"}\n"
+//     let all: Vec<Vec<u8>> = [
+//         awl.zig.concat([meta, "{\"role\":\"user\",\"content\":\"plain \\\"one\\\"\\nmore\"}\n"]),
+//         awl.zig.concat([meta, "{\"role\":\"user\",\"content\":\"[a note]\\n\\nafter it\"}\n"]),
+//         awl.zig.concat([meta, "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"", awl.zigref.rep("é", 60), "\"}]}\n"]),
+//         awl.zig.concat([meta]), // no prompt
+//         std.bytes.of_str("{\"awl\":\"0.1\",\"cwd\":\"/other\"}\n{\"role\":\"user\",\"content\":\"x\"}\n"),
+//         std.bytes.of_str("{\"awl\":\"0.1\",\"parent\":\"p\",\"cwd\":\"/w\"}\n{\"role\":\"user\",\"content\":\"x\"}\n"),
+//         awl.zig.concat([meta, "{\"awl\":\"prompt\"}\n{\"role\":\"user\",\"content\":\"use ", key(), " now\"}\n"]),
+//     ]
+//     for i in 0..all.len() {
+//         awl.testing.write_file(awl.buf.format("{s}/2026010{d}-000000-1.jsonl", [.S(s), .U(i + 1)]), all[i])
+//     }
+//     awl.testing.write_file(awl.zig.concat([s, "/20260108-000000-1.txt"]), awl.zig.concat([meta, "{\"role\":\"user\",\"content\":\"x\"}\n"]))
+//     let pb: [u8; 600] = [0; 600]
+//     for cap in [1u64, 2, 3, 9] {
+//         let es: [Entry; 9] = [Entry {}; 9]
+//         o.w.print("cap {d}\n", [.U(cap)])
+//         let n = list(a, "/w", mut es[0..cap])
+//         for i in 0..n {
+//             let k = path_of(a, es[i], mut pb) ?? 0
+//             put(mut o, pb[0..k])
+//             o.w.print(" {s}\n", [.S(es[i].prompt())])
+//         }
+//     }
+//     let k = latest(a, mut pb) ?? 0
+//     put(mut o, pb[0..k])
+//     o.w.byte('\n')
+//     o.w.items().to_vec()
+// }
+//
+// priv const list_zig: str = r##"cap 1
+// @D/list/awl/sessions/20260107-000000-1.jsonl use [REDACTED] now
+// cap 2
+// @D/list/awl/sessions/20260107-000000-1.jsonl use [REDACTED] now
+// @D/list/awl/sessions/20260103-000000-1.jsonl éééééééééééééééééééééééééééééééééééééééééééééééé
+// cap 3
+// @D/list/awl/sessions/20260107-000000-1.jsonl use [REDACTED] now
+// @D/list/awl/sessions/20260103-000000-1.jsonl éééééééééééééééééééééééééééééééééééééééééééééééé
+// @D/list/awl/sessions/20260102-000000-1.jsonl after it
+// cap 9
+// @D/list/awl/sessions/20260107-000000-1.jsonl use [REDACTED] now
+// @D/list/awl/sessions/20260103-000000-1.jsonl éééééééééééééééééééééééééééééééééééééééééééééééé
+// @D/list/awl/sessions/20260102-000000-1.jsonl after it
+// @D/list/awl/sessions/20260101-000000-1.jsonl plain "one" more
+// @D/list/awl/sessions/20260107-000000-1.jsonl
+// "##
+//
+// test "zig 0.16: the session list: newest first, this folder's, no subagents, the first prompt" {
+//     provide { awl.os.Os } {
+//         let d = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(d)
+//         assert awl.zig.eql(list_out(d), list_zig)
+//     }
+// }
