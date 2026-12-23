@@ -1,131 +1,412 @@
-/// Tests of awl.log, unit 1 (src/log.blood). SKELETON (sk-log): one test that reaches every type
-/// and every call shape of the three units, so that what `blood check` does not look at (the
-/// lowering of consts, struct literals, closures) is known to compile. The porter of unit 1
-/// replaces it with the Zig tests assigned to the unit (the list is in the skeleton report).
+/// Tests of awl.log, unit 1 (src/log.blood): the five of src/log.zig that belong to it, then direct
+/// tests of the reader, the totals and the zone, and a differential against the Zig code
+/// (scripts/zigref-log.zig, part "time").
 namespace awl.log
 
-test "skeleton: log's types and call shapes compile where a test reaches them" {
+priv fn secs_of(t: [u8]) -> i64 { div_floor(parse_stamp(t) ?? awl.zig.never(), 1000) }
+priv fn dur_is(ms: u64, want: [u8]) -> bool {
+    let b: [u8; 24] = [0; 24]
+    let n = fmt_dur(ms, mut b)
+    awl.zig.eql(b[0..n], want)
+}
+priv fn rule_zone(t: [u8]) -> Zone {
+    let z = Zone.new()
+    z.rule = .Some(Zone.parse_rule(t) ?? awl.zig.never())
+    z
+}
+priv fn name_is(z: Zone, ms: i64, want: [u8]) -> bool {
+    let b: [u8; 32] = [0; 32]
+    let n = z.name(ms, mut b)
+    awl.zig.eql(b[0..n], want)
+}
+
+// zig: log.zig:1904-1917
+test "stamps and days: parse, civil dates, durations" {
+    assert parse_stamp("2026-10-22T15:26:14.007Z") == .Some(1792682774007)
+    assert name_time("20261022-152614-9") == .Some(1792682774000)
+    assert parse_stamp("yesterday") == .None
+    assert civil(1792682774) == Civil { y: 2026, mo: 10, d: 22, h: 15, mi: 26, sec: 14 }
+    assert civil(days_from_civil(2024, 2, 29) * 86400) == Civil { y: 2024, mo: 2, d: 29, h: 0, mi: 0, sec: 0 }
+    assert dur_is(850, "850ms")
+    assert dur_is(12345, "12.3s")
+    assert dur_is(245000, "4m05s")
+    assert dur_is(7650000, "2h07m")
+    assert dur_is(273600000, "3d04h")
+}
+
+// zig: log.zig:1919-1944
+test "time zone: POSIX rules north and south, fixed offsets, a day's start" {
+    let z = rule_zone("CST6CDT,M3.2.0,M11.1.0")
+    // 2026: CDT from Mar 8 02:00 CST (08:00 UTC) to Nov 1 02:00 CDT (07:00 UTC)
+    assert z.offset(secs_of("2026-03-08T07:59:59Z")) == -6 * 3600
+    assert z.offset(secs_of("2026-03-08T08:00:00Z")) == -5 * 3600
+    assert z.offset(secs_of("2026-11-01T06:59:59Z")) == -5 * 3600
+    assert z.offset(secs_of("2026-11-01T07:00:00Z")) == -6 * 3600
+    let b: [u8; 32] = [0; 32]
+    let n = z.fmt(parse_stamp("2026-12-12T15:43:34.964Z") ?? 0, true, mut b)
+    assert awl.zig.eql(b[0..n], "2026-12-12 09:43:34")
+    assert name_is(z, parse_stamp("2026-12-12T15:43:34Z") ?? 0, "-06:00")
+    assert z.day_start(2026, 12, 12) == secs_of("2026-12-12T06:00:00Z")
+    z = rule_zone("CET-1CEST,M3.5.0,M10.5.0/3") // last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC
+    assert z.offset(secs_of("2026-03-29T00:59:59Z")) == 3600
+    assert z.offset(secs_of("2026-03-29T01:00:00Z")) == 7200
+    assert z.offset(secs_of("2026-10-25T01:00:00Z")) == 3600
+    z = rule_zone("AEST-10AEDT,M10.1.0,M4.1.0/3") // summer over the new year
+    assert z.offset(secs_of("2026-01-15T00:00:00Z")) == 11 * 3600
+    assert z.offset(secs_of("2026-07-15T00:00:00Z")) == 10 * 3600
+    z = rule_zone("<+0530>-5:30")
+    assert z.offset(0) == 19800
+    z = rule_zone("UTC0")
+    assert name_is(z, 0, "UTC")
+    assert Zone.parse_rule("America/Chicago") == .None
+    assert Zone.parse_rule("no") == .None
+}
+
+// zig: log.zig:1946-1954
+test "time zone: a zone file's transitions and footer agree with its rule" {
+    provide { awl.os.Os } {
+        let z = Zone.new()
+        if !z.file("/usr/share/zoneinfo/America/Chicago") { return } // no zone files here
+        assert z.offset(secs_of("2026-12-12T15:43:34Z")) == -6 * 3600
+        assert z.offset(secs_of("2026-07-04T12:00:00Z")) == -5 * 3600
+        assert z.offset(secs_of("2040-07-04T12:00:00Z")) == -5 * 3600 // past the last transition: the footer
+        assert z.offset(secs_of("1999-07-04T12:00:00Z")) == -5 * 3600
+        assert z.offset(secs_of("1999-01-04T12:00:00Z")) == -6 * 3600
+    }
+}
+
+// zig: log.zig:2337-2353
+test "record fields: strings with escapes, numbers, flags, a torn record" {
+    let r = Rec.of("{\"awl\":\"request\",\"t\":\"2026-12-12T00:00:06.000Z\",\"ms\":300,\"model\":\"a/b\",\"estimated\":true,\"detail\":\"say \\\"no\\\" \\\\ \\n,\\\"x\\\":1}\",\"http\":500}")
+    assert awl.zig.eql(r.str_("awl"), "request")
+    assert r.num("ms") == .Some(300)
+    assert r.num("http") == .Some(500) // after a string holding quotes, commas and braces
+    assert awl.zig.eql(r.str_("detail"), "say \"no\" \\ \n,\"x\":1}")
+    assert r.flag("estimated") && !r.flag("ms") && !r.has("x") && r.opt("nope") is .None
+    assert r.num("model") == .None
+    let torn = Rec.of("{\"awl\":\"tool\",\"t\":\"2026-12-12T00:00:06.000Z\",\"tool\":\"ba")
+    assert awl.zig.eql(torn.str_("awl"), "tool")
+    assert !torn.has("tool") && !torn.has("status")
+    assert parse_stamp("-001-12-12T00:00:06.000Z") == .None
+}
+
+// zig: log.zig:2396-2403
+test "arg: a call written with another harness's names still shows its path and command" {
+    assert awl.zig.eql(arg("{\"file_path\":\"a.py\"}", "path") ?? Vec.new(), "a.py")
+    assert awl.zig.eql(arg("{\"cmd\":\"ls\"}", "command") ?? Vec.new(), "ls")
+    assert awl.zig.eql(arg("{\"file\":\"a\",\"path\":\"b\"}", "path") ?? Vec.new(), "b") // awl's own name first
+    assert arg("{\"x\":\"a\"}", "path") is .None
+}
+
+// ---- beyond the Zig tests ----
+
+test "the usage text, the kinds and the state's defaults" {
+    let a = awl.app.App.new()
+    assert awl.zig.starts_with(usage, "usage: awl log [DAY] [--since DAY] [--here] [-g TEXT] [-n N] [--json]\n       awl log SESSION")
+    assert awl.zig.ends_with(usage, "Colors only on a terminal, never with NO_COLOR.\n")
+    assert awl.zig.count(usage, "\n") == 15 && awl.zig.b(usage).len() == 1079
+    assert a.log.out_scrub && !a.log.out_color && !a.log.out_c2
+    for k in KINDS { assert kind_from_name(kind_name(k)) == .Some(k) }
+    assert kind_from_name("nope") == .None && kind_from_name("") == .None
+}
+
+test "Reader.next: a record waits for its message, a line is delivered again, calls without a result" {
+    let text: [u8] = r#"{"awl":"0.1.0","model":"m","cwd":"/p"}
+{"role":"user","content":"a \u00e9"}
+{"awl":"request","t":"2026-12-12T10:00:00.000Z","ms":5}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":7,"model":"m2"}
+not json
+{"role":"assistant","content":"hi","tool_calls":[{"id":"a","type":"function","function":{"name":"ba\nsh","arguments":"{}"}},{"id":"b","type":"function","function":{"name":"write","arguments":"{\"path\":\"x\"}"}}]}
+{"awl":"tool","t":"2026-12-12T10:00:02.000Z","tool":"bash","status":"failed","exit":4294967299}
+{"role":"tool","tool_call_id":"a","content":"no"}
+{"awl":"tool","t":"2026-12-12T10:00:03.000Z","tool":"bash","status":"ok","exit":3,"then":1}
+{"awl":"mode","t":"2026-12-12T10:00:03.500Z","mode":"auto"}
+{"awl":"nokind","t":"2026-12-12T10:00:03.600Z"}
+{"awl":"reply","t":"2026-12-12T10:00:03.700Z"}
+{"awl":"late","model":"x"}
+{"awl":"end","t":"2026-12-12T10:00:04.000Z","outcome":"done"}
+{"awl":"request","t":"2026-12-12T10:00:05.000Z","ms":9}"#
+    let rd = Reader.init()
+    rd.clean = true
+    let e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .session && e.t == .None && awl.zig.eql(e.rec.str_("cwd"), "/p") && e.rec.clean
+    e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .prompt && awl.zig.eql(e.text, "a é") && e.rec.raw.len() == 0
+    e = rd.next(text) ?? awl.zig.never() // a request with no reply: an event of its own, and its line comes again
+    assert e.kind == .request && e.rec.num("ms") == .Some(5) && rd.has_redo
+    e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .reply && e.t == .Some(1797069601000) && awl.zig.eql(e.text, "hi") && awl.zig.eql(e.rec.str_("model"), "m2")
+    assert e.calls.len() == 2 && awl.zig.eql(e.calls[0].name, "ba sh") && awl.zig.eql(e.calls[1].args, "{\"path\":\"x\"}")
+    assert rd.calls.len() == 2 && rd.next_call == 0 && !rd.has_redo
+    e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .tool && awl.zig.eql(e.name, "bash") && awl.zig.eql(e.status, "failed") && e.exit == .Some(4294967295) && rd.next_call == 1
+    e = rd.next(text) ?? awl.zig.never() // a plan step
+    assert e.kind == .tool && awl.zig.eql(e.name, "bash") && e.exit == .Some(3) && e.rec.has("then") && rd.next_call == 1
+    e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .mode
+    e = rd.next(text) ?? awl.zig.never() // the end record: the second call has no result
+    assert e.kind == .tool && awl.zig.eql(e.name, "write") && awl.zig.eql(e.status, "unfinished") && e.rec.raw.len() == 0 && rd.has_redo && rd.next_call == 2
+    e = rd.next(text) ?? awl.zig.never()
+    assert e.kind == .end && e.t == .Some(1797069604000)
+    e = rd.next(text) ?? awl.zig.never() // the last request, at the text's end
+    assert e.kind == .request && e.rec.num("ms") == .Some(9)
+    assert rd.next(text) is .None
+    assert rd.unanswered() is .None && rd.take_request() is .None
+}
+
+test "status_from_text: how a call without a record ended, by its result's wording" {
+    let cases: Vec<[str; 3]> = [
+        ["bash", "not run: x", "refused"], ["read", "not read: x", "refused"], ["write", "not written: x", "refused"],
+        ["bash", "Plan mode: x", "refused"], ["bash", "too many background jobs", "refused"],
+        ["bash", "The user declined", "declined"], ["bash", "invalid arguments for x", "invalid"], ["x", "unknown tool: x", "unknown"],
+        ["bash", "[not run: x", "cut"], ["bash", "[skipped: x", "skipped"], ["read", "a [interrupted by user]", "interrupted"],
+        ["bash", "a\n[timed out after 5s]", "timeout"], ["bash", "a\n[still running after 5s]", "timeout"], ["read", "a\n[timed out after 5s]", ""],
+        ["bash", "started background job 1", "background"], ["read", "started background job 1", ""],
+        ["write", "wrote 1", "ok"], ["edit", "edited a", "ok"], ["edit", "replaced a", "ok"], ["bash", "plain", ""],
+        ["bash", "a\n[exit 3]\n[exit 12]\nb", "failed"], ["bash", "a\n[exit x]", ""], ["bash", "a\n[exit 1", ""], ["read", "a\n[exit 1]", ""],
+    ]
+    for c in cases {
+        let e = Event.of(.tool)
+        e.name = awl.zig.b(c[0]).to_vec()
+        e.text = awl.zig.b(c[1]).to_vec()
+        status_from_text(mut e)
+        assert awl.zig.eql(e.status, c[2])
+        assert e.exit == (if awl.zig.eql(c[2], "failed") { .Some(12u32) } else { .None })
+    }
+}
+
+priv fn ev(kind: Kind, rec: [u8]) -> Event {
+    let e = Event.of(kind)
+    e.rec = Rec.of(rec)
+    e.t = parse_stamp(e.rec.str_("t"))
+    e.status = e.rec.str_("status")
+    e.name = e.rec.str_("tool")
+    e
+}
+
+test "Stats.add: what each event adds" {
+    let st = Stats.new()
+    st.add(ev(.session, "{\"awl\":\"1\",\"model\":\"m\",\"cwd\":\"/c\"}"))
+    assert awl.zig.eql(st.model, "m") && awl.zig.eql(st.cwd, "/c") && st.start == .None
+    st.add(ev(.start, "{\"awl\":\"start\",\"t\":\"2026-12-12T10:00:00.000Z\",\"ui\":\"tui\",\"model\":\"m1\"}"))
+    let t0: i64 = 1797069600000
+    assert st.start == .Some(t0) && st.last == .Some(t0) && awl.zig.eql(st.ui, "tui") && awl.zig.eql(st.model, "m1") && !st.was_open
+    let p = ev(.prompt, "{\"awl\":\"prompt\",\"t\":\"2026-12-12T10:00:01.000Z\",\"by\":\"user\"}")
+    p.text = b"[note]\n\ngo".to_vec()
+    st.add(p)
+    assert st.run_open && st.prompts == 1 && awl.zig.eql(st.first_prompt, "go")
+    st.add(ev(.prompt, "{\"awl\":\"prompt\",\"t\":\"2026-12-12T10:00:01.000Z\",\"by\":\"awl\"}"))
+    assert st.prompts == 1
+    st.add(ev(.request, "{\"awl\":\"request\",\"t\":\"2026-12-12T10:00:01.000Z\",\"ms\":100,\"error\":\"Status\"}"))
+    assert st.retry_from == .Some(t0 + 1100) && st.first_missing == 0
+    st.add(ev(.reply, "{\"awl\":\"request\",\"t\":\"2026-12-12T10:00:02.000Z\",\"ms\":100,\"in\":7,\"out\":3,\"cached\":2,\"estimated\":true,\"reasoning_hidden\":true,\"model\":\"m2\"}"))
+    assert st.retry_from == .None && st.retry_ms == 900 && st.requests == 2 && st.in_ == 7 && st.out == 3 && st.cached == 2
+    assert st.run_in == 7 && st.run_out == 3 && st.model_ms == 200 && st.first_missing == 1 && st.first_hidden && st.estimated && awl.zig.eql(st.model, "m2")
+    let w = ev(.tool, "{\"awl\":\"tool\",\"t\":\"2026-12-12T10:00:03.000Z\",\"ms\":10,\"tool\":\"write\",\"status\":\"ok\"}")
+    w.args = b"{\"path\":\"a\"}".to_vec()
+    st.add(w)
+    st.add(w)
+    assert st.files.len() == 1 && awl.zig.eql(st.files[0], "a") && st.tool_ms == 20 && st.tools == 2 && st.commands == 0
+    for s in ["failed", "timeout", "interrupted", "refused", "declined", "unfinished", "cut", "ok"] {
+        let e = Event.of(.tool)
+        e.name = b"bash".to_vec()
+        e.status = awl.zig.b(s).to_vec()
+        st.add(e)
+    }
+    assert st.commands == 4 && st.failed == 1 && st.timed_out == 1 && st.interrupted == 1 && st.refused == 1 && st.declined == 1 && st.unfinished == 1
+    st.add(ev(.approval, "{\"ms\":5,\"for\":\"network\",\"answer\":\"yes\"}"))
+    st.add(ev(.approval, "{\"ms\":5,\"for\":\"command\",\"answer\":\"no\"}"))
+    st.add(ev(.approval, "{\"ms\":5,\"for\":\"command\",\"answer\":\"stop\"}"))
+    assert st.asked_ms == 15 && st.yes == 1 && st.no == 1 && st.net_yes == 1
+    st.add(ev(.context, "{\"action\":\"elide\"}"))
+    st.add(ev(.context, "{\"action\":\"reset\"}"))
+    st.add(ev(.mode, "{}"))
+    st.add(ev(.network, "{}"))
+    st.add(ev(.model, "{\"to\":\"m3\"}"))
+    assert st.resets == 1 && awl.zig.eql(st.model, "m3")
+    st.add(ev(.end, "{\"t\":\"2026-12-12T10:00:09.000Z\",\"ms\":8000}"))
+    assert st.worked_ms == 8000 && !st.run_open && st.last == .Some(t0 + 9000)
+    st.add(ev(.reply, "{\"t\":\"2026-12-12T10:00:10.000Z\",\"ms\":50,\"purpose\":\"summary\"}")) // /compact between runs
+    assert st.compact_ms == 50 && !st.run_open && st.model_ms == 200
+    st.open_run()
+    st.add(ev(.start, "{\"ui\":\"print\"}"))
+    assert st.was_open && st.no_end == 1 && !st.run_open && awl.zig.eql(st.ui, "tui")
+}
+
+test "Stats.files: at most files_max paths, the rest counted" {
+    let st = Stats.new()
+    for i in 0u64..514u64 {
+        let e = Event.of(.tool)
+        e.name = b"edit".to_vec()
+        e.status = b"ok".to_vec()
+        e.args = awl.buf.format("{{\"path\":\"f{d}\"}}", [.U(i)])
+        st.add(e)
+    }
+    assert st.files.len() == files_max && st.more_files == 2
+}
+
+test "awl's own notes, and the prompt after one" {
+    for t in ["[awl: x", "[Your last reply hit", "[Earlier work, summarized", "[Context reset: x"] { assert awl_note(t) }
+    assert !awl_note("awl: x") && !awl_note("")
+    assert awl.zig.eql(after_notes("[x]\n\ngo"), "go") && awl.zig.eql(after_notes("[x] go"), "[x] go") && awl.zig.eql(after_notes("x]\n\ngo"), "x]\n\ngo")
+}
+
+test "Zone.load: TZ as a file, a name, a rule, empty, wrong" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        assert awl.zig.starts_with(usage, "usage: awl log [DAY] [--since DAY] [--here] [-g TEXT] [-n N] [--json]\n       awl log SESSION")
-        assert awl.zig.ends_with(usage, "Colors only on a terminal, never with NO_COLOR.\n")
-        assert awl.zig.count(usage, "\n") == 15 && awl.zig.b(usage).len() == 1079
-        assert a.log.out_scrub && !a.log.out_color && !a.log.out_c2
-        for k in KINDS { assert kind_from_name(kind_name(k)) == .Some(k) }
-        assert kind_from_name("nope") == .None
-        assert awl.zig.eql(dim, "\x1b[2m") && awl.zig.eql(red, "\x1b[31m") && awl.zig.eql(bold, "\x1b[1m") && awl.zig.eql(plain, "\x1b[0m")
-
-        let r = Rec.of("{\"awl\":\"tool\"}")
-        assert r.raw.len() == 14 && !r.clean && Rec.empty().raw.len() == 0
-        assert !r.has("x") && !r.flag("x") && r.num("x") == .None && r.str_("x").len() == 0
-        assert r.val("x") is .None
-        assert r.opt("x") is .None
-        let e = Event.of(.tool)
-        e.name = b"write".to_vec()
-        e.calls.push(Call { name: b"bash".to_vec(), args: b"{}".to_vec() })
-        assert e.kind == .tool && e.t == .None && e.exit == .None && e.calls.len() == 1
-        let text: [u8] = "{\"awl\":\"0.1.0\"}\n"
-        let rd = Reader.init()
-        rd.clean = true
-        assert rd.next(text) is .None
-        assert rd.unanswered() is .None
-        assert rd.take_request() is .None
-        assert awl.zig.eql(rd.one_line("x"), "x") && rd.first && !rd.has_redo && rd.redo.a == 0
-        let st = Stats.new()
-        st.open_run()
-        assert st.run_open && st.files.len() == 0 && st.in_ == 0 && files_max == 512
-        assert parse_stamp("yesterday") == .None
-        let c = Civil { y: 2026, mo: 10, d: 22, h: 15, mi: 26, sec: 14 }
-        assert c == Civil { y: 2026, mo: 10, d: 22, h: 15, mi: 26, sec: 14 }
-        let w = When {}
-        assert w.kind == 'M' && w.time == 7200
-        let ru = Rule { std: -21600, dst: -18000, has_dst: true }
-        assert ru.std + 3600 == ru.dst && ru.start == w && ru.end == w
         let z = Zone.new()
-        z.rule = .Some(ru)
-        assert z.fixed == 0 && z.trans.len() == 0
-        let db: [u8; 24] = [0; 24]
-        assert fmt_dur(850, mut db) == 0
-        let opts = Opts { zone: z.clone() }
-        let full = Opts { zone: z.clone(), full: true }
-        assert !opts.full && !opts.color && full.full && opts.zone.rule == .Some(ru)
-        let f = File.new()
-        assert f.text.len() == 0 && f.mtime_ms == 0
-        let fl = Filter.new()
-        assert fl.from == .None && !fl.has_here && fl.limit == .None && !fl.json
-        let rep = Approvals.new()
-        rep.groups.push(Group { kind: b"command".to_vec(), key: b"make".to_vec(), waits: Vec.new() })
-        rep.refuses.push(Refuse { by: b"mode".to_vec(), call: b"bash ls".to_vec(), next: Vec.new() })
-        let p = Pending { what: b"command".to_vec(), answer: b"yes".to_vec(), prefix: Vec.new(), ms: .Some(5) }
-        let gk = GroupKey { kind: b"file".to_vec(), key: b"*".to_vec() }
-        assert rep.groups[0].n == 0 && rep.refuses.len() == 1 && p.ms == .Some(5) && gk.key.len() == 1 && candidate_n == 2
-        assert lower('A') == 'a'
-        let none: [Vec<u8>] = []
-        assert main(mut a, none) == 2
-
-        // the stubs that trap: never run, but lowered
-        if a.hooks.clobber {
-            let o = awl.buf.Buf.init(4096)
-            let day: i64 = std.i64.MIN
-            let i: u64 = 0
-            let n: u64 = 0
-            let tb: [u8; 32] = [0; 32]
-            st.add(e)
-            status_from_text(mut e)
-            let _ = arg("{}", "path")
-            let _ = awl_note("x")
-            let _ = after_notes("x")
-            let _ = name_time("20261022-152614-9")
-            let _ = civil(days_from_civil(2024, 2, 29) * 86400)
-            z.load(a.sys.envp)
-            let _ = z.file("/etc/localtime")
-            let _ = z.type_offset(0) + z.offset(0) + z.day_start(2026, 12, 12)
-            let _ = Zone.rule_offset(ru, 0) + Zone.when_secs(w, 2026)
-            z.rule = Zone.parse_rule("UTC0")
-            let _ = Zone.skip_name("UTC0", mut i)
-            let _ = Zone.hms("UTC0", mut i)
-            let _ = Zone.when("UTC0", mut i)
-            n = z.fmt(0, true, mut tb) + z.name(0, mut tb)
-            paint(mut o, opts, dim, "x")
-            block(mut o, opts, "x", 3, "")
-            let all = o.items_mut()
-            scrub(mut all, false, false)
-            add_lines(mut o, "x")
-            one_line(mut o, "x", cut_at("x", 1))
-            clock(mut o, opts, e.t, mut day)
-            let _ = by_word("user")
-            timeline(mut o, e, st, opts, mut day)
-            no_end(mut o, opts)
-            request_tail(mut o, r)
-            let _ = tok_rate(1, 1, 1, 1, false)
-            let _ = other_ms(st)
-            footer(mut o, st, opts)
-            json_event(mut o, e)
-            pad_to(mut o, "x", 4)
-            right(mut o, "x", 4)
-            row(mut o, opts, 7, st, st.start, st.last)
-            json_row(mut o, "s", "/p", st, st.start, st.last)
-            let _ = f.read("/p", a.redact.on)
-            n = names("/d", mut o)
-            let _ = find("abc", "d")
-            matches(mut o, opts, e.t, "output", "text", "t", mut i, mut n)
-            flush(mut a.log, mut o, true)
-            let _ = fail_("{s} takes a value (awl log -h)", [.S("-n")])
-            let _ = day_range(z, "today", 0)
-            let _ = rep.group("command", "make")
-            rep.add(text)
-            rep.take(p, true, e.name, e.args)
-            rep.take(p, false, "", "")
-            gk = group_key(p, true, e.name, e.args)
-            let _ = path_pattern("src/a.zig")
-            let _ = url_host("https://example.com/x")
-            let _ = call_line(e)
-            let _ = median_ms(mut rep.groups[0].waits)
-            let _ = less_group(rep.groups[0], rep.groups[0])
-            print_approvals(mut o, mut rep)
-            let _ = is_dir("/d")
-            let _ = show_approvals(mut a, mut o, "/d", fl)
-            let _ = show(mut a, mut o, "s", "/p", f, opts, false)
-        }
+        awl.sys.set_envp(mut a, ["TZ=CET-1CEST,M3.5.0,M10.5.0/3"])
+        z.load(a.sys.envp)
+        assert z.offset(secs_of("2026-07-01T00:00:00Z")) == 7200 && z.trans.len() == 0
+        awl.sys.set_envp(mut a, ["TZ="])
+        z.load(a.sys.envp)
+        assert z.rule == .None && z.offset(0) == 0
+        awl.sys.set_envp(mut a, ["TZ=:JST-9"])
+        z.load(a.sys.envp)
+        assert z.offset(0) == 32400 && name_is(z, 0, "+09:00")
+        awl.sys.set_envp(mut a, ["TZ=No/Where"])
+        z.load(a.sys.envp)
+        assert z.rule == .None && z.offset(0) == 0
+        // a file of its own: two transitions, two types, a footer
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let head: Vec<u8> = b"TZif2".to_vec()
+        for _ in 0u64..15u64 { head.push(0) }
+        let f: Vec<u8> = head.clone()
+        for _ in 0u64..24u64 { f.push(0) }
+        awl.zig.append(mut f, head)
+        for n in [0u8, 0u8, 0u8, 2u8, 2u8, 8u8] { awl.zig.append(mut f, [0u8, 0u8, 0u8, n]) }
+        awl.zig.append(mut f, [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8]) // at 100 and 256
+        awl.zig.append(mut f, [1u8, 0u8])
+        awl.zig.append(mut f, [255u8, 255u8, 241u8, 240u8, 0u8, 0u8, 0u8, 0u8, 14u8, 16u8, 1u8, 4u8]) // -3600, 3600
+        awl.zig.append(mut f, "AAA\x00BBB\x00\nXXX-2\n")
+        let p = awl.testing.join(dir, "zone")
+        awl.testing.write_file(p, f)
+        assert z.file(p)
+        assert z.trans.len() == 16 && z.type_offset(0) == -3600 && z.type_offset(1) == 3600 && z.type_offset(2) == 0
+        assert z.offset(99) == -3600 && z.offset(100) == 3600 && z.offset(255) == 3600 && z.offset(256) == 7200
+        z.rule = .None
+        assert z.offset(256) == -3600
+        assert name_is(z, 0, "-01:00")
+        assert !z.file(dir) && !z.file("/dev/null")
+        awl.testing.write_file(p, f[0..80])
+        assert !z.file(p)
     }
+}
+
+/// The offsets of `z` around every hour named by the generator, folded.
+priv fn fold_zone(mut h: awl.buf.Buf, z: Zone, mut r: awl.zigref.Lcg) {
+    let b: [u8; 32] = [0; 32]
+    for _ in 0u64..400u64 {
+        let s = (r.rnd() % 4000000000).to_i64() * 2 - 1000000000
+        h.print("{d} ", [.I(z.offset(s))])
+        let n = z.fmt(s * 1000 + 7, true, mut b)
+        h.add(b[0..n])
+        n = z.name(s * 1000, mut b)
+        h.add(b[0..n])
+        let c = civil(s)
+        h.print(" {d}\n", [.I(z.day_start(c.y, c.mo, c.d))])
+    }
+}
+
+test "differential: rules, offsets, days, durations and stamps against Zig" {
+    let r = awl.zigref.Lcg { x: 44 }
+    let h = awl.buf.Buf.init(1 << 24)
+    let rules: Vec<str> = [
+        "CST6CDT,M3.2.0,M11.1.0", "CST6CDT", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3", "<+0530>-5:30", "UTC0", "UTC", "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
+        "AAA3BBB,J60,J300", "AAA3BBB,59/1:30:15,299/-1", "AAA3BBB2:30,J1/0,J365/25", "IST-1GMT0,M10.5.0,M3.5.0/1", "AAA+3:4:5", "AB3", "AAA", "<AAA", "AAA3BB", "AAA3BBB,", "AAA3BBB,M3.2", "AAA3BBB,M13.1.0,M1.1.0", "AAA3BBB,M3.0.0,M1.1.0",
+        "AAA3BBB,M3.6.0,M1.1.0", "AAA3BBB,M3.5.7,M1.1.0", "AAA3BBB,M3.5.6", "AAA3BBB,M12.5.6,M1.1.6", "AAA3BBB,J60/x,J300", "AAA-", "AAA3:", "AAA3BBBx", "",
+    ]
+    for t in rules {
+        let z = Zone.new()
+        z.rule = Zone.parse_rule(t)
+        if z.rule is .Some(u_) { h.print("{s}: {d} {d} {s}\n", [.S(t), .I(u_.std), .I(u_.dst), .S(if u_.has_dst { awl.zig.b("dst") } else { awl.zig.b("-") })]) } else { h.print("{s}: null\n", [.S(t)]) }
+        fold_zone(mut h, z, mut r)
+    }
+    let frag: Vec<str> = ["2026", "19700", "-", "+1", "1_", "T", ":", ".", "12", "31", "00", "59", "Z", "007", " ", "x", "9999", "2026-12-12T10:11:12", "2026-02-30T", "20261212-", "101112", "-1"]
+    let bb: [u8; 24] = [0; 24]
+    for _ in 0u64..4000u64 {
+        let s: Vec<u8> = Vec.new()
+        for _ in 0..r.rnd() % 9 { awl.zig.append(mut s, frag[r.rnd() % frag.len()]) }
+        h.print("{s} {d} {d} ", [.S(s), .I(parse_stamp(s) ?? -7), .I(name_time(s) ?? -7)])
+        let n = fmt_dur(r.rnd() >> (r.rnd() % 31), mut bb)
+        h.add(bb[0..n])
+        n = fmt_dur(r.rnd() * r.rnd(), mut bb)
+        h.print(" {s}\n", [.S(bb[0..n])])
+    }
+    assert h.len() == 644608
+    assert awl.zigref.fnv1a(h.items()) == 15543189700785566331
+}
+
+// The expected values below are what the shipped awl (ReleaseSmall, no overflow checks) printed.
+test "numbers that wrap: a TZ no zone has, as time and offset at a session's start" {
+    let cases: Vec<[str; 4]> = wrap_zones()
+    for c in cases {
+        let z = Zone.new()
+        z.rule = Zone.parse_rule(c[0])
+        let b: [u8; 32] = [0; 32]
+        let n = z.fmt(1797069600000, true, mut b)
+        let nb: [u8; 16] = [0; 16]
+        let k = z.name(1797069600000, mut nb)
+        assert awl.zig.eql(awl.buf.format("{s} {s}", [.S(b[0..n]), .S(nb[0..k])]), c[1])
+        let o = awl.buf.Buf.init(4096)
+        let day: i64 = std.i64.MIN
+        clock(mut o, Opts { zone: move z }, .Some(1797069600000), mut day)
+        assert awl.zig.eql(o.items(), awl.zig.concat([c[2], "  "]))
+    }
+}
+/// TZ; "started" of a session of 2026-12-12 10:00:00 UTC; its clock; is that session listed for
+/// 2026-12-12, 2026-12-11, 1970-01-01, --since 2026-12-12, --since 9999-12-31 (1: yes).
+pub fn wrap_zones() -> Vec<[str; 4]> {
+    [
+        ["AAA9223372036854775807", "2026-12-12 11:00:00 +01:00", "11:00:00", "10010"],
+        ["AAA-9223372036854775807", "2026-12-12 09:00:00 -01:00", "09:00:00", "10010"],
+        ["AAA2562047788015216", " ", "18:00:00", "00011"],
+        ["AAA-2562047788015216:59:59", " ", "19:59:43", "00011"],
+        ["AAA0:9223372036854775807:9223372036854775807", " ", "18:30:53", "00011"],
+        ["AAA9999999999999999", "28313514289-06-12 09:00:32 ", "09:00:32", "00011"],
+        ["AAA106751991167300", " ", "14:00:00", "00000"],
+        ["AAA-106751991167300", "12178211386-05-27 06:00:00 ", "06:00:00", "00011"],
+        ["AAA99999999999999999999", "2026-12-12 10:00:00 UTC", "10:00:00", "10010"],
+        ["AAA5BBB2562047788015215", " ", "19:00:00", "10010"],
+        ["AAA5BBB,9223372036854775807,J9223372036854775807", "2026-12-12 06:00:00 -04:00", "06:00:00", "10010"],
+        ["AAA5BBB,106751991167301/3,J106751991167301/-9223372036854775807", "2026-12-12 06:00:00 -04:00", "06:00:00", "10010"],
+        ["AAA5BBB,M3.2.0/9223372036854775807,M11.1.0/-9223372036854775807", "2026-12-12 05:00:00 -05:00", "05:00:00", "10010"],
+        ["AAA5BBB,99999999999999999999,3", "2026-12-12 10:00:00 UTC", "10:00:00", "10010"],
+        ["AAA2562047788015216BBB,J60,J300", " ", "18:00:00", "00011"],
+        ["AAA-1281023894007607BBB,M3.2.0,M11.1.0", "146138514340-05-30 18:00:00 ", "18:00:00", "00011"],
+        ["AAA-4294967296", "491994-06-29 02:00:00 +4294967296:00", "02:00:00", "00011"],
+        ["AAA2147483648", " -2147483648:00", "02:00:00", "00000"],
+    ]
+}
+/// A session whose counts and durations wrap.
+pub const wrap_session: str = r#"{"awl":"1","model":"m","cwd":"/p"}
+{"awl":"start","t":"2026-12-12T10:00:00.000Z","ui":"tui"}
+{"awl":"prompt","t":"2026-12-12T10:00:00.000Z"}
+{"role":"user","content":"x"}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":18446744073709551615,"ttft_ms":9223372036854775808,"last_ms":18446744073709551615,"in":18446744073709551615,"out":18446744073709551615,"cached":18446744073709551615}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":9223372036854775808,"ttft_ms":9223372036854775808,"last_ms":1,"in":9223372036854775808,"out":3,"cached":9223372036854775808}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":7,"ttft_ms":18446744073709551615,"last_ms":5,"in":18446744073709551616,"out":-1,"cached":999999999999999999999999999999}
+{"awl":"approval","t":"2026-12-12T10:00:02.000Z","ms":18446744073709551615,"for":"command","answer":"yes","prefix":"make"}
+{"awl":"approval","t":"2026-12-12T10:00:02.000Z","ms":9,"for":"command","answer":"yes","prefix":"make"}
+{"awl":"approval","t":"2026-12-12T10:00:02.000Z","ms":9223372036854775808,"for":"network","answer":"yes","prefix":"x"}
+{"awl":"tool","t":"2026-12-12T10:00:02.000Z","ms":18446744073709551615,"tool":"bash","status":"ok","then":1}
+{"awl":"tool","t":"2026-12-12T10:00:02.000Z","ms":21,"tool":"bash","status":"ok","then":1}
+{"awl":"end","t":"2026-12-12T10:00:03.000Z","outcome":"done","ms":18446744073709551615}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":18446744073709551615,"ttft_ms":1,"last_ms":1,"in":5,"out":5,"cached":5,"purpose":"summary","error":"x"}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":18446744073709551615,"ttft_ms":1,"last_ms":1,"in":5,"out":5,"cached":5,"purpose":"summary"}
+{"awl":"prompt","t":"2026-12-12T10:00:04.000Z"}
+{"role":"user","content":"y"}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":1,"ttft_ms":1,"last_ms":1,"in":18446744073709551615,"out":1,"cached":0}
+{"awl":"end","t":"2026-12-12T10:00:05.000Z","outcome":"done","ms":40}
+"#
+
+test "numbers that wrap: Stats.add's totals" {
+    let rd = Reader.init()
+    let st = Stats.new()
+    while rd.next(wrap_session) is .Some(e) { st.add(e) }
+    let o = awl.buf.Buf.init(1 << 16)
+    json_row(mut o, "s", "/p", st, st.start, st.last)
+    let at = awl.zig.index_of(o.items(), ",\"recorded\"") ?? 0
+    assert awl.zig.eql(o.items()[at..], ",\"recorded\":true,\"prompts\":2,\"tool_calls\":2,\"commands\":2,\"failed\":0,\"timed_out\":0,\"refused\":0,\"declined\":0,\"approvals\":3,\"network_approvals\":1,\"requests\":6,\"tokens_in\":9223372036854775816,\"tokens_out\":13,\"tokens_cached\":9223372036854775817,\"worked_ms\":39,\"model_ms\":9223372036854775815,\"first_token_ms\":0,\"tool_ms\":20,\"approval_ms\":9223372036854775816,\"retry_ms\":0,\"other_ms\":0,\"compact_ms\":18446744073709551614,\"unfinished\":0,\"no_end\":0,\"files_written\":[],\"first_prompt\":\"x\"}\n")
 }

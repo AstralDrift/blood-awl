@@ -1,0 +1,383 @@
+/// Tests of awl.log, unit 3 (src/log_cli.blood): the two of src/log.zig that belong to it, then the
+/// files, the output buffer and `main` itself, and differentials against the Zig code
+/// (scripts/zigref-log.zig, parts "cli", "approvals" and "sort").
+namespace awl.log
+
+// zig: log.zig:2369-2379
+test "search: letter case ignored, the matching line shown" {
+    let o = awl.buf.Buf.init(1 << 16)
+    let shown: u64 = 0
+    let total: u64 = 0
+    matches(mut o, Opts { zone: Zone.new() }, parse_stamp("2026-12-12T00:00:05.000Z"), "output", "first\nrm -rf Build/\nlast RM", "rm", mut shown, mut total)
+    assert awl.zig.eql(o.items(), "       00:00:05  output: rm -rf Build/\n       00:00:05  output: last RM\n")
+    assert total == 2 && shown == 2
+    assert find("abc", "d") == .None
+}
+
+// zig: log.zig:2405-2435
+pub const approvals_tui: str = r#"{"awl":"0.1.0","model":"m1","cwd":"/home/u/proj"}
+{"awl":"start","t":"2026-12-12T10:00:00.000Z","how":"new","version":"0.1.0","commit":"abc","pid":1,"ui":"tui","endpoint":"http://h","model":"m1","mode":"ask","sandbox":"on","network":"ask"}
+{"awl":"prompt","t":"2026-12-12T10:00:01.000Z","by":"user"}
+{"role":"user","content":"build"}
+{"awl":"request","t":"2026-12-12T10:00:01.000Z","ms":100,"model":"m1","in":10,"out":2,"cached":0}
+{"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"bash","arguments":"{\"command\":\"make test\"}"}},{"id":"b","type":"function","function":{"name":"bash","arguments":"{\"command\":\"make install\"}"}},{"id":"c","type":"function","function":{"name":"bash","arguments":"{\"command\":\"cargo test\"}"}},{"id":"d","type":"function","function":{"name":"write","arguments":"{\"path\":\"src/a.zig\",\"content\":\"x\"}"}},{"id":"e","type":"function","function":{"name":"write","arguments":"{\"path\":\"src/b.zig\",\"content\":\"y\"}"}},{"id":"f","type":"function","function":{"name":"fetch","arguments":"{\"url\":\"https://example.com/x\"}"}},{"id":"g","type":"function","function":{"name":"bash","arguments":"{\"command\":\"curl https://example.com/y\",\"network\":true}"}}]}
+{"awl":"approval","t":"2026-12-12T10:00:02.000Z","ms":2500,"for":"command","answer":"prefix","by":"user","prefix":"make"}
+{"awl":"tool","t":"2026-12-12T10:00:02.000Z","ms":2600,"tool":"bash","status":"ok","by":"user"}
+{"role":"tool","tool_call_id":"a","content":"(no output)"}
+{"awl":"approval","t":"2026-12-12T10:00:03.000Z","ms":800,"for":"command","answer":"yes","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:03.000Z","ms":810,"tool":"bash","status":"ok","by":"user"}
+{"role":"tool","tool_call_id":"b","content":"(no output)"}
+{"awl":"approval","t":"2026-12-12T10:00:04.000Z","ms":400,"for":"command","answer":"no","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:04.000Z","ms":400,"tool":"bash","status":"declined","by":"user"}
+{"role":"tool","tool_call_id":"c","content":"The user declined this bash call. Ask what they want, or try another way."}
+{"awl":"approval","t":"2026-12-12T10:00:05.000Z","ms":600,"for":"file","answer":"yes","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:05.000Z","ms":610,"tool":"write","status":"ok","by":"user"}
+{"role":"tool","tool_call_id":"d","content":"wrote 1 bytes to src/a.zig"}
+{"awl":"approval","t":"2026-12-12T10:00:06.000Z","ms":700,"for":"file","answer":"yes","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:06.000Z","ms":710,"tool":"write","status":"ok","by":"user"}
+{"role":"tool","tool_call_id":"e","content":"wrote 1 bytes to src/b.zig"}
+{"awl":"approval","t":"2026-12-12T10:00:07.000Z","ms":200,"for":"network","answer":"yes","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:07.000Z","ms":250,"tool":"fetch","status":"ok","by":"user"}
+{"role":"tool","tool_call_id":"f","content":"ok"}
+{"awl":"approval","t":"2026-12-12T10:00:08.000Z","ms":300,"for":"network","answer":"no","by":"user"}
+{"awl":"tool","t":"2026-12-12T10:00:08.000Z","ms":300,"tool":"bash","status":"declined","by":"user"}
+{"role":"tool","tool_call_id":"g","content":"The user declined network access for this command. Do without it, or ask the user."}
+{"awl":"end","t":"2026-12-12T10:00:09.000Z","outcome":"done","ms":8000}
+"#
+
+// zig: log.zig:2437-2456
+pub const approvals_print: str = r#"{"awl":"0.1.0","model":"m1","cwd":"/tmp/arena"}
+{"awl":"start","t":"2026-12-12T11:00:00.000Z","how":"new","version":"0.1.0","commit":"abc","pid":2,"ui":"print","endpoint":"http://h","model":"m1","mode":"ask","sandbox":"on","network":"ask"}
+{"awl":"prompt","t":"2026-12-12T11:00:01.000Z","by":"user"}
+{"role":"user","content":"fetch it"}
+{"awl":"request","t":"2026-12-12T11:00:01.000Z","ms":100,"model":"m1","in":10,"out":2,"cached":0}
+{"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function","function":{"name":"bash","arguments":"{\"command\":\"curl https://example.com\"}"}},{"id":"b","type":"function","function":{"name":"bash","arguments":"{\"command\":\"wget https://example.com\"}"}},{"id":"c","type":"function","function":{"name":"write","arguments":"{\"path\":\"AGENTS.md\",\"content\":\"x\"}"}},{"id":"d","type":"function","function":{"name":"read","arguments":"{\"path\":\"AGENTS.md\"}"}},{"id":"e","type":"function","function":{"name":"bash","arguments":"{\"command\":\"cat /etc/shadow\"}"}}]}
+{"awl":"tool","t":"2026-12-12T11:00:02.000Z","ms":1,"tool":"bash","status":"refused","by":"no_terminal"}
+{"role":"tool","tool_call_id":"a","content":"not run: ask mode needs the user's yes for this bash call and there is no terminal to ask in (awl -p). The user can run with AWL_MODE=auto to allow it."}
+{"awl":"tool","t":"2026-12-12T11:00:03.000Z","ms":20,"tool":"bash","status":"ok","by":"mode"}
+{"role":"tool","tool_call_id":"b","content":"(no output)"}
+{"awl":"tool","t":"2026-12-12T11:00:04.000Z","ms":1,"tool":"write","status":"refused","by":"no_terminal"}
+{"role":"tool","tool_call_id":"c","content":"not written: ask mode needs the user's yes for this write call and there is no terminal to ask in (awl -p). The user can run with AWL_MODE=auto to allow it."}
+{"awl":"tool","t":"2026-12-12T11:00:05.000Z","ms":5,"tool":"read","status":"ok","by":"mode"}
+{"role":"tool","tool_call_id":"d","content":"ok"}
+{"awl":"tool","t":"2026-12-12T11:00:06.000Z","ms":1,"tool":"bash","status":"refused","by":"sandbox"}
+{"role":"tool","tool_call_id":"e","content":"not run: the sandbox hides that path"}
+{"awl":"end","t":"2026-12-12T11:00:07.000Z","outcome":"done","ms":6000}
+"#
+
+// zig: log.zig:2458-2489
+// PENDING: needs src/tools.blood (awl.tools.command_prefix)
+// test "approvals report: groups, candidates, and -p refusals from fixture sessions" {
+//     let rep = Approvals.new()
+//     rep.add(approvals_tui)
+//     rep.add(approvals_print)
+//     let o = awl.buf.Buf.init(1 << 16)
+//     print_approvals(mut o, mut rep)
+//     assert awl.zig.eql(o.items(), r#"7 approvals in 2 sessions · 5.5s waiting for the user
+//
+// approvals
+//   command  make  2  2 yes, 0 no  median 1.6s
+//   command  cargo test  1  0 yes, 1 no  median 400ms
+//   file  src/*.zig  2  2 yes, 0 no  median 650ms
+//   network  example.com  2  1 yes, 1 no  median 250ms
+//
+// candidates: prefix approved 2 or more times, never declined
+//   make  2 yes
+//
+// -p refusals: 3
+//   no_terminal  2
+//     bash curl https://example.com  →  bash wget https://example.com
+//     write AGENTS.md  →  read AGENTS.md
+//   sandbox  1
+//     bash cat /etc/shadow  →  (none)
+// "#)
+// }
+
+// ---- beyond the Zig tests ----
+
+test "differential: days, search, path patterns and hosts against Zig" {
+    let r = awl.zigref.Lcg { x: 44 }
+    let w = awl.buf.Buf.init(1 << 30)
+    let rules: Vec<str> = [
+        "CST6CDT,M3.2.0,M11.1.0", "CST6CDT", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3", "<+0530>-5:30", "UTC0", "UTC", "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
+        "AAA3BBB,J60,J300", "AAA3BBB,59/1:30:15,299/-1", "AAA3BBB2:30,J1/0,J365/25", "IST-1GMT0,M10.5.0,M3.5.0/1", "AAA+3:4:5", "AB3", "AAA", "<AAA", "AAA3BB", "AAA3BBB,", "AAA3BBB,M3.2", "AAA3BBB,M13.1.0,M1.1.0", "AAA3BBB,M3.0.0,M1.1.0",
+        "AAA3BBB,M3.6.0,M1.1.0", "AAA3BBB,M3.5.7,M1.1.0", "AAA3BBB,M3.5.6", "AAA3BBB,M12.5.6,M1.1.6", "AAA3BBB,J60/x,J300", "AAA-", "AAA3:", "AAA3BBBx", "",
+    ]
+    let days: Vec<str> = ["today", "yesterday", "2026-12-12", "2026-02-29", "2024-02-29", "2026-3-01", "2026-13-01", "+026-01-31", "20x6-01-31", "2026-04-31", "1970-01-01", "9999-12-31", ""]
+    let z = Zone.new()
+    for t in rules {
+        z.rule = Zone.parse_rule(t)
+        for d in days {
+            let now = r.rnd().to_i64()
+            if day_range(z, d, now) is .Some(x) { w.print("{s} {d} {d}\n", [.S(d), .I(x[0]), .I(x[1])]) } else { w.print("{s} null\n", [.S(d)]) }
+        }
+    }
+    let needles: Vec<str> = ["a", "bc", "zx", "build", "\n", "é", "nope", "xyzxyz"]
+    for i in 0u64..3000u64 {
+        let opts = Opts { zone: z.clone(), color: i % 2 == 1 }
+        let s = ref_text(mut r, 30)
+        let shown = r.rnd() % 7
+        let total: u64 = 0
+        let t: Option<i64> = if i % 3 == 0 { .None } else { .Some(r.rnd().to_i64()) }
+        matches(mut w, opts, t, "what", s, needles[r.rnd() % needles.len()], mut shown, mut total)
+        w.print("{d} {d} {s} {s}\n", [.U(shown), .U(total), .S(path_pattern(s)), .S(url_host(s) ?? awl.zig.b("-"))])
+    }
+    assert w.len() == 200632
+    assert awl.zigref.fnv1a(w.items()) == 16350897075126594171
+}
+
+// PENDING: needs src/tools.blood (awl.tools.command_prefix)
+// test "differential: approvals reports with groups that tie against Zig" {
+//     let r = awl.zigref.Lcg { x: 46 }
+//     let w = awl.buf.Buf.init(1 << 30)
+//     let ls = ref_lines()
+//     for i in 0u64..40u64 {
+//         let rep = Approvals.new()
+//         for _ in 0..1 + i / 2 { rep.add(ref_session(mut r, ls)) }
+//         print_approvals(mut w, mut rep)
+//     }
+//     assert w.len() == 48580
+//     assert awl.zigref.fnv1a(w.items()) == 4697070023286668696
+// }
+
+test "differential: the order of equal groups is std.sort.pdq's" {
+    let r = awl.zigref.Lcg { x: 47 }
+    let w = awl.buf.Buf.init(1 << 30)
+    let kinds: [str; 3] = ["command", "file", "network"]
+    let keys: [str; 3] = ["?", "a", "b"]
+    for i in 0u64..400u64 {
+        let xs: Vec<Group> = Vec.new()
+        let mode = i % 5 // drawn, all equal, falling with a few ties, nearly sorted, rising then falling
+        let len = r.rnd() % (if i % 9 == 0 { 900u64 } else { 120u64 })
+        for k in 0..len {
+            let kind = awl.zig.b(kinds[if mode == 0 { r.rnd() % 3 } else { 0 }]).to_vec()
+            let key = awl.zig.b(keys[if mode == 0 { r.rnd() % 3 } else { 0 }]).to_vec()
+            let n: u64 = if mode == 0 { r.rnd() % 4 } else if mode == 1 { 1 } else if mode == 2 { k + 1 - (if k % 23 == 7 { 1u64 } else { 0u64 }) } else if mode == 3 { if r.rnd() % 20 == 0 { r.rnd() % 50 } else { (len - k) / 2 } } else { std.num.min(k, len - k) / 2 }
+            xs.push(Group { kind, key, n, yes: k, waits: Vec.new() })
+        }
+        sort_groups(mut xs)
+        for g in xs { w.print("{d} ", [.U(g.yes)]) }
+        w.byte('\n')
+        let ix: Vec<u64> = Vec.new()
+        for k in 0..len { ix.push(k) }
+        heap(xs, mut ix, 0, len) // pdq's way out of bad pivots
+        for k in ix { w.print("{d} ", [.U(xs[k].yes)]) }
+        w.byte('\n')
+    }
+    assert w.len() == 280162
+    assert awl.zigref.fnv1a(w.items()) == 7305656500852093855
+}
+
+test "median, call lines, group keys: an approval without a key gets a group of its own each time" {
+    let ws: Vec<u64> = [9, 1, 5, 4]
+    assert median_ms(mut ws) == .Some(4) && ws[0] == 1 && ws[3] == 9
+    let one: Vec<u64> = [7, 3, 5]
+    assert median_ms(mut one) == .Some(5)
+    let none: Vec<u64> = []
+    assert median_ms(mut none) == .None
+    let e = Event.of(.tool)
+    e.name = b"fetch".to_vec()
+    e.args = b"{\"url\":\"u\"}".to_vec()
+    assert awl.zig.eql(call_line(e), "fetch u")
+    e.args = Vec.new()
+    assert awl.zig.eql(call_line(e), "fetch")
+    let r = Approvals.new()
+    assert r.group("command", "") == .Some(0) && r.group("command", "") == .Some(1) && r.group("command", "?") == .Some(0)
+    assert awl.zig.eql(r.groups[1].key, "?") && r.groups.len() == 2
+    let p = Pending { what: b"mcp".to_vec(), answer: b"stop".to_vec(), prefix: Vec.new(), ms: .Some(5) }
+    r.take(p, true, "mcp_x", "{}")
+    r.take(p, false, "", "")
+    assert awl.zig.eql(r.groups[2].key, "mcp_x") && awl.zig.eql(r.groups[3].key, "mcp") && r.groups[2].n == 1 && r.groups[2].yes + r.groups[2].no == 0 && r.wait_ms == 10 && r.n == 2
+    assert awl.zig.eql(r.groups[2].kind, "mcp") && r.groups[2].waits.len() == 1
+}
+
+test "files: read, redacted; names newest first; is_dir; this folder" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let p = awl.testing.join(dir, "20261212-100000-1.jsonl")
+        let key = awl.zig.concat(["sk-", "ant-", "api03-", awl.zigref.rep("Ab3x", 24)])
+        awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"1\",\"model\":\"m\",\"cwd\":\"/a \\\"b\"}\n", key, "\n"]))
+        awl.testing.write_file(awl.testing.join(dir, "20261213-100000-1.jsonl"), "")
+        awl.testing.write_file(awl.testing.join(dir, "a.jsonl"), "")
+        awl.testing.write_file(awl.testing.join(dir, "a.txt"), "")
+        awl.testing.write_file(awl.testing.join(dir, awl.zig.concat([awl.zigref.rep("9", 67), ".jsonl"])), "") // 73 bytes
+        let into = awl.buf.Buf.init(4096)
+        assert names(dir, mut into) == 3
+        assert awl.zig.eql(into.items(), "a\x0020261213-100000-1\x0020261212-100000-1\x00")
+        assert names(p, mut into) == 0
+        let f = File.new()
+        assert f.read(p, false) && awl.zig.index_of(f.text.items(), key).is_some() && f.mtime_ms > 1700000000000
+        assert f.read(p, true) && awl.zig.index_of(f.text.items(), key) is .None && awl.zig.starts_with(f.text.items(), "{\"awl\"")
+        assert !f.read(awl.testing.join(dir, "none"), true) && f.text.len() == 0
+        assert is_dir(dir) && !is_dir(p)
+        assert started_here(p, "/a \"b") && !started_here(p, "/a") && !started_here(dir, "/a")
+    }
+}
+
+/// What `f` in a child writes to stdout and stderr, then its exit code.
+priv fn run_main(env: [str], args: [str]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+    let argv: Vec<Vec<u8>> = Vec.new()
+    for x in args { argv.push(awl.zig.b(x).to_vec()) }
+    let p = awl.sys.pipe(0)?
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = awl.os.L.dup2(p.w, 2)
+        awl.sys.close(p.r)
+        awl.sys.close(p.w)
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, env)
+        awl.os.L.exit_now(main_(mut a, argv).to_i32())
+    }
+    awl.sys.close(p.w)
+    let o = awl.buf.Buf.init(1 << 20)
+    while awl.sys.read_into(mut o, p.r, 65536)? > 0 {}
+    awl.sys.close(p.r)
+    o.print("[{d}]", [.I(awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)).to_i64())])
+    o.items().to_vec()
+}
+
+test "main: -h, every refusal with its exit code, and the empty folder" {
+    provide { awl.os.Os } {
+        assert awl.zig.eql(run_main([], ["-h"])?, awl.zig.concat([usage, "[0]"]))
+        let env: Vec<str> = ["TZ=UTC0", "XDG_STATE_HOME=/nonexistent/x"]
+        let cases: Vec<[str; 4]> = [
+            ["-n", "", "", "awl log: -n takes a value (awl log -h)\n[2]"],
+            ["--full", "--since", "", "awl log: --since takes a value (awl log -h)\n[2]"],
+            ["--since", "noday", "", "awl log: --since takes today, yesterday or YYYY-MM-DD, not \"noday\"\n[2]"],
+            ["-n", "x", "", "awl log: -n takes a number, not \"x\"\n[2]"],
+            ["--bogus", "", "", "awl log: unknown option --bogus (awl log -h)\n[2]"],
+            ["2026-02-30", "", "", "awl log: 2026-02-30 is not a day of the calendar\n[2]"],
+            ["a", "b", "", "awl log: one session at a time: \"a\", then \"b\"\n[2]"],
+            ["--approvals", "/nonexistent/y", "", "awl log: /nonexistent/y is not a folder of session files (awl log --approvals DIR)\n[2]"],
+            ["nosuch", "", "", "awl log: no session named nosuch in /nonexistent/x/awl/sessions (0 there; `awl log` lists them)\n[2]"],
+            ["7", "", "", "awl log: no session number 7 in /nonexistent/x/awl/sessions (0 there; `awl log` lists them)\n[2]"],
+            ["/nonexistent/z.jsonl", "", "", "awl log: cannot read /nonexistent/z.jsonl\n[2]"],
+            ["--json", "", "", "[0]"],
+            ["--full", "", "", "no sessions in /nonexistent/x/awl/sessions\n[0]"],
+            ["today", "", "", "no sessions match in /nonexistent/x/awl/sessions\n[0]"],
+            ["--approvals", "", "", "no sessions in /nonexistent/x/awl/sessions\n[0]"],
+        ]
+        for c in cases {
+            let args: Vec<str> = Vec.new()
+            for i in 0u64..3u64 { if c[i].len() > 0 { args.push(c[i].clone()) } }
+            assert awl.zig.eql(run_main(env, args)?, c[3])
+        }
+        let long = std.bytes.to_str(awl.zigref.rep("x", 257))?.clone()
+        assert awl.zig.eql(run_main(env, ["-g", long])?, "awl log: -g takes at most 256 bytes\n[2]")
+        assert awl.zig.eql(run_main([], [])?, "awl log: no HOME or XDG_STATE_HOME: cannot find the sessions folder\n[2]")
+    }
+}
+
+test "fail_: a message over 1024 bytes is one word; flush: scrubbed, with the byte before remembered" {
+    provide { awl.os.Os } {
+        let p = awl.sys.pipe(0)?
+        let pid = awl.os.L.fork()
+        if pid == 0 {
+            let _ = awl.os.L.dup2(p.w, 1)
+            let _ = awl.os.L.dup2(p.w, 2)
+            let a = awl.app.App.new()
+            let c = fail_("{s}", [.S(awl.zigref.rep("x", 1100))])
+            let o = awl.buf.Buf.init(1 << 20)
+            o.add(b"a\x1bb\xc2")
+            flush(mut a.log, mut o, false)
+            if o.len() != 4 { awl.os.L.exit_now(9) }
+            flush(mut a.log, mut o, true)
+            if o.len() != 0 || !a.log.out_c2 { awl.os.L.exit_now(8) }
+            o.add(b"\x9bz")
+            flush(mut a.log, mut o, true)
+            a.log.out_scrub = false
+            o.add(b"\x1b\n")
+            flush(mut a.log, mut o, true)
+            awl.os.L.exit_now(c.to_i32())
+        }
+        awl.sys.close(p.w)
+        let o = awl.buf.Buf.init(1 << 20)
+        while awl.sys.read_into(mut o, p.r, 65536)? > 0 {}
+        awl.sys.close(p.r)
+        assert awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)) == 2
+        assert awl.zig.eql(o.items(), b"awl log: error\na?b\xc2?z\x1b\n")
+    }
+}
+
+// PENDING: needs src/agent_usage.blood (awl.agent.fmt_tokens)
+// test "main: the list, a search, one session and the approvals of a folder" {
+//     provide { awl.os.Os } {
+//         let root = awl.testing.tmp_dir()
+//         defer awl.testing.remove_tree(root)
+//         let d = awl.zig.concat([root, "/awl/sessions"])
+//         awl.session.mkdirs(d)
+//         awl.testing.write_file(awl.testing.join(d, "20261211-235958-1.jsonl"), fixture)
+//         awl.testing.write_file(awl.testing.join(d, "20261212-100000-2.jsonl"), approvals_tui)
+//         awl.testing.write_file(awl.testing.join(d, "20261212-110000-3.jsonl"), "{\"awl\":\"1\",\"model\":\"m\",\"cwd\":\"/\"}\n")
+//         let home = awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])
+//         let env: Vec<str> = ["TZ=UTC0", std.bytes.to_str(home)?.clone()]
+//         let head: [u8] = "   #  started           took    project           model               turns tools files  tokens  first prompt\n"
+//         let l2: [u8] = "   2  2026-12-12 10:00  9.0s    proj              m1                      1     7     2      12  build  [2 declined]\n"
+//         let l3: [u8] = "   3  2026-12-11 23:59  9.3s    proj              m2                      1     3     1    1.5k  fix the tests  [1 failed, 1 declined]\n"
+//         assert awl.zig.eql(run_main(env, [])?, awl.zig.concat([head, l2, l3, "[0]"]))
+//         assert awl.zig.eql(run_main(env, ["-n", "1"])?, awl.zig.concat([head, l2, "(1 older not shown: -n 0 lists every session)\n[0]"]))
+//         assert awl.zig.eql(run_main(env, ["2026-12-11"])?, awl.zig.concat([head, l3, "[0]"]))
+//         assert awl.zig.eql(run_main(env, ["-g", "MAKE test"])?, awl.zig.concat([head, l2, "       10:00:02  bash: {\"command\":\"make test\"}\n", l3, "       00:00:01  bash: {\"command\":\"make test\"}\n[0]"]))
+//         let one = run_main(env, ["3"])?
+//         assert awl.zig.starts_with(one, awl.zig.concat(["session 20261211-235958-1\nfile    ", d, "/20261211-235958-1.jsonl\nfolder  /home/u/proj\nstarted 2026-12-11 23:59:58 UTC\n\n23:59:58  awl 0.1.0"]))
+//         assert awl.zig.ends_with(one, "other 1.1s\n[0]")
+//         assert awl.zig.eql(run_main(env, ["2026121"])?, awl.zig.concat(["awl log: no session number 2026121 in ", d, " (3 there; `awl log` lists them)\n[2]"]))
+//         assert awl.zig.eql(run_main(env, ["20261212"])?, "awl log: 2 sessions start with 20261212: give more of the name (`awl log` lists them)\n[2]")
+//         assert awl.zig.starts_with(run_main(env, ["--approvals"])?, "10 approvals in 3 sessions · 9.6s waiting for the user\n")
+//         assert awl.zig.starts_with(run_main(env, ["--json", "2"])?, awl.zig.concat(["{\"type\":\"session\",\"session\":\"20261212-100000-2\",\"file\":\"", d, "/20261212-100000-2.jsonl\",\"awl\":\"0.1.0\",\"model\":\"m1\",\"cwd\":\"/home/u/proj\"}\n{\"type\":\"start\",\"t\":\"2026-12-12T10:00:00.000Z\",\"how\":\"new\","]))
+//     }
+// }
+
+// The expected values below are what the shipped awl (ReleaseSmall, no overflow checks) printed.
+test "numbers that wrap: waits, and the days of a TZ no zone has" {
+    let rep = Approvals.new()
+    rep.add(wrap_session)
+    let o = awl.buf.Buf.init(1 << 16)
+    print_approvals(mut o, mut rep)
+    assert awl.zig.eql(o.items(), r#"3 approvals in 1 session · 106751991167d07h waiting for the user
+
+approvals
+  command  make  2  2 yes, 0 no  median 4ms
+  network  ?  1  1 yes, 0 no  median 106751991167d07h
+
+candidates: prefix approved 2 or more times, never declined
+  make  2 yes
+
+-p refusals: 0
+  none
+"#)
+    let started: i64 = 1797069600
+    for c in wrap_zones() {
+        let z = Zone.new()
+        z.rule = Zone.parse_rule(c[0])
+        let listed = awl.buf.Buf.init(4096)
+        for d in ["2026-12-12", "2026-12-11", "1970-01-01"] {
+            let r = day_range(z, d, 1800000000) ?? awl.zig.never()
+            listed.byte(if started >= r[0] && started < r[1] { '1' } else { '0' })
+        }
+        for d in ["2026-12-12", "9999-12-31"] {
+            let r = day_range(z, d, 1800000000) ?? awl.zig.never()
+            listed.byte(if started >= r[0] { '1' } else { '0' })
+        }
+        assert awl.zig.eql(listed.items(), c[3])
+    }
+}
+
+test "main: a session whose numbers wrap is listed, and the exit code is 0" {
+    provide { awl.os.Os } {
+        let root = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(root)
+        let d = awl.zig.concat([root, "/awl/sessions"])
+        awl.session.mkdirs(d)
+        awl.testing.write_file(awl.testing.join(d, "20261212-100000-1.jsonl"), wrap_session)
+        let home = awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])
+        for tz in ["TZ=UTC0", "TZ=AAA9223372036854775807", "TZ=AAA9999999999999999"] {
+            let env: Vec<str> = [tz.clone(), std.bytes.to_str(home)?.clone()]
+            for args in [["--json", "-n", "0"], ["--approvals", "-n", "0"], ["-n", "0", "--full"], ["--json", "--full", "1"]] {
+                assert awl.zig.ends_with(run_main(env, args)?, "[0]")
+            }
+        }
+    }
+}

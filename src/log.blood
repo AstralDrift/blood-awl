@@ -5,8 +5,7 @@
 /// `Reader` turns a session file's lines into events, each with the record that says when and how
 /// it went; `Stats` adds them up; `row`, `timeline` and `json_event` print them.
 ///
-/// SKELETON (sk-log): `State`, the types and the constants are final; function bodies are STUBS
-/// (each names its Zig lines). Three files, all `namespace awl.log`:
+/// Three files, all `namespace awl.log`:
 /// - src/log.blood        (unit 1) log.zig:1-727     records, the reader, the totals, time
 /// - src/log_print.blood  (unit 2) log.zig:729-1173, 1821-1900   the timeline, footer, rows, JSON
 /// - src/log_cli.blood    (unit 3) log.zig:1175-1819 files, search, approvals, `main`, `show`
@@ -27,7 +26,8 @@
 ///   do (Zig: `init(text)`); `redo` is a span of that text. It must be the same text each time.
 /// - `Rec.opt` returns an owner (`Option<Vec<u8>>`), `Rec.str_` a `Vec<u8>`; `Rec.val` a view of
 ///   `r.raw`. A string with escapes is always decoded (Zig: only when the Rec has `mem`; no Rec
-///   with a raw text lacks it but in tests of torn records, which hold no escapes).
+///   with a raw text lacks it but in tests of torn records, which hold no escapes). A session
+///   whose texts fill Zig's 1 GiB region (names and arguments then read as "") reads whole here.
 /// - `sv` (the text of an optional jint.Str) is gone: awl.session.Json holds plain owners.
 /// - State: `files_b` (storage of `Stats.files`) and `zone_file` (the bytes a Zone's slices
 ///   pointed into) are NOT State fields: `Stats.files` and a `Zone`'s three tables are owners.
@@ -42,7 +42,15 @@
 ///   arguments, all that is read; `group_key` returns owners (`GroupKey`), `path_pattern` and
 ///   `call_line` too. `Approvals.group` returns the index.
 /// - `Filter.here: ?[]const u8` is `has_here` + `here`.
-/// - `main(mut a, argv)`: `argv` is what follows "log" (`awl.sys.os_args()[2..]`).
+/// - WRAPPING: a number out of a session file (a server's token count, a time) or out of TZ can be
+///   anything that parses, and the shipped awl, a ReleaseSmall build, does not check overflow: it
+///   prints a wrapped total and goes on. Blood's `+` would end the whole list for one damaged file.
+///   So every sum, difference, product and negation of such numbers is `wrapping_*`: the totals of
+///   `Stats.add`, TZ's offsets and rules and the local times made with them (`Zone.*`, `clock`,
+///   `day_range`), `tok_rate`, the totals `timeline` and `row` add up, the approvals' waits. Plain
+///   operators are left for what the program bounds: counters, indices, a stamp (1970 to 9999)
+///   plus at most 2^40 ms, the calendar steps in `civil` and `days_from_civil`.
+/// - `main_(mut a, argv)`: `argv` is what follows "log" (`awl.sys.os_args()[2..]`).
 /// - `fail` is `fail_` (a function named `fail` cannot be called), `Stats.in` is `in_`.
 namespace awl.log
 
@@ -89,17 +97,65 @@ pub fn Rec.of(raw: [u8]) -> Rec { Rec { raw: raw.to_vec() } }
 
 // zig: log.zig:50-72. The value of `key` as written: a string's body (still escaped) or a bare
 // number / true. A view of `r.raw`.
-pub fn Rec.val(r: Rec, key: [u8]) -> Option<[u8]> { .None }
+pub fn Rec.val(r: Rec, key: [u8]) -> Option<[u8]> {
+    let j: [u8] = r.raw
+    let i: u64 = 1
+    while i < j.len() && j[i] == '"' {
+        let k1 = awl.zig.index_of_scalar_pos(j, i + 1, '"') ?? return .None
+        let k = j[i + 1..k1]
+        i = k1 + 1
+        if i >= j.len() || j[i] != ':' { return .None }
+        i += 1
+        let v0 = i
+        let quoted = i < j.len() && j[i] == '"'
+        if quoted {
+            i += 1
+            while i < j.len() && j[i] != '"' {
+                if j[i] == 0x5c { i += 1 }
+                i += 1
+            }
+            if i >= j.len() { return .None } // torn
+            i += 1
+        } else {
+            while i < j.len() && j[i] != ',' && j[i] != '}' { i += 1 }
+        }
+        if awl.zig.eql(k, key) {
+            if quoted { return .Some(j[v0 + 1..i - 1]) }
+            return .Some(j[v0..i])
+        }
+        if i < j.len() && j[i] == ',' { i += 1 } else { return .None }
+    }
+    .None
+}
 // zig: log.zig:73-75
-pub fn Rec.has(r: Rec, key: [u8]) -> bool { false }
+pub fn Rec.has(r: Rec, key: [u8]) -> bool { r.val(key).is_some() }
 // zig: log.zig:76-86 (awl.agents.unquote; `clean`)
-pub fn Rec.opt(r: Rec, key: [u8]) -> Option<Vec<u8>> { .None }
+pub fn Rec.opt(r: Rec, key: [u8]) -> Option<Vec<u8>> {
+    let v = r.val(key) ?? return .None
+    if awl.zig.index_of_scalar(v, 0x5c) is .None { return .Some(v.to_vec()) }
+    let buf: Vec<u8> = Vec.filled(v.len(), 0)
+    let n = awl.agents.unquote(v, mut buf)
+    buf.truncate(n)
+    if r.clean { spaced(mut buf) }
+    .Some(buf)
+}
+/// Control characters read as spaces (Zig: the loop in `Rec.opt` and in `Reader.oneLine`).
+priv fn spaced(mut b: [u8]) {
+    for i in 0..b.len() { if b[i] < 0x20 || b[i] == 0x7f { b[i] = ' ' } }
+}
 // zig: log.zig:87-89
-pub fn Rec.str_(r: Rec, key: [u8]) -> Vec<u8> { Vec.new() }
+pub fn Rec.str_(r: Rec, key: [u8]) -> Vec<u8> { r.opt(key) ?? Vec.new() }
 // zig: log.zig:90-92
-pub fn Rec.num(r: Rec, key: [u8]) -> Option<u64> { .None }
+pub fn Rec.num(r: Rec, key: [u8]) -> Option<u64> {
+    let v = r.val(key) ?? return .None
+    let n = awl.zig.parse_u64(v, 10) ?? return .None
+    .Some(n)
+}
 // zig: log.zig:93-95
-pub fn Rec.flag(r: Rec, key: [u8]) -> bool { false }
+pub fn Rec.flag(r: Rec, key: [u8]) -> bool {
+    let v = r.val(key) ?? return false
+    awl.zig.eql(v, "true")
+}
 
 @derive(Copy, Eq)
 pub enum Kind { session, start, prompt, reply, tool, request, approval, mode, network, model, context, end }
@@ -176,16 +232,192 @@ pub fn Reader.init() -> Reader {
 }
 // zig: log.zig:150-225. `text`: the whole session text, the same at every call
 // (awl.session.Json.parse for a message line).
-pub fn Reader.next(mut r: Reader, text: [u8]) -> Option<Event> { .None }
+pub fn Reader.next(mut r: Reader, text: [u8]) -> Option<Event> {
+    loop {
+        let sp = r.redo
+        if !r.has_redo {
+            sp = r.it.next(text) ?? {
+                let e = r.unanswered()
+                if e.is_some() { return e }
+                return r.take_request()
+            }
+        }
+        let line = text[sp.a..sp.b]
+        r.has_redo = false
+        let was_first = r.first
+        r.first = false
+        if line.len() < 2 || line[0] != '{' || line[line.len() - 1] != '}' { continue } // torn by a crash
+        if awl.zig.starts_with(line, "{\"awl\":") {
+            let l = Rec { raw: line.to_vec(), clean: r.clean }
+            let k = l.str_("awl")
+            if !l.has("t") { // the meta line
+                if was_first || l.has("cwd") {
+                    let e = Event.of(.session)
+                    e.rec = move l
+                    return .Some(e)
+                }
+                continue
+            }
+            let is_request = awl.zig.eql(k, "request")
+            // an AWL_PLAN step's record: it follows its call's result, whose text holds the step's output,
+            // so it is an event of its own (counted in the totals; the timeline shows it in that result)
+            if awl.zig.eql(k, "tool") && l.has("then") {
+                let e = Event.of(.tool)
+                e.t = parse_stamp(l.str_("t"))
+                e.name = b"bash".to_vec()
+                e.status = l.str_("status")
+                if l.num("exit") is .Some(x) { e.exit = .Some(clamp_u32(x)) }
+                e.rec = move l
+                return .Some(e)
+            }
+            // a new process, prompt, request or the run's end: calls still waiting never got a result
+            if is_request || awl.zig.eql(k, "start") || awl.zig.eql(k, "prompt") || awl.zig.eql(k, "end") {
+                let e = r.unanswered()
+                if e.is_some() {
+                    r.has_redo = true
+                    r.redo = sp
+                    return e
+                }
+            }
+            // a request with no reply after it (it failed, or was a summary's) stands alone
+            if !awl.zig.eql(k, "approval") {
+                let e = r.take_request()
+                if e.is_some() {
+                    r.has_redo = true
+                    r.redo = sp
+                    return e
+                }
+            }
+            if awl.zig.eql(k, "prompt") || awl.zig.eql(k, "tool") || (is_request && !l.has("error")) {
+                r.pending = move l
+                continue
+            }
+            let ek: Kind = if is_request { .request } else { kind_from_name(k) ?? continue }
+            if ek == .session || ek == .reply || ek == .prompt || ek == .tool { continue }
+            let e = Event.of(ek)
+            e.t = parse_stamp(l.str_("t"))
+            e.rec = move l
+            return .Some(e)
+        }
+        let l = awl.session.Json.parse(line) ?? continue
+        let want: str = if awl.zig.eql(l.role, "user") { "prompt" } else if awl.zig.eql(l.role, "assistant") { "request" } else if awl.zig.eql(l.role, "tool") { "tool" } else { "" }
+        if awl.zig.eql(want, "") { continue }
+        let is_tool = awl.zig.eql(want, "tool")
+        if !is_tool {
+            let e = r.unanswered()
+            if e.is_some() {
+                r.has_redo = true
+                r.redo = sp
+                return e
+            }
+        }
+        let e = Event.of(.prompt)
+        e.text = std.mem.replace(mut l.content, Vec.new())
+        if awl.zig.eql(r.pending.str_("awl"), want) {
+            e.rec = r.pending.clone()
+            e.t = parse_stamp(e.rec.str_("t"))
+        } else {
+            let req = r.take_request()
+            if req.is_some() {
+                r.has_redo = true
+                r.redo = sp
+                return req
+            }
+        }
+        r.pending = Rec.empty()
+        if awl.zig.eql(want, "request") {
+            e.kind = .reply
+            e.reasoning = std.mem.replace(mut l.reasoning_content, Vec.new())
+            let calls: Vec<Call> = Vec.new()
+            for c in l.tool_calls { calls.push(Call { name: r.one_line(c.function.name), args: c.function.arguments.clone() }) }
+            e.calls = calls.clone()
+            r.calls = move calls
+            r.next_call = 0
+        } else if is_tool {
+            e.kind = .tool
+            if r.next_call < r.calls.len() {
+                e.name = r.calls[r.next_call].name.clone()
+                e.args = r.calls[r.next_call].args.clone()
+                r.next_call += 1
+            }
+            if e.rec.opt("tool") is .Some(n) { e.name = n.clone() }
+            if e.rec.opt("status") is .Some(st) {
+                e.status = st.clone()
+                if e.rec.num("exit") is .Some(x) { e.exit = .Some(clamp_u32(x)) }
+            } else {
+                status_from_text(mut e)
+            }
+        }
+        return .Some(e)
+    }
+}
+/// `@intCast(@min(x, std.math.maxInt(u32)))`.
+priv fn clamp_u32(x: u64) -> u32 { std.num.min(x, std.u32.MAX.to_u64()).to_u32() }
 // zig: log.zig:228-235. A tool's name as the model wrote it, on one line when `r.clean`.
-pub fn Reader.one_line(r: Reader, name: [u8]) -> Vec<u8> { name.to_vec() }
-// zig: log.zig:240-253
-pub fn Reader.unanswered(mut r: Reader) -> Option<Event> { .None }
-// zig: log.zig:257-262
-pub fn Reader.take_request(mut r: Reader) -> Option<Event> { .None }
+pub fn Reader.one_line(r: Reader, name: [u8]) -> Vec<u8> {
+    let out = name.to_vec()
+    if r.clean { spaced(mut out) }
+    out
+}
+// zig: log.zig:234-250. The next call of the last reply that has no result in the file: awl was
+// stopped while the call ran or waited, or is still running it. Its record, when that much was
+// written, says how it went; else its status is "unfinished".
+pub fn Reader.unanswered(mut r: Reader) -> Option<Event> {
+    let rec = if awl.zig.eql(r.pending.str_("awl"), "tool") { r.pending.clone() } else { Rec.empty() }
+    if r.next_call >= r.calls.len() && rec.raw.len() == 0 { return .None }
+    r.pending = Rec.empty()
+    let e = Event.of(.tool)
+    e.t = parse_stamp(rec.str_("t"))
+    e.status = rec.opt("status") ?? b"unfinished".to_vec()
+    if r.next_call < r.calls.len() {
+        e.name = r.calls[r.next_call].name.clone()
+        e.args = r.calls[r.next_call].args.clone()
+        r.next_call += 1
+    }
+    if rec.opt("tool") is .Some(n) { e.name = n.clone() }
+    if rec.num("exit") is .Some(x) { e.exit = .Some(clamp_u32(x)) }
+    e.rec = move rec
+    return .Some(e)
+}
+// zig: log.zig:252-259. The waiting record, if it is a request: an event of its own. Any other is
+// dropped (a prompt record whose message never came).
+pub fn Reader.take_request(mut r: Reader) -> Option<Event> {
+    let p = std.mem.replace(mut r.pending, Rec.empty())
+    if !awl.zig.eql(p.str_("awl"), "request") { return .None }
+    let e = Event.of(.request)
+    e.t = parse_stamp(p.str_("t"))
+    e.rec = move p
+    return .Some(e)
+}
 
 // zig: log.zig:267-278
-priv fn status_from_text(mut e: Event) { awl.zig.never() }
+priv fn status_from_text(mut e: Event) {
+    let bash = awl.zig.eql(e.name, "bash")
+    let word = text_status(e.text, bash)
+    e.status = std.bytes.of_str(word)
+    if bash && e.status.len() == 0 {
+        let i = awl.zig.last_index_of(e.text, "\n[exit ") ?? return
+        let from = i + 7
+        let end = awl.zig.index_of_scalar_pos(e.text, from, ']') ?? return
+        let x = awl.zig.parse_uint(e.text[from..end], 10, std.u32.MAX.to_u64()) ?? return
+        e.exit = .Some(x.to_u32())
+        e.status = b"failed".to_vec()
+    }
+}
+/// The status a result's own wording settles (the stable openings and endings in docs/embedding.md).
+priv fn text_status(t: [u8], bash: bool) -> str {
+    if awl.zig.starts_with(t, "not run: ") || awl.zig.starts_with(t, "not read: ") || awl.zig.starts_with(t, "not written: ") || awl.zig.starts_with(t, "Plan mode: ") || awl.zig.starts_with(t, "too many background jobs") { return "refused" }
+    if awl.zig.starts_with(t, "The user declined") { return "declined" }
+    if awl.zig.starts_with(t, "invalid arguments for ") { return "invalid" }
+    if awl.zig.starts_with(t, "unknown tool: ") { return "unknown" }
+    if awl.zig.starts_with(t, "[not run: ") { return "cut" }
+    if awl.zig.starts_with(t, "[skipped: ") { return "skipped" }
+    if awl.zig.index_of(t, "[interrupted by user]").is_some() { return "interrupted" }
+    if bash && (awl.zig.index_of(t, "\n[timed out after ").is_some() || awl.zig.index_of(t, "\n[still running after ").is_some()) { return "timeout" }
+    if bash && awl.zig.starts_with(t, "started background job ") { return "background" }
+    if awl.zig.starts_with(t, "wrote ") || awl.zig.starts_with(t, "edited ") || awl.zig.starts_with(t, "replaced ") { return "ok" }
+    ""
+}
 
 // ---- totals (log.zig:280-455) ----
 
@@ -261,24 +493,174 @@ pub fn Stats.open_run(mut st: Stats) {
     st.run_out = 0
 }
 // zig: log.zig:330-427
-pub fn Stats.add(mut st: Stats, e: Event) { awl.zig.never() }
+pub fn Stats.add(mut st: Stats, e: Event) {
+    let retry_from = st.retry_from
+    st.retry_from = .None
+    if e.t is .Some(t) {
+        if st.start == .None { st.start = .Some(t) }
+        let ms: u64 = if e.kind == .end { 0 } else { std.num.min(e.rec.num("ms") ?? 0, 1u64 << 40) } // an end record is stamped at the end
+        st.last = .Some(t + ms.to_i64())
+    }
+    match e.kind {
+        .session => {
+            st.cwd = e.rec.str_("cwd")
+            st.model = e.rec.str_("model")
+        },
+        .start => {
+            st.was_open = st.run_open
+            if st.run_open { st.no_end += 1 }
+            st.run_open = false
+            if st.ui.len() == 0 { st.ui = e.rec.str_("ui") }
+            if e.rec.opt("model") is .Some(m) { st.model = m.clone() }
+        },
+        .prompt => {
+            let note = if e.rec.opt("by") is .Some(by) { awl.zig.eql(by, "awl") } else { awl_note(e.text) }
+            if note { return }
+            if e.rec.raw.len() > 0 && !st.run_open { st.open_run() }
+            st.prompts += 1
+            if st.first_prompt.len() == 0 { st.first_prompt = after_notes(e.text).to_vec() }
+        },
+        .reply | .request => {
+            if e.rec.raw.len() == 0 { return }
+            st.requests += 1
+            st.in_ = st.in_.wrapping_add(e.rec.num("in") ?? 0)
+            st.out = st.out.wrapping_add(e.rec.num("out") ?? 0)
+            st.cached = st.cached.wrapping_add(e.rec.num("cached") ?? 0)
+            let ms: u64 = e.rec.num("ms") ?? 0
+            let failed = e.rec.has("error")
+            let outside = !st.run_open && awl.zig.eql(e.rec.str_("purpose"), "summary") // /compact typed between runs
+            if outside {
+                st.compact_ms = st.compact_ms.wrapping_add(ms)
+            } else {
+                if !st.run_open { st.open_run() }
+                st.run_in = st.run_in.wrapping_add(e.rec.num("in") ?? 0)
+                st.run_out = st.run_out.wrapping_add(e.rec.num("out") ?? 0)
+                st.model_ms = st.model_ms.wrapping_add(ms)
+                if e.rec.num("ttft_ms") is .Some(f) {
+                    st.first_ms = st.first_ms.wrapping_add(f)
+                } else if !e.rec.has("ttft_ms") && !failed {
+                    st.first_missing += 1
+                }
+                if e.rec.flag("reasoning_hidden") { st.first_hidden = true }
+            }
+            if e.t is .Some(t) {
+                if retry_from is .Some(from) {
+                    let gap = std.num.max(0, t - from).to_u64()
+                    if outside { st.compact_ms = st.compact_ms.wrapping_add(gap) } else { st.retry_ms = st.retry_ms.wrapping_add(gap) }
+                }
+                if failed { st.retry_from = .Some(t + std.num.min(ms, 1u64 << 40).to_i64()) }
+            }
+            if e.rec.flag("estimated") { st.estimated = true }
+            if e.rec.opt("model") is .Some(m) { st.model = m.clone() }
+        },
+        .tool => {
+            st.tools += 1
+            st.tool_ms = st.tool_ms.wrapping_add(e.rec.num("ms") ?? 0)
+            let z: [u8] = e.status
+            let not_run = awl.zig.eql(z, "refused") || awl.zig.eql(z, "declined") || awl.zig.eql(z, "invalid") || awl.zig.eql(z, "cut") || awl.zig.eql(z, "skipped") || awl.zig.eql(z, "unknown") || awl.zig.eql(z, "unfinished")
+            if awl.zig.eql(z, "unfinished") { st.unfinished += 1 }
+            if awl.zig.eql(z, "refused") { st.refused += 1 }
+            if awl.zig.eql(z, "declined") { st.declined += 1 }
+            if awl.zig.eql(e.name, "bash") && !not_run {
+                st.commands += 1
+                if awl.zig.eql(z, "failed") { st.failed += 1 }
+                if awl.zig.eql(z, "timeout") { st.timed_out += 1 }
+                if awl.zig.eql(z, "interrupted") { st.interrupted += 1 }
+            }
+            if (awl.zig.eql(e.name, "write") || awl.zig.eql(e.name, "edit")) && awl.zig.eql(z, "ok") {
+                let p = arg(e.args, "path") ?? return
+                for f in st.files { if awl.zig.eql(f, p) { return } }
+                if st.files.len() < files_max { st.files.push(move p) } else { st.more_files += 1 }
+            }
+        },
+        .approval => {
+            st.asked_ms = st.asked_ms.wrapping_add(e.rec.num("ms") ?? 0)
+            let ans = e.rec.str_("answer")
+            if awl.zig.eql(ans, "no") {
+                st.no += 1
+            } else if !awl.zig.eql(ans, "stop") {
+                st.yes += 1
+                if awl.zig.eql(e.rec.str_("for"), "network") { st.net_yes += 1 }
+            }
+        },
+        .context => { if !awl.zig.eql(e.rec.str_("action"), "elide") { st.resets += 1 } },
+        .end => {
+            st.worked_ms = st.worked_ms.wrapping_add(e.rec.num("ms") ?? 0)
+            st.run_open = false
+        },
+        .mode | .network => {},
+        .model => { if e.rec.opt("to") is .Some(m) { st.model = m.clone() } },
+    }
+}
 
 // zig: log.zig:431-441. String argument `key` of a tool call's arguments (awl.agents.field,
 // awl.tools.arg_aliases).
-priv fn arg(args: [u8], key: [u8]) -> Option<Vec<u8>> { awl.zig.never() }
+priv fn arg(args: [u8], key: [u8]) -> Option<Vec<u8>> {
+    let buf: Vec<u8> = Vec.filled(args.len(), 0)
+    let n = awl.agents.field(args, key, mut buf)
+    if n > 0 {
+        buf.truncate(n)
+        return .Some(buf)
+    }
+    for al in awl.tools.arg_aliases {
+        if !awl.zig.eql(al[1], key) { continue } // other harnesses' names, which awl takes
+        let k = awl.agents.field(args, al[0], mut buf)
+        if k > 0 {
+            buf.truncate(k)
+            return .Some(buf)
+        }
+    }
+    .None
+}
 // zig: log.zig:444-447
-priv fn awl_note(t: [u8]) -> bool { awl.zig.never() }
+priv fn awl_note(t: [u8]) -> bool {
+    awl.zig.starts_with(t, "[awl: ") || awl.zig.starts_with(t, "[Your last reply hit") || awl.zig.starts_with(t, "[Earlier work, summarized") || awl.zig.starts_with(t, "[Context reset:")
+}
 // zig: log.zig:450-453
-priv fn after_notes(t: [u8]) -> [u8] { awl.zig.never() }
+priv fn after_notes(t: [u8]) -> [u8] {
+    if awl.zig.starts_with(t, "[") { if awl.zig.index_of(t, "]\n\n") is .Some(k) { return t[k + 3..] } }
+    t
+}
 
 // ---- time (log.zig:457-727) ----
 
+/// `@divFloor` for a positive divisor.
+priv fn div_floor(x: i64, d: i64) -> i64 { if x % d < 0 { x / d - 1 } else { x / d } }
+/// `@mod` for a positive divisor.
+priv fn mod_floor(x: i64, d: i64) -> i64 {
+    let r = x % d
+    if r < 0 { r + d } else { r }
+}
+
 // zig: log.zig:460-472
-pub fn parse_stamp(t: [u8]) -> Option<i64> { .None }
+pub fn parse_stamp(t: [u8]) -> Option<i64> {
+    if t.len() < 19 || t[4] != '-' || t[10] != 'T' { return .None }
+    let y = awl.zig.parse_i64(t[0..4], 10) ?? return .None
+    let mo = awl.zig.parse_i64(t[5..7], 10) ?? return .None
+    let d = awl.zig.parse_i64(t[8..10], 10) ?? return .None
+    let h = awl.zig.parse_i64(t[11..13], 10) ?? return .None
+    let mi = awl.zig.parse_i64(t[14..16], 10) ?? return .None
+    let s = awl.zig.parse_i64(t[17..19], 10) ?? return .None
+    let secs = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s
+    let ms: i64 = if t.len() >= 23 && t[19] == '.' { awl.zig.parse_i64(t[20..23], 10) ?? 0 } else { 0 }
+    if secs < 0 || secs > 253402300799 || ms < 0 { return .None } // 1970 to 9999: what the printing code takes
+    .Some(secs * 1000 + ms)
+}
 // zig: log.zig:475-479
-priv fn name_time(f: [u8]) -> Option<i64> { awl.zig.never() }
+priv fn name_time(f: [u8]) -> Option<i64> {
+    if f.len() < 15 || f[8] != '-' { return .None }
+    let b: [u8; 24] = [0; 24]
+    let n = awl.buf.buf_print(mut b, "{s}-{s}-{s}T{s}:{s}:{s}", [.S(f[0..4]), .S(f[4..6]), .S(f[6..8]), .S(f[9..11]), .S(f[11..13]), .S(f[13..15])]) ?? return .None
+    parse_stamp(b[0..n])
+}
 // zig: log.zig:482-488
-priv fn days_from_civil(y0: i64, m: i64, d: i64) -> i64 { awl.zig.never() }
+priv fn days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 }
+    let era = div_floor(y, 400)
+    let yoe = y - era * 400
+    let doy = div_floor(153 * mod_floor(m + 9, 12) + 2, 5) + d - 1
+    era * 146097 + yoe * 365 + div_floor(yoe, 4) - div_floor(yoe, 100) + doy - 719468
+}
 
 @derive(Copy, Eq)
 pub struct Civil {
@@ -290,7 +672,19 @@ pub struct Civil {
     pub sec: i64
 }
 // zig: log.zig:491-503
-priv fn civil(secs: i64) -> Civil { awl.zig.never() }
+priv fn civil(secs: i64) -> Civil {
+    let days = div_floor(secs, 86400)
+    let rem = mod_floor(secs, 86400)
+    // civil_from_days
+    let z = days + 719468
+    let era = div_floor(z, 146097)
+    let doe = z - era * 146097
+    let yoe = div_floor(doe - div_floor(doe, 1460) + div_floor(doe, 36524) - div_floor(doe, 146096), 365)
+    let doy = doe - (365 * yoe + div_floor(yoe, 4) - div_floor(yoe, 100))
+    let mp = div_floor(5 * doy + 2, 153)
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 }
+    Civil { y: yoe + era * 400 + (if mo <= 2 { 1i64 } else { 0i64 }), mo, d: doy - div_floor(153 * mp + 2, 5) + 1, h: div_floor(rem, 3600), mi: div_floor(mod_floor(rem, 3600), 60), sec: mod_floor(rem, 60) }
+}
 
 /// Zig: `Zone.When`.
 @derive(Copy, Eq)
@@ -324,34 +718,223 @@ pub struct Zone {
 /// Zig: `Zone{}`.
 pub fn Zone.new() -> Zone { Zone { trans: Vec.new(), idx: Vec.new(), types: Vec.new() } }
 // zig: log.zig:521-533. `envp`: `a.sys.envp` (reads TZ).
-pub fn Zone.load(mut z: Zone, envp: [Vec<u8>]) needs { awl.os.Os } { awl.zig.never() }
+pub fn Zone.load(mut z: Zone, envp: [Vec<u8>]) needs { awl.os.Os } {
+    z = Zone.new()
+    if awl.sys.getenv_in(envp, "TZ") is .Some(tz0) {
+        let tz = if tz0.len() > 0 && tz0[0] == ':' { tz0[1..] } else { tz0 }
+        if tz.len() == 0 { return }
+        let pb: [u8; 512] = [0; 512]
+        let p: Vec<u8> = if tz[0] == '/' { tz.to_vec() } else {
+            let n = awl.buf.buf_print(mut pb, "/usr/share/zoneinfo/{s}", [.S(tz)]) ?? return
+            pb[0..n].to_vec()
+        }
+        if !z.file(p) { z.rule = Zone.parse_rule(tz) }
+        return
+    }
+    let _ = z.file("/etc/localtime")
+}
 // zig: log.zig:535-561 (reads at most 16384 bytes, as Zig's `zone_file`)
-pub fn Zone.file(mut z: Zone, p: [u8]) -> bool needs { awl.os.Os } { awl.zig.never() }
+pub fn Zone.file(mut z: Zone, p: [u8]) -> bool needs { awl.os.Os } {
+    let zone_file: Vec<u8> = Vec.filled(16384, 0)
+    let got = awl.sys.read_file(p, mut zone_file) ?? return false
+    let d = zone_file[0..got]
+    if d.len() < 44 || !awl.zig.eql(d[0..4], "TZif") || d[4] < '2' { return false }
+    // skip the 32-bit block
+    let v1 = be32(d, 32) * 5 + be32(d, 36) * 6 + be32(d, 40) + be32(d, 28) * 8 + be32(d, 24) + be32(d, 20)
+    let h = 44 + v1
+    if d.len() < h + 44 || !awl.zig.eql(d[h..h + 4], "TZif") { return false }
+    let timecnt = be32(d, h + 32)
+    let typecnt = be32(d, h + 36)
+    let at = h + 44
+    let body = timecnt * 9 + typecnt * 6 + be32(d, h + 40) + be32(d, h + 28) * 12 + be32(d, h + 24) + be32(d, h + 20)
+    if d.len() < at + body || typecnt == 0 { return false }
+    z.trans = d[at..at + timecnt * 8].to_vec()
+    at += timecnt * 8
+    z.idx = d[at..at + timecnt].to_vec()
+    at += timecnt
+    z.types = d[at..at + typecnt * 6].to_vec()
+    let foot = d[h + 44 + body..]
+    if foot.len() > 2 && foot[0] == '\n' { z.rule = Zone.parse_rule(foot[1..(awl.zig.index_of_scalar_pos(foot, 1, '\n') ?? foot.len())]) }
+    true
+}
+/// `std.mem.readInt(u32, b[at..][0..4], .big)`, as a u64.
+priv fn be32(b: [u8], at: u64) -> u64 {
+    (b[at].to_u64() << 24) | (b[at + 1].to_u64() << 16) | (b[at + 2].to_u64() << 8) | b[at + 3].to_u64()
+}
+/// `std.mem.readInt(i64, tr[i * 8 ..][0..8], .big)`.
+priv fn be64(tr: [u8], i: u64) -> i64 { ((be32(tr, i * 8) << 32) | be32(tr, i * 8 + 4)).to_i64() }
 // zig: log.zig:563-566
-pub fn Zone.type_offset(z: Zone, i: u64) -> i64 { awl.zig.never() }
+pub fn Zone.type_offset(z: Zone, i: u64) -> i64 {
+    if i * 6 + 4 > z.types.len() { return 0 }
+    be32(z.types, i * 6).to_i32().to_i64()
+}
 // zig: log.zig:569-589. Seconds east of UTC at `secs` (UTC).
-pub fn Zone.offset(z: Zone, secs: i64) -> i64 { awl.zig.never() }
+pub fn Zone.offset(z: Zone, secs: i64) -> i64 {
+    let n = z.trans.len() / 8
+    if n > 0 && secs < be64(z.trans, n - 1) {
+        if secs < be64(z.trans, 0) { return z.type_offset(0) }
+        let lo: u64 = 0 // the last transition at or before secs
+        let hi: u64 = n - 1
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if be64(z.trans, mid) <= secs { lo = mid } else { hi = mid }
+        }
+        return z.type_offset(z.idx[lo].to_u64())
+    }
+    if z.rule is .Some(r) { return Zone.rule_offset(r, secs) }
+    if n > 0 { return z.type_offset(z.idx[n - 1].to_u64()) }
+    if z.types.len() > 0 { z.type_offset(0) } else { z.fixed }
+}
 // zig: log.zig:591-598
-pub fn Zone.rule_offset(r: Rule, secs: i64) -> i64 { awl.zig.never() }
+pub fn Zone.rule_offset(r: Rule, secs: i64) -> i64 {
+    if !r.has_dst { return r.std }
+    let y = civil(secs.wrapping_add(r.std)).y
+    let start = Zone.when_secs(r.start, y).wrapping_sub(r.std) // in UTC
+    let end = Zone.when_secs(r.end, y).wrapping_sub(r.dst)
+    let in_dst = if start < end { secs >= start && secs < end } else { !(secs >= end && secs < start) }
+    if in_dst { r.dst } else { r.std }
+}
 // zig: log.zig:601-617
-pub fn Zone.when_secs(w: When, y: i64) -> i64 { awl.zig.never() }
+pub fn Zone.when_secs(w: When, y: i64) -> i64 {
+    let jan1 = days_from_civil(y, 1, 1)
+    let leap = mod_floor(y, 4) == 0 && (mod_floor(y, 100) != 0 || mod_floor(y, 400) == 0)
+    let day: i64 = 0
+    if w.kind == 'J' {
+        day = jan1.wrapping_add(w.a).wrapping_sub(1).wrapping_add(if leap && w.a > 59 { 1i64 } else { 0i64 }) // 1..365, Feb 29 never counted
+    } else if w.kind == 'n' {
+        day = jan1.wrapping_add(w.a)
+    } else { // M: month a, week b (5 = last), weekday c (0 = Sunday)
+        let first = days_from_civil(y, w.a, 1)
+        let wd = mod_floor(first + 4, 7) // 1970-01-01 was a Thursday
+        day = first + mod_floor(w.c - wd, 7) + (w.b - 1) * 7
+        let next = if w.a == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, w.a + 1, 1) }
+        while day >= next { day -= 7 }
+    }
+    day.wrapping_mul(86400).wrapping_add(w.time)
+}
 // zig: log.zig:620-636
-pub fn Zone.parse_rule(t: [u8]) -> Option<Rule> { awl.zig.never() }
+pub fn Zone.parse_rule(t: [u8]) -> Option<Rule> {
+    let i: u64 = 0
+    if !Zone.skip_name(t, mut i) { return .None }
+    let off = Zone.hms(t, mut i)
+    if off is .None {
+        if i == t.len() { return .Some(Rule { std: 0, dst: 0 }) }
+        return .None
+    }
+    let std_ = 0i64.wrapping_sub(off ?? 0)
+    let r = Rule { std: std_, dst: std_.wrapping_add(3600) }
+    if i == t.len() { return .Some(r) }
+    if !Zone.skip_name(t, mut i) { return .None }
+    r.has_dst = true
+    if i < t.len() && t[i] != ',' { r.dst = 0i64.wrapping_sub(Zone.hms(t, mut i) ?? return .None) }
+    if i == t.len() { // no rule given: the US one, as the C library assumes
+        r.start = When { a: 3, b: 2, c: 0 }
+        r.end = When { a: 11, b: 1, c: 0 }
+        return .Some(r)
+    }
+    r.start = Zone.when(t, mut i) ?? return .None
+    r.end = Zone.when(t, mut i) ?? return .None
+    return .Some(r)
+}
 // zig: log.zig:638-646
-pub fn Zone.skip_name(t: [u8], mut i: u64) -> bool { awl.zig.never() }
+pub fn Zone.skip_name(t: [u8], mut i: u64) -> bool {
+    let from = i
+    if i < t.len() && t[i] == '<' {
+        i = (awl.zig.index_of_scalar_pos(t, i, '>') ?? return false) + 1
+        return true
+    }
+    while i < t.len() && awl.zig.is_alphabetic(t[i]) { i += 1 }
+    i - from >= 3
+}
 // zig: log.zig:649-666
-pub fn Zone.hms(t: [u8], mut i: u64) -> Option<i64> { awl.zig.never() }
+pub fn Zone.hms(t: [u8], mut i: u64) -> Option<i64> {
+    let sign: i64 = 1
+    if i < t.len() && (t[i] == '-' || t[i] == '+') {
+        if t[i] == '-' { sign = -1 }
+        i += 1
+    }
+    let total: i64 = 0
+    let unit: i64 = 3600
+    let any = false
+    while unit > 0 {
+        let from = i
+        while i < t.len() && awl.zig.is_digit(t[i]) { i += 1 }
+        if i == from { break }
+        any = true
+        total = total.wrapping_add(unit.wrapping_mul(awl.zig.parse_i64(t[from..i], 10) ?? return .None))
+        if i < t.len() && t[i] == ':' { i += 1 } else { break }
+        unit = unit / 60
+    }
+    if any { .Some(sign.wrapping_mul(total)) } else { .None }
+}
 // zig: log.zig:668-700
-pub fn Zone.when(t: [u8], mut i: u64) -> Option<When> { awl.zig.never() }
+pub fn Zone.when(t: [u8], mut i: u64) -> Option<When> {
+    if i >= t.len() || t[i] != ',' { return .None }
+    i += 1
+    let w = When {}
+    if i < t.len() && t[i] == 'M' {
+        i += 1
+        w.a = digits(t, mut i) ?? return .None
+        if i >= t.len() || t[i] != '.' { return .None }
+        i += 1
+        w.b = digits(t, mut i) ?? return .None
+        if i >= t.len() || t[i] != '.' { return .None }
+        i += 1
+        w.c = digits(t, mut i) ?? return .None
+        if w.a < 1 || w.a > 12 || w.b < 1 || w.b > 5 || w.c > 6 { return .None }
+    } else {
+        w.kind = 'n'
+        if i < t.len() && t[i] == 'J' {
+            w.kind = 'J'
+            i += 1
+        }
+        w.a = digits(t, mut i) ?? return .None
+    }
+    if i < t.len() && t[i] == '/' {
+        i += 1
+        w.time = Zone.hms(t, mut i) ?? return .None
+    }
+    return .Some(w)
+}
+/// The number at `k` (Zig: `num` inside `when`).
+priv fn digits(x: [u8], mut k: u64) -> Option<i64> {
+    let from = k
+    while k < x.len() && awl.zig.is_digit(x[k]) { k += 1 }
+    let n = awl.zig.parse_i64(x[from..k], 10) ?? return .None
+    return .Some(n)
+}
 // zig: log.zig:703-706. The UTC second at which local day y-m-d starts.
-pub fn Zone.day_start(z: Zone, y: i64, m: i64, d: i64) -> i64 { awl.zig.never() }
+pub fn Zone.day_start(z: Zone, y: i64, m: i64, d: i64) -> i64 {
+    let local = days_from_civil(y, m, d).wrapping_mul(86400)
+    local.wrapping_sub(z.offset(local.wrapping_sub(z.offset(local))))
+}
 // zig: log.zig:709-712. "2026-12-12 18:03" (or with seconds) into `out`; the length (0: no room).
-pub fn Zone.fmt(z: Zone, ms: i64, secs: bool, mut out: [u8]) -> u64 { awl.zig.never() }
+pub fn Zone.fmt(z: Zone, ms: i64, secs: bool, mut out: [u8]) -> u64 {
+    let c = civil(div_floor(ms, 1000).wrapping_add(z.offset(div_floor(ms, 1000))))
+    if secs {
+        awl.buf.buf_print(mut out, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}", [.U(c.y.to_u64()), .U(c.mo.to_u64()), .U(c.d.to_u64()), .U(c.h.to_u64()), .U(c.mi.to_u64()), .U(c.sec.to_u64())]) ?? 0
+    } else {
+        awl.buf.buf_print(mut out, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", [.U(c.y.to_u64()), .U(c.mo.to_u64()), .U(c.d.to_u64()), .U(c.h.to_u64()), .U(c.mi.to_u64())]) ?? 0
+    }
+}
 // zig: log.zig:715-720. "UTC" or "+01:00" into `out`; the length.
-pub fn Zone.name(z: Zone, ms: i64, mut out: [u8]) -> u64 { awl.zig.never() }
+pub fn Zone.name(z: Zone, ms: i64, mut out: [u8]) -> u64 {
+    let o = z.offset(div_floor(ms, 1000))
+    if o == 0 { return awl.buf.buf_print(mut out, "UTC", []) ?? 0 }
+    let a_ = (if o < 0 { 0i64.wrapping_sub(o) } else { o }).to_u64()
+    let sign: u8 = if o < 0 { '-' } else { '+' }
+    awl.buf.buf_print(mut out, "{c}{d:0>2}:{d:0>2}", [.C(sign), .U(a_ / 3600), .U(a_ % 3600 / 60)]) ?? 0
+}
 
 // zig: log.zig:724-727. 850ms, 12.3s, 4m05s, 2h07m, 3d04h into `b`; the length (0: no room).
-pub fn fmt_dur(ms: u64, mut b: [u8]) -> u64 { 0 }
+pub fn fmt_dur(ms: u64, mut b: [u8]) -> u64 {
+    let sec = ms / 1000
+    if ms < 1000 { return awl.buf.buf_print(mut b, "{d}ms", [.U(ms)]) ?? 0 }
+    if sec < 60 { return awl.buf.buf_print(mut b, "{d}.{d}s", [.U(sec), .U(ms % 1000 / 100)]) ?? 0 }
+    if sec < 3600 { return awl.buf.buf_print(mut b, "{d}m{d:0>2}s", [.U(sec / 60), .U(sec % 60)]) ?? 0 }
+    if sec < 86400 { return awl.buf.buf_print(mut b, "{d}h{d:0>2}m", [.U(sec / 3600), .U(sec / 60 % 60)]) ?? 0 }
+    awl.buf.buf_print(mut b, "{d}d{d:0>2}h", [.U(sec / 86400), .U(sec / 3600 % 24)]) ?? 0
+}
 
 // ---- types of unit 2 (src/log_print.blood) ----
 

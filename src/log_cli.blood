@@ -1,98 +1,887 @@
 /// awl.log, unit 3: log.zig:1175-1819. Session files on disk, search, the output buffer, days,
 /// the approvals report, and the command itself (`main`, `show`).
-/// SKELETON (sk-log): bodies are STUBS (each names its Zig lines). `File`, `Filter`, `Group`,
-/// `Refuse`, `Pending`, `GroupKey`, `Approvals`, every other type and the header notes are in
-/// src/log.blood.
+/// `File`, `Filter`, `Group`, `Refuse`, `Pending`, `GroupKey`, `Approvals`, every other type and
+/// the header notes are in src/log.blood.
 ///
 /// Only `main`, `show` and `show_approvals` take the App (they read `a.sys.envp`, `a.redact.on`,
 /// the sessions folder, and write `a.log` through `flush(mut a.log, ..)`; `main` also sets
 /// `a.redact.on`, `a.log.out_color`, `a.log.out_scrub`). The approvals report is PURE.
+///
+/// The groups of the approvals report can tie: `Approvals.group` stores an empty key as "?" but
+/// looks for the empty one, so every approval without a key gets a group of its own, all equal for
+/// `less_group`. Their order is then that of Zig's std.sort.pdq, which is not stable over 24 items:
+/// `sort_groups` is that algorithm, step for step.
+/// Not here: Zig's 16 MiB region for the report (an approval past it was dropped or lost its text).
 namespace awl.log
 
 // ---- sessions on disk (log.zig:1175-1233) ----
 
 // zig: log.zig:1181-1196. `redact_on`: `a.redact.on` (the text is scanned in place when set).
-pub fn File.read(mut f: File, p: [u8], redact_on: bool) -> bool needs { awl.os.Os } { awl.zig.never() }
+pub fn File.read(mut f: File, p: [u8], redact_on: bool) -> bool needs { awl.os.Os } {
+    f.text.reset()
+    let fd = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return false
+    defer awl.sys.close(fd)
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_MTIME, mut st) == 0 { f.mtime_ms = st.mtime_sec.wrapping_mul(1000) }
+    loop {
+        let n = awl.sys.read_into(mut f.text, fd, 65536) ?? 0
+        if n == 0 { break }
+    }
+    // a session from before redaction, or written with it off: its keys do not go to the screen
+    awl.redact.scan_buf(mut f.text, redact_on)
+    true
+}
 
-// zig: log.zig:1200-1233. Every session file's name (without .jsonl), newest first, each ending
-// in 0; how many. (Sorted descending bytewise; names of at most 72 bytes.)
-priv fn names(d: [u8], mut into: awl.buf.Buf) -> u64 needs { awl.os.Os } { awl.zig.never() }
+// zig: log.zig:1199-1233. Every session file's name (without .jsonl), newest first, each ending
+// in 0; how many. (Zig sorts zero-padded rows of 72 bytes: the same as the names themselves.)
+priv fn names(d: [u8], mut into: awl.buf.Buf) -> u64 needs { awl.os.Os } {
+    let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
+    defer awl.sys.close(dfd)
+    let all: Vec<Vec<u8>> = Vec.new()
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let at = off
+            off += awl.os.dirent_reclen(b, at)
+            let nm = awl.os.dirent_name(b, at)
+            if !awl.zig.ends_with(nm, ".jsonl") || nm.len() > 72 { continue }
+            all.push(nm[0..nm.len() - 6].to_vec())
+        }
+    }
+    all.sort_by { x, y =>
+        match awl.zig.order(y, x) {
+            .lt => std.Ordering.Less,
+            .eq => std.Ordering.Equal,
+            .gt => std.Ordering.Greater,
+        }
+    }
+    for r in all {
+        into.add(r)
+        into.byte(0)
+    }
+    all.len()
+}
 
 // ---- search (log.zig:1235-1279) ----
 
 // zig: log.zig:1235-1237
 priv fn lower(c: u8) -> u8 { awl.zig.to_lower(c) }
 
-// zig: log.zig:1240-1250. Where `needle` (lowercase) is in `hay`, letter case ignored.
-priv fn find(hay: [u8], needle: [u8]) -> Option<u64> { awl.zig.never() }
+// zig: log.zig:1239-1250. Where `needle` (lowercase) is in `hay`, letter case ignored.
+priv fn find(hay: [u8], needle: [u8]) -> Option<u64> {
+    if needle.len() == 0 || hay.len() < needle.len() { return .None }
+    let i: u64 = 0
+    while i + needle.len() <= hay.len() {
+        if lower(hay[i]) == needle[0] {
+            let k: u64 = 1
+            while k < needle.len() && lower(hay[i + k]) == needle[k] { k += 1 }
+            if k == needle.len() { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
 
-// zig: log.zig:1253-1279 (`clock` is in src/log_print.blood)
-priv fn matches(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, what: [u8], text: [u8], needle: [u8], mut shown: u64, mut total: u64) { awl.zig.never() }
+// zig: log.zig:1252-1279. The lines of `text` that hold `needle`, each as
+// "       HH:MM:SS  what: line" (at most five shown in all).
+priv fn matches(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, what: [u8], text: [u8], needle: [u8], mut shown: u64, mut total: u64) {
+    let base: u64 = 0
+    while find(text[base..], needle) is .Some(i) {
+        let at = base + i
+        let from: u64 = if awl.zig.last_index_of_scalar(text[0..at], '\n') is .Some(k) { k + 1 } else { 0 }
+        let to = awl.zig.index_of_scalar_pos(text, at, '\n') ?? text.len()
+        total += 1
+        if shown < 5 {
+            shown += 1
+            o.add("       ")
+            let day: i64 = std.i64.MIN
+            clock(mut o, opts, t, mut day)
+            o.print("{s}: ", [.S(what)])
+            // keep the match in view when the line is long
+            let lead = if at - from > 80 { at - 60 } else { from }
+            let k = lead
+            while k > from && k < to && text[k] & 0xc0 == 0x80 { k += 1 }
+            if k > from { o.add("…") }
+            one_line(mut o, text[k..to], 160)
+            o.byte('\n')
+        }
+        base = std.num.min(to + 1, text.len())
+        if to >= text.len() { break }
+    }
+}
 
 // ---- the output (log.zig:1281-1327) ----
 
 // zig: log.zig:1295-1303. Writes `o` to stdout when it holds 64 KiB or `force`; scrubs it first
 // when `s.out_scrub`; exits 0 when the reader went away. Called `flush(mut a.log, mut o, force)`.
-priv fn flush(mut s: State, mut o: awl.buf.Buf, force: bool) needs { awl.os.Os } { awl.zig.never() }
+priv fn flush(mut s: State, mut o: awl.buf.Buf, force: bool) needs { awl.os.Os } {
+    if !force && o.len() < 65536 { return }
+    if s.out_scrub && o.len() > 0 {
+        let all = o.items_mut()
+        scrub(mut all, s.out_color, s.out_c2)
+        s.out_c2 = o.items()[o.len() - 1] == 0xc2
+    }
+    let r = try awl.sys.write_all(awl.sys.stdout, o.items())
+    if r.is_err() { awl.sys.exit(0) } // the reader went away (| head)
+    o.reset()
+}
 
-// zig: log.zig:1305-1309. "awl log: <message>\n" on stderr; returns 2.
-priv fn fail_(f: [u8], args: [awl.buf.Arg]) -> u8 needs { awl.os.Os } { awl.zig.never() }
+// zig: log.zig:1305-1309. "awl log: <message>\n" on stderr ("awl log: error\n" for one over 1024
+// bytes); returns 2.
+priv fn fail_(f: [u8], args: [awl.buf.Arg]) -> u8 needs { awl.os.Os } {
+    let line = awl.buf.format("awl log: ", [])
+    awl.zig.append(mut line, awl.buf.format(f, args))
+    line.push('\n')
+    if line.len() > 1024 { line = b"awl log: error\n".to_vec() }
+    let _ = try awl.sys.write_all(awl.sys.stderr, line)
+    2
+}
 
-// zig: log.zig:1312-1327. "today", "yesterday" or YYYY-MM-DD: the UTC seconds at which that
+// zig: log.zig:1311-1326. "today", "yesterday" or YYYY-MM-DD: the UTC seconds at which that
 // local day starts and ends.
-priv fn day_range(z: Zone, w: [u8], now: i64) -> Option<[i64; 2]> { awl.zig.never() }
+priv fn day_range(z: Zone, w: [u8], now: i64) -> Option<[i64; 2]> {
+    let c = civil(now.wrapping_add(z.offset(now)))
+    if awl.zig.eql(w, "yesterday") {
+        c = civil(days_from_civil(c.y, c.mo, c.d).wrapping_mul(86400).wrapping_sub(86400))
+    } else if !awl.zig.eql(w, "today") {
+        if w.len() != 10 || w[4] != '-' || w[7] != '-' { return .None }
+        c.y = awl.zig.parse_i64(w[0..4], 10) ?? return .None
+        c.mo = awl.zig.parse_i64(w[5..7], 10) ?? return .None
+        c.d = awl.zig.parse_i64(w[8..10], 10) ?? return .None
+        let back = civil(days_from_civil(c.y, c.mo, c.d).wrapping_mul(86400)) // 02-31 is no day: it would read as March 3
+        if back.mo != c.mo || back.d != c.d { return .None }
+    }
+    let next = civil((days_from_civil(c.y, c.mo, c.d) + 1).wrapping_mul(86400))
+    return .Some([z.day_start(c.y, c.mo, c.d), z.day_start(next.y, next.mo, next.d)])
+}
 
-// ---- approvals across sessions (log.zig:1329-1586) ----
+// ---- approvals across sessions (log.zig:1328-1586) ----
 
-// zig: log.zig:1368-1372. The index in `r.groups` (found or added).
-pub fn Approvals.group(mut r: Approvals, kind: [u8], key: [u8]) -> Option<u64> { awl.zig.never() }
+// zig: log.zig:1368-1372. The index in `r.groups` (found or added). An empty key is stored as "?"
+// and never found again.
+pub fn Approvals.group(mut r: Approvals, kind: [u8], key: [u8]) -> Option<u64> {
+    for i in 0..r.groups.len() {
+        if awl.zig.eql(r.groups[i].kind, kind) && awl.zig.eql(r.groups[i].key, key) { return .Some(i) }
+    }
+    r.groups.push(Group { kind: kind.to_vec(), key: if key.len() > 0 { key.to_vec() } else { b"?".to_vec() }, waits: Vec.new() })
+    return .Some(r.groups.len() - 1)
+}
 
-// zig: log.zig:1375-1418. Walk one session file.
-pub fn Approvals.add(mut r: Approvals, text: [u8]) { awl.zig.never() }
+// zig: log.zig:1374-1418. Walk one session file. Approval records pair with the tool event that
+// follows them.
+pub fn Approvals.add(mut r: Approvals, text: [u8]) {
+    let rd = Reader.init()
+    rd.clean = true
+    r.sessions += 1
+    let print_ui = false
+    let have_pending = false
+    let pending = Pending { what: Vec.new(), answer: Vec.new(), prefix: Vec.new(), ms: .None }
+    let wait_next: Option<u64> = .None // last -p refusal still looking for the next call
+    while rd.next(text) is .Some(e) {
+        match e.kind {
+            .start => { print_ui = awl.zig.eql(e.rec.str_("ui"), "print") },
+            .approval => {
+                if have_pending { r.take(pending, false, "", "") }
+                have_pending = true
+                pending = Pending { what: e.rec.str_("for"), answer: e.rec.str_("answer"), prefix: e.rec.str_("prefix"), ms: e.rec.num("ms") }
+            },
+            .tool => {
+                if wait_next is .Some(i) {
+                    r.refuses[i].next = call_line(e)
+                    wait_next = .None
+                }
+                if have_pending {
+                    r.take(pending, true, e.name, e.args)
+                    have_pending = false
+                }
+                if print_ui && awl.zig.eql(e.status, "refused") {
+                    let by = e.rec.str_("by")
+                    if awl.zig.eql(by, "no_terminal") || awl.zig.eql(by, "mode") || awl.zig.eql(by, "sandbox") || awl.zig.eql(by, "env") {
+                        r.refuses.push(Refuse { by: move by, call: call_line(e), next: Vec.new() })
+                        wait_next = .Some(r.refuses.len() - 1)
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    if have_pending { r.take(pending, false, "", "") }
+}
 
 // zig: log.zig:1420-1432. `has_tool` + `tool_name` + `tool_args`: Zig's `tool: ?*const Event`.
-pub fn Approvals.take(mut r: Approvals, p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) { awl.zig.never() }
+pub fn Approvals.take(mut r: Approvals, p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) {
+    let k = group_key(p, has_tool, tool_name, tool_args)
+    let g = r.group(k.kind, k.key) ?? return
+    r.groups[g].n += 1
+    r.n += 1
+    if awl.zig.eql(p.answer, "no") { r.groups[g].no += 1 } else if !awl.zig.eql(p.answer, "stop") { r.groups[g].yes += 1 }
+    if p.ms is .Some(ms) {
+        r.groups[g].waits.push(ms)
+        r.wait_ms = r.wait_ms.wrapping_add(ms)
+    }
+}
 
-// zig: log.zig:1436-1457 (awl.tools.command_prefix)
-priv fn group_key(p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) -> GroupKey { awl.zig.never() }
+// zig: log.zig:1435-1457. Kind and key for one approval: command prefix, file path pattern, or
+// network host.
+priv fn group_key(p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) -> GroupKey {
+    let what: [u8] = p.what
+    if awl.zig.eql(what, "command") || (what.len() == 0 && has_tool && awl.zig.eql(tool_name, "bash")) {
+        if p.prefix.len() > 0 { return GroupKey { kind: b"command".to_vec(), key: p.prefix.clone() } }
+        let cmd: Vec<u8> = if has_tool { arg(tool_args, "command") ?? tool_args.to_vec() } else { Vec.new() }
+        return GroupKey { kind: b"command".to_vec(), key: awl.tools.command_prefix(cmd).to_vec() }
+    }
+    if awl.zig.eql(what, "file") || awl.zig.eql(what, "guarded") {
+        let path: Vec<u8> = if has_tool { arg(tool_args, "path") ?? Vec.new() } else { Vec.new() }
+        return GroupKey { kind: b"file".to_vec(), key: path_pattern(path) }
+    }
+    if awl.zig.eql(what, "network") {
+        let text: Vec<u8> = Vec.new()
+        if has_tool {
+            text = if awl.zig.eql(tool_name, "fetch") { arg(tool_args, "url") ?? Vec.new() } else { arg(tool_args, "command") ?? tool_args.to_vec() }
+        }
+        let host = url_host(text) ?? awl.tools.command_prefix(text)
+        return GroupKey { kind: b"network".to_vec(), key: host.to_vec() }
+    }
+    if awl.zig.eql(what, "mcp") { return GroupKey { kind: b"mcp".to_vec(), key: if has_tool { tool_name.to_vec() } else { b"mcp".to_vec() } } }
+    GroupKey { kind: if what.len() > 0 { what.to_vec() } else { b"other".to_vec() }, key: b"?".to_vec() }
+}
 
-// zig: log.zig:1460-1468. `src/a.zig` -> `src/*.zig`; an owner.
-priv fn path_pattern(path: [u8]) -> Vec<u8> { awl.zig.never() }
+// zig: log.zig:1459-1468. `src/a.zig` -> `src/*.zig`, `a.txt` -> `*.txt`, a name with no extension
+// -> `*`; an owner. (A pattern over 512 bytes, Zig's `kb`: the path itself.)
+priv fn path_pattern(path: [u8]) -> Vec<u8> {
+    if path.len() == 0 { return b"?".to_vec() }
+    let base_i: u64 = if awl.zig.last_index_of_scalar(path, '/') is .Some(k) { k + 1 } else { 0 }
+    let base = path[base_i..]
+    let ext_i = base.len()
+    if awl.zig.last_index_of_scalar(base, '.') is .Some(k) { if k > 0 { ext_i = k } }
+    let out = awl.buf.format("{s}*{s}", [.S(path[0..base_i]), .S(base[ext_i..])])
+    if out.len() > 512 { path.to_vec() } else { out }
+}
 
 // zig: log.zig:1470-1477
-priv fn url_host(s: [u8]) -> Option<[u8]> { awl.zig.never() }
+priv fn url_host(s: [u8]) -> Option<[u8]> {
+    let i = awl.zig.index_of(s, "://") ?? return .None
+    let from = i + 3
+    if awl.zig.index_of_scalar_pos(s, from, '@') is .Some(at) { from = at + 1 }
+    let end = awl.zig.index_of_any_pos(s, from, "/:?# \t\"'") ?? s.len()
+    if end == from { return .None }
+    return .Some(s[from..end])
+}
 
 // zig: log.zig:1479-1484
-priv fn call_line(e: Event) -> Vec<u8> { awl.zig.never() }
+priv fn call_line(e: Event) -> Vec<u8> {
+    let key: str = if awl.zig.eql(e.name, "bash") { "command" } else if awl.zig.eql(e.name, "fetch") { "url" } else { "path" }
+    let detail = arg(e.args, key) ?? Vec.new()
+    if detail.len() == 0 { return e.name.clone() }
+    awl.buf.format("{s} {s}", [.S(e.name), .S(detail)])
+}
 
 // zig: log.zig:1486-1492 (sorts `waits`)
-priv fn median_ms(mut waits: [u64]) -> Option<u64> { awl.zig.never() }
+priv fn median_ms(mut waits: [u64]) -> Option<u64> {
+    if waits.len() == 0 { return .None }
+    waits.sort_by { x, y => x.cmp(y) }
+    let m = waits.len() / 2
+    if waits.len() % 2 == 1 { return .Some(waits[m]) }
+    .Some(waits[m - 1].wrapping_add(waits[m]) / 2)
+}
 
 // zig: log.zig:1494-1499. kind ascending, n descending, key ascending.
-priv fn less_group(x: Group, y: Group) -> bool { awl.zig.never() }
+priv fn less_group(x: Group, y: Group) -> bool {
+    let ck = awl.zig.order(x.kind, y.kind)
+    if ck != .eq { return ck == .lt }
+    if x.n != y.n { return x.n > y.n }
+    awl.zig.order(x.key, y.key) == .lt
+}
 
-// zig: log.zig:1502-1539. The three sections of `awl log --approvals` (sorts `r.groups`).
-pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) { awl.zig.never() }
+// ---- std.sort.pdq (Zig 0.16, lib/std/sort/pdq.zig and sort.zig) over the groups ----
+// `ix[i]` is the group now at place i; `xs` stays as it is until `sort_groups` has the order.
+
+priv fn sort_groups(mut xs: Vec<Group>) {
+    let ix: Vec<u64> = Vec.new()
+    for i in 0..xs.len() { ix.push(i) }
+    pdq(xs, mut ix)
+    let out: Vec<Group> = Vec.new()
+    for i in ix { out.push(xs[i].clone()) }
+    xs = move out
+}
+priv fn lt(xs: [Group], ix: [u64], x: u64, y: u64) -> bool { less_group(xs[ix[x]], xs[ix[y]]) }
+priv fn swap(mut ix: [u64], x: u64, y: u64) {
+    let t = ix[x]
+    ix[x] = ix[y]
+    ix[y] = t
+}
+
+@derive(Copy)
+priv struct Range { pub a: u64, pub b: u64, pub limit: u64 }
+
+priv fn pdq(xs: [Group], mut ix: [u64]) {
+    // slices of up to this length get sorted using insertion sort.
+    let max_insertion: u64 = 24
+    // number of allowed imbalanced partitions before switching to heap sort.
+    let pow: u64 = 1
+    while pow <= ix.len() / 2 { pow *= 2 } // floorPowerOfTwo
+    let range = Range { a: 0, b: ix.len(), limit: pow + 1 }
+    let stack: Vec<Range> = Vec.new()
+    loop {
+        let was_balanced = true
+        let was_partitioned = true
+        loop {
+            let len = range.b - range.a
+            // very short slices get sorted using insertion sort.
+            if len <= max_insertion {
+                insertion(xs, mut ix, range.a, range.b)
+                break
+            }
+            // too many bad pivot choices were made: heapsort, to guarantee O(n*log(n)) worst-case.
+            if range.limit == 0 {
+                heap(xs, mut ix, range.a, range.b)
+                break
+            }
+            // the last partitioning was imbalanced: try breaking patterns by shuffling some elements.
+            if !was_balanced {
+                break_patterns(mut ix, range.a, range.b)
+                range.limit -= 1
+            }
+            // choose a pivot and try guessing whether the slice is already sorted.
+            let swaps: u64 = 0
+            let pivot = chose_pivot(xs, mut ix, range.a, range.b, mut swaps)
+            let increasing = swaps == 0
+            if swaps == 12 { // the maximum number of swaps: the items are likely in reverse order
+                let i = range.a
+                let j = range.b - 1
+                while i < j {
+                    swap(mut ix, i, j)
+                    i += 1
+                    j -= 1
+                }
+                pivot = (range.b - 1) - (pivot - range.a)
+                increasing = true
+            }
+            // likely sorted already: shift several out-of-order elements; completely sorted, done.
+            if was_balanced && was_partitioned && increasing {
+                if partial_insertion(xs, mut ix, range.a, range.b) { break }
+            }
+            // the pivot is equal to the predecessor, then it's the smallest element in the slice:
+            // elements equal to it, then elements greater.
+            if range.a > 0 && !lt(xs, ix, range.a - 1, pivot) {
+                range.a = partition_equal(xs, mut ix, range.a, range.b, pivot)
+                continue
+            }
+            // partition the slice.
+            let mid = pivot
+            was_partitioned = partition(xs, mut ix, range.a, range.b, mut mid)
+            let left_len = mid - range.a
+            let right_len = range.b - mid
+            let balanced_threshold = len / 8
+            if left_len < right_len {
+                was_balanced = left_len >= balanced_threshold
+                stack.push(Range { a: range.a, b: mid, limit: range.limit })
+                range.a = mid + 1
+            } else {
+                was_balanced = right_len >= balanced_threshold
+                stack.push(Range { a: mid + 1, b: range.b, limit: range.limit })
+                range.b = mid
+            }
+        }
+        if stack.len() == 0 { break }
+        range = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+    }
+}
+
+// sort.insertionContext
+priv fn insertion(xs: [Group], mut ix: [u64], a_: u64, b: u64) {
+    let i = a_ + 1
+    while i < b {
+        let j = i
+        while j > a_ && lt(xs, ix, j, j - 1) {
+            swap(mut ix, j, j - 1)
+            j -= 1
+        }
+        i += 1
+    }
+}
+
+// sort.heapContext
+priv fn heap(xs: [Group], mut ix: [u64], a_: u64, b: u64) {
+    let i = a_ + (b - a_) / 2
+    while i > a_ {
+        i -= 1
+        sift_down(xs, mut ix, a_, i, b)
+    }
+    i = b
+    while i > a_ {
+        i -= 1
+        swap(mut ix, a_, i)
+        sift_down(xs, mut ix, a_, a_, i)
+    }
+}
+priv fn sift_down(xs: [Group], mut ix: [u64], a_: u64, target: u64, b: u64) {
+    let cur = target
+    loop {
+        let child = (cur - a_) * 2 + a_ + 1
+        if !(child < b) { break }
+        if child + 1 < b && lt(xs, ix, child, child + 1) { child += 1 }
+        if lt(xs, ix, child, cur) { break }
+        swap(mut ix, child, cur)
+        cur = child
+    }
+}
+
+// Elements smaller than the pivot, then elements greater than or equal to it. Sets the new pivot;
+// true if already partitioned.
+priv fn partition(xs: [Group], mut ix: [u64], a_: u64, b: u64, mut pivot: u64) -> bool {
+    swap(mut ix, a_, pivot)
+    let i = a_ + 1
+    let j = b - 1
+    while i <= j && lt(xs, ix, i, a_) { i += 1 }
+    while i <= j && !lt(xs, ix, j, a_) { j -= 1 }
+    if i > j { // no item to swap: the pivot goes back to the middle
+        swap(mut ix, j, a_)
+        pivot = j
+        return true
+    }
+    swap(mut ix, i, j)
+    i += 1
+    j -= 1
+    loop {
+        while i <= j && lt(xs, ix, i, a_) { i += 1 }
+        while i <= j && !lt(xs, ix, j, a_) { j -= 1 }
+        if i > j { break }
+        swap(mut ix, i, j)
+        i += 1
+        j -= 1
+    }
+    swap(mut ix, j, a_)
+    pivot = j
+    false
+}
+
+priv fn partition_equal(xs: [Group], mut ix: [u64], a_: u64, b: u64, pivot: u64) -> u64 {
+    swap(mut ix, a_, pivot)
+    let i = a_ + 1
+    let j = b - 1
+    loop {
+        while i <= j && !lt(xs, ix, a_, i) { i += 1 }
+        while i <= j && lt(xs, ix, a_, j) { j -= 1 }
+        if i > j { break }
+        swap(mut ix, i, j)
+        i += 1
+        j -= 1
+    }
+    i
+}
+
+// Shifts several out-of-order elements around; true if the slice is sorted at the end.
+priv fn partial_insertion(xs: [Group], mut ix: [u64], a_: u64, b: u64) -> bool {
+    let i = a_ + 1
+    for _ in 0u64..5u64 {
+        while i < b && !lt(xs, ix, i, i - 1) { i += 1 }
+        if i == b { return true }
+        if b - a_ < 50 { return false }
+        swap(mut ix, i, i - 1)
+        if i - a_ >= 2 {
+            let j = i - 1
+            while j > a_ {
+                if !lt(xs, ix, j, j - 1) { break }
+                swap(mut ix, j, j - 1)
+                j -= 1
+            }
+        }
+        if b - i >= 2 {
+            let j = i + 1
+            while j < b {
+                if !lt(xs, ix, j, j - 1) { break }
+                swap(mut ix, j, j - 1)
+                j += 1
+            }
+        }
+    }
+    false
+}
+
+priv fn break_patterns(mut ix: [u64], a_: u64, b: u64) {
+    let len = b - a_
+    if len < 8 { return }
+    let rand = len
+    let modulus: u64 = 1
+    while modulus < len { modulus *= 2 } // ceilPowerOfTwo
+    let i = a_ + (len / 4) * 2 - 1
+    while i <= a_ + (len / 4) * 2 + 1 {
+        rand = rand ^ (rand << 13) // xorshift64
+        rand = rand ^ (rand >> 7)
+        rand = rand ^ (rand << 17)
+        let other = rand & (modulus - 1)
+        if other >= len { other -= len }
+        swap(mut ix, i, a_ + other)
+        i += 1
+    }
+}
+
+// Chooses a pivot in ix[a_..b]; `swaps`: 0 when it seems sorted, 12 when it seems reversed.
+priv fn chose_pivot(xs: [Group], mut ix: [u64], a_: u64, b: u64, mut swaps: u64) -> u64 {
+    let len = b - a_
+    let i = a_ + len / 4
+    let j = a_ + len / 4 * 2
+    let k = a_ + len / 4 * 3
+    if len >= 8 {
+        if len >= 50 { // medians in the neighborhoods of i, j and k
+            sort3(xs, mut ix, i - 1, i, i + 1, mut swaps)
+            sort3(xs, mut ix, j - 1, j, j + 1, mut swaps)
+            sort3(xs, mut ix, k - 1, k, k + 1, mut swaps)
+        }
+        sort3(xs, mut ix, i, j, k, mut swaps)
+    }
+    j
+}
+priv fn sort3(xs: [Group], mut ix: [u64], x: u64, y: u64, z: u64, mut swaps: u64) {
+    if lt(xs, ix, y, x) {
+        swaps += 1
+        swap(mut ix, y, x)
+    }
+    if lt(xs, ix, z, y) {
+        swaps += 1
+        swap(mut ix, z, y)
+    }
+    if lt(xs, ix, y, x) {
+        swaps += 1
+        swap(mut ix, y, x)
+    }
+}
+
+// zig: log.zig:1501-1539. The three sections of `awl log --approvals` (sorts `r.groups`).
+pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) {
+    o.print("{d} approval{s} in {d} session{s} · {s} waiting for the user\n\napprovals\n", [.U(r.n), .S(plural(r.n)), .U(r.sessions), .S(plural(r.sessions)), .S(dur(r.wait_ms))])
+    sort_groups(mut r.groups)
+    if r.groups.len() == 0 { o.add("  none\n") }
+    for i in 0..r.groups.len() {
+        o.print("  {s}  {s}  {d}  {d} yes, {d} no", [.S(r.groups[i].kind), .S(r.groups[i].key), .U(r.groups[i].n), .U(r.groups[i].yes), .U(r.groups[i].no)])
+        if median_ms(mut r.groups[i].waits) is .Some(ms) { o.print("  median {s}", [.S(dur(ms))]) } else { o.add("  median -") }
+        o.byte('\n')
+    }
+    o.print("\ncandidates: prefix approved {d} or more times, never declined\n", [.U(candidate_n)])
+    let n_cand: u64 = 0
+    for g in r.groups {
+        if awl.zig.eql(g.kind, "command") && g.yes >= candidate_n && g.no == 0 {
+            o.print("  {s}  {d} yes\n", [.S(g.key), .U(g.yes)])
+            n_cand += 1
+        }
+    }
+    if n_cand == 0 { o.add("  none\n") }
+    o.print("\n-p refusals: {d}\n", [.U(r.refuses.len())])
+    if r.refuses.len() == 0 {
+        o.add("  none\n")
+        return
+    }
+    let order: [str; 4] = ["no_terminal", "mode", "sandbox", "env"]
+    for by in order {
+        let n: u64 = 0
+        for f in r.refuses { if awl.zig.eql(f.by, by) { n += 1 } }
+        if n == 0 { continue }
+        o.print("  {s}  {d}\n", [.S(by), .U(n)])
+        for f in r.refuses {
+            if !awl.zig.eql(f.by, by) { continue }
+            o.add("    ")
+            one_line(mut o, f.call, 80)
+            o.add("  →  ")
+            if f.next.len() > 0 { one_line(mut o, f.next, 80) } else { one_line(mut o, "(none)", 80) }
+            o.byte('\n')
+        }
+    }
+}
 
 // zig: log.zig:1541-1545
-priv fn is_dir(p: [u8]) -> bool needs { awl.os.Os } { awl.zig.never() }
+priv fn is_dir(p: [u8]) -> bool needs { awl.os.Os } {
+    let fd = awl.sys.open(p, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
+    awl.sys.close(fd)
+    true
+}
+
+/// Zig: the `if (f.here) |here|` block of `showApprovals` and of `main` (1568-1577, 1703-1712): does
+/// the meta line of session `p` name this folder? Reads only that much of the file.
+priv fn started_here(p: [u8], here: [u8]) -> bool needs { awl.os.Os } {
+    let hb: [u8; 8192] = [0; 8192]
+    let n = awl.sys.read_file(p, mut hb) ?? return false
+    let head = hb[0..n]
+    let cw = awl.buf.Buf.init(here.len() * 6 + 64)
+    cw.add(",\"cwd\":")
+    awl.buf.str_(mut cw, here)
+    cw.byte('}')
+    awl.zig.ends_with(head[0..(awl.zig.index_of_scalar(head, '\n') ?? head.len())], cw.items())
+}
 
 // zig: log.zig:1547-1586
 priv fn show_approvals(mut a: awl.app.App, mut o: awl.buf.Buf, folder: [u8], f: Filter) -> u8 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let rep = Approvals.new()
+    let all = awl.buf.Buf.init(64 << 20)
+    let _ = names(folder, mut all)
+    let file = File.new()
+    let it = awl.zig.split_scalar(0)
+    while it.next(all.items()) is .Some(sp) {
+        let nm = all.items()[sp.a..sp.b]
+        if nm.len() == 0 { continue }
+        if name_time(nm) is .Some(t) {
+            if f.from is .Some(from) { if div_floor(t, 1000) < from { break } }
+            if f.to is .Some(to) { if div_floor(t, 1000) >= to { continue } }
+        } else if f.from.is_some() || f.to.is_some() {
+            continue
+        }
+        let p = awl.buf.format("{s}/{s}.jsonl", [.S(folder), .S(nm)])
+        if p.len() > 600 { continue }
+        if f.has_here && !started_here(p, f.here) { continue }
+        if f.limit is .Some(lim) { if lim > 0 && rep.sessions == lim { break } }
+        if !file.read(p, a.redact.on) { continue }
+        if awl.zig.index_of(file.text.items(), "\"role\":") is .None && awl.zig.index_of(file.text.items(), "\"awl\":") is .None { continue }
+        rep.add(file.text.items())
+    }
+    if rep.sessions == 0 { o.print("no sessions in {s}\n", [.S(folder)]) } else { print_approvals(mut o, mut rep) }
+    flush(mut a.log, mut o, true)
+    0
 }
 
 // ---- the command (log.zig:1588-1819) ----
 
 // zig: log.zig:1588-1768. `argv`: the arguments after "log". The exit code (0 or 2).
-pub fn main(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    2
+pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
+    let zone = Zone.new()
+    zone.load(a.sys.envp)
+    let f = Filter.new()
+    let no_color = if awl.sys.getenv_in(a.sys.envp, "NO_COLOR") is .Some(v) { v.len() != 0 } else { false }
+    let opts = Opts { zone: move zone, color: awl.sys.isatty(awl.sys.stdout) && !no_color }
+    let has_which = false
+    let which: Vec<u8> = Vec.new()
+    let approvals = false
+    let now = awl.sys.wall_sec()
+    let i: u64 = 0
+    while i < argv.len() {
+        let x: [u8] = argv[i]
+        let value = i + 1 < argv.len()
+        if awl.zig.eql(x, "-h") || awl.zig.eql(x, "--help") {
+            let _ = try awl.sys.write_all(awl.sys.stdout, usage)
+            return 0
+        } else if awl.zig.eql(x, "--json") {
+            f.json = true
+        } else if awl.zig.eql(x, "--full") {
+            opts.full = true
+        } else if awl.zig.eql(x, "--approvals") {
+            approvals = true
+        } else if awl.zig.eql(x, "--here") {
+            let cwd_b: [u8; 4096] = [0; 4096]
+            f.has_here = true
+            f.here = if awl.os.L.getcwd(mut cwd_b) != 0 { awl.os.cstr(cwd_b).to_vec() } else { b".".to_vec() }
+        } else if (awl.zig.eql(x, "--since") || awl.zig.eql(x, "-g") || awl.zig.eql(x, "-n")) && !value {
+            return fail_("{s} takes a value (awl log -h)", [.S(x)])
+        } else if awl.zig.eql(x, "--since") {
+            i += 1
+            let r = day_range(opts.zone, argv[i], now) ?? return fail_("--since takes today, yesterday or YYYY-MM-DD, not \"{s}\"", [.S(argv[i])])
+            f.from = .Some(r[0])
+        } else if awl.zig.eql(x, "-g") {
+            i += 1
+            f.grep = argv[i].clone()
+            if f.grep.len() > 256 { return fail_("-g takes at most 256 bytes", []) }
+        } else if awl.zig.eql(x, "-n") {
+            i += 1
+            let n = awl.zig.parse_u64(argv[i], 10) ?? return fail_("-n takes a number, not \"{s}\"", [.S(argv[i])])
+            f.limit = .Some(n)
+        } else if x.len() > 0 && x[0] == '-' {
+            return fail_("unknown option {s} (awl log -h)", [.S(x)])
+        } else if day_range(opts.zone, x, now) is .Some(r) {
+            f.from = .Some(r[0])
+            f.to = .Some(r[1])
+        } else if x.len() == 10 && x[4] == '-' && x[7] == '-' {
+            return fail_("{s} is not a day of the calendar", [.S(x)])
+        } else if has_which {
+            return fail_("one session at a time: \"{s}\", then \"{s}\"", [.S(which), .S(x)])
+        } else {
+            has_which = true
+            which = x.to_vec()
+        }
+        i += 1
+    }
+    a.redact.on = if awl.sys.getenv_in(a.sys.envp, "AWL_REDACT") is .Some(v) { !awl.zig.eql(v, "off") } else { true }
+    a.log.out_color = opts.color
+    a.log.out_scrub = !f.json || awl.sys.isatty(awl.sys.stdout)
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? 0
+    let d = db[0..dn]
+    if d.len() == 0 && !(approvals && has_which) { return fail_("no HOME or XDG_STATE_HOME: cannot find the sessions folder", []) }
+    let all = awl.buf.Buf.init(64 << 20)
+    let count: u64 = if d.len() > 0 { names(d, mut all) } else { 0 }
+    let o = awl.buf.Buf.init(1 << 30)
+    let file = File.new()
+
+    if approvals {
+        if has_which {
+            if !is_dir(which) { return fail_("{s} is not a folder of session files (awl log --approvals DIR)", [.S(which)]) }
+            return show_approvals(mut a, mut o, which, f)
+        }
+        return show_approvals(mut a, mut o, d, f)
+    }
+
+    if has_which {
+        let p = which.clone()
+        let nm = awl.zig.basename(which).to_vec()
+        if awl.zig.ends_with(nm, ".jsonl") { nm.truncate(nm.len() - 6) }
+        if awl.zig.index_of_scalar(which, '/') is .None && !(nm.len() < which.len() && awl.sys.exists(which)) {
+            let index: u64 = if which.len() < 8 { awl.zig.parse_u64(which, 10) ?? 0 } else { 0 }
+            let it = awl.zig.split_scalar(0)
+            let k: u64 = 0
+            let hit: Vec<u8> = Vec.new()
+            let hits: u64 = 0
+            while it.next(all.items()) is .Some(sp) {
+                let n = all.items()[sp.a..sp.b]
+                if n.len() == 0 { continue }
+                k += 1
+                let is_it = if index > 0 { k == index } else { awl.zig.starts_with(n, nm) }
+                if is_it {
+                    hits += 1
+                    if hits == 1 { hit = n.to_vec() }
+                }
+            }
+            if hits == 0 { return fail_("no session {s}{s} in {s} ({d} there; `awl log` lists them)", [.S(if index > 0 { awl.zig.b("number ") } else { awl.zig.b("named ") }), .S(which), .S(d), .U(count)]) }
+            if hits > 1 { return fail_("{d} sessions start with {s}: give more of the name (`awl log` lists them)", [.U(hits), .S(which)]) }
+            p = awl.buf.format("{s}/{s}.jsonl", [.S(d), .S(hit)])
+            nm = move hit
+        }
+        if !file.read(p, a.redact.on) { return fail_("cannot read {s}", [.S(p)]) }
+        return show(mut a, mut o, nm, p, file, opts, f.json)
+    }
+
+    // the list
+    let filtered = f.from.is_some() || f.to.is_some() || f.has_here || f.grep.len() > 0
+    let limit: u64 = f.limit ?? (if filtered { 0u64 } else { 30u64 })
+    let needle: Vec<u8> = Vec.new()
+    for c in f.grep { needle.push(lower(c)) }
+    let it = awl.zig.split_scalar(0)
+    let index: u64 = 0
+    let shown: u64 = 0
+    let passed: u64 = 0
+    while it.next(all.items()) is .Some(sp) {
+        let nm = all.items()[sp.a..sp.b]
+        if nm.len() == 0 { continue }
+        index += 1
+        let started = name_time(nm)
+        if started is .Some(t) {
+            if f.from is .Some(from) { if div_floor(t, 1000) < from { break } } // newest first: the rest are older
+            if f.to is .Some(to) { if div_floor(t, 1000) >= to { continue } }
+        } else if f.from.is_some() || f.to.is_some() {
+            continue
+        }
+        let p = awl.buf.format("{s}/{s}.jsonl", [.S(d), .S(nm)]) // (at most 478 bytes: Zig's `pb` holds 600)
+        if f.has_here && !started_here(p, f.here) { continue }
+        if limit > 0 && shown == limit {
+            passed += 1
+            continue
+        }
+        if !file.read(p, a.redact.on) { continue }
+        let rd = Reader.init()
+        rd.clean = !f.json
+        let st = Stats.new()
+        let hits = awl.buf.Buf.init(64 << 10)
+        let n_shown: u64 = 0
+        let n_hits: u64 = 0
+        while rd.next(file.text.items()) is .Some(e) {
+            st.add(e)
+            if needle.len() == 0 { continue }
+            match e.kind {
+                .prompt => matches(mut hits, opts, e.t, "prompt", e.text, needle, mut n_shown, mut n_hits),
+                .reply => {
+                    matches(mut hits, opts, e.t, "thought", e.reasoning, needle, mut n_shown, mut n_hits)
+                    matches(mut hits, opts, e.t, "reply", e.text, needle, mut n_shown, mut n_hits)
+                },
+                .tool => {
+                    matches(mut hits, opts, e.t, e.name, e.args, needle, mut n_shown, mut n_hits)
+                    matches(mut hits, opts, e.t, "output", e.text, needle, mut n_shown, mut n_hits)
+                },
+                _ => {},
+            }
+        }
+        if st.run_open { st.no_end += 1 }
+        if needle.len() > 0 && n_hits == 0 { continue }
+        if st.prompts == 0 && st.tools == 0 && st.requests == 0 { continue } // opened and closed with nothing said
+        if shown == 0 && !f.json {
+            paint(mut o, opts, dim, "   #  started           took    project           model               turns tools files  tokens  first prompt")
+            o.byte('\n')
+        }
+        shown += 1
+        let t0: Option<i64> = if st.start.is_some() { st.start } else { started }
+        let t1: Option<i64> = if st.last.is_some() { st.last } else if file.mtime_ms > 0 { .Some(file.mtime_ms) } else { .None }
+        if f.json {
+            json_row(mut o, nm, p, st, t0, t1)
+        } else {
+            row(mut o, opts, index, st, t0, t1)
+            o.add(hits.items())
+            if n_hits > n_shown { o.print("       … {d} more matching lines (awl log {d})\n", [.U(n_hits - n_shown), .U(index)]) }
+        }
+        flush(mut a.log, mut o, false)
+    }
+    if !f.json {
+        if shown == 0 { o.print("no sessions{s} in {s}\n", [.S(if filtered { awl.zig.b(" match") } else { awl.zig.b("") }), .S(d)]) }
+        if passed > 0 { o.print("({d} older not shown: -n 0 lists every session)\n", [.U(passed)]) }
+    }
+    flush(mut a.log, mut o, true)
+    0
 }
 
 // zig: log.zig:1770-1819. One session as a timeline (or as JSON lines).
 priv fn show(mut a: awl.app.App, mut o: awl.buf.Buf, nm: [u8], p: [u8], file: File, opts: Opts, json: bool) -> u8 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    awl.zig.never()
+    let text = file.text.items()
+    let rd = Reader.init()
+    rd.clean = !json
+    let st = Stats.new()
+    let day: i64 = std.i64.MIN
+    let header = false
+    while rd.next(text) is .Some(e) {
+        st.add(e)
+        if json {
+            if e.kind == .session {
+                o.add("{\"type\":\"session\",\"session\":")
+                awl.buf.str_(mut o, nm)
+                o.add(",\"file\":")
+                awl.buf.str_(mut o, p)
+                o.add(",\"awl\":")
+                awl.buf.str_(mut o, e.rec.str_("awl"))
+                o.add(",\"model\":")
+                awl.buf.str_(mut o, e.rec.str_("model"))
+                o.add(",\"cwd\":")
+                awl.buf.str_(mut o, e.rec.str_("cwd"))
+                o.add("}\n")
+            } else {
+                json_event(mut o, e)
+            }
+        } else {
+            if !header {
+                header = true
+                paint(mut o, opts, bold, "session")
+                o.print(" {s}\n", [.S(nm)])
+                o.print("file    {s}\n", [.S(p)])
+                if e.kind == .session { o.print("folder  {s}\n", [.S(e.rec.str_("cwd"))]) }
+                if name_time(nm) is .Some(t) {
+                    let tb: [u8; 32] = [0; 32]
+                    let zb: [u8; 16] = [0; 16]
+                    let tn = opts.zone.fmt(t, true, mut tb)
+                    let zn = opts.zone.name(t, mut zb)
+                    o.print("started {s} {s}\n", [.S(tb[0..tn]), .S(zb[0..zn])])
+                }
+                if awl.zig.index_of(text, "\n{\"awl\":\"start\",") is .None { o.add("note    time unknown below: this session is from before awl recorded times, durations and tokens\n") }
+                o.byte('\n')
+            }
+            timeline(mut o, e, st, opts, mut day)
+        }
+        flush(mut a.log, mut o, false)
+    }
+    if st.run_open { st.no_end += 1 }
+    if !json {
+        if !header {
+            o.print("{s}: no session lines\n", [.S(p)])
+        } else {
+            if st.run_open { no_end(mut o, opts) }
+            footer(mut o, st, opts)
+        }
+    }
+    flush(mut a.log, mut o, true)
+    0
 }
