@@ -28,6 +28,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Escape pressed twice very fast at a question stops the task, as one Escape does.
 - Arrow and other keys pressed while bawl works are all kept for the prompt; past 256 bytes they were lost, and the last
   one could be cut in the middle.
+- An editor (Ctrl-G) that a signal ended leaves the prompt as it was, and bawl says so when it could not start one.
 - awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
   settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
   model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep

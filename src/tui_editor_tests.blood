@@ -85,6 +85,24 @@ test "a stray first byte of a character does not wait for the next key" {
     provide { bawl.os.Os } { assert in_child(t_stray_byte) == 0 }
 }
 
+priv fn t_editor_killed(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    let d = bawl.testing.tmp_dir()
+    defer bawl.testing.remove_tree(d)
+    let ed = bawl.testing.join(d, "ed.sh")
+    let path = bawl.testing.join(d, "prompt.md")
+    bawl.testing.write_file(ed, "echo half written > \"$1\"\nkill -KILL $$$$\n")
+    a.sys.envp = [bawl.bytes.concat(["EDITOR=sh ", ed]), b"PATH=/usr/bin:/bin".to_vec()]
+    a.ui.capture_on = true
+    a.ui.capture = bawl.buf.Buf.init(4096)
+    a.tui.ed.insert("my words")
+    let _w = stdin_pipe()
+    ed_run_editor(mut a, path)
+    bawl.bytes.eql(a.tui.ed.typed(), "my words") && bawl.bytes.index_of(a.ui.capture.items(), "the editor was ended by signal 9; the prompt is unchanged").is_some()
+}
+test "an editor that a signal ended leaves the prompt as it was" {
+    provide { bawl.os.Os } { assert in_child(t_editor_killed) == 0 }
+}
+
 test "Editor.history: older, newer, past the newest; a buffer that does not end in 0" {
     let ed = Editor.init()
     ed.history(-1)

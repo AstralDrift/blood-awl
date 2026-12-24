@@ -19,4 +19,3 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
