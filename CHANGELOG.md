@@ -42,6 +42,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   whose text is not in the file goes back to the model without a question.
 - A key that a model server, Google, agy or a key command quotes in its error no longer shows, in whole or in part:
   also when the text was cut inside it or writes it with JSON escapes.
+- Files in which other tools name programs to start are guarded as git hooks are: `.claude/settings.json`,
+  `.claude/settings.local.json`, `.mcp.json`, `.vscode/tasks.json`, `.envrc`, `.cursor/mcp.json` and `.cursor/hooks.json`.
+  Commands cannot change or make them, and write and edit ask in every mode.
 
 ## v0.6.0 (2026-12-23)
 
