@@ -72,6 +72,42 @@ priv fn with_stdin(f: (i32) -> ()) needs { bawl.os.Os } {
     for fd in [old[0], old[1], p.r, p.w, none] { bawl.sys.close(fd) }
 }
 
+test "a terminal's answer cut anywhere on its way never lands among the keys" {
+    provide { bawl.os.Os } {
+        let done: u64 = 0
+        with_stdin({ w =>
+            for answer in ["\x1b]11;rgb:01/02/03\x1b\\\x1b[?62;22c", "\x1b[12;1R"] {
+                let s = bawl.bytes.concat(["a", answer, "b"])
+                for cut in 1..s.len() {
+                    let a = bawl.app.App.new()
+                    a.look.asked = true
+                    a.look.waiting = s[2] == ']'
+                    a.look.cursor_asks = if a.look.waiting { 0 } else { 1 }
+                    a.look.asked_at = bawl.sys.now_ns()
+                    let _ = try bawl.sys.write_all(w, s[0..cut])
+                    let pid = bawl.os.L.fork()
+                    if pid == 0 {
+                        bawl.sys.sleep_ns(8 * bawl.sys.ns_per_ms)
+                        let _ = try bawl.sys.write_all(w, s[cut..])
+                        bawl.os.L.exit_now(0)
+                    }
+                    let keys = settle_answers(mut a)
+                    let _ = bawl.sys.wait_pid(pid)
+                    assert !bawl.look.awaited(a.look)
+                    while key_waits(0) { // behind the answer: for whoever reads next
+                        let b: [u8; 256] = [0; 256]
+                        let n = read_keys(mut a, mut b) ?? 0
+                        bawl.bytes.append(mut keys, b[0..n])
+                    }
+                    assert bawl.bytes.eql(keys, "ab")
+                    done += 1
+                }
+            }
+        })
+        assert done == 37
+    }
+}
+
 test "an Esc just before a reply ends holds back what is queued; the start of a paste does not" {
     provide { bawl.os.Os } {
         with_stdin({ w =>

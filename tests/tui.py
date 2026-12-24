@@ -6519,6 +6519,27 @@ def typed_before():
     srv.shutdown()
 
 
+def late_answers():
+    """The terminal answers after Ctrl-G: neither the editor nor the prompt gets the answer, and the keys around it are typed."""
+    got = os.path.join(tempfile.mkdtemp(), "got")
+    ed = got + ".sh"
+    open(ed, "w").write("#!/bin/bash\nread -t 0.5 -n 200 x\nprintf '%%s' \"$x\" > %s\n" % got)
+    os.chmod(ed, 0o755)
+    t = Tui([{"content": "ack"}], rows=30, cols=100, COLORTERM="truecolor", VISUAL=ed)
+    t.send("\x07", 0.1)
+    t.send("a\x1b", 0.01)
+    t.send("]11;rgb:1a1a/1b1b/2626\x1b\\\x1b[?62;22cb")
+    end = time.time() + 5
+    while not os.path.exists(got) and time.time() < end:
+        time.sleep(0.05)
+    time.sleep(0.3)
+    t.send("\r")
+    t.until("ack")
+    sent = [r["messages"][-1]["content"] for r in t.reqs()]
+    check("a terminal's answer that comes after Ctrl-G reaches neither the editor nor the prompt", os.path.exists(got) and open(got).read() in ("", "b") and sent in (["ab"], ["a"]), (os.path.exists(got) and open(got).read(), sent))
+    t.close()
+
+
 def typed_rewind():
     t = Tui([{"content": "one ok"}, {"content": "two ok"}], rows=40, cols=100)
     t.send("the first prompt\r")
@@ -6959,6 +6980,7 @@ others_text()
 plain_words()
 typed_while_busy()
 typed_before()
+late_answers()
 typed_rewind()
 esc_as_a_reply_ends()
 large_paste()

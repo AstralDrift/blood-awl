@@ -289,10 +289,7 @@ pub fn restore(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.dash.on { bawl.dash.close(mut a) } // the agents view's alternate screen
     leave_full(mut a)
     bawl.selcopy.stop(mut a)
-    let kb: [u8; 256] = [0; 256]
-    while a.look.waiting && (bawl.http.wait(mut a, bawl.sys.stdin, 100) ?? false) {
-        if (read_keys(mut a, mut kb) ?? 0u64) == 0 { break }
-    }
+    let _ = settle_answers(mut a)
     a.sys.event = .None
     let t = a.tui.orig
     let _ = bawl.os.L.ioctl_termios(bawl.sys.stdin, bawl.os.TCSETSW, mut t)
@@ -301,12 +298,34 @@ pub fn restore(mut a: bawl.app.App) needs { bawl.os.Os } {
     bawl.sys.term_unguard()
 }
 
+/// Before another program has the terminal: reads until the terminal has answered, at most 0.3 s. The keys typed meanwhile.
+priv fn settle_answers(mut a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
+    let end = bawl.sys.now_ns() + 300 * bawl.sys.ns_per_ms
+    let keys: Vec<u8> = []
+    let b: [u8; 1024] = [0; 1024]
+    while bawl.look.awaited(a.look) && key_waits((end.saturating_sub(bawl.sys.now_ns()) / bawl.sys.ns_per_ms).to_i32()) {
+        let n = read_keys(mut a, mut b) ?? 0
+        if n == 0 { break }
+        if n > 1 || b[0] != 0 { bawl.bytes.append(mut keys, b[0..n]) }
+    }
+    keys
+}
+
 /// One read of the keyboard into `b`, the terminal's replies taken out (bawl.look.take); the
 /// number of bytes (0: the terminal is gone; a read that was all replies gives one 0 byte).
 priv fn read_keys(mut a: bawl.app.App, mut b: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
-    let n = bawl.sys.read(bawl.sys.stdin, mut b)?
-    if n == 0 { return 0 }
-    let k = bawl.look.take(mut a.look, mut b, n)
+    let k: u64 = 0
+    let most = b.len() - a.look.part.len() // room for the start of an answer read before
+    loop {
+        let n = bawl.sys.read(bawl.sys.stdin, mut b[k..most])?
+        if n == 0 { return k }
+        a.look.due = bawl.look.awaited(a.look)
+        k += bawl.look.take(mut a.look, mut b[k..], n)
+        if !bawl.look.esc_held(a.look) { break }
+        if k * 2 < most && key_waits(30) { continue }
+        k += bawl.look.release(mut a.look, mut b[k..])
+        break
+    }
     if k > 0 { return k }
     b[0] = 0
     1
