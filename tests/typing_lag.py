@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Keystroke-to-echo latency of the awl TUI in a pty, against fake_sse.py.
-Usage: typing_lag.py path/to/awl [--keys N] [--check]
+"""Keystroke-to-echo latency of the bawl TUI in a pty, against fake_sse.py.
+Usage: typing_lag.py path/to/bawl [--keys N] [--check]
 Types N single keys (one byte, then wait for it on the screen) in each case:
   idle    at the prompt, nothing running
   stream  while a reply streams, after a message was queued (type-ahead)
@@ -24,7 +24,7 @@ import termios
 import time
 import fcntl
 
-AWL = os.path.abspath(sys.argv[1])
+BAWL = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYS = int(sys.argv[sys.argv.index("--keys") + 1]) if "--keys" in sys.argv else 100
 CHECK = "--check" in sys.argv
@@ -44,16 +44,16 @@ class Run:
         self.srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
         port = self.srv.stdout.readline().decode().strip()
         env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
-        env.update(AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(self.w, "state"), TERM="xterm-256color", **extra)
-        if not env.get("AWL_TOOL_DIR"):  # no real desktop notification: a notify-send that does nothing
+        env.update(BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(self.w, "state"), TERM="xterm-256color", **extra)
+        if not env.get("BAWL_TOOL_DIR"):  # no real desktop notification: a notify-send that does nothing
             os.makedirs(os.path.join(self.w, "fakebin"))
             open(os.path.join(self.w, "fakebin", "notify-send"), "w").write("#!/bin/sh\n")
             os.chmod(os.path.join(self.w, "fakebin", "notify-send"), 0o755)
-            env["AWL_TOOL_DIR"] = os.path.join(self.w, "fakebin")
+            env["BAWL_TOOL_DIR"] = os.path.join(self.w, "fakebin")
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(self.w)
-            os.execve(AWL, [AWL], env)
+            os.execve(BAWL, [BAWL], env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.buf = b""
 
@@ -116,7 +116,7 @@ class Run:
         os.waitpid(self.pid, 0)
         self.srv.kill()
         self.srv.wait()
-        # a /bg agent is a child of awl in its own session: stop it by the pid its status file names
+        # a /bg agent is a child of bawl in its own session: stop it by the pid its status file names
         for root, _, files in os.walk(os.path.join(self.w, "state")):
             for f in files:
                 if f.endswith(".live"):

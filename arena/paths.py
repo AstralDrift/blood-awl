@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desire-path report over awl session files: bash that redoes a tool, repeated scripts,
+"""Desire-path report over bawl session files: bash that redoes a tool, repeated scripts,
 and refusals the next commands work around.
 
   arena/paths.py SESSIONS... [--min-runs N] [--flood N] [--within N] [--top N] [--json]
@@ -20,7 +20,7 @@ Prints, from the saved conversation (messages) and the tool records when they ar
   4. Paving: a path seen in at least 3 tasks and 2 models is a candidate for an issue.
 
 Task names come from the session cwd when it looks like an arena workdir
-(awl-TASK-REP); otherwise the cwd basename. Model comes from the start record or the
+(bawl-TASK-REP); otherwise the cwd basename. Model comes from the start record or the
 meta line.
 
 This report does not scan sessions that are not given on the command line. The
@@ -74,7 +74,7 @@ RECORD_KINDS = {
     "repeat",
 }
 PORT = re.compile(r"(?::|port\s+)(\d{2,5})\b", re.I)
-HARNESS = ("awl-fresh", "awl-async", "awl", "pi", "omp", "grok", "opencode", "hermes")
+HARNESS = ("bawl-fresh", "bawl-async", "bawl", "awl-fresh", "awl-async", "awl", "pi", "omp", "grok", "opencode", "hermes")
 REFUSE_BY = {"sandbox", "mode", "no_terminal"}
 NETWORKISH = re.compile(r"\b(?:curl|wget|fetch|urllib|http\.client|requests)\b")
 WRITEISH = re.compile(r"(?:sed\s+-i|perl\s+-p?i|python3?\s+-c|.>>?\s*\S+|tee\s+)")
@@ -338,7 +338,7 @@ def by_from_output(text):
         return "sandbox"
     if "plan mode" in t or "mode" in t:
         return "mode"
-    return "awl"
+    return "bawl"
 
 
 def cite(sess, step):

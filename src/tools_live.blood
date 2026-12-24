@@ -1,4 +1,4 @@
-/// awl.tools: live_text, Preview (the running command's newest output), collapse,
+/// bawl.tools: live_text, Preview (the running command's newest output), collapse,
 /// utf8_floor. Types and State: the header of src/tools.blood.
 ///
 /// This unit is PURE: no App, no OS.
@@ -7,7 +7,7 @@
 /// - Preview's buffers are `Vec<u8>`, sized by `room` in `start`, and in `feed` / `trim` / `make`
 ///   when still empty (a `Preview {}` that never ran `start`).
 /// - `Preview.text(mut p, on, now)` returns the length; the text is `p.b[0..n]`.
-namespace awl.tools
+namespace bawl.tools
 
 /// Output that may still go on (`open`), as it can be shown: the one way to the screen for the live lines of a
 /// running command and for a background job's log. As in the finished output, progress frames are dropped and then
@@ -15,33 +15,33 @@ namespace awl.tools
 /// result, up to where later bytes can still change it, and only then are escape sequences taken out. `lost`: 0, or
 /// text before `s` was dropped, and a credential that began there ends within that many bytes, or as a private
 /// key's lines do. In place; the span of `s` to show. `on`: `a.redact.on`.
-pub fn live_text(on: bool, mut s: [u8], lost: u64, open: bool) -> awl.bytes.Span {
+pub fn live_text(on: bool, mut s: [u8], lost: u64, open: bool) -> bawl.bytes.Span {
     let f = collapse(mut s, lost)
-    if !on { return awl.bytes.Span { a: 0, b: awl.fit.plain(mut s[0..f.n]) } }
+    if !on { return bawl.bytes.Span { a: 0, b: bawl.fit.plain(mut s[0..f.n]) } }
     let from: u64 = if lost == 0 { 0 } else { clear_of(s[0..f.n], f.fresh) }
-    let r = awl.redact.scan_part(mut s[0..f.n], awl.redact.Part { open, near: lost, from })
+    let r = bawl.redact.scan_part(mut s[0..f.n], bawl.redact.Part { open, near: lost, from })
     let x = std.num.min(r.start, r.sure)
-    let n = awl.fit.plain(mut s[x..r.sure])
+    let n = bawl.fit.plain(mut s[x..r.sure])
     // and as shown: an escape sequence may have cut a key in two
-    let sure = awl.redact.scan_part(mut s[x..x + n], awl.redact.Part { open }).sure
-    awl.bytes.Span { a: x, b: x + sure }
+    let sure = bawl.redact.scan_part(mut s[x..x + n], bawl.redact.Part { open }).sure
+    bawl.bytes.Span { a: x, b: x + sure }
 }
 
 /// Text was dropped before `s`: where what follows is no more the rest of a credential that began there. `fresh`: the
 /// first line, or frame of a progress line, that starts far enough from the cut.
 priv fn clear_of(s: [u8], fresh: Option<u64>) -> u64 {
     let at = fresh ?? return s.len()
-    if !awl.redact.key_like(s[0..at]) { return at } // `seq` prints nothing but digits: no private key
-    let rest = awl.redact.pem_rest(s)
+    if !bawl.redact.key_like(s[0..at]) { return at } // `seq` prints nothing but digits: no private key
+    let rest = bawl.redact.pem_rest(s)
     if rest <= at { return at }
-    if awl.bytes.index_of_scalar_pos(s, rest, '\n') is .Some(i) { i + 1 } else { s.len() }
+    if bawl.bytes.index_of_scalar_pos(s, rest, '\n') is .Some(i) { i + 1 } else { s.len() }
 }
 
 /// The buffers at their sizes.
 pub fn Preview.room(mut p: Preview) {
-    awl.bytes.bytes_at_least(mut p.raw, preview_room)
-    awl.bytes.bytes_at_least(mut p.a, preview_room)
-    awl.bytes.bytes_at_least(mut p.b, 8 * preview_room)
+    bawl.bytes.bytes_at_least(mut p.raw, preview_room)
+    bawl.bytes.bytes_at_least(mut p.a, preview_room)
+    bawl.bytes.bytes_at_least(mut p.b, 8 * preview_room)
 }
 
 pub fn Preview.start(mut p: Preview) {
@@ -61,18 +61,18 @@ pub fn Preview.feed(mut p: Preview, on: bool, c0: [u8], now: u64) {
     p.room()
     p.last = now
     p.fresh = true
-    p.lines += awl.bytes.count(c0, "\n")
+    p.lines += bawl.bytes.count(c0, "\n")
     let c = c0
     while c.len() > 0 {
-        if p.cr && c[0] != '\n' { p.n = if awl.bytes.last_index_of_scalar(p.raw[0..p.n], '\n') is .Some(i) { i + 1 } else { 0 } }
+        if p.cr && c[0] != '\n' { p.n = if bawl.bytes.last_index_of_scalar(p.raw[0..p.n], '\n') is .Some(i) { i + 1 } else { 0 } }
         p.cr = c[0] == '\r'
         if p.cr {
             c = c[1..]
             continue
         }
-        let k = std.num.min(awl.bytes.index_of_scalar(c, '\r') ?? c.len(), preview_cap / 2)
+        let k = std.num.min(bawl.bytes.index_of_scalar(c, '\r') ?? c.len(), preview_cap / 2)
         if p.n + k > preview_cap { p.trim(on, p.n - preview_cap / 2) } // the newest half stays
-        awl.bytes.copy(mut p.raw[p.n..p.n + k], c[0..k])
+        bawl.bytes.copy(mut p.raw[p.n..p.n + k], c[0..k])
         p.n += k
         c = c[k..]
     }
@@ -84,12 +84,12 @@ pub fn Preview.trim(mut p: Preview, on: bool, at0: u64) {
     let at = at0
     let line: Vec<u8> = []
     p.cut = true
-    if awl.redact.stub(on, p.raw[0..p.n], at) is .Some(k) {
+    if bawl.redact.stub(on, p.raw[0..p.n], at) is .Some(k) {
         line = k.line.clone()
         at = k.from
     }
-    awl.bytes.copy_within(mut p.raw, line.len(), at, p.n - at) // `at` is past that line
-    awl.bytes.copy(mut p.raw[0..line.len()], line)
+    bawl.bytes.copy_within(mut p.raw, line.len(), at, p.n - at) // `at` is past that line
+    bawl.bytes.copy(mut p.raw[0..line.len()], line)
     p.n = line.len() + p.n - at
 }
 
@@ -107,9 +107,9 @@ pub fn Preview.text(mut p: Preview, on: bool, now: u64) -> u64 {
 
 pub fn Preview.make(mut p: Preview, on: bool) -> u64 {
     p.room()
-    awl.bytes.copy(mut p.a[0..p.n], p.raw[0..p.n])
+    bawl.bytes.copy(mut p.a[0..p.n], p.raw[0..p.n])
     let v = live_text(on, mut p.a[0..p.n], if p.cut { preview_lost } else { 0 }, true)
-    awl.width.plain_text(mut p.b, p.a[v.a..v.b])
+    bawl.width.plain_text(mut p.b, p.a[v.a..v.b])
 }
 
 /// Each line keeps what follows its last \r (a progress bar's last frame); \r\n becomes \n. In place; the new length.
@@ -144,6 +144,6 @@ priv fn utf8_floor(s: [u8]) -> u64 {
     let j = s.len()
     while j > 0 && (s[j - 1] & 0xc0) == 0x80 { j -= 1 }
     if j == 0 { return 0 } // only continuation bytes: no whole character
-    let need = awl.utf8.seq_len_or(s[j - 1], 1)
+    let need = bawl.utf8.seq_len_or(s[j - 1], 1)
     if s.len() - (j - 1) < need { j - 1 } else { s.len() }
 }

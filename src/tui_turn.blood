@@ -1,19 +1,19 @@
-/// awl.tui: the turn driver, the paste filter, the approval key loop, the pump and the
+/// bawl.tui: the turn driver, the paste filter, the approval key loop, the pump and the
 /// type-ahead keys. Types and State are in src/tui.blood (read its header).
 /// Tests: src/tui_turn_tests.blood.
-namespace awl.tui
+namespace bawl.tui
 
 /// Run the agent with type-ahead on; then send whatever was queued, and leave any
 /// unsent draft in the editor (`a.tui.ed`).
-priv fn run_agent(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn run_agent(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.hist_on = true
-    awl.agents.set(mut a, .running)
+    bawl.agents.set(mut a, .running)
     set_title(mut a, "⋯")
     a.tools.ask = .TuiAskUser
     a.sys.tick = .TuiPump
-    a.sys.key_fd = awl.sys.stdin
+    a.sys.key_fd = bawl.sys.stdin
     a.agent.steer = .TuiTakeQueued
-    awl.ui.start_turn(mut a)
+    bawl.ui.start_turn(mut a)
     run_turn(mut a)
     // cleanup, the last set up first
     a.sys.tick = .None
@@ -23,37 +23,37 @@ priv fn run_agent(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.draft = Vec.new()
     a.ui.queued = 0
     a.ui.held = Vec.new()
-    awl.dash.clear_kids(mut a)
+    bawl.dash.clear_kids(mut a)
     a.tools.ask = .None
-    awl.agents.set(mut a, .idle)
-    awl.ui.end_turn(mut a)
+    bawl.agents.set(mut a, .idle)
+    bawl.ui.end_turn(mut a)
 }
 
-priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
-    let o: awl.agent.Outcome = .done
+priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let o: bawl.agent.Outcome = .done
     let secs: f64 = 0.0
     loop {
-        o = awl.agent.run(mut a)
+        o = bawl.agent.run(mut a)
         secs += a.agent.run_secs
         pump(mut a)
         if o != .done || a.tui.q_count == 0 { break }
         let t = take_queued(mut a) ?? break
-        awl.ui.user_echo(mut a, t)
-        awl.agent.user(mut a, t)
+        bawl.ui.user_echo(mut a, t)
+        bawl.agent.user(mut a, t)
     }
     if a.agents.focus == .out && o != .cancelled {
-        if awl.agents.notify_min_secs(a) is .Some(least) {
+        if bawl.agents.notify_min_secs(a) is .Some(least) {
             if secs >= least.to_f64() { notify(mut a, o, secs) }
         }
     }
     // Interrupted: nothing auto-sends; queued text and the draft go back to the prompt.
-    let back = awl.buf.Buf.init(input_cap)
+    let back = bawl.buf.Buf.init(input_cap)
     back.add(a.tui.q_mem.items())
     if a.tui.q_mem.len() > 0 && a.tui.draft_mem.len() > 0 { back.add("\n") }
     back.add(a.tui.draft_mem.items())
     let n = back.len()
-    awl.bytes.bytes_at_least(mut a.tui.ed.text, n)
-    awl.bytes.copy(mut a.tui.ed.text[0..n], back.items())
+    bawl.bytes.bytes_at_least(mut a.tui.ed.text, n)
+    bawl.bytes.copy(mut a.tui.ed.text[0..n], back.items())
     a.tui.ed.preset = n
     a.dash.busy = false
     if a.tui.dash_busy { // the agents view is up and reads ed.in_: its keys and paste state stay
@@ -76,9 +76,9 @@ priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
         }
     }
     a.tui.ed.pasting = a.tui.ta_paste && o != .cancelled // Ctrl-C makes the kernel drop the rest of a paste, end marker included
-    awl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
+    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
     let rn = a.tui.replay_n
-    awl.bytes.copy(mut a.tui.ed.in_[0..rn], a.tui.replay[0..rn])
+    bawl.bytes.copy(mut a.tui.ed.in_[0..rn], a.tui.replay[0..rn])
     a.tui.ed.in_n = if a.tui.ed.pasting { 0 } else { rn } // keys from before the paste would be read as part of it
     a.tui.ed.in_i = 0
     if !a.tui.ed.pasting { a.tui.paste = Paste {} }
@@ -117,117 +117,117 @@ pub fn Paste.feed(mut p: Paste, c: u8) -> Option<u64> {
     return .Some(n)
 }
 
-priv fn replay_add(mut a: awl.app.App, s: [u8]) {
+priv fn replay_add(mut a: bawl.app.App, s: [u8]) {
     let at = a.tui.replay_n
     let k = std.num.min(s.len(), replay_max - at)
-    awl.bytes.copy(mut a.tui.replay[at..at + k], s[0..k])
+    bawl.bytes.copy(mut a.tui.replay[at..at + k], s[0..k])
     a.tui.replay_n = at + k
 }
 
 /// A long turn finished while the terminal reported it was not focused: a desktop notification
 /// naming the task, and a bell for the terminal's urgency hint.
-priv fn notify(mut a: awl.app.App, o: awl.agent.Outcome, secs: f64) needs { awl.os.Os } {
+priv fn notify(mut a: bawl.app.App, o: bawl.agent.Outcome, secs: f64) needs { bawl.os.Os } {
     out(mut a, "\x07")
-    let tb: Vec<u8> = Vec.filled(awl.agents.title_head, 0)
+    let tb: Vec<u8> = Vec.filled(bawl.agents.title_head, 0)
     let title_b: [u8; 120] = [0; 120]
-    let t = awl.agents.title_of(a.redact.on, a.session.path, mut title_b, mut tb)
+    let t = bawl.agents.title_of(a.redact.on, a.session.path, mut title_b, mut tb)
     let mb: [u8; 200] = [0; 200]
-    let n = awl.buf.buf_print(mut mb, "“{s}” after {d:.0}s", [.S(title_b[t.a..t.b]), .F(secs)]) ?? return
-    awl.agents.desktop(a, if o == .done { "awl finished" } else { "awl stopped" }, mb[0..n])
+    let n = bawl.buf.buf_print(mut mb, "“{s}” after {d:.0}s", [.S(title_b[t.a..t.b]), .F(secs)]) ?? return
+    bawl.agents.desktop(a, if o == .done { "bawl finished" } else { "bawl stopped" }, mb[0..n])
 }
 
 /// The approval question's key loop. Hook target (.TuiAskUser).
-pub fn ask_user(mut a: awl.app.App) -> awl.tools.Answer needs { awl.os.Os } {
+pub fn ask_user(mut a: bawl.app.App) -> bawl.tools.Answer needs { bawl.os.Os } {
     a.tui.asking = true
     // The agents view was up: take it down, so no key meant for it answers this. Keys are
     // dropped (Esc too) until a second passes with none, and Enter does not answer here.
     let quiet_until: u64 = 0
     if a.tui.dash_busy {
         close_busy_dash(mut a)
-        quiet_until = awl.sys.now_ns() + quiet_ns
-        awl.ui.note(mut a, "{s}the agents view closed: this session needs an answer · keys paused, press y/n when ready{s}", [.S(awl.ui.yellow(a)), .S(awl.ui.plain(a))])
+        quiet_until = bawl.sys.now_ns() + quiet_ns
+        bawl.ui.note(mut a, "{s}the agents view closed: this session needs an answer · keys paused, press y/n when ready{s}", [.S(bawl.ui.yellow(a)), .S(bawl.ui.plain(a))])
     }
-    let first = if a.tools.asking_once { Vec.new() } else { awl.tools.session_prefix(a.tools.ask_command).to_vec() }
-    let pre: Vec<u8> = if first.len() <= 40 && awl.width.plain_ascii(first) { move first } else { Vec.new() }
-    let q = awl.ui.Question.init(a.tools.ask_text)
+    let first = if a.tools.asking_once { Vec.new() } else { bawl.tools.session_prefix(a.tools.ask_command).to_vec() }
+    let pre: Vec<u8> = if first.len() <= 40 && bawl.width.plain_ascii(first) { move first } else { Vec.new() }
+    let q = bawl.ui.Question.init(a.tools.ask_text)
     q.why = a.tools.ask_why.clone()
-    q.once = [awl.ui.Key.of("y", "yes", "yes"), awl.ui.Key.of("n", "no", "no, go on without it"), awl.ui.Key.of("Esc", "stop", "stop the task")]
+    q.once = [bawl.ui.Key.of("y", "yes", "yes"), bawl.ui.Key.of("n", "no", "no, go on without it"), bawl.ui.Key.of("Esc", "stop", "stop the task")]
     if pre.len() > 0 {
-        let every = awl.buf.format("allow every `{s}` command in this session", [.S(pre)])
-        q.wider.push(awl.ui.Key.of("p", every, every))
+        let every = bawl.buf.format("allow every `{s}` command in this session", [.S(pre)])
+        q.wider.push(bawl.ui.Key.of("p", every, every))
     }
     let offers_all = !a.tools.asking_once && (pre.len() > 0 || a.tools.mode == .ask || a.tools.mode == .edits)
     if offers_all {
-        q.wider.push(awl.ui.Key.of("a", "allow everything from now on (Auto mode)", "allow every command and change from now on without asking (Auto mode)"))
+        q.wider.push(bawl.ui.Key.of("a", "allow everything from now on (Auto mode)", "allow every command and change from now on without asking (Auto mode)"))
     }
     set_title(mut a, "?")
     let r = ask_loop(mut a, q, pre, offers_all, quiet_until)
     // cleanup, the last set up first
     set_title(mut a, "⋯")
-    awl.ui.answered(mut a)
+    bawl.ui.answered(mut a)
     a.tui.asking = false
     r
 }
 
-priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offers_all: bool, quiet0: u64) -> awl.tools.Answer needs { awl.os.Os } {
+priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], offers_all: bool, quiet0: u64) -> bawl.tools.Answer needs { bawl.os.Os } {
     let quiet_until = quiet0
     // One notification per question: at once when the terminal said it lost the focus, else after
     // 30 s unanswered unless it said it has the focus (a terminal that sends no reports, tmux).
     let told = false
-    let asked_at = awl.sys.now_ns()
+    let asked_at = bawl.sys.now_ns()
     let has_size = false
     let size: [u16; 2] = [0, 0] // the window's size when it was asked
     loop {
-        let now: [u16; 2] = [awl.sys.term_rows(), awl.sys.term_cols()]
+        let now: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
         if !has_size || now != size {
             if has_size && !a.screen.on {
-                let w: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(a.sys.winch_fd)]
-                while awl.os.L.poll(mut w, 300) > 0 { awl.sys.drain_resize(mut a) }
-                awl.ui.ask_cursor(mut a)
-                while awl.ui.cursor_due(a) {
+                let w: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(a.sys.winch_fd)]
+                while bawl.os.L.poll(mut w, 300) > 0 { bawl.sys.drain_resize(mut a) }
+                bawl.ui.ask_cursor(mut a)
+                while bawl.ui.cursor_due(a) {
                     if key_waits(20) && !drop_keys(mut a) { break }
                 }
                 let _ = drop_keys(mut a)
-                now = [awl.sys.term_rows(), awl.sys.term_cols()]
+                now = [bawl.sys.term_rows(), bawl.sys.term_cols()]
             }
             size = now
             has_size = true
-            awl.screen.to_end(mut a.screen) // a view scrolled up would hide it
-            let again = awl.ui.asking(a)
-            awl.ui.ask(mut a, question.clone())
+            bawl.screen.to_end(mut a.screen) // a view scrolled up would hide it
+            let again = bawl.ui.asking(a)
+            bawl.ui.ask(mut a, question.clone())
             if again {
-            } else if awl.sys.now_ns() < quiet_until {
-                if drop_keys(mut a) { quiet_until = awl.sys.now_ns() + quiet_ns }
+            } else if bawl.sys.now_ns() < quiet_until {
+                if drop_keys(mut a) { quiet_until = bawl.sys.now_ns() + quiet_ns }
             } else {
                 pump(mut a)
             }
-            awl.ui.ask_keys(mut a)
+            bawl.ui.ask_keys(mut a)
         }
-        if !told && (a.agents.focus == .out || (a.agents.focus == .unknown && awl.sys.now_ns() - asked_at >= 30 * awl.sys.ns_per_s)) {
+        if !told && (a.agents.focus == .out || (a.agents.focus == .unknown && bawl.sys.now_ns() - asked_at >= 30 * bawl.sys.ns_per_s)) {
             told = true
             let lb: [u8; 300] = [0; 300]
-            let n = awl.agents.ask_line(a, mut lb)
-            awl.agents.desktop(a, "awl asks", awl.buf.format("allow? {s}", [.S(lb[0..n])]))
+            let n = bawl.agents.ask_line(a, mut lb)
+            bawl.agents.desktop(a, "bawl asks", bawl.buf.format("allow? {s}", [.S(lb[0..n])]))
         }
-        let p: [awl.os.PollFd; 3] = [awl.os.PollFd.in_(awl.sys.stdin), awl.os.PollFd.in_(a.sys.sigfd), awl.os.PollFd.in_(a.sys.winch_fd)]
-        if awl.os.L.poll(mut p, if a.screen.on { 250 } else { 1000 }) <= 0 {
-            awl.ui.tick(mut a)
+        let p: [bawl.os.PollFd; 3] = [bawl.os.PollFd.in_(bawl.sys.stdin), bawl.os.PollFd.in_(a.sys.sigfd), bawl.os.PollFd.in_(a.sys.winch_fd)]
+        if bawl.os.L.poll(mut p, if a.screen.on { 250 } else { 1000 }) <= 0 {
+            bawl.ui.tick(mut a)
             continue
         }
         if p[1].revents != 0 {
-            awl.sys.drain_signals(mut a)
+            bawl.sys.drain_signals(mut a)
             return .cancel
         }
         if p[2].revents != 0 {
-            awl.sys.drain_resize(mut a)
+            bawl.sys.drain_resize(mut a)
             continue
         }
         let b: [u8; 256] = [0; 256]
         let n = read_keys(mut a, mut b) ?? 0
         if n == 0 { return .cancel }
         keylog(mut a, b[0..n])
-        if awl.sys.now_ns() < quiet_until { // still keys aimed at the view
-            quiet_until = awl.sys.now_ns() + quiet_ns
+        if bawl.sys.now_ns() < quiet_until { // still keys aimed at the view
+            quiet_until = bawl.sys.now_ns() + quiet_ns
             continue
         }
         if b[0] == 27 && n == 1 && !a.tui.ta_paste && !in_burst("", 30) { // more behind it: a marker cut after its Esc
@@ -245,28 +245,28 @@ priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offer
             }
             if a.tui.draft_mem.len() > had { // say where the text went: the draft is not drawn at a question
                 a.ui.draft = a.tui.draft_mem.items().to_vec()
-                awl.ui.ask_hint(mut a, "text kept for the prompt · answer with one key")
+                bawl.ui.ask_hint(mut a, "text kept for the prompt · answer with one key")
             }
             continue
         }
-        let now2: [u16; 2] = [awl.sys.term_rows(), awl.sys.term_cols()]
-        if now2 != size || !awl.ui.offers(a, awl.bytes.to_lower(b[0])) { continue }
-        match awl.bytes.to_lower(b[0]) {
+        let now2: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
+        if now2 != size || !bawl.ui.offers(a, bawl.bytes.to_lower(b[0])) { continue }
+        match bawl.bytes.to_lower(b[0]) {
             's' => {
-                awl.ui.ask_whole(mut a)
+                bawl.ui.ask_whole(mut a)
                 has_size = false
             },
             'y' => { return .yes },
             'n' => { return .no },
             'p' => if pre.len() > 0 {
-                awl.tools.allow_prefix(mut a, pre)
-                awl.ui.answered(mut a)
-                awl.ui.note(mut a, "`{s}` runs without asking from now on", [.S(pre)])
+                bawl.tools.allow_prefix(mut a, pre)
+                bawl.ui.answered(mut a)
+                bawl.ui.note(mut a, "`{s}` runs without asking from now on", [.S(pre)])
                 return .yes
             },
             'a' => if offers_all {
-                awl.ui.answered(mut a)
-                if a.tools.mode == .ask || a.tools.mode == .edits { awl.ui.note(mut a, "mode is now Auto: nothing in the project asks from here on", []) }
+                bawl.ui.answered(mut a)
+                if a.tools.mode == .ask || a.tools.mode == .edits { bawl.ui.note(mut a, "mode is now Auto: nothing in the project asks from here on", []) }
                 return .always
             },
             _ => {},
@@ -275,13 +275,13 @@ priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offer
     return .cancel
 }
 
-priv fn key_waits(ms: i32) -> bool needs { awl.os.Os } {
-    let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(awl.sys.stdin)]
-    awl.os.L.poll(mut p, ms) > 0
+priv fn key_waits(ms: i32) -> bool needs { bawl.os.Os } {
+    let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(bawl.sys.stdin)]
+    bawl.os.L.poll(mut p, ms) > 0
 }
 
 /// Read and drop what is waiting on stdin; true when there was something.
-priv fn drop_keys(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+priv fn drop_keys(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     let got = false
     let b: [u8; 1024] = [0; 1024]
     while key_waits(0) {
@@ -294,12 +294,12 @@ priv fn drop_keys(mut a: awl.app.App) -> bool needs { awl.os.Os } {
 }
 
 /// The queued text, once (owned). Hook target (.TuiTakeQueued).
-pub fn take_queued(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn take_queued(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     if a.tui.q_count == 0 { return .None }
     let t = a.tui.q_mem.items().to_vec()
     if a.tui.hist_on {
         hist_push(mut a.tui.ed.hist, t)
-        awl.session.append_history(a, t)
+        bawl.session.append_history(a, t)
     }
     a.tui.q_mem.truncate(0)
     a.tui.q_count = 0
@@ -308,7 +308,7 @@ pub fn take_queued(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// Keys while a turn runs. Hook target (.TuiPump).
-pub fn pump(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn pump(mut a: bawl.app.App) needs { bawl.os.Os } {
     poll_kids(mut a)
     if a.tui.dash_busy {
         busy_dash(mut a)
@@ -334,18 +334,18 @@ pub fn pump(mut a: awl.app.App) needs { awl.os.Os } {
     if !got_any && a.tui.esc == .esc {
         a.tui.esc = .none
         // the first one within 350 ms of the view closing was a second Esc meant for it (esc_at is read a tick late)
-        if a.tui.esc_at.saturating_sub(a.tui.dash_closed_at) > 350 * awl.sys.ns_per_ms { let _ = awl.os.L.kill(awl.os.L.getpid(), awl.os.SIGINT) }
+        if a.tui.esc_at.saturating_sub(a.tui.dash_closed_at) > 350 * bawl.sys.ns_per_ms { let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGINT) }
         a.tui.dash_closed_at = 0
     }
     a.ui.draft = a.tui.draft_mem.items().to_vec()
     a.ui.queued = a.tui.q_count
-    awl.selcopy.expire(mut a) // a selection still being read after 5 s is dropped
-    a.sys.event_fd = awl.selcopy.poll_fd(a)
-    awl.ui.tick(mut a)
+    bawl.selcopy.expire(mut a) // a selection still being read after 5 s is dropped
+    a.sys.event_fd = bawl.selcopy.poll_fd(a)
+    bawl.ui.tick(mut a)
 }
 
 /// Each byte goes to `key` with what follows it in `b` as `rest`.
-priv fn feed_keys(mut a: awl.app.App, b: [u8]) needs { awl.os.Os } {
+priv fn feed_keys(mut a: bawl.app.App, b: [u8]) needs { bawl.os.Os } {
     for i in 0..b.len() {
         key(mut a, b[i], b[i + 1..])
         if a.tui.want_dash {
@@ -355,43 +355,43 @@ priv fn feed_keys(mut a: awl.app.App, b: [u8]) needs { awl.os.Os } {
     }
 }
 
-priv fn open_busy_dash(mut a: awl.app.App, rest: [u8]) needs { awl.os.Os } {
+priv fn open_busy_dash(mut a: bawl.app.App, rest: [u8]) needs { bawl.os.Os } {
     a.tui.want_dash = false
     if !a.tui.have_editor { return }
-    awl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
-    awl.bytes.copy(mut a.tui.ed.in_[0..rest.len()], rest) // what followed ← in the same read is for the view
+    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
+    bawl.bytes.copy(mut a.tui.ed.in_[0..rest.len()], rest) // what followed ← in the same read is for the view
     a.tui.ed.in_n = rest.len()
     a.tui.ed.in_i = 0
     set_mode(mut a, false) // Ctrl-C closes the view, as at the prompt; it does not stop the turn
-    awl.ui.hold(mut a, true)
+    bawl.ui.hold(mut a, true)
     a.tui.modal = true
     a.dash.busy = true
-    awl.dash.open(mut a)
+    bawl.dash.open(mut a)
     a.tui.dash_busy = true
 }
 
-priv fn busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn busy_dash(mut a: bawl.app.App) needs { bawl.os.Os } {
     loop {
         let k = dash_key(mut a, 0)
         if k == .none { break }
-        if awl.dash.feed(mut a, k).is_some() { // only .close: opening waits for the turn
+        if bawl.dash.feed(mut a, k).is_some() { // only .close: opening waits for the turn
             close_busy_dash(mut a)
             return
         }
     }
-    awl.dash.tick(mut a)
+    bawl.dash.tick(mut a)
 }
 
-priv fn close_busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.dash.close(mut a)
+priv fn close_busy_dash(mut a: bawl.app.App) needs { bawl.os.Os } {
+    bawl.dash.close(mut a)
     a.dash.busy = false
     a.tui.dash_busy = false
     a.tui.modal = false
     if a.tui.have_editor { a.tui.ed.in_i = a.tui.ed.in_n } // a second Esc behind the first: not an interrupt
-    a.tui.dash_closed_at = awl.sys.now_ns()
+    a.tui.dash_closed_at = bawl.sys.now_ns()
     set_mode(mut a, true)
-    awl.ui.hold(mut a, false)
-    a.tui.watch_until = awl.sys.now_ns() + 15 * awl.sys.ns_per_s // an agent may have been started
+    bawl.ui.hold(mut a, false)
+    a.tui.watch_until = bawl.sys.now_ns() + 15 * bawl.sys.ns_per_s // an agent may have been started
     let _ = poll_agents_as(mut a, true)
     if a.screen.on { full_draw(mut a) }
 }
@@ -399,14 +399,14 @@ priv fn close_busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
 /// Enter or Tab with more input right behind it was not pressed: it came in a paste the terminal did
 /// not bracket (or after an end marker that was itself in the pasted text). It is a newline or a tab
 /// of the text; only the last one of the burst is a key.
-priv fn in_burst(rest: [u8], ms: i32) -> bool needs { awl.os.Os } {
-    if rest.len() > 0 { return rest[0] != 27 || awl.bytes.starts_with(rest, paste_end) }
+priv fn in_burst(rest: [u8], ms: i32) -> bool needs { bawl.os.Os } {
+    if rest.len() > 0 { return rest[0] != 27 || bawl.bytes.starts_with(rest, paste_end) }
     key_waits(ms)
 }
 
 /// One type-ahead byte. `rest`: what follows it in the same read (ask_user passes " " so that
 /// no Enter in a paste sends).
-priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
+priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
     if a.tui.ta_paste {
         if a.tui.paste.feed(c) is .Some(n) {
             let t = a.tui.paste.b
@@ -430,17 +430,17 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
                 a.tui.esc = .none
                 let q = a.tui.ta_seq
                 let s = q[0..std.num.min(a.tui.seq_n, 16)]
-                if awl.bytes.eql(s, "I") || awl.bytes.eql(s, "O") {
-                    awl.agents.set_focused(mut a, s[0] == 'I')
-                } else if awl.bytes.eql(s, "200~") {
+                if bawl.bytes.eql(s, "I") || bawl.bytes.eql(s, "O") {
+                    bawl.agents.set_focused(mut a, s[0] == 'I')
+                } else if bawl.bytes.eql(s, "200~") {
                     a.tui.ta_paste = true
-                } else if awl.bytes.eql(s, "201~") {
+                } else if bawl.bytes.eql(s, "201~") {
                     a.tui.ta_paste = false
-                } else if awl.bytes.eql(s, "Z") {
+                } else if bawl.bytes.eql(s, "Z") {
                     cycle_mode(mut a) // Shift-Tab: the next tool call follows it
                 } else if scroll_key(mut a, s) || s[0] == '<' {
                     // scrolled (or a mouse click): not for the editor
-                } else if awl.bytes.eql(s, "D") && a.tui.draft_mem.len() == 0 && !a.tui.asking && a.tui.have_editor {
+                } else if bawl.bytes.eql(s, "D") && a.tui.draft_mem.len() == 0 && !a.tui.asking && a.tui.have_editor {
                     a.tui.want_dash = true // ← as at an empty prompt
                 } else {
                     replay_add(mut a, "\x1b[")
@@ -456,7 +456,7 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
     match c {
         27 => {
             a.tui.esc = .esc
-            a.tui.esc_at = awl.sys.now_ns()
+            a.tui.esc_at = bawl.sys.now_ns()
         },
         '\r' => if in_burst(rest, burst_ms) {
             add_draft(mut a, "\n")
@@ -479,8 +479,8 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
             a.tui.draft_mem.truncate(0)
             a.ui.draft_changed = true
         },
-        20 => { let _ = awl.ui.toggle_plan(mut a) }, // Ctrl-T
-        15 => awl.ui.cycle_view(mut a), // Ctrl-O: how much of the work shows
+        20 => { let _ = bawl.ui.toggle_plan(mut a) }, // Ctrl-T
+        15 => bawl.ui.cycle_view(mut a), // Ctrl-O: how much of the work shows
         22 => { // Ctrl-V: an image on the clipboard goes with the queued message
             if paste_image(mut a) is .Some(m) {
                 add_draft(mut a, m)
@@ -494,24 +494,24 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
     }
 }
 
-priv fn add_draft(mut a: awl.app.App, s: [u8]) {
+priv fn add_draft(mut a: bawl.app.App, s: [u8]) {
     a.tui.draft_mem.add(s) // cut at input_cap
     a.ui.draft_changed = true
 }
 
 /// The command held during the turn, echoed and put in the history (owned).
-priv fn held_command(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
+priv fn held_command(mut a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
     let t = std.mem.replace(mut a.tui.cmd, Vec.new())
-    awl.ui.user_echo(mut a, t)
+    bawl.ui.user_echo(mut a, t)
     if a.tui.hist_on { hist_push(mut a.tui.ed.hist, t) }
-    awl.session.append_history(a, t)
+    bawl.session.append_history(a, t)
     t
 }
 
-priv fn queue_draft(mut a: awl.app.App) {
-    let t = awl.bytes.trim(a.tui.draft_mem.items(), " \t\n").to_vec()
+priv fn queue_draft(mut a: bawl.app.App) {
+    let t = bawl.bytes.trim(a.tui.draft_mem.items(), " \t\n").to_vec()
     if t.len() == 0 { return }
-    if (t[0] == '/' || t[0] == '!') && t.len() <= cmd_max && awl.bytes.index_of_scalar(t, '\n').is_none() {
+    if (t[0] == '/' || t[0] == '!') && t.len() <= cmd_max && bawl.bytes.index_of_scalar(t, '\n').is_none() {
         a.ui.held = t.clone()
         a.tui.cmd = move t
         a.tui.draft_mem.truncate(0)

@@ -1,43 +1,43 @@
-/// awl.sys: the thin layer over the OS, on top of awl.os.
+/// bawl.sys: the thin layer over the OS, on top of bawl.os.
 ///
-///   - `check` takes the raw C result of an awl.os op (`i64`; `check32` for an `i32`) and fails
-///     with `awl.err.Err`; the errno it saw is `last_errno()` (kept on the C side, so the lowest
+///   - `check` takes the raw C result of a bawl.os op (`i64`; `check32` for an `i32`) and fails
+///     with `bawl.err.Err`; the errno it saw is `last_errno()` (kept on the C side, so the lowest
 ///     layer needs no App).
 ///   - `z(buf, s)` returns the length; the NUL-terminated path is `buf` itself. `zs(s)` makes an
-///     owned one. Both go to `@ptr path` parameters of awl.os ops.
+///     owned one. Both go to `@ptr path` parameters of bawl.os ops.
 ///   - `exit`, `panic` return `()` for the type checker although they never return; `exit_as`,
 ///     `panic_as`, `unreachable_` return any type, for expression position (see "noreturn").
 ///   - `envp` is a list of "NAME=value" byte strings in `a.sys.envp`; an argv or envp for execve
 ///     is an `Args` (a blob of NUL-terminated strings).
-///   - the hooks (`tick`, `event`, `settle`, `on_quit`, `resized`) are tags, run through awl.hooks.
-namespace awl.sys
+///   - the hooks (`tick`, `event`, `settle`, `on_quit`, `resized`) are tags, run through bawl.hooks.
+namespace bawl.sys
 
 pub const stdin: i32 = 0
 pub const stdout: i32 = 1
 pub const stderr: i32 = 2
 
-/// The state of awl.sys (`last_errno` is on the C side: `last_errno()`).
+/// The state of bawl.sys (`last_errno` is on the C side: `last_errno()`).
 pub struct State {
     /// The environment, one "NAME=value" a entry; set once from main, swapped by tests.
     pub envp: Vec<Vec<u8>>
     /// Called about every 200 ms while a wait (model stream, tool) is idle; set by the TUI.
-    pub tick: awl.hooks.Tick = .None
+    pub tick: bawl.hooks.Tick = .None
     pub last_tick: u64 = 0
     pub in_tick: bool = false
     /// One more fd for waits to poll (-1: none), and what to call when it is readable.
     pub event_fd: i32 = -1
-    pub event: awl.hooks.Event = .None
+    pub event: bawl.hooks.Event = .None
     pub in_event: bool = false
     /// Output held for the next frame: waits wake by `settle_at` (ns, 0: nothing due) and run `settle`.
-    pub settle: awl.hooks.Settle = .None
+    pub settle: bawl.hooks.Settle = .None
     pub settle_at: u64 = 0
     /// The terminal while the tick hook is set (-1: none).
     pub key_fd: i32 = -1
     /// SIGINT (later also TERM, QUIT, HUP) is read from this signalfd.
     pub sigfd: i32 = -1
-    pub on_quit: awl.hooks.Quit = .None
+    pub on_quit: bawl.hooks.Quit = .None
     pub winch_fd: i32 = -1
-    pub resized: awl.hooks.Resized = .None
+    pub resized: bawl.hooks.Resized = .None
 }
 pub fn new_state() -> State { State { envp: [] } }
 
@@ -51,78 +51,78 @@ pub const s_per_day: u64 = 86400
 
 // ---- errors ---------------------------------------------------------------------------------------
 
-/// Convert the raw result of an awl.os op into a value or an error; the errno is kept for
+/// Convert the raw result of a bawl.os op into a value or an error; the errno is kept for
 /// `last_errno()`. EINTR -> Interrupted, ENOENT -> NotFound, EEXIST -> Exists, EACCES and
 /// EPERM -> Access, anything else -> Sys. Call it on the op's result directly:
-/// `awl.sys.check(awl.os.L.read(fd, mut b))?`.
-pub fn check(rc: i64) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
+/// `bawl.sys.check(bawl.os.L.read(fd, mut b))?`.
+pub fn check(rc: i64) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
     if rc >= 0 { return rc.to_u64() }
-    let e = awl.os.L.errno()
-    awl.os.L.last_errno_set(e)
-    fail awl.err.Err { e: awl.err.from_errno(e) }
+    let e = bawl.os.L.errno()
+    bawl.os.L.last_errno_set(e)
+    fail bawl.err.Err { e: bawl.err.from_errno(e) }
 }
 
 /// `check` for an op that returns `i32` (most of them: an fd, a pid, 0).
-pub fn check32(rc: i32) -> i32 needs { awl.os.Os } fails { awl.err.Err } {
+pub fn check32(rc: i32) -> i32 needs { bawl.os.Os } fails { bawl.err.Err } {
     if rc >= 0 { return rc }
-    let e = awl.os.L.errno()
-    awl.os.L.last_errno_set(e)
-    fail awl.err.Err { e: awl.err.from_errno(e) }
+    let e = bawl.os.L.errno()
+    bawl.os.L.last_errno_set(e)
+    fail bawl.err.Err { e: bawl.err.from_errno(e) }
 }
 
-/// The errno of the last failed `check` (see `last_errno()`); `awl.os.errno_name` names it.
-pub fn last_errno() -> i32 needs { awl.os.Os } { awl.os.L.last_errno() }
+/// The errno of the last failed `check` (see `last_errno()`); `bawl.os.errno_name` names it.
+pub fn last_errno() -> i32 needs { bawl.os.Os } { bawl.os.L.last_errno() }
 
 // ---- noreturn -------------------------------------------------------------------------------------
 
 /// exit_group(code): no defer runs. Put the terminal back first.
 /// Returns `()` only for the type checker; use `exit_as` where a value is expected.
-pub fn exit(code: u8) needs { awl.os.Os } {
-    awl.os.L.exit_now(code.to_i32())
+pub fn exit(code: u8) needs { bawl.os.Os } {
+    bawl.os.L.exit_now(code.to_i32())
 }
 
-/// `exit` in expression position: `let x = o ?? awl.sys.exit_as(2)`, `return awl.sys.exit_as(1)`.
-pub fn exit_as<T>(code: u8) -> T needs { awl.os.Os } {
-    awl.os.L.exit_now(code.to_i32())
+/// `exit` in expression position: `let x = o ?? bawl.sys.exit_as(2)`, `return bawl.sys.exit_as(1)`.
+pub fn exit_as<T>(code: u8) -> T needs { bawl.os.Os } {
+    bawl.os.L.exit_now(code.to_i32())
     exit_as(code)
 }
 
 /// A panic: the terminal put back (when the TUI registered it with
-/// `term_guard`), one line `awl: panic: MSG` on stderr, exit 134.
-pub fn panic(msg: [u8]) needs { awl.os.Os } {
+/// `term_guard`), one line `bawl: panic: MSG` on stderr, exit 134.
+pub fn panic(msg: [u8]) needs { bawl.os.Os } {
     let _ = std.os.ExitCleanup.finish()
-    give(stderr, "awl: panic: ") // not show: there may be no memory left
+    give(stderr, "bawl: panic: ") // not show: there may be no memory left
     give(stderr, msg)
     give(stderr, "\n")
-    awl.os.L.exit_now(134)
+    bawl.os.L.exit_now(134)
 }
 
 /// `panic` in expression position.
-pub fn panic_as<T>(msg: [u8]) -> T needs { awl.os.Os } {
+pub fn panic_as<T>(msg: [u8]) -> T needs { bawl.os.Os } {
     panic(msg)
     panic_as(msg)
 }
 
-/// For a place that is never reached, where a value is expected: `_ => awl.sys.unreachable_()`.
-pub fn unreachable_<T>() -> T needs { awl.os.Os } {
+/// For a place that is never reached, where a value is expected: `_ => bawl.sys.unreachable_()`.
+pub fn unreachable_<T>() -> T needs { bawl.os.Os } {
     panic_as("reached unreachable code")
 }
 
 /// In a child just forked by `parent`: the kernel sends `sig` when that parent dies, and a parent that died
 /// before this call ends the child here.
-pub fn die_with(parent: i32, sig: i32) needs { awl.os.Os } {
-    let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, sig.to_u64(), 0, 0, 0)
-    if awl.os.L.getppid() != parent { awl.os.L.exit_now(0) }
+pub fn die_with(parent: i32, sig: i32) needs { bawl.os.Os } {
+    let _ = bawl.os.L.prctl(bawl.os.PR_SET_PDEATHSIG, sig.to_u64(), 0, 0, 0)
+    if bawl.os.L.getppid() != parent { bawl.os.L.exit_now(0) }
 }
 
-/// Fills `b` with random bytes, or ends awl: a key or a request id of zeros is worse than no answer.
-pub fn random(mut b: [u8]) needs { awl.os.Os } { all_random(awl.os.L.getrandom(mut b, 0), b.len()) }
-priv fn all_random(got: i64, want: u64) needs { awl.os.Os } { if got != want.to_i64() { panic("getrandom") } }
+/// Fills `b` with random bytes, or ends bawl: a key or a request id of zeros is worse than no answer.
+pub fn random(mut b: [u8]) needs { bawl.os.Os } { all_random(bawl.os.L.getrandom(mut b, 0), b.len()) }
+priv fn all_random(got: i64, want: u64) needs { bawl.os.Os } { if got != want.to_i64() { panic("getrandom") } }
 
 /// Register what puts the terminal back if the program traps or panics: `inverse` is written to
 /// stdout and the termios stdin has NOW is restored. Call it before raw mode is set; call
 /// `term_unguard` after the normal restore. False: stdin is not a terminal (nothing registered).
-pub fn term_guard(inverse: [u8]) -> bool needs { awl.os.Os } {
+pub fn term_guard(inverse: [u8]) -> bool needs { bawl.os.Os } {
     let rc = std.os.ExitCleanup.register(stdout, inverse, stdin, 0) ?? -1
     rc == 0
 }
@@ -133,57 +133,57 @@ pub fn term_guard(inverse: [u8]) -> bool needs { awl.os.Os } {
 /// the mode is a plain write of `off` (writing it twice at exit is harmless for these sequences),
 /// or `term_unguard` + `term_guard` afresh. False: nothing is registered (not a terminal); `on`
 /// was not written then, write it yourself.
-pub fn term_step(on: [u8], off: [u8]) -> bool needs { awl.os.Os } {
+pub fn term_step(on: [u8], off: [u8]) -> bool needs { bawl.os.Os } {
     std.os.ExitCleanup.step(on, off) == 0
 }
 
 /// Drop the registration; nothing is written.
-pub fn term_unguard() needs { awl.os.Os } {
+pub fn term_unguard() needs { bawl.os.Os } {
     let _ = std.os.ExitCleanup.clear()
 }
 
 // ---- fds --------------------------------------------------------------------------------------------
 
-/// Text for a person, ignoring errors: nothing in it but color can drive the terminal (awl.text).
-pub fn show(to: To, text: [u8]) needs { awl.os.Os } { give(match to { .out => stdout, .err => stderr }, awl.text.styled(text)) }
+/// Text for a person, ignoring errors: nothing in it but color can drive the terminal (bawl.text).
+pub fn show(to: To, text: [u8]) needs { bawl.os.Os } { give(match to { .out => stdout, .err => stderr }, bawl.text.styled(text)) }
 /// A person reads these two; a file or a pipe is `give`'s.
 pub enum To { out, err }
 
-/// Bytes as they are, ignoring errors: data for a program, or a frame that awl drew itself.
-pub fn give(fd: i32, bytes: [u8]) needs { awl.os.Os } {
+/// Bytes as they are, ignoring errors: data for a program, or a frame that bawl drew itself.
+pub fn give(fd: i32, bytes: [u8]) needs { bawl.os.Os } {
     let _ = try write_all(fd, bytes)
 }
 
 /// Write all of `bytes`: loops over short writes, retries EINTR.
-pub fn write_all(fd: i32, bytes: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+pub fn write_all(fd: i32, bytes: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let at: u64 = 0
     while at < bytes.len() {
-        let rc = awl.os.L.write(fd, bytes[at..])
+        let rc = bawl.os.L.write(fd, bytes[at..])
         if rc < 0 {
-            let e = awl.os.L.errno()
-            if e == awl.os.EINTR { continue }
-            awl.os.L.last_errno_set(e)
-            fail awl.err.Err { e: awl.err.from_errno(e) }
+            let e = bawl.os.L.errno()
+            if e == bawl.os.EINTR { continue }
+            bawl.os.L.last_errno_set(e)
+            fail bawl.err.Err { e: bawl.err.from_errno(e) }
         }
         at += rc.to_u64()
     }
 }
 
 /// One read, retrying EINTR; 0 is the end.
-pub fn read(fd: i32, mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
+pub fn read(fd: i32, mut buf: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
     loop {
-        let rc = awl.os.L.read(fd, mut buf)
+        let rc = bawl.os.L.read(fd, mut buf)
         if rc >= 0 { return rc.to_u64() }
-        let e = awl.os.L.errno()
-        if e == awl.os.EINTR { continue }
-        awl.os.L.last_errno_set(e)
-        fail awl.err.Err { e: awl.err.from_errno(e) }
+        let e = bawl.os.L.errno()
+        if e == bawl.os.EINTR { continue }
+        bawl.os.L.last_errno_set(e)
+        fail bawl.err.Err { e: bawl.err.from_errno(e) }
     }
 }
 
 /// Read up to `max` bytes from `fd` onto the end of `b`. Returns the bytes read (0: the end, or
 /// `b` is full).
-pub fn read_into(mut b: awl.buf.Buf, fd: i32, max: u64) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
+pub fn read_into(mut b: bawl.buf.Buf, fd: i32, max: u64) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
     let k = b.extend(max)
     let r = try read(fd, mut b.tail_mut(k))
     match r {
@@ -200,13 +200,13 @@ pub fn read_into(mut b: awl.buf.Buf, fd: i32, max: u64) -> u64 needs { awl.os.Os
 
 /// ACK what arrives on socket `fd` at once (TCP_QUICKACK). The kernel clears the flag again: set
 /// before each read.
-pub fn quick_ack(fd: i32) needs { awl.os.Os } {
+pub fn quick_ack(fd: i32) needs { bawl.os.Os } {
     let one: i32 = 1
-    let _ = awl.os.L.setsockopt_int(fd, awl.os.IPPROTO_TCP, awl.os.TCP_QUICKACK, mut one, 4)
+    let _ = bawl.os.L.setsockopt_int(fd, bawl.os.IPPROTO_TCP, bawl.os.TCP_QUICKACK, mut one, 4)
 }
 
-pub fn close(fd: i32) needs { awl.os.Os } {
-    let _ = awl.os.L.close(fd)
+pub fn close(fd: i32) needs { bawl.os.Os } {
+    let _ = bawl.os.L.close(fd)
 }
 
 /// Zero-terminate `s` into `buf` for calls that need a C path; `s` is cut at `buf.len() - 1`.
@@ -219,7 +219,7 @@ pub fn z(mut buf: [u8], s: [u8]) -> u64 {
 }
 
 /// `s` with a NUL after it, owned, cut at 4095 bytes as `z` into a `[4096]u8` was:
-/// `awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(path), 448)`.
+/// `bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(path), 448)`.
 pub fn zs(s: [u8]) -> Vec<u8> {
     let n = if s.len() < 4095 { s.len() } else { 4095 }
     let v: Vec<u8> = Vec.with_capacity(n + 1)
@@ -228,56 +228,56 @@ pub fn zs(s: [u8]) -> Vec<u8> {
     v
 }
 
-/// openat(AT_FDCWD); `flags` are awl.os.O_* or-ed together. The path is cut at 4095 bytes.
-pub fn open(path: [u8], flags: i32, mode: u32) -> i32 needs { awl.os.Os } fails { awl.err.Err } {
-    check32(awl.os.L.openat(awl.os.AT_FDCWD, zs(path), flags, mode))?
+/// openat(AT_FDCWD); `flags` are bawl.os.O_* or-ed together. The path is cut at 4095 bytes.
+pub fn open(path: [u8], flags: i32, mode: u32) -> i32 needs { bawl.os.Os } fails { bawl.err.Err } {
+    check32(bawl.os.L.openat(bawl.os.AT_FDCWD, zs(path), flags, mode))?
 }
 
 // ---- time -------------------------------------------------------------------------------------------
 
 /// CLOCK_MONOTONIC in ns.
-pub fn now_ns() -> u64 needs { awl.os.Os } {
-    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
-    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_MONOTONIC, mut ts)
+pub fn now_ns() -> u64 needs { bawl.os.Os } {
+    let ts = bawl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = bawl.os.L.clock_gettime(bawl.os.CLOCK_MONOTONIC, mut ts)
     ts.sec.to_u64() * ns_per_s + ts.nsec.to_u64()
 }
 
-pub fn wall_sec() -> i64 needs { awl.os.Os } {
-    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
-    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_REALTIME, mut ts)
+pub fn wall_sec() -> i64 needs { bawl.os.Os } {
+    let ts = bawl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = bawl.os.L.clock_gettime(bawl.os.CLOCK_REALTIME, mut ts)
     ts.sec
 }
 
 /// Wall-clock time in milliseconds since 1970 (UTC): the session's record times.
-pub fn wall_ms() -> i64 needs { awl.os.Os } {
-    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
-    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_REALTIME, mut ts)
+pub fn wall_ms() -> i64 needs { bawl.os.Os } {
+    let ts = bawl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = bawl.os.L.clock_gettime(bawl.os.CLOCK_REALTIME, mut ts)
     ts.sec * 1000 + ts.nsec / 1000000
 }
 
 /// nanosleep for `ns` nanoseconds.
-pub fn sleep_ns(ns: u64) needs { awl.os.Os } {
-    let ts = awl.os.Timespec { sec: (ns / ns_per_s).to_i64(), nsec: (ns % ns_per_s).to_i64() }
-    let _ = awl.os.L.nanosleep(ts, 0)
+pub fn sleep_ns(ns: u64) needs { bawl.os.Os } {
+    let ts = bawl.os.Timespec { sec: (ns / ns_per_s).to_i64(), nsec: (ns % ns_per_s).to_i64() }
+    let _ = bawl.os.L.nanosleep(ts, 0)
 }
 
 // ---- the terminal -----------------------------------------------------------------------------------
 
 /// True iff TIOCGWINSZ works on `fd` (not isatty(3)).
-pub fn isatty(fd: i32) -> bool needs { awl.os.Os } {
-    let ws = awl.os.Winsize.zero()
-    awl.os.L.ioctl_winsize(fd, awl.os.TIOCGWINSZ, mut ws) >= 0
+pub fn isatty(fd: i32) -> bool needs { bawl.os.Os } {
+    let ws = bawl.os.Winsize.zero()
+    bawl.os.L.ioctl_winsize(fd, bawl.os.TIOCGWINSZ, mut ws) >= 0
 }
 
-pub fn term_rows() -> u16 needs { awl.os.Os } {
-    let ws = awl.os.Winsize.zero()
-    if awl.os.L.ioctl_winsize(stdout, awl.os.TIOCGWINSZ, mut ws) < 0 || ws.row == 0 { return 24 }
+pub fn term_rows() -> u16 needs { bawl.os.Os } {
+    let ws = bawl.os.Winsize.zero()
+    if bawl.os.L.ioctl_winsize(stdout, bawl.os.TIOCGWINSZ, mut ws) < 0 || ws.row == 0 { return 24 }
     ws.row
 }
 
-pub fn term_cols() -> u16 needs { awl.os.Os } {
-    let ws = awl.os.Winsize.zero()
-    if awl.os.L.ioctl_winsize(stdout, awl.os.TIOCGWINSZ, mut ws) < 0 || ws.col == 0 { return 80 }
+pub fn term_cols() -> u16 needs { bawl.os.Os } {
+    let ws = bawl.os.Winsize.zero()
+    if bawl.os.L.ioctl_winsize(stdout, bawl.os.TIOCGWINSZ, mut ws) < 0 || ws.col == 0 { return 80 }
     ws.col
 }
 
@@ -286,11 +286,11 @@ pub fn term_cols() -> u16 needs { awl.os.Os } {
 /// The value of `name` in `a.sys.envp` (an empty value is `.Some` of nothing); the first match wins.
 /// The view borrows ALL of `a`: use it before the next call that takes `mut a`, copy it
 /// (`.to_vec()`), or use `getenv_in`.
-pub fn getenv(a: awl.app.App, name: [u8]) -> Option<[u8]> {
+pub fn getenv(a: bawl.app.App, name: [u8]) -> Option<[u8]> {
     getenv_in(a.sys.envp, name)
 }
 
-/// `getenv` on a list of "NAME=value" entries: `awl.sys.getenv_in(a.sys.envp, "HOME")`. The view
+/// `getenv` on a list of "NAME=value" entries: `bawl.sys.getenv_in(a.sys.envp, "HOME")`. The view
 /// borrows only `a.sys.envp`, which nothing writes after main set it, so it may be held across
 /// calls that take `mut a`.
 pub fn getenv_in(envp: [Vec<u8>], name: [u8]) -> Option<[u8]> {
@@ -301,40 +301,40 @@ pub fn getenv_in(envp: [Vec<u8>], name: [u8]) -> Option<[u8]> {
 }
 
 /// The environment this process was started with, for `a.sys.envp` (main).
-pub fn os_environ() -> Vec<Vec<u8>> needs { awl.os.Os } {
+pub fn os_environ() -> Vec<Vec<u8>> needs { bawl.os.Os } {
     let out: Vec<Vec<u8>> = []
-    let n = awl.os.L.env_count()
+    let n = bawl.os.L.env_count()
     for i in 0..n {
-        let len = awl.os.L.env_len(i).to_u64()
+        let len = bawl.os.L.env_len(i).to_u64()
         let v: Vec<u8> = Vec.filled(len, 0)
-        let _ = awl.os.L.env(i, mut v)
+        let _ = bawl.os.L.env(i, mut v)
         out.push(move v)
     }
     out
 }
 
 /// The command line, argv[0] included, as bytes.
-pub fn os_args() -> Vec<Vec<u8>> needs { awl.os.Os } {
+pub fn os_args() -> Vec<Vec<u8>> needs { bawl.os.Os } {
     let out: Vec<Vec<u8>> = []
-    let n = awl.os.L.argc()
+    let n = bawl.os.L.argc()
     for i in 0..n {
-        let len = awl.os.L.arg_len(i).to_u64()
+        let len = bawl.os.L.arg_len(i).to_u64()
         let v: Vec<u8> = Vec.filled(len, 0)
-        let _ = awl.os.L.arg(i, mut v)
+        let _ = bawl.os.L.arg(i, mut v)
         out.push(move v)
     }
     out
 }
 
 /// Blank argument `i` of the real command line (a prompt must not show in ps).
-pub fn blank_arg(i: u64) needs { awl.os.Os } {
-    awl.os.L.arg_blank(i.to_i32())
+pub fn blank_arg(i: u64) needs { bawl.os.Os } {
+    bawl.os.L.arg_blank(i.to_i32())
 }
 
 /// `sub` in the user's config folder: $XDG_CONFIG_HOME, else ~/.config, formatted into `buf`.
 /// Returns the path's length (the path is `buf[0..n]`); 0 when there is neither or it does not
 /// fit. A relative XDG_CONFIG_HOME is ignored.
-pub fn config_path(a: awl.app.App, mut buf: [u8], sub: [u8]) -> u64 {
+pub fn config_path(a: bawl.app.App, mut buf: [u8], sub: [u8]) -> u64 {
     if getenv(a, "XDG_CONFIG_HOME") is .Some(x) {
         if x.len() > 0 && x[0] == '/' { return join(mut buf, x, "/", sub) }
     }
@@ -342,13 +342,13 @@ pub fn config_path(a: awl.app.App, mut buf: [u8], sub: [u8]) -> u64 {
 }
 
 /// `sub` in ~/.config, whatever XDG_CONFIG_HOME says.
-pub fn home_config(a: awl.app.App, mut buf: [u8], sub: [u8]) -> u64 {
+pub fn home_config(a: bawl.app.App, mut buf: [u8], sub: [u8]) -> u64 {
     let h = getenv(a, "HOME") ?? return 0
     if h.len() > 0 && h[0] == '/' { join(mut buf, h, "/.config/", sub) } else { 0 }
 }
 
 priv fn join(mut buf: [u8], a: [u8], b: [u8], c: [u8]) -> u64 {
-    awl.buf.buf_print(mut buf, "{s}{s}{s}", [.S(a), .S(b), .S(c)]) ?? 0
+    bawl.buf.buf_print(mut buf, "{s}{s}{s}", [.S(a), .S(b), .S(c)]) ?? 0
 }
 
 /// An argv or envp for execve: NUL-terminated strings one after another (`n` of them).
@@ -386,14 +386,14 @@ pub fn Args.get(x: Args, i: u64) -> [u8] {
     x.blob[at..end]
 }
 
-/// A child's environment from `src`: every entry that starts with "AWL_" is dropped (the test is
+/// A child's environment from `src`: every entry that starts with "BAWL_" is dropped (the test is
 /// on the whole "NAME=value" text), the rest is passed through. At most `max - 1` entries are kept
 /// (one place of `max` is for the terminator).
 pub fn child_envp(src: [Vec<u8>], max: u64) -> Args {
     let out = Args.new()
     for e in src {
         if out.n + 1 >= max { break }
-        if std.bytes.starts_with(e, "AWL_") { continue }
+        if std.bytes.starts_with(e, "BAWL_") { continue }
         out.add(e)
     }
     out
@@ -407,32 +407,32 @@ pub fn envp_args(src: [Vec<u8>]) -> Args {
 }
 
 /// execve(path, argv, envp). Returns only when it failed: the raw result (-1), errno in
-/// `awl.os.L.errno()`. In a forked child follow it with `awl.os.L.exit_now(127)`.
-pub fn execve(path: [u8], argv: Args, envp: Args) -> i32 needs { awl.os.Os } {
-    awl.os.L.execve(zs(path), argv.blob, envp.blob)
+/// `bawl.os.L.errno()`. In a forked child follow it with `bawl.os.L.exit_now(127)`.
+pub fn execve(path: [u8], argv: Args, envp: Args) -> i32 needs { bawl.os.Os } {
+    bawl.os.L.execve(zs(path), argv.blob, envp.blob)
 }
 
 /// wait4(pid) until it is reaped (EINTR retried). Returns the raw wait status
-/// (`awl.os.WIFEXITED(st)`, `awl.os.WEXITSTATUS(st)`), or -1 when the
+/// (`bawl.os.WIFEXITED(st)`, `bawl.os.WEXITSTATUS(st)`), or -1 when the
 /// wait failed.
-pub fn wait_pid(pid: i32) -> i32 needs { awl.os.Os } {
+pub fn wait_pid(pid: i32) -> i32 needs { bawl.os.Os } {
     let st: i32 = 0
     loop {
-        let rc = awl.os.L.wait4(pid, mut st, 0, 0)
+        let rc = bawl.os.L.wait4(pid, mut st, 0, 0)
         if rc >= 0 { return st }
-        if awl.os.L.errno() != awl.os.EINTR { return -1 }
+        if bawl.os.L.errno() != bawl.os.EINTR { return -1 }
     }
 }
 
-/// A desktop helper awl runs itself, outside the sandbox (notify-send, wl-paste, xclip): from
-/// $AWL_TOOL_DIR, else /usr/local/bin, /usr/bin, /bin. Never from PATH. The path is formatted
+/// A desktop helper bawl runs itself, outside the sandbox (notify-send, wl-paste, xclip): from
+/// $BAWL_TOOL_DIR, else /usr/local/bin, /usr/bin, /bin. Never from PATH. The path is formatted
 /// into `buf` with a NUL after it; returns its length, `.None` when no folder has the tool.
-pub fn system_tool(a: awl.app.App, name: [u8], mut buf: [u8]) -> Option<u64> needs { awl.os.Os } {
+pub fn system_tool(a: bawl.app.App, name: [u8], mut buf: [u8]) -> Option<u64> needs { bawl.os.Os } {
     for k in 0..4 {
-        let d: [u8] = if k == 0 { getenv(a, "AWL_TOOL_DIR") ?? awl.bytes.b("") } else if k == 1 { awl.bytes.b("/usr/local/bin") } else if k == 2 { awl.bytes.b("/usr/bin") } else { awl.bytes.b("/bin") }
+        let d: [u8] = if k == 0 { getenv(a, "BAWL_TOOL_DIR") ?? bawl.bytes.b("") } else if k == 1 { bawl.bytes.b("/usr/local/bin") } else if k == 2 { bawl.bytes.b("/usr/bin") } else { bawl.bytes.b("/bin") }
         if d.len() == 0 || d[0] != '/' { continue }
-        let n = awl.buf.buf_print_z(mut buf, "{s}/{s}", [.S(d), .S(name)]) ?? continue
-        if awl.os.L.faccessat(awl.os.AT_FDCWD, buf, awl.os.X_OK, 0) == 0 { return .Some(n) }
+        let n = bawl.buf.buf_print_z(mut buf, "{s}/{s}", [.S(d), .S(name)]) ?? continue
+        if bawl.os.L.faccessat(bawl.os.AT_FDCWD, buf, bawl.os.X_OK, 0) == 0 { return .Some(n) }
     }
     .None
 }
@@ -440,8 +440,8 @@ pub fn system_tool(a: awl.app.App, name: [u8], mut buf: [u8]) -> Option<u64> nee
 // ---- files ------------------------------------------------------------------------------------------
 
 /// Read a whole small file into `buf`; returns the bytes read (cut at `buf.len()` without a word).
-pub fn read_file(path: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    let fd = open(path, awl.os.O_CLOEXEC, 0)?
+pub fn read_file(path: [u8], mut buf: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
+    let fd = open(path, bawl.os.O_CLOEXEC, 0)?
     defer close(fd)
     let n: u64 = 0
     while n < buf.len() {
@@ -452,14 +452,14 @@ pub fn read_file(path: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { a
     n
 }
 
-pub fn exists(path: [u8]) -> bool needs { awl.os.Os } {
-    awl.os.L.faccessat(awl.os.AT_FDCWD, zs(path), awl.os.F_OK, 0) == 0
+pub fn exists(path: [u8]) -> bool needs { bawl.os.Os } {
+    bawl.os.L.faccessat(bawl.os.AT_FDCWD, zs(path), bawl.os.F_OK, 0) == 0
 }
 
 /// Peak resident set size in KB (VmHWM from /proc/self/status).
-pub fn peak_rss_kb() -> u64 needs { awl.os.Os } { proc_status("VmHWM:") }
+pub fn peak_rss_kb() -> u64 needs { bawl.os.Os } { proc_status("VmHWM:") }
 
-priv fn proc_status(key: [u8]) -> u64 needs { awl.os.Os } {
+priv fn proc_status(key: [u8]) -> u64 needs { bawl.os.Os } {
     let buf: [u8; 2048] = [0; 2048]
     let n = read_file("/proc/self/status", mut buf) ?? return 0
     let s = buf[0..n]
@@ -469,13 +469,13 @@ priv fn proc_status(key: [u8]) -> u64 needs { awl.os.Os } {
     while at < s.len() && (s[at] == ' ' || s[at] == '\t') { at += 1 }
     let end = at
     while end < s.len() && s[end] != ' ' && s[end] != '\t' { end += 1 }
-    awl.bytes.parse_u64(s[at..end], 10) ?? 0
+    bawl.bytes.parse_u64(s[at..end], 10) ?? 0
 }
 
 // ---- hooks ------------------------------------------------------------------------------------------
 
 /// Run the tick hook if one is set and tick_ms have passed since the last run.
-pub fn maybe_tick(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn maybe_tick(mut a: bawl.app.App) needs { bawl.os.Os } {
     let f = a.sys.tick
     if f == .None { return }
     if a.sys.in_tick { return }
@@ -483,36 +483,36 @@ pub fn maybe_tick(mut a: awl.app.App) needs { awl.os.Os } {
     if now.wrapping_sub(a.sys.last_tick) < tick_ms * ns_per_ms { return }
     a.sys.last_tick = now
     a.sys.in_tick = true
-    awl.hooks.tick(mut a, f)
+    bawl.hooks.tick(mut a, f)
     a.sys.in_tick = false
 }
 
 /// Run the event hook; true when there is none or it is already running.
-pub fn run_event(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+pub fn run_event(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     let f = a.sys.event
     if f == .None { return true }
     if a.sys.in_event { return true }
     a.sys.in_event = true
-    let r = awl.hooks.event(mut a, f)
+    let r = bawl.hooks.event(mut a, f)
     a.sys.in_event = false
     r
 }
 
 /// The pollfd for the event fd (fd -1, which poll skips, when there is none).
-pub fn event_poll(a: awl.app.App) -> awl.os.PollFd {
-    awl.os.PollFd { fd: if a.sys.event != .None && !a.sys.in_event { a.sys.event_fd } else { -1 }, events: awl.os.POLLIN, revents: 0 }
+pub fn event_poll(a: bawl.app.App) -> bawl.os.PollFd {
+    bawl.os.PollFd { fd: if a.sys.event != .None && !a.sys.in_event { a.sys.event_fd } else { -1 }, events: bawl.os.POLLIN, revents: 0 }
 }
 
 /// Run the settle hook when it is due.
-pub fn settle_due(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn settle_due(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.sys.settle_at != 0 && now_ns() >= a.sys.settle_at {
         let f = a.sys.settle
-        if f != .None { awl.hooks.settle(mut a, f) }
+        if f != .None { bawl.hooks.settle(mut a, f) }
     }
 }
 
 /// ms until the settle is due, capped at `ms` (< 0: no cap).
-pub fn settle_ms(a: awl.app.App, ms: i32) -> i32 needs { awl.os.Os } {
+pub fn settle_ms(a: bawl.app.App, ms: i32) -> i32 needs { bawl.os.Os } {
     if a.sys.settle_at == 0 { return ms }
     let ms_left = a.sys.settle_at.saturating_sub(now_ns()) / ns_per_ms + 1
     let left: i32 = if ms_left < 1073741823 { ms_left.to_i32() } else { 1073741823 }
@@ -520,67 +520,67 @@ pub fn settle_ms(a: awl.app.App, ms: i32) -> i32 needs { awl.os.Os } {
 }
 
 /// Run the tick hook now (a key arrived), unless it is running.
-pub fn key_tick(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn key_tick(mut a: bawl.app.App) needs { bawl.os.Os } {
     let f = a.sys.tick
     if f == .None { return }
     if a.sys.in_tick { return }
     a.sys.last_tick = now_ns()
     a.sys.in_tick = true
-    awl.hooks.tick(mut a, f)
+    bawl.hooks.tick(mut a, f)
     a.sys.in_tick = false
 }
 
 // ---- signals ----------------------------------------------------------------------------------------
 
 /// SIGINT and SIGPIPE are blocked; SIGINT is read from `a.sys.sigfd` instead.
-pub fn setup_signals(mut a: awl.app.App) needs { awl.os.Os } {
-    let set = awl.os.SigSet.of([awl.os.SIGINT, awl.os.SIGPIPE])
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, set, 0)
-    let only_int = awl.os.SigSet.of([awl.os.SIGINT])
-    let fd = awl.os.L.signalfd(-1, only_int, awl.os.SFD_NONBLOCK | awl.os.SFD_CLOEXEC)
+pub fn setup_signals(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let set = bawl.os.SigSet.of([bawl.os.SIGINT, bawl.os.SIGPIPE])
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, set, 0)
+    let only_int = bawl.os.SigSet.of([bawl.os.SIGINT])
+    let fd = bawl.os.L.signalfd(-1, only_int, bawl.os.SFD_NONBLOCK | bawl.os.SFD_CLOEXEC)
     if fd < 0 { return }
     a.sys.sigfd = fd
 }
 
 /// The TUI adds SIGTERM, SIGQUIT and SIGHUP: `drain_signals` then runs `f` (the terminal put
 /// back) and exits 128+N, wherever a wait polled the fd.
-pub fn catch_quit(mut a: awl.app.App, f: awl.hooks.Quit) needs { awl.os.Os } {
-    let set = awl.os.SigSet.of([awl.os.SIGINT, awl.os.SIGTERM, awl.os.SIGQUIT, awl.os.SIGHUP])
+pub fn catch_quit(mut a: bawl.app.App, f: bawl.hooks.Quit) needs { bawl.os.Os } {
+    let set = bawl.os.SigSet.of([bawl.os.SIGINT, bawl.os.SIGTERM, bawl.os.SIGQUIT, bawl.os.SIGHUP])
     // the same fd, a wider mask; blocked only once the fd reads them, or they would never arrive
-    if a.sys.sigfd < 0 || awl.os.L.signalfd(a.sys.sigfd, set, 0) < 0 { return }
+    if a.sys.sigfd < 0 || bawl.os.L.signalfd(a.sys.sigfd, set, 0) < 0 { return }
     a.sys.on_quit = f
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, set, 0)
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, set, 0)
 }
 
-pub fn watch_resize(mut a: awl.app.App, f: awl.hooks.Resized) needs { awl.os.Os } {
-    let set = awl.os.SigSet.of([awl.os.SIGWINCH])
-    let fd = awl.os.L.signalfd(-1, set, awl.os.SFD_NONBLOCK | awl.os.SFD_CLOEXEC)
+pub fn watch_resize(mut a: bawl.app.App, f: bawl.hooks.Resized) needs { bawl.os.Os } {
+    let set = bawl.os.SigSet.of([bawl.os.SIGWINCH])
+    let fd = bawl.os.L.signalfd(-1, set, bawl.os.SFD_NONBLOCK | bawl.os.SFD_CLOEXEC)
     if fd < 0 { return }
     a.sys.winch_fd = fd
     a.sys.resized = f
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, set, 0)
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, set, 0)
 }
 
-pub fn drain_resize(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn drain_resize(mut a: bawl.app.App) needs { bawl.os.Os } {
     let info: [u8; 128] = [0; 128]
-    while awl.os.L.read(a.sys.winch_fd, mut info) >= 0 {}
+    while bawl.os.L.read(a.sys.winch_fd, mut info) >= 0 {}
     let f = a.sys.resized
-    if f != .None { awl.hooks.resized(mut a, f) }
+    if f != .None { bawl.hooks.resized(mut a, f) }
 }
 
 /// Read what is on the signal fd. SIGINTs are only consumed (callers take "sigfd readable" as
 /// Ctrl-C); any other signal runs `on_quit` and exits 128+N.
-pub fn drain_signals(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn drain_signals(mut a: bawl.app.App) needs { bawl.os.Os } {
     let info: [u8; 512] = [0; 512]
     loop {
-        let rc = awl.os.L.read(a.sys.sigfd, mut info)
+        let rc = bawl.os.L.read(a.sys.sigfd, mut info)
         if rc <= 0 { break }
-        let n = rc.to_u64() / awl.os.SIGINFO_SIZE
+        let n = rc.to_u64() / bawl.os.SIGINFO_SIZE
         for i in 0..n {
-            let signo = awl.os.ssi_signo(info, i * awl.os.SIGINFO_SIZE)
-            if signo != awl.os.SIGINT.to_u32() {
+            let signo = bawl.os.ssi_signo(info, i * bawl.os.SIGINFO_SIZE)
+            if signo != bawl.os.SIGINT.to_u32() {
                 let f = a.sys.on_quit
-                if f != .None { awl.hooks.quit(mut a, f) }
+                if f != .None { bawl.hooks.quit(mut a, f) }
                 exit((128 + (signo & 63)).to_u8())
             }
         }
@@ -588,6 +588,6 @@ pub fn drain_signals(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Unblock everything; called in a forked child before execve.
-pub fn unblock_all() needs { awl.os.Os } {
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_SETMASK, awl.os.SigSet.empty(), 0)
+pub fn unblock_all() needs { bawl.os.Os } {
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_SETMASK, bawl.os.SigSet.empty(), 0)
 }

@@ -1,18 +1,18 @@
 #!/bin/bash
 # Terminal-Bench 2.0 through Harbor, on the Local AI model.
 #
-#   arena/tb.sh AGENT [harbor run args...]    AGENT: awl | terminus-2 | mini-swe-agent | pi | opencode | hermes
-#   e.g. arena/tb.sh awl -i fix-git           one task
-#        arena/tb.sh awl $(arena/tb.sh --subset)
-#        arena/tb.sh awl $(arena/tb.sh --dev)       daytime set, <= ~10 min (also --smoke)
+#   arena/tb.sh AGENT [harbor run args...]    AGENT: bawl | terminus-2 | mini-swe-agent | pi | opencode | hermes
+#   e.g. arena/tb.sh bawl -i fix-git           one task
+#        arena/tb.sh bawl $(arena/tb.sh --subset)
+#        arena/tb.sh bawl $(arena/tb.sh --dev)       daytime set, <= ~10 min (also --smoke)
 #
 # - Tasks: arena/results/tb/tb2/terminal-bench (harbor dataset download terminal-bench@2.0).
 # - TB_SET k=v,...: sampling the proxy sets on every request (the model card's), so no harness's defaults differ.
-# - Every agent talks to the model through one proxy container (awl-tbproxy) on the
+# - Every agent talks to the model through one proxy container (bawl-tbproxy) on the
 #   gateway's Docker network: it adds the gateway key (agents only see "local"), logs
 #   tokens per run to results/tb/proxy/RUN.jsonl, and sets the reasoning effort TB_REASONING
 #   (default medium) on every request so all agents run the model the same way.
-# - RUN, which also starts the job's name (RUN-MMDD-HHMMSS), is AGENT[-AWL_CTX_MODE][-TB_TAG]:
+# - RUN, which also starts the job's name (RUN-MMDD-HHMMSS), is AGENT[-BAWL_CTX_MODE][-TB_TAG]:
 #   sweep.sh sets TB_TAG to the recipe id. TB_CTX: the window every agent is told (default: the server's).
 # - Task containers join that network through a compose overlay (ufw blocks container ->
 #   host); terminus-2 runs on the host and uses the proxy's 127.0.0.1 port.
@@ -25,11 +25,11 @@
 #   under ~25: each trial gets its own Docker network and the default address pools run out
 #   ("all predefined address pools have been fully subnetted"). TB_TASKS: task directory (default 2.0;
 #   2.1 is results/tb/tb21/terminal-bench-2-1 via harbor dataset download terminal-bench/terminal-bench-2-1).
-# - AWL_TB_DEADLINE=on (awl only): awl gets AWL_DEADLINE, Harbor's agent timeout less 30 s for its teardown (a number
+# - BAWL_TB_DEADLINE=on (bawl only): bawl gets BAWL_DEADLINE, Harbor's agent timeout less 30 s for its teardown (a number
 #   N: less N s), so it reports before Harbor kills it; off by default. Tag such a run (TB_TAG=dl) for an A/B.
 # - TB_UPSTREAM=test: the kernel repo's test engine instead of the live server (see the branch below).
 # - TB_UPSTREAM=openrouter: same, on OpenRouter instead of the local GPU (key in
-#   ~/.local/state/awl-arena/openrouter.key). TB_MODEL (default deepseek/deepseek-v4.1-flash-1017),
+#   ~/.local/state/bawl-arena/openrouter.key). TB_MODEL (default deepseek/deepseek-v4.1-flash-1017),
 #   TB_PROVIDER (pin one provider), TB_BUDGET (USD, default 2: the proxy refuses requests past it).
 #   Jobs and proxy logs are named AGENT-or so they never mix with local runs.
 set -eu
@@ -41,8 +41,8 @@ extract-elf gcode-to-text largest-eigenval crack-7z-hash openssl-selfsigned-cert
 git-multibranch nginx-request-logging polyglot-c-py"
 # Daytime sets (2026-10-27), one trial at a time, 210 s agent cap, <= ~10 min per harness. The server runs one
 # request at a time (~45 agent turns in 10 min), so parallel trials only split that budget.
-#   --dev   tasks awl lost to pi on 10-23 (pi passed or was 3-4x faster): what to improve
-#   --smoke tasks awl solved fastest on 10-23: catches breakage
+#   --dev   tasks bawl lost to pi on 10-23 (pi passed or was 3-4x faster): what to improve
+#   --smoke tasks bawl solved fastest on 10-23: catches breakage
 #   arena/tb.sh AGENT $(arena/tb.sh --dev)   then arena/tb_report.py JOB...
 DEV="sqlite-db-truncate regex-log log-summary-date-ranges"
 SMOKE="fix-git prove-plus-comm extract-elf db-wal-recovery"
@@ -57,23 +57,23 @@ TB=$HERE/results/tb
 mkdir -p "$TB/proxy" "$TB/jobs"
 if [ "${TB_UPSTREAM:-local}" = test ]; then
   # The kernel repo's test engine (kl-test-engine, 127.0.0.1:30011) on its own Docker network, never the gateway's.
-  # Start it with TE_NETWORK=awl-tb-test. TB_TAG names the engine variant in job/proxy names (default: test).
-  PORT=18082 PROXY=awl-tbproxy-test RUN=$AGENT-${TB_TAG:-test} NET=awl-tb-test KEYF=/dev/null
+  # Start it with TE_NETWORK=bawl-tb-test. TB_TAG names the engine variant in job/proxy names (default: test).
+  PORT=18082 PROXY=bawl-tbproxy-test RUN=$AGENT-${TB_TAG:-test} NET=bawl-tb-test KEYF=/dev/null
   docker network inspect $NET >/dev/null 2>&1 || docker network create $NET >/dev/null
   read -r MODEL CTX < <(curl -s -m5 http://127.0.0.1:30011/v1/models |
     python3 -c 'import sys,json; m=json.load(sys.stdin)["data"][0]; print(m["id"], m.get("max_model_len", 0))')
   [ -n "$MODEL" ] || { echo "tb: no test engine on 127.0.0.1:30011"; exit 2; }
   UPARGS=(--upstream http://kl-test-engine:30000)
 elif [ "${TB_UPSTREAM:-local}" = openrouter ]; then
-  PORT=18081 PROXY=awl-tbproxy-or RUN=$AGENT-or NET=awl-tb # own network: no local model needed
+  PORT=18081 PROXY=bawl-tbproxy-or RUN=$AGENT-or NET=bawl-tb # own network: no local model needed
   docker network inspect $NET >/dev/null 2>&1 || docker network create $NET >/dev/null
-  KEYF=$HOME/.local/state/awl-arena/openrouter.key
+  KEYF=$HOME/.local/state/bawl-arena/openrouter.key
   [ -s "$KEYF" ] || { echo "tb: no OpenRouter key at $KEYF"; exit 2; }
   MODEL=${TB_MODEL:-deepseek/deepseek-v4.1-flash-1017} CTX=${TB_CTX:-262144}
   UPARGS=(--upstream https://openrouter.ai/api --budget "${TB_BUDGET:-2}" ${TB_PROVIDER:+--provider "$TB_PROVIDER"})
 else
-  # awl-fresh, awl-async: the context A/B. TB_TAG (sweep.sh sets the recipe) keeps each model's job and proxy log apart.
-  PORT=18080 PROXY=awl-tbproxy RUN=$AGENT${AWL_CTX_MODE:+-$AWL_CTX_MODE}${TB_TAG:+-$TB_TAG}
+  # bawl-fresh, bawl-async: the context A/B. TB_TAG (sweep.sh sets the recipe) keeps each model's job and proxy log apart.
+  PORT=18080 PROXY=bawl-tbproxy RUN=$AGENT${BAWL_CTX_MODE:+-$BAWL_CTX_MODE}${TB_TAG:+-$TB_TAG}
   GW=$(docker ps --format '{{.Names}}' | grep -- '-gateway$' | head -1)
   [ -n "$GW" ] || { echo "tb: no Local AI gateway container is running"; exit 2; }
   NET=$(docker inspect "$GW" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')
@@ -113,32 +113,32 @@ ARGS=(-p "${TB_TASKS:-$TB/tb2/terminal-bench}" -o "$TB/jobs" --job-name "$RUN-$(
   --extra-docker-compose "$OVERLAY")
 Z=$(cd "$HERE" && mise where zig) && export PATH="$Z:$PATH"
 case $AGENT in
-awl|awl-lean)
-  # awl-lean: awl built from another checkout (AWL_LEAN_SRC, e.g. a pull request's worktree), for an A/B in one night
-  SRC=$REPO; [ "$AGENT" = awl-lean ] && SRC=${AWL_LEAN_SRC:?tb: awl-lean needs AWL_LEAN_SRC, the checkout to build}
-  BIN=$TB/awl-$(git -C "$SRC" rev-parse --short HEAD) # frozen copy for this job
-  (cd "$SRC" && ./dev build) && cp "$SRC/blood-out/awl" "$BIN" || exit 2
-  export AWL_BIN=$BIN AWL_TB_URL=$CBASE AWL_TB_MODEL=$MODEL PYTHONPATH=$REPO AWL_MAX_TOKENS=${TB_MAX_OUT:-65536}
-  ARGS+=(-a arena.harbor.awl_agent:Awl) ;;
+bawl|bawl-lean)
+  # bawl-lean: bawl built from another checkout (BAWL_LEAN_SRC, e.g. a pull request's worktree), for an A/B in one night
+  SRC=$REPO; [ "$AGENT" = bawl-lean ] && SRC=${BAWL_LEAN_SRC:?tb: bawl-lean needs BAWL_LEAN_SRC, the checkout to build}
+  BIN=$TB/bawl-$(git -C "$SRC" rev-parse --short HEAD) # frozen copy for this job
+  (cd "$SRC" && ./dev build) && cp "$SRC/blood-out/bawl" "$BIN" || exit 2
+  export BAWL_BIN=$BIN BAWL_TB_URL=$CBASE BAWL_TB_MODEL=$MODEL PYTHONPATH=$REPO BAWL_MAX_TOKENS=${TB_MAX_OUT:-65536}
+  ARGS+=(-a arena.harbor.bawl_agent:Awl) ;;
 terminus-2)
   ARGS+=(-a terminus-2 -m "openai/$MODEL" --ak "api_base=$HBASE/v1"
     --ak "model_info={\"max_input_tokens\": $CTX, \"max_output_tokens\": 32768, \"input_cost_per_token\": 0, \"output_cost_per_token\": 0}") ;;
 mini-swe-agent)
   export OPENAI_API_BASE=$CBASE/v1 OPENAI_BASE_URL=$CBASE/v1
   export PYTHONPATH=$REPO
-  ARGS+=(-a arena.harbor.awl_agent:MiniSweAgentFixed -m "openai/$MODEL") ;;
-# pi and opencode get what awl gets: the window, a 65536-token reply cap, a reasoning model at TB_REASONING, the chat
-# completions API, and a fixed version (TB_PI_VERSION, TB_OC_VERSION), set in their own model config (harbor/awl_agent.py).
+  ARGS+=(-a arena.harbor.bawl_agent:MiniSweAgentFixed -m "openai/$MODEL") ;;
+# pi and opencode get what bawl gets: the window, a 65536-token reply cap, a reasoning model at TB_REASONING, the chat
+# completions API, and a fixed version (TB_PI_VERSION, TB_OC_VERSION), set in their own model config (harbor/bawl_agent.py).
 pi)
   export OPENAI_BASE_URL=$CBASE/v1 PYTHONPATH=$REPO TB_AGENT_CTX=$CTX
-  ARGS+=(-a arena.harbor.awl_agent:PiFixed -m "openai/$MODEL" --ak model_api=openai-completions
+  ARGS+=(-a arena.harbor.bawl_agent:PiFixed -m "openai/$MODEL" --ak model_api=openai-completions
     --ak "thinking=${TB_REASONING:-medium}" --ak "version=${TB_PI_VERSION:-1.10.0}") ;;
 opencode)
   export OPENAI_BASE_URL=$CBASE/v1 PYTHONPATH=$REPO TB_AGENT_CTX=$CTX
-  ARGS+=(-a arena.harbor.awl_agent:OpenCodeLocal -m "openai/$MODEL" --ak "version=${TB_OC_VERSION:-1.19.6}") ;;
+  ARGS+=(-a arena.harbor.bawl_agent:OpenCodeLocal -m "openai/$MODEL" --ak "version=${TB_OC_VERSION:-1.19.6}") ;;
 hermes)
   export OPENAI_BASE_URL=$CBASE/v1 PYTHONPATH=$REPO
-  ARGS+=(-a arena.harbor.awl_agent:HermesFixed -m "openai/$MODEL") ;;
+  ARGS+=(-a arena.harbor.bawl_agent:HermesFixed -m "openai/$MODEL") ;;
 *) echo "tb: unknown agent $AGENT"; exit 2 ;;
 esac
 rc=0

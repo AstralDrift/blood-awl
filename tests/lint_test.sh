@@ -46,8 +46,8 @@ git add -A && git -c core.hooksPath=/dev/null commit -qm "tree" && tests/attribu
 git update-ref refs/remotes/origin/main HEAD
 base=$(git rev-parse HEAD)
 : >.git/lint-test-copy
-# AWL_LINT_TEST=rules: every rule, and not the lint's other self-tests, which the first run below makes
-lint() { PATH=$B:$PATH AWL_LINT_TEST=${1:-rules} sh tests/lint.sh 2>&1; }
+# BAWL_LINT_TEST=rules: every rule, and not the lint's other self-tests, which the first run below makes
+lint() { PATH=$B:$PATH BAWL_LINT_TEST=${1:-rules} sh tests/lint.sh 2>&1; }
 # fires NAME TEXT: after a mistake was planted, lint fails and one LINT FAIL line says TEXT (TEXT
 # anywhere in the output passed "shellcheck" on the `ok  shellcheck` line of a lint that failed
 # for another reason); then the tree is put back.
@@ -86,13 +86,13 @@ fires "a Zig source" "Zig sources are back"
 echo '// Zig has this as a slice (ui.zig:12)' >>src/jint_tests.blood
 fires "a comment that leans on the Zig program" "by the old Zig program"
 
-echo 'priv fn planted(mut b: [u8]) needs { awl.os.Os } { let _ = awl.os.L.getrandom(mut b, 0) }' >>src/dns.blood
+echo 'priv fn planted(mut b: [u8]) needs { bawl.os.Os } { let _ = bawl.os.L.getrandom(mut b, 0) }' >>src/dns.blood
 fires "random bytes nobody checked" "getrandom outside src/sys.blood"
 
-echo 'priv fn planted(s: [u8]) needs { awl.os.Os } { let _ = try awl.sys.write_all(awl.sys.stdout, s) }' >>src/plan.blood
+echo 'priv fn planted(s: [u8]) needs { bawl.os.Os } { let _ = try bawl.sys.write_all(bawl.sys.stdout, s) }' >>src/plan.blood
 fires "text straight to the terminal" "bytes written straight to the terminal"
 
-echo 'priv fn planted(s: [u8]) needs { awl.os.Os } { awl.sys.give(awl.sys.stderr, s) }' >>src/ui.blood
+echo 'priv fn planted(s: [u8]) needs { bawl.os.Os } { bawl.sys.give(bawl.sys.stderr, s) }' >>src/ui.blood
 fires "text for a person given as it is" "bytes written straight to the terminal"
 
 echo 'priv fn planted(s: [u8]) -> [u8] { s[0..std.num.min(s.len(), 60)] }' >>src/plan.blood
@@ -102,14 +102,14 @@ fires_newcode() { fires "$1" "more comments or dropped errors in src"; }
 echo '// the test is flaky' >>src/jint.blood
 fires_newcode "one more comment"
 
-printf 'priv fn planted() needs { awl.os.Os } { let _ = try awl.sys.write_all(1, "x") }\n' >>src/sys.blood
+printf 'priv fn planted() needs { bawl.os.Os } { let _ = try bawl.sys.write_all(1, "x") }\n' >>src/sys.blood
 fires_newcode "one more dropped error"
 
 git update-ref refs/remotes/origin/main "$(git commit-tree -m other "HEAD^{tree}")"
 export CI=true
 fires "nothing to compare with, on CI" "no commit shared with main"
 rm .git/lint-test-copy
-fires "tests left out on CI" "AWL_LINT_TEST is set on CI"
+fires "tests left out on CI" "BAWL_LINT_TEST is set on CI"
 : >.git/lint-test-copy
 unset CI
 git update-ref refs/remotes/origin/main "$base"
@@ -148,15 +148,15 @@ fires "an arena/LOG.md promise past 14 days" "stale promise in arena/LOG.md"
 commit --allow-empty -m "feat" --author "Someone Else <someone@example.com>"
 fires "another author" "attribution (tests/attribution.sh)"
 
-echo '// awl.sys.getenv(a, "AWL_NOT_DOCUMENTED")' >>src/jint.blood
-fires "an undocumented setting" "AWL_NOT_DOCUMENTED is read by src/ but has no row"
+echo '// bawl.sys.getenv(a, "BAWL_NOT_DOCUMENTED")' >>src/jint.blood
+fires "an undocumented setting" "BAWL_NOT_DOCUMENTED is read by src/ but has no row"
 
-echo '// awl.sys.getenv(a, "AWL_NOT_IN_HELP")' >>src/jint.blood
-echo '| `AWL_NOT_IN_HELP` | a row, but nothing in awl -h |' >>docs/settings.md
-fires "a setting awl -h does not mention" "AWL_NOT_IN_HELP is read by src/ but \`awl -h\`"
+echo '// bawl.sys.getenv(a, "BAWL_NOT_IN_HELP")' >>src/jint.blood
+echo '| `BAWL_NOT_IN_HELP` | a row, but nothing in bawl -h |' >>docs/settings.md
+fires "a setting bawl -h does not mention" "BAWL_NOT_IN_HELP is read by src/ but \`bawl -h\`"
 
-echo '| `AWL_NOT_READ` | a row, but nothing in src/ reads it |' >>docs/settings.md
-fires "a settings row nothing reads" "AWL_NOT_READ has a row in docs/settings.md but src/ does not read it"
+echo '| `BAWL_NOT_READ` | a row, but nothing in src/ reads it |' >>docs/settings.md
+fires "a settings row nothing reads" "BAWL_NOT_READ has a row in docs/settings.md but src/ does not read it"
 
 sed -i 's/^pub const usage: str/pub const usage_text: str/' src/main.blood
 fires "no usage text for lint to read" "no 'pub const usage' text in src/main.blood"

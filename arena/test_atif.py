@@ -64,10 +64,10 @@ def validate(traj, label):
 
 
 def adapter_instruction(W):
-    """harbor/awl_agent.py hands awl the exact instruction and keeps it off the wrapper shell's command line, which
-    `pkill -f` with a word of the task would match. Harbor is stubbed; a script stands in for awl."""
+    """harbor/bawl_agent.py hands bawl the exact instruction and keeps it off the wrapper shell's command line, which
+    `pkill -f` with a word of the task would match. Harbor is stubbed; a script stands in for bawl."""
     class Base:
-        logger = logging.getLogger("awl")
+        logger = logging.getLogger("bawl")
 
         def __init_subclass__(cls, **kw):
             pass
@@ -92,9 +92,9 @@ def adapter_instruction(W):
     root = Path(W) / "container"
     (root / "installed-agent").mkdir(parents=True)
     (root / "logs/agent").mkdir(parents=True)
-    awl = root / "installed-agent/awl"
-    awl.write_text(f"#!/bin/bash\ntr '\\0' ' ' </proc/$PPID/cmdline >{root}/wrapper\nprintf '%s|' \"$@\"\n")
-    awl.chmod(0o755)
+    bawl = root / "installed-agent/bawl"
+    bawl.write_text(f"#!/bin/bash\ntr '\\0' ' ' </proc/$PPID/cmdline >{root}/wrapper\nprintf '%s|' \"$@\"\n")
+    bawl.chmod(0o755)
 
     class Env:
         async def upload_file(self, src, dst):
@@ -106,20 +106,20 @@ def adapter_instruction(W):
 
     saved, old = {k: sys.modules.get(k) for k in mods}, dict(os.environ)
     sys.modules.update(mods)
-    os.environ.update(AWL_TB_URL="http://127.0.0.1:1", AWL_TB_MODEL="m")
+    os.environ.update(BAWL_TB_URL="http://127.0.0.1:1", BAWL_TB_MODEL="m")
     try:
         sys.path.insert(0, str(HERE / "harbor"))
-        import awl_agent
+        import bawl_agent
         for label, text in (("quotes, $ and newlines at the end", "stop the-named-server 'a' \"b\" $HOME `id` \\n é\n\n"),
                             ("a leading dash", "-p the-named-server")):
             env = Env()
-            asyncio.run(awl_agent.Awl().run(text, env, None))
+            asyncio.run(bawl_agent.Awl().run(text, env, None))
             got = (root / "logs/agent/answer.md").read_bytes()
-            check(f"Harbor adapter: awl gets the instruction byte for byte ({label})",
+            check(f"Harbor adapter: bawl gets the instruction byte for byte ({label})",
                   env.rc == 0 and got == f"--trust|-p|{text}|".encode(), (env.rc, got))
             line = (root / "wrapper").read_text()
             check(f"Harbor adapter: the wrapper shell's command line has no instruction ({label})",
-                  "installed-agent/awl" in line and "the-named-server" not in line, line)
+                  "installed-agent/bawl" in line and "the-named-server" not in line, line)
     finally:
         sys.path.remove(str(HERE / "harbor"))
         os.environ.clear()
@@ -151,8 +151,8 @@ def main():
         rec("end", "2026-12-12T16:14:38.400Z", outcome="done", ms=3400),
     ])
     traj = atif.convert_session(plain)
-    check("plain: schema ATIF-v1.7 and agent awl",
-          traj["schema_version"] == "ATIF-v1.7" and traj["agent"]["name"] == "awl"
+    check("plain: schema ATIF-v1.7 and agent bawl",
+          traj["schema_version"] == "ATIF-v1.7" and traj["agent"]["name"] == "bawl"
           and traj["agent"]["version"] == "0.3.0" and traj["agent"]["model_name"] == "m1",
           traj["agent"])
     check("plain: commit in extra", traj["extra"].get("commit") == "abc1234", traj["extra"])
@@ -388,12 +388,12 @@ def main():
 
     # --- Harbor logs dir layout ---
     logs = Path(W) / "trial" / "agent"
-    sess = logs / "state" / "awl" / "sessions"
+    sess = logs / "state" / "bawl" / "sessions"
     sess.mkdir(parents=True)
     dest = sess / plain.name
     dest.write_text(plain.read_text(encoding="utf-8"), encoding="utf-8")
     lt = atif.convert_logs_dir(logs)
-    check("logs dir: finds the parent session under state/awl/sessions",
+    check("logs dir: finds the parent session under state/bawl/sessions",
           lt is not None and lt["session_id"] == plain.stem, None if lt is None else lt.get("session_id"))
     if lt:
         validate(lt, "logs dir")
@@ -424,7 +424,7 @@ def main():
     adapter_instruction(W)
 
     # --- optional real session from e2e ---
-    extra = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("AWL_ATIF_SESSION")
+    extra = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BAWL_ATIF_SESSION")
     if extra:
         et = atif.convert_session(extra)
         check("e2e session: converts and has steps", len(et["steps"]) >= 1, extra)

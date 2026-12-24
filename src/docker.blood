@@ -1,9 +1,9 @@
-/// awl.docker: the Docker backend of the sandbox (AWL_SANDBOX=docker).
+/// bawl.docker: the Docker backend of the sandbox (BAWL_SANDBOX=docker).
 /// Tests in src/docker_tests.blood.
-namespace awl.docker
+namespace bawl.docker
 
-/// Where awl is inside the container.
-pub const self_at: str = "/.awl/awl"
+/// Where bawl is inside the container.
+pub const self_at: str = "/.bawl/bawl"
 
 /// The docker CLI is looked for here, in this order: fixed paths, never PATH.
 pub const cli_paths: [[u8]; 3] = ["/usr/bin/docker", "/usr/local/bin/docker", "/bin/docker"]
@@ -42,9 +42,9 @@ pub struct State {
     pub image_arch: Vec<u8>
     /// Docker 25+: --mount bind-recursive=disabled
     pub no_recursive: bool = false
-    /// awl's own folder for Docker (`state`/.awl-docker).
+    /// bawl's own folder for Docker (`state`/.bawl-docker).
     pub priv_: Vec<u8>
-    /// The copy of awl that containers run (`priv_`/awl-PID).
+    /// The copy of bawl that containers run (`priv_`/bawl-PID).
     pub self_copy: Vec<u8>
 }
 /// The image name is set by `setup` (Config.init); here everything is empty (no allocation).
@@ -80,8 +80,8 @@ pub struct Mounts {
 pub fn Mounts.init() -> Mounts { Mounts { v: [] } }
 
 
-priv fn print_in(cap: u64, fmt: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
-    let s = awl.buf.format(fmt, args)
+priv fn print_in(cap: u64, fmt: [u8], args: [bawl.buf.Arg]) -> Option<Vec<u8>> {
+    let s = bawl.buf.format(fmt, args)
     if s.len() > cap { return .None }
     .Some(s)
 }
@@ -92,38 +92,38 @@ priv fn why(s: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(s)) }
 /// Copy `s` into `buf`; its length.
 priv fn fill(mut buf: [u8], s: [u8]) -> u64 {
     let n = std.num.min(buf.len(), s.len())
-    awl.bytes.copy(mut buf[0..n], s[0..n])
+    bawl.bytes.copy(mut buf[0..n], s[0..n])
     n
 }
 
-// .None: fine; else what is wrong with one setting (awl exits 2).
-pub fn setup(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+// .None: fine; else what is wrong with one setting (bawl exits 2).
+pub fn setup(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     a.docker.config = Config.init()
-    if awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_IMAGE") is .Some(v) {
-        let t = awl.bytes.trim(v, " \t")
-        if t.len() == 0 || t.len() > 300 || awl.bytes.index_of_any(t, " \t\r\n\0").is_some() || t[0] == '-' {
-            return why("AWL_SANDBOX_IMAGE must be one image name, ID or name@sha256:digest")
+    if bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_IMAGE") is .Some(v) {
+        let t = bawl.bytes.trim(v, " \t")
+        if t.len() == 0 || t.len() > 300 || bawl.bytes.index_of_any(t, " \t\r\n\0").is_some() || t[0] == '-' {
+            return why("BAWL_SANDBOX_IMAGE must be one image name, ID or name@sha256:digest")
         }
         a.docker.config.image = t.to_vec()
     }
     for i in 0..4 {
-        let v = awl.sys.getenv_in(a.sys.envp, num_names[i]) ?? continue
+        let v = bawl.sys.getenv_in(a.sys.envp, num_names[i]) ?? continue
         let x = setting_num(v, num_min[i]) ?? {
-            let args: [awl.buf.Arg; 4] = [.S(num_names[i]), .S(num_units[i]), .U(num_min[i].to_u64()), .U(1048576)]
+            let args: [bawl.buf.Arg; 4] = [.S(num_names[i]), .S(num_units[i]), .U(num_min[i].to_u64()), .U(1048576)]
             return .Some(print_in(256, "{s} must be a whole number of {s} from {d} to {d}", args) ?? num_names[i].to_vec())
         }
         if i == 0 { a.docker.config.memory_mb = x } else if i == 1 { a.docker.config.pids = x } else if i == 2 { a.docker.config.file_mb = x } else { a.docker.config.tmp_mb = x }
     }
-    if awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_CPUS") is .Some(v) {
-        let t = awl.bytes.trim(v, " \t")
-        if t.len() == 0 || t.len() > 8 || awl.bytes.index_of_none(t, "0123456789.").is_some() || !cpus_ok(t) {
-            return why("AWL_SANDBOX_CPUS must be a number of CPUs from 0.01 to 1024 (1.5: one and a half)")
+    if bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_CPUS") is .Some(v) {
+        let t = bawl.bytes.trim(v, " \t")
+        if t.len() == 0 || t.len() > 8 || bawl.bytes.index_of_none(t, "0123456789.").is_some() || !cpus_ok(t) {
+            return why("BAWL_SANDBOX_CPUS must be a number of CPUs from 0.01 to 1024 (1.5: one and a half)")
         }
         a.docker.config.cpus = t.to_vec()
     }
     a.docker.cli = []
     for p in cli_paths {
-        if awl.sys.exists(p) {
+        if bawl.sys.exists(p) {
             a.docker.cli = p.to_vec()
             break
         }
@@ -133,7 +133,7 @@ pub fn setup(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// The numeric settings, in order (memory_mb, pids, file_mb, tmp_mb).
-priv const num_names: [[u8]; 4] = ["AWL_SANDBOX_MEMORY", "AWL_SANDBOX_PIDS", "AWL_SANDBOX_FILE_SIZE", "AWL_SANDBOX_TMP"]
+priv const num_names: [[u8]; 4] = ["BAWL_SANDBOX_MEMORY", "BAWL_SANDBOX_PIDS", "BAWL_SANDBOX_FILE_SIZE", "BAWL_SANDBOX_TMP"]
 priv const num_units: [[u8]; 4] = ["MiB", "processes", "MiB", "MiB"]
 priv const num_min: [u32; 4] = [6, 16, 1, 1]
 
@@ -141,19 +141,19 @@ priv const num_min: [u32; 4] = [6, 16, 1, 1]
 // numeric setting `v` (trimmed, decimal u32, unparsable = 0), or .None when it is outside
 // [min, 1048576]; the caller prints the refusal.
 priv fn setting_num(v: [u8], min: u32) -> Option<u32> {
-    let x = (awl.bytes.parse_uint(awl.bytes.trim(v, " \t"), 10, std.u32.MAX.to_u64()) ?? 0).to_u32()
+    let x = (bawl.bytes.parse_uint(bawl.bytes.trim(v, " \t"), 10, std.u32.MAX.to_u64()) ?? 0).to_u32()
     if x < min || x > 1048576 { return .None }
     .Some(x)
 }
 
 // A number of CPUs from 0.01 to 1024: digits, at most one point, at most two decimals.
 priv fn cpus_ok(t: [u8]) -> bool {
-    let dot = awl.bytes.index_of_scalar(t, '.') ?? t.len()
-    if awl.bytes.index_of_scalar_pos(t, std.num.min(dot + 1, t.len()), '.').is_some() { return false }
-    let digits = if dot == 0 { awl.bytes.b("0") } else { t[0..dot] }
-    let whole = awl.bytes.parse_uint(digits, 10, std.u32.MAX.to_u64()) ?? return false
+    let dot = bawl.bytes.index_of_scalar(t, '.') ?? t.len()
+    if bawl.bytes.index_of_scalar_pos(t, std.num.min(dot + 1, t.len()), '.').is_some() { return false }
+    let digits = if dot == 0 { bawl.bytes.b("0") } else { t[0..dot] }
+    let whole = bawl.bytes.parse_uint(digits, 10, std.u32.MAX.to_u64()) ?? return false
     if whole > 1024 { return false }
-    let frac = if dot + 1 < t.len() { t[dot + 1..] } else { awl.bytes.b("") }
+    let frac = if dot + 1 < t.len() { t[dot + 1..] } else { bawl.bytes.b("") }
     if frac.len() > 2 { return false }
     let hundredths = whole * 100
     for i in 0..frac.len() { hundredths += (frac[i] - '0').to_u64() * (if i == 0 { 10 } else { 1 }) }
@@ -161,38 +161,38 @@ priv fn cpus_ok(t: [u8]) -> bool {
 }
 
 /// The next word of `s`, or "".
-priv fn word(mut it: awl.bytes.Tokens, s: [u8]) -> Vec<u8> {
+priv fn word(mut it: bawl.bytes.Tokens, s: [u8]) -> Vec<u8> {
     if it.next(s) is .Some(r) { return s[r.a..r.b].to_vec() }
     Vec.new()
 }
 
-// `state`: awl's session folder. .None: ready; else why not.
+// `state`: bawl's session folder. .None: ready; else why not.
 // Check the daemon and pin what Berry pins: a local endpoint, a Linux engine that enforces the
-// limits, an installed Linux image by its ID. `state`: awl's session folder (its own folder for
-// Docker goes there). sandbox.setup() calls it once at start, so every container of this awl
+// limits, an installed Linux image by its ID. `state`: bawl's session folder (its own folder for
+// Docker goes there). sandbox.setup() calls it once at start, so every container of this bawl
 // (exec_once's are made in a forked child) uses what it pinned.
-pub fn prepare(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn prepare(mut a: bawl.app.App, state: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
     if a.docker.prepared { return .None }
     if a.docker.cli.len() == 0 { return why("the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker") }
-    if awl.sandbox.writable(a, a.docker.cli) { return why("the sandbox did not start: the docker CLI is in a folder the model's commands can write") }
+    if bawl.sandbox.writable(a, a.docker.cli) { return why("the sandbox did not start: the docker CLI is in a folder the model's commands can write") }
     let ob: [u8; 4096] = [0; 4096]
     // The endpoint: DOCKER_HOST, else the current (or DOCKER_CONTEXT's) context's. Every later
     // call goes there, whatever a context change says meanwhile.
-    let host = awl.sys.getenv_in(a.sys.envp, "DOCKER_HOST") ?? awl.bytes.b("")
-    let ctx = awl.sys.getenv_in(a.sys.envp, "DOCKER_CONTEXT") ?? awl.bytes.b("")
+    let host = bawl.sys.getenv_in(a.sys.envp, "DOCKER_HOST") ?? bawl.bytes.b("")
+    let ctx = bawl.sys.getenv_in(a.sys.envp, "DOCKER_CONTEXT") ?? bawl.bytes.b("")
     let ep: Vec<u8> = Vec.new()
     if host.len() > 0 && ctx.len() == 0 {
         ep = host.to_vec()
     } else {
-        let av = awl.sys.Args.new()
+        let av = bawl.sys.Args.new()
         av.add(a.docker.cli)
         for s in ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"] { av.add(s) }
-        if ctx.len() > 0 { av.add(awl.bytes.first(ctx, 255)) }
+        if ctx.len() > 0 { av.add(bawl.bytes.first(ctx, 255)) }
         let n = run(a, av, true, mut ob) ?? return why("the sandbox did not start: `docker context inspect` failed (is Docker installed and are you in the docker group?)")
-        ep = awl.bytes.trim(ob[0..n], " \r\n\"").to_vec()
+        ep = bawl.bytes.trim(ob[0..n], " \r\n\"").to_vec()
     }
-    if !awl.bytes.starts_with(ep, "unix:///") || ep.len() >= endpoint_cap || awl.bytes.index_of_any(ep, "\r\n\0").is_some() {
-        return .Some(print_in(1024, "the sandbox did not start: the Docker endpoint must be a local unix:// socket, not {s}", [.S(awl.text.cut(ep, 200))]) ?? std.bytes.of_str("the sandbox did not start: the Docker endpoint must be a local unix:// socket"))
+    if !bawl.bytes.starts_with(ep, "unix:///") || ep.len() >= endpoint_cap || bawl.bytes.index_of_any(ep, "\r\n\0").is_some() {
+        return .Some(print_in(1024, "the sandbox did not start: the Docker endpoint must be a local unix:// socket, not {s}", [.S(bawl.text.cut(ep, 200))]) ?? std.bytes.of_str("the sandbox did not start: the Docker endpoint must be a local unix:// socket"))
     }
     // "DOCKER_HOST=<endpoint>\0", as the docker CLI's environment has it, must fit endpoint_cap bytes
     if 12 + ep.len() + 1 > endpoint_cap { return why("the sandbox did not start: the Docker endpoint is too long") }
@@ -206,37 +206,37 @@ pub fn prepare(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.o
 }
 
 /// The `docker info` block of `prepare`.
-priv fn ask_engine(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn ask_engine(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let ob: [u8; 4096] = [0; 4096]
-    let av = awl.sys.Args.new()
+    let av = bawl.sys.Args.new()
     av.add(a.docker.cli)
     for s in ["info", "--format", "{{.OSType}} {{.MemoryLimit}} {{.PidsLimit}} {{.CPUCfsQuota}} {{.ServerVersion}} {{range .SecurityOptions}}{{.}} {{end}}"] { av.add(s) }
     let n = run(a, av, false, mut ob) ?? return why("the sandbox did not start: the Docker daemon does not answer (`docker info` failed: is it running, and are you in the docker group?)")
     let out = ob[0..n]
-    let it = awl.bytes.tokenize_any(" \r\n")
+    let it = bawl.bytes.tokenize_any(" \r\n")
     let os = word(mut it, out)
     let mem = word(mut it, out)
     let pids = word(mut it, out)
     let cfs = word(mut it, out)
     let ver = word(mut it, out)
-    if !awl.bytes.eql(os, "linux") { return why("the sandbox did not start: the Docker engine does not run Linux containers") }
-    if !awl.bytes.eql(mem, "true") || !awl.bytes.eql(pids, "true") {
+    if !bawl.bytes.eql(os, "linux") { return why("the sandbox did not start: the Docker engine does not run Linux containers") }
+    if !bawl.bytes.eql(mem, "true") || !bawl.bytes.eql(pids, "true") {
         return why("the sandbox did not start: the Docker engine cannot enforce memory and process limits (cgroups)")
     }
-    if a.docker.config.cpus.len() > 0 && !awl.bytes.eql(cfs, "true") { return why("the sandbox did not start: AWL_SANDBOX_CPUS is set but the Docker engine cannot enforce a CPU quota") }
+    if a.docker.config.cpus.len() > 0 && !bawl.bytes.eql(cfs, "true") { return why("the sandbox did not start: BAWL_SANDBOX_CPUS is set but the Docker engine cannot enforce a CPU quota") }
     // a version that does not parse (a dev build) is taken as new: an old CLI then refuses
     // bind-recursive, and nothing starts thinner than asked
-    let major = awl.bytes.parse_uint(ver[0..awl.bytes.index_of_scalar(ver, '.') ?? ver.len()], 10, std.u32.MAX.to_u64()) ?? 99
+    let major = bawl.bytes.parse_uint(ver[0..bawl.bytes.index_of_scalar(ver, '.') ?? ver.len()], 10, std.u32.MAX.to_u64()) ?? 99
     a.docker.no_recursive = major >= 25
     // The engine's seccomp profile is what keeps commands from making a user namespace (where
     // the bubblewrap sandbox turns them off itself): an engine without one is refused.
     let seccomp = false
     while it.next(out) is .Some(r) {
         let o = out[r.a..r.b]
-        if awl.bytes.starts_with(o, "name=seccomp") { seccomp = awl.bytes.index_of(o, "profile=unconfined").is_none() }
+        if bawl.bytes.starts_with(o, "name=seccomp") { seccomp = bawl.bytes.index_of(o, "profile=unconfined").is_none() }
         // there --user maps to another host user: commands could not write the project
-        if awl.bytes.eql(o, "name=rootless") || awl.bytes.eql(o, "name=userns") {
-            return why("the sandbox did not start: the Docker engine is rootless or remaps user ids (userns-remap), and AWL_SANDBOX=docker needs one that runs containers as your own user id")
+        if bawl.bytes.eql(o, "name=rootless") || bawl.bytes.eql(o, "name=userns") {
+            return why("the sandbox did not start: the Docker engine is rootless or remaps user ids (userns-remap), and BAWL_SANDBOX=docker needs one that runs containers as your own user id")
         }
     }
     if !seccomp { return why("the sandbox did not start: the Docker engine runs containers without a seccomp profile (its default one keeps commands from making user namespaces)") }
@@ -244,27 +244,27 @@ priv fn ask_engine(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// The `docker image inspect` block of `prepare`.
-priv fn ask_image(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn ask_image(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let ob: [u8; 4096] = [0; 4096]
     let image = a.docker.config.image.clone()
-    let av = awl.sys.Args.new()
+    let av = bawl.sys.Args.new()
     av.add(a.docker.cli)
     for s in ["image", "inspect", "--format", "{{.Os}} {{.Id}} {{.Architecture}}", "--"] { av.add(s) }
-    av.add(awl.bytes.first(image, 319))
+    av.add(bawl.bytes.first(image, 319))
     let n = run(a, av, false, mut ob) ?? {
-        return .Some(print_in(1024, "the sandbox did not start: the image {s} is not installed (awl never pulls one: `docker pull {s}`, or set AWL_SANDBOX_IMAGE)", [.S(image), .S(image)]) ?? std.bytes.of_str("the sandbox did not start: the image is not installed"))
+        return .Some(print_in(1024, "the sandbox did not start: the image {s} is not installed (bawl never pulls one: `docker pull {s}`, or set BAWL_SANDBOX_IMAGE)", [.S(image), .S(image)]) ?? std.bytes.of_str("the sandbox did not start: the image is not installed"))
     }
     let out = ob[0..n]
-    let it = awl.bytes.tokenize_any(" \r\n")
+    let it = bawl.bytes.tokenize_any(" \r\n")
     let os = word(mut it, out)
     let id = word(mut it, out)
     let arch = word(mut it, out) // last: an image may have none
-    if !awl.bytes.eql(os, "linux") { return why("the sandbox did not start: AWL_SANDBOX_IMAGE is not a Linux image") }
+    if !bawl.bytes.eql(os, "linux") { return why("the sandbox did not start: BAWL_SANDBOX_IMAGE is not a Linux image") }
     if !valid_id(id) { return why("the sandbox did not start: `docker image inspect` gave no sha256 image ID") }
-    let un = awl.os.Utsname.zero()
-    let machine = if awl.os.L.uname(mut un) == 0 { awl.os.cstr(un.machine) } else { awl.bytes.b("") }
+    let un = bawl.os.Utsname.zero()
+    let machine = if bawl.os.L.uname(mut un) == 0 { bawl.os.cstr(un.machine) } else { bawl.bytes.b("") }
     let k = std.num.min(arch.len(), arch_cap)
-    let emulate = awl.bytes.eql(awl.sys.getenv_in(a.sys.envp, "AWL_DOCKER_PLATFORM_OK") ?? awl.bytes.b(""), "1")
+    let emulate = bawl.bytes.eql(bawl.sys.getenv_in(a.sys.envp, "BAWL_DOCKER_PLATFORM_OK") ?? bawl.bytes.b(""), "1")
     let eb: [u8; 1024] = [0; 1024]
     if arch_refusal(mut eb, image, arch[0..k], machine, emulate) is .Some(w) { return .Some(eb[0..w].to_vec()) }
     a.docker.image_arch = arch[0..k].to_vec()
@@ -273,9 +273,9 @@ priv fn ask_image(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 priv fn valid_id(id: [u8]) -> bool {
-    if id.len() != 71 || !awl.bytes.starts_with(id, "sha256:") { return false }
+    if id.len() != 71 || !bawl.bytes.starts_with(id, "sha256:") { return false }
     for c in id[7..] {
-        if !awl.bytes.is_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+        if !bawl.bytes.is_digit(c) && !(c >= 'a' && c <= 'f') { return false }
     }
     true
 }
@@ -283,8 +283,8 @@ priv fn valid_id(id: [u8]) -> bool {
 // A view of a literal or of `machine`.
 // Docker's name for a machine as `uname -m` has it; any other name as it is.
 priv fn docker_arch(machine: [u8]) -> [u8] {
-    if awl.bytes.eql(machine, "x86_64") { return awl.bytes.b("amd64") }
-    if awl.bytes.eql(machine, "aarch64") { return awl.bytes.b("arm64") }
+    if bawl.bytes.eql(machine, "x86_64") { return bawl.bytes.b("amd64") }
+    if bawl.bytes.eql(machine, "aarch64") { return bawl.bytes.b("arm64") }
     machine
 }
 
@@ -292,83 +292,83 @@ priv fn docker_arch(machine: [u8]) -> [u8] {
 // not fit); its length.
 // Why an image for `arch` does not run on `machine` (`uname -m`), or .None. With qemu's binfmt
 // handlers installed it would run, every program 10 to 40 times slower, and nothing would say so.
-// `emulate`: the user wants that (AWL_DOCKER_PLATFORM_OK=1). An architecture that is not recorded
+// `emulate`: the user wants that (BAWL_DOCKER_PLATFORM_OK=1). An architecture that is not recorded
 // ("" or "unknown") is let through: this guards speed, not safety, and nothing says it is wrong.
 priv fn arch_refusal(mut buf: [u8], image: [u8], arch: [u8], machine: [u8], emulate: bool) -> Option<u64> {
     let host = docker_arch(machine)
-    if emulate || host.len() == 0 || arch.len() == 0 || awl.bytes.eql(arch, "unknown") || awl.bytes.eql(arch, host) { return .None }
-    if awl.bytes.eql(host, "amd64") && awl.bytes.eql(arch, "386") { return .None } // runs natively
-    let r = try awl.buf.buf_print(mut buf, "the sandbox did not start: the image {s} is for {s} and this machine is {s}, so its programs would run under slow emulation or not at all (`docker pull --platform linux/{s} {s}`, or set AWL_SANDBOX_IMAGE; AWL_DOCKER_PLATFORM_OK=1 runs it anyway)", [.S(image), .S(arch), .S(host), .S(host), .S(image)])
+    if emulate || host.len() == 0 || arch.len() == 0 || bawl.bytes.eql(arch, "unknown") || bawl.bytes.eql(arch, host) { return .None }
+    if bawl.bytes.eql(host, "amd64") && bawl.bytes.eql(arch, "386") { return .None } // runs natively
+    let r = try bawl.buf.buf_print(mut buf, "the sandbox did not start: the image {s} is for {s} and this machine is {s}, so its programs would run under slow emulation or not at all (`docker pull --platform linux/{s} {s}`, or set BAWL_SANDBOX_IMAGE; BAWL_DOCKER_PLATFORM_OK=1 runs it anyway)", [.S(image), .S(arch), .S(host), .S(host), .S(image)])
     match r {
         .Ok(n) => .Some(n),
-        .Err(_) => .Some(fill(mut buf, "the sandbox did not start: the image is for another architecture than this machine's (AWL_DOCKER_PLATFORM_OK=1 runs it anyway)")),
+        .Err(_) => .Some(fill(mut buf, "the sandbox did not start: the image is for another architecture than this machine's (BAWL_DOCKER_PLATFORM_OK=1 runs it anyway)")),
     }
 }
 
-// Calls awl.session.mkdirs. Writes a.docker.priv_ and self_copy.
-// Make `state`/.awl-docker (0700, awl's own): an empty docker config, and awl's copy, with the
-// copies of awls that have ended removed.
-priv fn private_folder(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    if state.len() == 0 { return why("the sandbox did not start: AWL_SANDBOX=docker needs awl's state folder (HOME or XDG_STATE_HOME)") }
-    a.docker.priv_ = print_in(priv_cap, "{s}/.awl-docker", [.S(state)]) ?? return why("the sandbox did not start: awl's state folder path is too long")
-    awl.session.mkdirs(a.docker.priv_)
+// Calls bawl.session.mkdirs. Writes a.docker.priv_ and self_copy.
+// Make `state`/.bawl-docker (0700, bawl's own): an empty docker config, and bawl's copy, with the
+// copies of bawls that have ended removed.
+priv fn private_folder(mut a: bawl.app.App, state: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    if state.len() == 0 { return why("the sandbox did not start: BAWL_SANDBOX=docker needs bawl's state folder (HOME or XDG_STATE_HOME)") }
+    a.docker.priv_ = print_in(priv_cap, "{s}/.bawl-docker", [.S(state)]) ?? return why("the sandbox did not start: bawl's state folder path is too long")
+    bawl.session.mkdirs(a.docker.priv_)
     // a folder of this user's, not a link: what is in it is mounted into every container
-    let dfd = awl.sys.open(a.docker.priv_, awl.os.O_RDONLY | awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: awl could not make its folder for Docker in its state folder")
-    defer awl.sys.close(dfd)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(dfd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_UID | awl.os.STATX_MODE, mut st) != 0 || st.uid != awl.os.L.getuid() || st.mode & 18 != 0 { // 0o022
-        return why("the sandbox did not start: awl's folder for Docker (.awl-docker in its state folder) is not the user's own, or others may write it")
+    let dfd = bawl.sys.open(a.docker.priv_, bawl.os.O_RDONLY | bawl.os.O_DIRECTORY | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: bawl could not make its folder for Docker in its state folder")
+    defer bawl.sys.close(dfd)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(dfd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_UID | bawl.os.STATX_MODE, mut st) != 0 || st.uid != bawl.os.L.getuid() || st.mode & 18 != 0 { // 0o022
+        return why("the sandbox did not start: bawl's folder for Docker (.bawl-docker in its state folder) is not the user's own, or others may write it")
     }
-    if !write_new(dfd, "config.json", "{}\n", 384) { return why("the sandbox did not start: awl could not write its docker config") } // 0o600
-    if 14 + a.docker.priv_.len() + 1 > config_env_cap { return why("the sandbox did not start: awl's state folder path is too long") } // "DOCKER_CONFIG=<priv>\0"
+    if !write_new(dfd, "config.json", "{}\n", 384) { return why("the sandbox did not start: bawl could not write its docker config") } // 0o600
+    if 14 + a.docker.priv_.len() + 1 > config_env_cap { return why("the sandbox did not start: bawl's state folder path is too long") } // "DOCKER_CONFIG=<priv>\0"
     prune_copies(dfd)
-    // awl's copy: from /proc/self/exe, which is awl as it started even if its file was replaced since
-    let name = awl.buf.format("awl-{d}", [.U(awl.os.L.getpid().to_u64())])
-    let src = awl.sys.open("/proc/self/exe", awl.os.O_RDONLY | awl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: awl could not read its own program file")
-    defer awl.sys.close(src)
-    if !copy_fd(dfd, name, src) { return why("the sandbox did not start: awl could not copy itself to its folder for Docker (a full disk?)") }
-    a.docker.self_copy = print_in(self_cap, "{s}/{s}", [.S(a.docker.priv_), .S(name)]) ?? return why("the sandbox did not start: awl's state folder path is too long")
+    // bawl's copy: from /proc/self/exe, which is bawl as it started even if its file was replaced since
+    let name = bawl.buf.format("bawl-{d}", [.U(bawl.os.L.getpid().to_u64())])
+    let src = bawl.sys.open("/proc/self/exe", bawl.os.O_RDONLY | bawl.os.O_CLOEXEC, 0) ?? return why("the sandbox did not start: bawl could not read its own program file")
+    defer bawl.sys.close(src)
+    if !copy_fd(dfd, name, src) { return why("the sandbox did not start: bawl could not copy itself to its folder for Docker (a full disk?)") }
+    a.docker.self_copy = print_in(self_cap, "{s}/{s}", [.S(a.docker.priv_), .S(name)]) ?? return why("the sandbox did not start: bawl's state folder path is too long")
     .None
 }
 
 /// The temporary file of `write_new` and `copy_fd`, made anew in `dfd`: its descriptor.
-priv fn temp_in(dfd: i32, tmp: [u8], mode: u32) -> Option<i32> needs { awl.os.Os } {
-    let z = awl.sys.zs(tmp)
-    let _ = awl.os.L.unlinkat(dfd, z, 0)
-    let f = awl.os.L.openat(dfd, z, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, mode)
+priv fn temp_in(dfd: i32, tmp: [u8], mode: u32) -> Option<i32> needs { bawl.os.Os } {
+    let z = bawl.sys.zs(tmp)
+    let _ = bawl.os.L.unlinkat(dfd, z, 0)
+    let f = bawl.os.L.openat(dfd, z, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, mode)
     if f < 0 { return .None }
     .Some(f)
 }
 
 /// The end of both: `tmp` renamed to `name` when `ok`, else removed.
-priv fn settle_in(dfd: i32, tmp: [u8], name: [u8], ok: bool) -> bool needs { awl.os.Os } {
-    let z = awl.sys.zs(tmp)
+priv fn settle_in(dfd: i32, tmp: [u8], name: [u8], ok: bool) -> bool needs { bawl.os.Os } {
+    let z = bawl.sys.zs(tmp)
     let nz: [u8; 64] = [0; 64]
-    let _ = awl.sys.z(mut nz, name)
-    if !ok || awl.os.L.renameat(dfd, z, dfd, nz) != 0 {
-        let _ = awl.os.L.unlinkat(dfd, z, 0)
+    let _ = bawl.sys.z(mut nz, name)
+    if !ok || bawl.os.L.renameat(dfd, z, dfd, nz) != 0 {
+        let _ = bawl.os.L.unlinkat(dfd, z, 0)
         return false
     }
     true
 }
 
 // Write `name` in `dfd` anew (a temporary file renamed over it): true if it is there.
-priv fn write_new(dfd: i32, name: [u8], data: [u8], mode: u32) -> bool needs { awl.os.Os } {
-    let tmp = awl.buf.format(".tmp-{d}", [.U(awl.os.L.getpid().to_u64())])
+priv fn write_new(dfd: i32, name: [u8], data: [u8], mode: u32) -> bool needs { bawl.os.Os } {
+    let tmp = bawl.buf.format(".tmp-{d}", [.U(bawl.os.L.getpid().to_u64())])
     let f = temp_in(dfd, tmp, mode) ?? return false
-    let r = try awl.sys.write_all(f, data)
-    awl.sys.close(f)
+    let r = try bawl.sys.write_all(f, data)
+    bawl.sys.close(f)
     settle_in(dfd, tmp, name, !r.is_err())
 }
 
 // Copy `src` to `name` in `dfd` (read-only and executable, the user's): true if done.
-priv fn copy_fd(dfd: i32, name: [u8], src: i32) -> bool needs { awl.os.Os } {
-    let tmp = awl.buf.format(".tmp-{d}", [.U(awl.os.L.getpid().to_u64())])
+priv fn copy_fd(dfd: i32, name: [u8], src: i32) -> bool needs { bawl.os.Os } {
+    let tmp = bawl.buf.format(".tmp-{d}", [.U(bawl.os.L.getpid().to_u64())])
     let f = temp_in(dfd, tmp, 320) ?? return false // 0o500
     let ok = true
     let b: Vec<u8> = Vec.filled(65536, 0)
     loop {
-        let r = try awl.sys.read(src, mut b)
+        let r = try bawl.sys.read(src, mut b)
         let n = match r {
             .Ok(k) => k,
             .Err(_) => {
@@ -377,65 +377,65 @@ priv fn copy_fd(dfd: i32, name: [u8], src: i32) -> bool needs { awl.os.Os } {
             },
         }
         if n == 0 { break }
-        if (try awl.sys.write_all(f, b[0..n])).is_err() {
+        if (try bawl.sys.write_all(f, b[0..n])).is_err() {
             ok = false
             break
         }
     }
-    awl.sys.close(f)
+    bawl.sys.close(f)
     settle_in(dfd, tmp, name, ok)
 }
 
-// Remove the copies (awl-PID) and leftovers (.tmp-PID) of awls that no longer run.
-priv fn prune_copies(dfd: i32) needs { awl.os.Os } {
+// Remove the copies (bawl-PID) and leftovers (.tmp-PID) of bawls that no longer run.
+priv fn prune_copies(dfd: i32) needs { bawl.os.Os } {
     let b: [u8; 4096] = [0; 4096]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return
         if got == 0 { return }
         let off: u64 = 0
         while off < got {
             let here = off
-            off += awl.os.dirent_reclen(b, here)
-            let name = awl.os.dirent_name(b, here)
-            let at: u64 = if awl.bytes.starts_with(name, "awl-") { 4 } else if awl.bytes.starts_with(name, ".tmp-") { 5 } else { continue }
-            let pid = awl.bytes.parse_uint(name[at..], 10, std.u32.MAX.to_u64()) ?? continue
-            if pid == awl.os.L.getpid().to_u64() || awl.sys.exists(awl.buf.format("/proc/{d}", [.U(pid)])) { continue }
+            off += bawl.os.dirent_reclen(b, here)
+            let name = bawl.os.dirent_name(b, here)
+            let at: u64 = if bawl.bytes.starts_with(name, "bawl-") { 5 } else if bawl.bytes.starts_with(name, ".tmp-") { 5 } else { continue }
+            let pid = bawl.bytes.parse_uint(name[at..], 10, std.u32.MAX.to_u64()) ?? continue
+            if pid == bawl.os.L.getpid().to_u64() || bawl.sys.exists(bawl.buf.format("/proc/{d}", [.U(pid)])) { continue }
             let zb: [u8; 300] = [0; 300]
-            let _ = awl.sys.z(mut zb, name)
-            let _ = awl.os.L.unlinkat(dfd, zb, 0)
+            let _ = bawl.sys.z(mut zb, name)
+            let _ = bawl.os.L.unlinkat(dfd, zb, 0)
         }
     }
 }
 
-priv fn cut63(name: [u8]) -> [u8] { awl.bytes.first(name, 63) }
+priv fn cut63(name: [u8]) -> [u8] { bawl.bytes.first(name, 63) }
 
 // A pidfd of the container's first process, or -1.
 // Docker's init: killing it ends the container at once, where killing the `docker run` client leaves
 // it to the daemon to notice. Only a process in the container's own cgroup counts: a daemon in a VM
 // or in another container (Docker Desktop, a mounted socket) reports a PID of its own namespace,
 // which here is some other process.
-pub fn init_pidfd(a: awl.app.App, name: [u8]) -> i32 needs { awl.os.Os } {
-    let av = awl.sys.Args.new()
+pub fn init_pidfd(a: bawl.app.App, name: [u8]) -> i32 needs { bawl.os.Os } {
+    let av = bawl.sys.Args.new()
     av.add(a.docker.cli)
     for s in ["inspect", "--type", "container", "--format", "{{.Id}} {{.State.Pid}}", "--"] { av.add(s) }
     av.add(cut63(name))
     let ob: [u8; 160] = [0; 160]
     let n = run(a, av, false, mut ob) ?? return -1
     let out = ob[0..n]
-    let it = awl.bytes.tokenize_any(" \r\n")
+    let it = bawl.bytes.tokenize_any(" \r\n")
     let ir = it.next(out) ?? return -1
     let id = out[ir.a..ir.b]
     let pr = it.next(out) ?? return -1
-    let pid = (awl.bytes.parse_int(out[pr.a..pr.b], 10, 32) ?? return -1).to_i32()
+    let pid = (bawl.bytes.parse_int(out[pr.a..pr.b], 10, 32) ?? return -1).to_i32()
     if id.len() != 64 || pid <= 0 { return -1 }
-    let pfd = awl.os.L.pidfd_open(pid, 0)
+    let pfd = bawl.os.L.pidfd_open(pid, 0)
     if pfd < 0 { return -1 }
     let cb: [u8; 4096] = [0; 4096]
-    let k = awl.sys.read_file(awl.buf.format("/proc/{d}/cgroup", [.U(pid.to_u64())]), mut cb) ?? 0
+    let k = bawl.sys.read_file(bawl.buf.format("/proc/{d}/cgroup", [.U(pid.to_u64())]), mut cb) ?? 0
     // read after the pidfd, and the pidfd's process still there: the cgroup was that process's,
     // not a later one's with the same PID
-    if awl.bytes.index_of(cb[0..k], id).is_none() || awl.os.L.pidfd_send_signal(pfd, 0) != 0 {
-        awl.sys.close(pfd)
+    if bawl.bytes.index_of(cb[0..k], id).is_none() || bawl.os.L.pidfd_send_signal(pfd, 0) != 0 {
+        bawl.sys.close(pfd)
         return -1
     }
     pfd
@@ -446,76 +446,76 @@ priv const user_vars: [[u8]; 5] = ["DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTE
 
 // The docker CLI's own environment (at most client_env_max - 4 of the
 // user's entries).
-// HOME, a fixed PATH, awl's empty config and the pinned endpoint; nothing of the user's other
+// HOME, a fixed PATH, bawl's empty config and the pinned endpoint; nothing of the user's other
 // variables (a loader variable, a proxy) and nothing of the command's. `user_ctx`: to find the
 // endpoint, the user's config and the variables that choose it.
-priv fn client_env(a: awl.app.App, user_ctx: bool) -> awl.sys.Args {
-    let out = awl.sys.Args.new()
+priv fn client_env(a: bawl.app.App, user_ctx: bool) -> bawl.sys.Args {
+    let out = bawl.sys.Args.new()
     for e in a.sys.envp {
         if out.n + 4 >= client_env_max { break }
-        let eq = awl.bytes.index_of_scalar(e, '=') ?? continue
-        let take = awl.bytes.eql(e[0..eq], "HOME")
+        let eq = bawl.bytes.index_of_scalar(e, '=') ?? continue
+        let take = bawl.bytes.eql(e[0..eq], "HOME")
         if user_ctx {
-            for k in user_vars { take = take || awl.bytes.eql(e[0..eq], k) }
+            for k in user_vars { take = take || bawl.bytes.eql(e[0..eq], k) }
         }
         if take { out.add(e) }
     }
     out.add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-    if !user_ctx && a.docker.endpoint.len() > 0 { out.add(awl.bytes.concat(["DOCKER_HOST=", a.docker.endpoint])) }
-    if !user_ctx && a.docker.priv_.len() > 0 { out.add(awl.bytes.concat(["DOCKER_CONFIG=", a.docker.priv_])) }
+    if !user_ctx && a.docker.endpoint.len() > 0 { out.add(bawl.bytes.concat(["DOCKER_HOST=", a.docker.endpoint])) }
+    if !user_ctx && a.docker.priv_.len() > 0 { out.add(bawl.bytes.concat(["DOCKER_CONFIG=", a.docker.priv_])) }
     out
 }
 
 // Runs the docker CLI (argv[0] is ignored: a.docker.cli is executed);
 // its stdout into `out`, the length; .None if it failed or took more than 30 s.
 // `user_ctx`: with the user's DOCKER_HOST/DOCKER_CONTEXT (only to find the endpoint).
-priv fn run(a: awl.app.App, argv: awl.sys.Args, user_ctx: bool, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
+priv fn run(a: bawl.app.App, argv: bawl.sys.Args, user_ctx: bool, mut out: [u8]) -> Option<u64> needs { bawl.os.Os } {
     let env = client_env(a, user_ctx)
-    let p = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 { return .None }
-    let pid = awl.os.L.fork()
+    let p = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 { return .None }
+    let pid = bawl.os.L.fork()
     if pid < 0 {
-        awl.sys.close(p.r)
-        awl.sys.close(p.w)
+        bawl.sys.close(p.r)
+        bawl.sys.close(p.w)
         return .None
     }
     if pid == 0 {
-        let _ = awl.os.L.setsid() // Ctrl-C is awl's: a docker call it interrupts would read as Docker failing
-        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
-        let _ = awl.os.L.dup2(devnull, 0)
-        let _ = awl.os.L.dup2(p.w, 1)
-        let _ = awl.os.L.dup2(devnull, 2)
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve(a.docker.cli, argv, env)
-        awl.os.L.exit_now(127)
+        let _ = bawl.os.L.setsid() // Ctrl-C is bawl's: a docker call it interrupts would read as Docker failing
+        let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
+        let _ = bawl.os.L.dup2(devnull, 0)
+        let _ = bawl.os.L.dup2(p.w, 1)
+        let _ = bawl.os.L.dup2(devnull, 2)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve(a.docker.cli, argv, env)
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(p.w)
-    defer awl.sys.close(p.r)
+    bawl.sys.close(p.w)
+    defer bawl.sys.close(p.r)
     let n: u64 = 0
     let waited_ms: u32 = 0
     let spill: [u8; 512] = [0; 512]
     while waited_ms < 30000 {
-        let pf: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(p.r)]
-        if (awl.sys.check32(awl.os.L.poll(mut pf, 100)) ?? 0) == 0 {
+        let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(p.r)]
+        if (bawl.sys.check32(bawl.os.L.poll(mut pf, 100)) ?? 0) == 0 {
             waited_ms += 100
             continue
         }
         // past out: read on, so it can end
-        let r = if n < out.len() { awl.sys.read(p.r, mut out[n..]) ?? break } else { awl.sys.read(p.r, mut spill) ?? break }
+        let r = if n < out.len() { bawl.sys.read(p.r, mut out[n..]) ?? break } else { bawl.sys.read(p.r, mut spill) ?? break }
         if r == 0 { break }
         if n < out.len() { n += r }
     }
-    if waited_ms >= 30000 { let _ = awl.os.L.kill(pid, awl.os.SIGKILL) }
+    if waited_ms >= 30000 { let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL) }
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
     if status != 0 { return .None }
     .Some(n)
 }
 
 // Remove a container (stop(): its processes go at once, not when the daemon notices its stdin closed).
-pub fn remove(a: awl.app.App, name: [u8]) needs { awl.os.Os } {
+pub fn remove(a: bawl.app.App, name: [u8]) needs { bawl.os.Os } {
     if name.len() == 0 || a.docker.cli.len() == 0 { return }
-    let av = awl.sys.Args.new()
+    let av = bawl.sys.Args.new()
     av.add(a.docker.cli)
     for s in ["rm", "--force", "--"] { av.add(s) }
     av.add(cut63(name))
@@ -523,45 +523,45 @@ pub fn remove(a: awl.app.App, name: [u8]) needs { awl.os.Os } {
     let _ = run(a, av, false, mut ob)
 }
 
-// `mut a`: the child drains awl's signals (awl.sys.drain_signals).
-// Start `docker run` (run_argv) as awl's child in a session of its own: its stdin a pipe whose
-// write end only awl holds (`in_`, close-on-exec), its stdout and stderr `out`.
-pub fn start(mut a: awl.app.App, argv: awl.sys.Args) -> Option<Holder> needs { awl.os.Os } {
+// `mut a`: the child drains bawl's signals (bawl.sys.drain_signals).
+// Start `docker run` (run_argv) as bawl's child in a session of its own: its stdin a pipe whose
+// write end only bawl holds (`in_`, close-on-exec), its stdout and stderr `out`.
+pub fn start(mut a: bawl.app.App, argv: bawl.sys.Args) -> Option<Holder> needs { bawl.os.Os } {
     let env = client_env(a, false)
-    let pin = awl.os.Pipe.none()
-    let pout = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut pin, awl.os.O_CLOEXEC) != 0 { return .None }
-    if awl.os.L.pipe2(mut pout, awl.os.O_CLOEXEC) != 0 {
-        awl.sys.close(pin.r)
-        awl.sys.close(pin.w)
+    let pin = bawl.os.Pipe.none()
+    let pout = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut pin, bawl.os.O_CLOEXEC) != 0 { return .None }
+    if bawl.os.L.pipe2(mut pout, bawl.os.O_CLOEXEC) != 0 {
+        bawl.sys.close(pin.r)
+        bawl.sys.close(pin.w)
         return .None
     }
-    let pid = awl.os.L.fork()
+    let pid = bawl.os.L.fork()
     if pid < 0 {
-        for f in [pin.r, pin.w, pout.r, pout.w] { awl.sys.close(f) }
+        for f in [pin.r, pin.w, pout.r, pout.w] { bawl.sys.close(f) }
         return .None
     }
     if pid == 0 {
-        let _ = awl.os.L.setsid() // Ctrl-C is awl's, not the container's
-        let _ = awl.os.L.dup2(pin.r, 0)
-        let _ = awl.os.L.dup2(pout.w, 1)
-        let _ = awl.os.L.dup2(pout.w, 2)
-        awl.sys.drain_signals(mut a)
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve(a.docker.cli, argv, env)
-        awl.os.L.exit_now(127)
+        let _ = bawl.os.L.setsid() // Ctrl-C is bawl's, not the container's
+        let _ = bawl.os.L.dup2(pin.r, 0)
+        let _ = bawl.os.L.dup2(pout.w, 1)
+        let _ = bawl.os.L.dup2(pout.w, 2)
+        bawl.sys.drain_signals(mut a)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve(a.docker.cli, argv, env)
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(pin.r)
-    awl.sys.close(pout.w)
+    bawl.sys.close(pin.r)
+    bawl.sys.close(pout.w)
     .Some(Holder { pid: pid, in_: pin.w, out: pout.r })
 }
 
-// "awl-PID-RANDOM" into `buf` (or "awl"); the length.
-pub fn new_name(mut buf: [u8]) -> u64 needs { awl.os.Os } {
+// "bawl-PID-RANDOM" into `buf` (or "bawl"); the length.
+pub fn new_name(mut buf: [u8]) -> u64 needs { bawl.os.Os } {
     let r: [u8; 4] = [0; 4]
-    awl.sys.random(mut r)
+    bawl.sys.random(mut r)
     let x = r[0].to_u64() | (r[1].to_u64() << 8) | (r[2].to_u64() << 16) | (r[3].to_u64() << 24)
-    awl.buf.buf_print(mut buf, "awl-{d}-{x}", [.U(awl.os.L.getpid().to_u64()), .U(x)]) ?? fill(mut buf, "awl")
+    bawl.buf.buf_print(mut buf, "bawl-{d}-{x}", [.U(bawl.os.L.getpid().to_u64()), .U(x)]) ?? fill(mut buf, "bawl")
 }
 
 // ---- the container's options ----
@@ -569,7 +569,7 @@ pub fn new_name(mut buf: [u8]) -> u64 needs { awl.os.Os } {
 // The index in `m.v`.
 pub fn Mounts.find(m: Mounts, dst: [u8]) -> Option<u64> {
     for i in 0..m.v.len() {
-        if awl.bytes.eql(m.v[i].dst, dst) { return .Some(i) }
+        if bawl.bytes.eql(m.v[i].dst, dst) { return .Some(i) }
     }
     .None
 }
@@ -587,18 +587,18 @@ pub fn Mounts.put(mut m: Mounts, move x: Mnt) {
 }
 
 // The container's own, never the host's.
-priv fn private(p: [u8]) -> bool { under(p, "/proc") || under(p, "/dev") || under(p, "/sys") || awl.bytes.eql(p, "/") }
+priv fn private(p: [u8]) -> bool { under(p, "/proc") || under(p, "/dev") || under(p, "/sys") || bawl.bytes.eql(p, "/") }
 
-// NOT awl.sandbox.under: the last clause is `dir == "/"`.
+// NOT bawl.sandbox.under: the last clause is `dir == "/"`.
 priv fn under(p: [u8], dir: [u8]) -> bool {
-    if dir.len() == 0 || !awl.bytes.starts_with(p, dir) { return false }
-    p.len() == dir.len() || p[dir.len()] == '/' || awl.bytes.eql(dir, "/")
+    if dir.len() == 0 || !bawl.bytes.starts_with(p, dir) { return false }
+    p.len() == dir.len() || p[dir.len()] == '/' || bawl.bytes.eql(dir, "/")
 }
 
 /// Argument `j`, or "" past the end.
 priv fn arg(src: [Vec<u8>], j: u64) -> [u8] {
     if j < src.len() { return src[j] }
-    awl.bytes.b("")
+    bawl.bytes.b("")
 }
 
 // `src`: bubblewrap's argv ([0] is bwrap). `data`: where
@@ -607,19 +607,19 @@ priv fn arg(src: [Vec<u8>], j: u64) -> [u8] {
 // a shallower one whatever the order, so what bubblewrap mounts on top of a folder still is.
 // The container's root is the image, so a mask (an empty tmpfs, /dev/null on a file) counts
 // only inside a host folder that is shown; elsewhere there is nothing of the host's to hide.
-// `data`: a file of awl's own, which no command can reach.
-pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) needs { awl.os.Os } {
+// `data`: a file of bawl's own, which no command can reach.
+pub fn translate(a: bawl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) needs { bawl.os.Os } {
     out = Mounts.init()
     let i: u64 = 1 // [0]: bwrap
     let perms: Vec<u8> = Vec.new()
     while i < src.len() {
         let x: [u8] = src[i]
-        if awl.bytes.eql(x, "--ro-bind") || awl.bytes.eql(x, "--bind") {
+        if bawl.bytes.eql(x, "--ro-bind") || bawl.bytes.eql(x, "--bind") {
             let s = arg(src, i + 1)
             let d = arg(src, i + 2)
             i += 3
             if private(d) { continue }
-            if awl.bytes.eql(s, "/tmp") && awl.bytes.eql(d, "/tmp") && docker_tmp_mb(a) > 0 {
+            if bawl.bytes.eql(s, "/tmp") && bawl.bytes.eql(d, "/tmp") && docker_tmp_mb(a) > 0 {
                 let t = Mnt.tmpfs_at("/tmp")
                 t.mode = std.bytes.of_str("1777")
                 t.size_mb = docker_tmp_mb(a)
@@ -627,9 +627,9 @@ pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) ne
                 continue
             }
             let m = Mnt.bind(s, d)
-            m.ro = awl.bytes.eql(x, "--ro-bind")
+            m.ro = bawl.bytes.eql(x, "--ro-bind")
             out.put(m)
-        } else if awl.bytes.eql(x, "--tmpfs") {
+        } else if bawl.bytes.eql(x, "--tmpfs") {
             let d = arg(src, i + 1)
             i += 2
             if !private(d) {
@@ -638,15 +638,15 @@ pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) ne
                 out.put(t)
             }
             perms = Vec.new()
-        } else if awl.bytes.eql(x, "--perms") {
+        } else if bawl.bytes.eql(x, "--perms") {
             perms = arg(src, i + 1).to_vec()
             i += 2
-        } else if awl.bytes.eql(x, "--remount-ro") {
+        } else if bawl.bytes.eql(x, "--remount-ro") {
             let d = arg(src, i + 1)
             i += 2
             if out.find(d) is .Some(k) { out.v[k].ro = true }
-        } else if awl.bytes.eql(x, "--ro-bind-data") {
-            let fd = awl.bytes.parse_int(arg(src, i + 1), 10, 32) ?? -1
+        } else if bawl.bytes.eql(x, "--ro-bind-data") {
+            let fd = bawl.bytes.parse_int(arg(src, i + 1), 10, 32) ?? -1
             let d = arg(src, i + 2)
             i += 3
             if data.len() > 0 && fd >= 0 && copy_data(fd.to_i32(), data) {
@@ -654,9 +654,9 @@ pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) ne
                 m.ro = true
                 out.put(m)
             }
-        } else if awl.bytes.eql(x, "--seccomp") || awl.bytes.eql(x, "--info-fd") || awl.bytes.eql(x, "--dev") || awl.bytes.eql(x, "--proc") {
+        } else if bawl.bytes.eql(x, "--seccomp") || bawl.bytes.eql(x, "--info-fd") || bawl.bytes.eql(x, "--dev") || bawl.bytes.eql(x, "--proc") {
             i += 2
-        } else if awl.bytes.eql(x, "--") {
+        } else if bawl.bytes.eql(x, "--") {
             break
         } else {
             i += 1 // --unshare-*, --new-session, --die-with-parent: Docker's own
@@ -664,11 +664,11 @@ pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) ne
     }
     // masks with nothing of the host's around them, and empty tmpfs that hold no bind, go
     for k in 0..out.v.len() {
-        let mask = out.v[k].tmpfs || awl.bytes.eql(out.v[k].src, "/dev/null")
-        if !mask || awl.bytes.eql(out.v[k].dst, "/tmp") { continue }
+        let mask = out.v[k].tmpfs || bawl.bytes.eql(out.v[k].src, "/dev/null")
+        if !mask || bawl.bytes.eql(out.v[k].dst, "/tmp") { continue }
         let keep = false
         for j in 0..out.v.len() {
-            if out.v[j].tmpfs || awl.bytes.eql(out.v[j].src, "/dev/null") || awl.bytes.eql(out.v[j].dst, out.v[k].dst) { continue }
+            if out.v[j].tmpfs || bawl.bytes.eql(out.v[j].src, "/dev/null") || bawl.bytes.eql(out.v[j].dst, out.v[k].dst) { continue }
             if under(out.v[k].dst, out.v[j].dst) || (out.v[k].tmpfs && under(out.v[j].dst, out.v[k].dst)) { keep = true }
         }
         out.v[k].keep = keep
@@ -676,39 +676,39 @@ pub fn translate(a: awl.app.App, src: [Vec<u8>], mut out: Mounts, data: [u8]) ne
     out.v.retain { y => y.keep }
 }
 
-priv fn docker_tmp_mb(a: awl.app.App) -> u32 { a.docker.config.tmp_mb }
+priv fn docker_tmp_mb(a: bawl.app.App) -> u32 { a.docker.config.tmp_mb }
 
-priv fn copy_data(fd: i32, path: [u8]) -> bool needs { awl.os.Os } {
+priv fn copy_data(fd: i32, path: [u8]) -> bool needs { bawl.os.Os } {
     let b: Vec<u8> = Vec.filled(16384, 0)
-    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let _ = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET)
     let n: u64 = 0
     while n < b.len() {
-        let r = awl.sys.read(fd, mut b[n..]) ?? return false
+        let r = bawl.sys.read(fd, mut b[n..]) ?? return false
         if r == 0 { break }
         n += r
     }
-    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let _ = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET)
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, path)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0) // O_NOFOLLOW below: no link left in its place is followed
-    let f = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 384) ?? return false // 0o600
-    defer awl.sys.close(f)
-    awl.sys.write_all(f, b[0..n]) ?? return false
+    let _ = bawl.sys.z(mut zb, path)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, zb, 0) // O_NOFOLLOW below: no link left in its place is followed
+    let f = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 384) ?? return false // 0o600
+    defer bawl.sys.close(f)
+    bawl.sys.write_all(f, b[0..n]) ?? return false
     true
 }
 
 // Into `buf`; the length. .None: the path cannot be written there.
 // A tmpfs as `--tmpfs PATH:OPTIONS`, which (unlike --mount) takes the user as its owner: a folder
-// awl empties (a socket folder like /tmp/tmux-UID) stays the user's, as with bubblewrap, and
+// bawl empties (a socket folder like /tmp/tmux-UID) stays the user's, as with bubblewrap, and
 // programs run from it (exec), as they do from bubblewrap's. .None: the path cannot be written
 // there (a ':' or ','); mount_arg then, whose tmpfs is root's.
-priv fn tmpfs_arg(mut buf: [u8], m: Mnt) -> Option<u64> needs { awl.os.Os } {
-    if !m.tmpfs || awl.bytes.index_of_any(m.dst, ":,").is_some() { return .None }
-    let w = awl.buf.Fixed.init(buf.len())
+priv fn tmpfs_arg(mut buf: [u8], m: Mnt) -> Option<u64> needs { bawl.os.Os } {
+    if !m.tmpfs || bawl.bytes.index_of_any(m.dst, ":,").is_some() { return .None }
+    let w = bawl.buf.Fixed.init(buf.len())
     w.print("{s}:{s}exec,mode={s}", [.S(m.dst), .S(if m.ro { "ro," } else { "" }), .S(mode_of(m))]) ?? return .None
     // the private /tmp (1777) stays root's, as /tmp is everywhere
-    if !awl.bytes.eql(m.mode, "1777") {
-        w.print(",uid={d},gid={d}", [.U(awl.os.L.getuid().to_u64()), .U(awl.os.L.getgid().to_u64())]) ?? return .None
+    if !bawl.bytes.eql(m.mode, "1777") {
+        w.print(",uid={d},gid={d}", [.U(bawl.os.L.getuid().to_u64()), .U(bawl.os.L.getgid().to_u64())]) ?? return .None
     }
     if m.size_mb > 0 { w.print(",size={d}m", [.U(m.size_mb.to_u64())]) ?? return .None }
     .Some(fill(mut buf, w.buffered()))
@@ -721,7 +721,7 @@ priv fn mode_of(m: Mnt) -> Vec<u8> { if m.mode.len() > 0 { m.mode.clone() } else
 // value as one CSV record). A path with a line break is refused before (run_argv): Docker's CSV
 // reader turns CR LF into LF, even quoted, which would mount on another path.
 priv fn mount_arg(mut buf: [u8], m: Mnt, no_recursive: bool) -> Option<u64> {
-    let w = awl.buf.Fixed.init(buf.len())
+    let w = bawl.buf.Fixed.init(buf.len())
     field(mut w, "type=", if m.tmpfs { "tmpfs" } else { "bind" }) ?? return .None
     if !m.tmpfs { field(mut w, ",source=", m.src) ?? return .None }
     field(mut w, ",target=", m.dst) ?? return .None
@@ -737,11 +737,11 @@ priv fn mount_arg(mut buf: [u8], m: Mnt, no_recursive: bool) -> Option<u64> {
     .Some(fill(mut buf, w.buffered()))
 }
 
-priv fn field(mut w: awl.buf.Fixed, key: [u8], value: [u8]) fails { awl.err.Err } {
-    let lead = if key[0] == ',' { key[0..1] } else { awl.bytes.b("") }
+priv fn field(mut w: bawl.buf.Fixed, key: [u8], value: [u8]) fails { bawl.err.Err } {
+    let lead = if key[0] == ',' { key[0..1] } else { bawl.bytes.b("") }
     let k = key[lead.len()..]
     w.write_all(lead)?
-    if awl.bytes.index_of_any(value, ",\"\r\n").is_none() && awl.bytes.index_of_any(k, ",\"").is_none() {
+    if bawl.bytes.index_of_any(value, ",\"\r\n").is_none() && bawl.bytes.index_of_any(k, ",\"").is_none() {
         w.write_all(k)?
         w.write_all(value)?
         return
@@ -757,30 +757,30 @@ priv fn field(mut w: awl.buf.Fixed, key: [u8], value: [u8]) fails { awl.err.Err 
 }
 
 // `a_`: the arguments. .None: done; else why it cannot start.
-// The `docker run` command line of a sandbox (the holder, which awl runs as a child with its
-// stdin a pipe that only awl holds). `name`: the container's. `with_net`: the bridge network.
+// The `docker run` command line of a sandbox (the holder, which bawl runs as a child with its
+// stdin a pipe that only bawl holds). `name`: the container's. `with_net`: the bridge network.
 // .None: done (a_.overflow: too long).
-pub fn run_argv(a: awl.app.App, mut a_: awl.sandbox.Args, mounts: Mounts, name: [u8], with_net: bool, workdir: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn run_argv(a: bawl.app.App, mut a_: bawl.sandbox.Args, mounts: Mounts, name: [u8], with_net: bool, workdir: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
     for m in mounts.v {
-        if awl.bytes.index_of_any(m.dst, "\r\n").is_some() || awl.bytes.index_of_any(m.src, "\r\n").is_some() {
+        if bawl.bytes.index_of_any(m.dst, "\r\n").is_some() || bawl.bytes.index_of_any(m.src, "\r\n").is_some() {
             return why("the sandbox did not start: a path it would show or hide has a line break in its name (Docker cannot mount it); rename it")
         }
     }
-    if a.docker.self_copy.len() == 0 || !awl.sys.exists(a.docker.self_copy) { return why("the sandbox did not start: awl's copy of itself for Docker (in .awl-docker in its state folder) is gone; restart awl") }
+    if a.docker.self_copy.len() == 0 || !bawl.sys.exists(a.docker.self_copy) { return why("the sandbox did not start: bawl's copy of itself for Docker (in .bawl-docker in its state folder) is gone; restart bawl") }
     // (each z before the add_all it is in)
     let nz = a_.zs.z(name)
     a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--init", "--log-driver=none", "--name", nz])
     a_.add(if with_net { "--network=bridge" } else { "--network=none" })
     a_.add_all(["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ipc=private", "--shm-size=64m"])
-    let mem = awl.buf.format("{d}m", [.U(a.docker.config.memory_mb.to_u64())])
+    let mem = bawl.buf.format("{d}m", [.U(a.docker.config.memory_mb.to_u64())])
     let mem1 = a_.zs.z(mem)
     let mem2 = a_.zs.z(mem)
     a_.add_all(["--memory", mem1, "--memory-swap", mem2])
     if a.docker.config.cpus.len() > 0 { add_pair(mut a_, "--cpus", a.docker.config.cpus) }
-    add_pair(mut a_, "--pids-limit", awl.buf.format("{d}", [.U(a.docker.config.pids.to_u64())]))
+    add_pair(mut a_, "--pids-limit", bawl.buf.format("{d}", [.U(a.docker.config.pids.to_u64())]))
     let fsize = a.docker.config.file_mb.to_u64() * 1048576
-    add_pair(mut a_, "--ulimit", awl.buf.format("fsize={d}:{d}", [.U(fsize), .U(fsize)]))
-    add_pair(mut a_, "--user", awl.buf.format("{d}:{d}", [.U(awl.os.L.getuid().to_u64()), .U(awl.os.L.getgid().to_u64())]))
+    add_pair(mut a_, "--ulimit", bawl.buf.format("fsize={d}:{d}", [.U(fsize), .U(fsize)]))
+    add_pair(mut a_, "--user", bawl.buf.format("{d}:{d}", [.U(bawl.os.L.getuid().to_u64()), .U(bawl.os.L.getgid().to_u64())]))
     if workdir.len() > 0 { add_pair(mut a_, "--workdir", workdir) }
     let mb: Vec<u8> = Vec.filled(9000, 0)
     for m in mounts.v {
@@ -803,7 +803,7 @@ pub fn run_argv(a: awl.app.App, mut a_: awl.sandbox.Args, mounts: Mounts, name: 
     .None
 }
 
-priv fn add_pair(mut a_: awl.sandbox.Args, flag: [u8], value: [u8]) {
+priv fn add_pair(mut a_: bawl.sandbox.Args, flag: [u8], value: [u8]) {
     let z = a_.zs.z(value)
     a_.add_all([flag, z])
 }
@@ -812,19 +812,19 @@ priv fn add_pair(mut a_: awl.sandbox.Args, flag: [u8], value: [u8]) {
 // The container's environment variables that the docker CLI gets in its own (without -e NAME
 // in argv): a memfd it reads at /proc/self/fd/N. Variables an env file cannot hold (a line
 // break, bytes that are not UTF-8, a line over 60 KB: Docker refuses the whole file) are left out.
-priv fn env_file(env: awl.sys.Args) -> i32 needs { awl.os.Os } {
-    let fd = awl.os.L.memfd_create(awl.sys.zs("awl-env"), 0) // no CLOEXEC: the docker CLI opens it
+priv fn env_file(env: bawl.sys.Args) -> i32 needs { bawl.os.Os } {
+    let fd = bawl.os.L.memfd_create(bawl.sys.zs("bawl-env"), 0) // no CLOEXEC: the docker CLI opens it
     if fd < 0 { return -1 }
     let at: u64 = 0
-    while awl.bytes.index_of_scalar_pos(env.blob, at, 0) is .Some(end) {
+    while bawl.bytes.index_of_scalar_pos(env.blob, at, 0) is .Some(end) {
         let s = env.blob[at..end]
         at = end + 1
-        let eq = awl.bytes.index_of_scalar(s, '=') ?? continue
-        if eq == 0 || s.len() > 60000 || awl.bytes.index_of_any(s, "\r\n").is_some() || s[0] == '#' || awl.bytes.index_of_any(s[0..eq], " \t").is_some() || !awl.utf8.validate_slice(s) { continue }
-        awl.sys.write_all(fd, s) ?? return -1
-        awl.sys.write_all(fd, "\n") ?? return -1
+        let eq = bawl.bytes.index_of_scalar(s, '=') ?? continue
+        if eq == 0 || s.len() > 60000 || bawl.bytes.index_of_any(s, "\r\n").is_some() || s[0] == '#' || bawl.bytes.index_of_any(s[0..eq], " \t").is_some() || !bawl.utf8.validate_slice(s) { continue }
+        bawl.sys.write_all(fd, s) ?? return -1
+        bawl.sys.write_all(fd, "\n") ?? return -1
     }
-    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let _ = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET)
     fd
 }
 
@@ -837,139 +837,139 @@ priv fn has_fd(xs: [i32], x: i32) -> bool {
 
 // In a forked child; never returns (typed `()`).
 // In a forked child (sandbox.exec_in): run argv in the container `name` and wait for it. The exec's
-// stdin is a pipe only this process holds (the lifeline): when it closes (this process or awl
+// stdin is a pipe only this process holds (the lifeline): when it closes (this process or bawl
 // gone) the command's group is killed. A command with input (not /dev/null) gets it through that
 // pipe in frames (a 4-byte length, then the bytes; 0 ends it), copied by a child of this process
 // that dies with it. `pid_fd`: the command's pid in the container goes there. `keep`: a
 // descriptor this process must hold until it ends (exec_once's own container's stdin).
-pub fn exec_client(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], pid_fd: i32, name: [u8], keep: i32) needs { awl.os.Os } {
+pub fn exec_client(a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8], pid_fd: i32, name: [u8], keep: i32) needs { bawl.os.Os } {
     let efd = env_file(env)
     if efd < 0 { fail_("could not pass the environment to the sandbox") }
-    let st = awl.os.Statx.zero()
-    let devnull_in = awl.os.L.statx(0, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_TYPE, mut st) == 0 && awl.os.S_ISCHR(st.mode) && st.rdev_major == 1 && st.rdev_minor == 3
+    let st = bawl.os.Statx.zero()
+    let devnull_in = bawl.os.L.statx(0, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_TYPE, mut st) == 0 && bawl.os.S_ISCHR(st.mode) && st.rdev_major == 1 && st.rdev_minor == 3
     let framed = !devnull_in
-    let life = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut life, 0) != 0 { fail_("pipe failed") }
-    let outp = awl.os.Pipe.none()
-    if pid_fd >= 0 && awl.os.L.pipe2(mut outp, 0) != 0 { fail_("pipe failed") }
+    let life = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut life, 0) != 0 { fail_("pipe failed") }
+    let outp = bawl.os.Pipe.none()
+    if pid_fd >= 0 && bawl.os.L.pipe2(mut outp, 0) != 0 { fail_("pipe failed") }
 
-    let a_ = awl.sandbox.Args.init()
-    let ez = a_.zs.z(awl.buf.format("/proc/self/fd/{d}", [.U(efd.to_u64())]))
+    let a_ = bawl.sandbox.Args.init()
+    let ez = a_.zs.z(bawl.buf.format("/proc/self/fd/{d}", [.U(efd.to_u64())]))
     let nz = a_.zs.z(name)
     a_.add_all([a.docker.cli, "exec", "-i", "--env-file", ez, "--workdir", cwd, nz, self_at, "sandbox-exec"])
     a_.add(if framed && pid_fd >= 0 { "lfp" } else if framed { "lf" } else if pid_fd >= 0 { "lp" } else { "l" })
     a_.add("--")
     let at: u64 = 0
-    while awl.bytes.index_of_scalar_pos(argv.blob, at, 0) is .Some(end) {
+    while bawl.bytes.index_of_scalar_pos(argv.blob, at, 0) is .Some(end) {
         a_.add(argv.blob[at..end])
         at = end + 1
     }
     if a_.overflow { fail_("the command is too long for the sandbox") }
-    let cargv = awl.sys.envp_args(a_.v) // (all of it, as an execve blob)
+    let cargv = bawl.sys.envp_args(a_.v) // (all of it, as an execve blob)
     let cenv = client_env(a, false)
 
-    let pid = awl.os.L.fork()
+    let pid = bawl.os.L.fork()
     if pid < 0 { fail_("fork failed") }
     if pid == 0 {
-        let _ = awl.os.L.dup2(life.r, 0)
-        if outp.w >= 0 { let _ = awl.os.L.dup2(outp.w, 1) }
+        let _ = bawl.os.L.dup2(life.r, 0)
+        if outp.w >= 0 { let _ = bawl.os.L.dup2(outp.w, 1) }
         for f in [life.r, life.w, outp.r, outp.w, pid_fd, keep] {
-            if f > 2 { awl.sys.close(f) }
+            if f > 2 { bawl.sys.close(f) }
         }
-        let _ = awl.sys.execve(a.docker.cli, cargv, cenv)
-        awl.os.L.exit_now(127)
+        let _ = bawl.sys.execve(a.docker.cli, cargv, cenv)
+        bawl.os.L.exit_now(127)
     }
-    // The waiter: holds the lifeline (life.w) and `keep`, and nothing else of awl's (the session's
+    // The waiter: holds the lifeline (life.w) and `keep`, and nothing else of bawl's (the session's
     // lock would keep a resume refused).
     let keepers: [i32; 6] = [1, life.w, outp.r, pid_fd, keep, if framed { 0 } else { -1 }]
     for f in 0..1024 {
         if has_fd(keepers, f.to_i32()) { continue }
-        let _ = awl.os.L.close(f.to_i32())
+        let _ = bawl.os.L.close(f.to_i32())
     }
-    let _ = awl.os.L.close_range(1024, 2147483647, 0)
+    let _ = bawl.os.L.close_range(1024, 2147483647, 0)
     if framed {
-        let me = awl.os.L.getpid()
-        let c = awl.os.L.fork()
+        let me = bawl.os.L.getpid()
+        let c = bawl.os.L.fork()
         if c == 0 {
-            awl.sys.die_with(me, awl.os.SIGKILL)
+            bawl.sys.die_with(me, bawl.os.SIGKILL)
             for x in [outp.r, pid_fd, keep] {
-                if x > 2 { awl.sys.close(x) }
+                if x > 2 { bawl.sys.close(x) }
             }
             block_pipe()
             let b: Vec<u8> = Vec.filled(65536, 0)
             loop {
-                let n = awl.sys.read(0, mut b[4..]) ?? 0
-                awl.bytes.put_u32_le(mut b, 0, n.to_u32())
-                if (try awl.sys.write_all(life.w, b[0..4 + n])).is_err() { awl.os.L.exit_now(0) }
+                let n = bawl.sys.read(0, mut b[4..]) ?? 0
+                bawl.bytes.put_u32_le(mut b, 0, n.to_u32())
+                if (try bawl.sys.write_all(life.w, b[0..4 + n])).is_err() { bawl.os.L.exit_now(0) }
                 if n == 0 { break }
             }
-            awl.sys.close(0)
+            bawl.sys.close(0)
             // the lifeline stays open until the waiter is gone (SET_PDEATHSIG)
-            while true { let _ = awl.os.L.nanosleep(awl.os.Timespec { sec: 3600, nsec: 0 }, 0) }
+            while true { let _ = bawl.os.L.nanosleep(bawl.os.Timespec { sec: 3600, nsec: 0 }, 0) }
         }
         if c < 0 { fail_("fork failed") }
-        awl.sys.close(life.w)
-        awl.sys.close(0)
+        bawl.sys.close(life.w)
+        bawl.sys.close(0)
     }
     if outp.r >= 0 { pass_on(outp.r, pid_fd) }
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
-    awl.os.L.exit_now(code(status).to_i32())
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
+    bawl.os.L.exit_now(code(status).to_i32())
 }
 
 /// The waiter's copy loop of exec_client: the first line is the command's pid in
 /// the container (sandbox-exec "p"); the rest is its output.
-priv fn pass_on(from: i32, pid_fd: i32) needs { awl.os.Os } {
+priv fn pass_on(from: i32, pid_fd: i32) needs { bawl.os.Os } {
     let b: Vec<u8> = Vec.filled(16384, 0)
     let n: u64 = 0
     let sent = false
     loop {
-        let r = awl.sys.read(from, mut b[n..]) ?? 0
+        let r = bawl.sys.read(from, mut b[n..]) ?? 0
         if r == 0 { break }
         n += r
         if !sent {
-            if awl.bytes.index_of_scalar(b[0..n], '\n') is .Some(nl) {
-                let _ = try awl.sys.write_all(pid_fd, b[0..nl])
-                awl.sys.close(pid_fd)
+            if bawl.bytes.index_of_scalar(b[0..n], '\n') is .Some(nl) {
+                let _ = try bawl.sys.write_all(pid_fd, b[0..nl])
+                bawl.sys.close(pid_fd)
                 sent = true
-                awl.sys.give(1, b[nl + 1..n])
+                bawl.sys.give(1, b[nl + 1..n])
                 n = 0
                 continue
             }
             if n < 32 { continue }
             sent = true // no pid line: pass it all on
-            awl.sys.close(pid_fd)
+            bawl.sys.close(pid_fd)
         }
-        awl.sys.give(1, b[0..n])
+        bawl.sys.give(1, b[0..n])
         n = 0
     }
-    if !sent { awl.sys.close(pid_fd) }
+    if !sent { bawl.sys.close(pid_fd) }
 }
 
 // Never returns. (`fail` cannot be called in Blood: `fail_`.)
-priv fn fail_(msg: [u8]) needs { awl.os.Os } {
-    awl.sys.show(.err, "awl: ")
-    awl.sys.show(.err, msg)
-    awl.sys.show(.err, "\n")
-    awl.os.L.exit_now(126)
+priv fn fail_(msg: [u8]) needs { bawl.os.Os } {
+    bawl.sys.show(.err, "bawl: ")
+    bawl.sys.show(.err, msg)
+    bawl.sys.show(.err, "\n")
+    bawl.os.L.exit_now(126)
 }
 
-// ---- inside the container: awl as the entrypoint and as each command's runner ----
+// ---- inside the container: bawl as the entrypoint and as each command's runner ----
 
-// `awl sandbox-hold`.
+// `bawl sandbox-hold`.
 // The container's first process (after Docker's init). Says it is ready once every mount is in
-// place, then waits for its stdin to close (awl gone, or stop()).
-pub fn hold_main() -> u8 needs { awl.os.Os } {
-    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0)
-    if !awl.sandbox.restrict() { return 126 }
-    awl.sys.write_all(1, "ready\n") ?? return 1
+// place, then waits for its stdin to close (bawl gone, or stop()).
+pub fn hold_main() -> u8 needs { bawl.os.Os } {
+    let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0)
+    if !bawl.sandbox.restrict() { return 126 }
+    bawl.sys.write_all(1, "ready\n") ?? return 1
     let b: [u8; 256] = [0; 256]
     loop {
-        // (awl.sys.read retries EINTR itself: every other error ends it)
-        let r = awl.sys.read(0, mut b) ?? return 0
+        // (bawl.sys.read retries EINTR itself: every other error ends it)
+        let r = bawl.sys.read(0, mut b) ?? return 0
         if r == 0 { return 0 }
     }
-    awl.bytes.never()
+    bawl.bytes.never()
 }
 
 /// `forward`'s queue: at most this much input the command has not taken yet.
@@ -978,14 +978,14 @@ priv const queue_cap: u64 = 268435456
 // Never returns.
 // The framed input's child (exec_main `f`): the frames on stdin into `out_fd`, the command's
 // stdin. Stdin is read all the time and what the command has not taken yet is kept (up to
-// 256 MB, then its input ends early): Docker passes on stdin's end, awl's lifeline, only after
+// 256 MB, then its input ends early): Docker passes on stdin's end, bawl's lifeline, only after
 // what came before it, so a command that stops reading must not stop this child reading.
 // (What goes out is copied from the queue 65536 bytes at a time: the pipe is non-blocking.)
-priv fn forward(out_fd: i32) needs { awl.os.Os } {
+priv fn forward(out_fd: i32) needs { bawl.os.Os } {
     let out = out_fd
-    let _ = awl.os.L.fcntl(out, awl.os.F_SETFL, awl.os.O_WRONLY | awl.os.O_NONBLOCK)
-    let q = awl.os.L.mmap(0, queue_cap, awl.os.PROT_READ | awl.os.PROT_WRITE, awl.os.MAP_PRIVATE | awl.os.MAP_ANONYMOUS | awl.os.MAP_NORESERVE, -1, 0)
-    if q == awl.os.MAP_FAILED { awl.os.L.exit_now(0) }
+    let _ = bawl.os.L.fcntl(out, bawl.os.F_SETFL, bawl.os.O_WRONLY | bawl.os.O_NONBLOCK)
+    let q = bawl.os.L.mmap(0, queue_cap, bawl.os.PROT_READ | bawl.os.PROT_WRITE, bawl.os.MAP_PRIVATE | bawl.os.MAP_ANONYMOUS | bawl.os.MAP_NORESERVE, -1, 0)
+    if q == bawl.os.MAP_FAILED { bawl.os.L.exit_now(0) }
     let head: u64 = 0 // q[head..tail]: input the command has not taken yet
     let tail: u64 = 0
     let hdr: [u8; 4] = [0; 4]
@@ -996,40 +996,40 @@ priv fn forward(out_fd: i32) needs { awl.os.Os } {
     let w: Vec<u8> = Vec.filled(65536, 0)
     while true {
         if out >= 0 && ended && head == tail {
-            awl.sys.close(out)
+            bawl.sys.close(out)
             out = -1
         }
-        let pf: [awl.os.PollFd; 2] = [
-            awl.os.PollFd.in_(0),
-            awl.os.PollFd { fd: if out >= 0 && head < tail { out } else { -1 }, events: awl.os.POLLOUT, revents: 0 },
+        let pf: [bawl.os.PollFd; 2] = [
+            bawl.os.PollFd.in_(0),
+            bawl.os.PollFd { fd: if out >= 0 && head < tail { out } else { -1 }, events: bawl.os.POLLOUT, revents: 0 },
         ]
-        if awl.os.L.poll(mut pf, -1) < 0 { continue }
+        if bawl.os.L.poll(mut pf, -1) < 0 { continue }
         if pf[1].revents != 0 {
             let k = std.num.min(tail - head, w.len())
-            awl.os.L.mem_read(q + head, mut w[0..k])
-            let rc = awl.os.L.write(out, w[0..k])
-            let e = awl.os.e(rc)
+            bawl.os.L.mem_read(q + head, mut w[0..k])
+            let rc = bawl.os.L.write(out, w[0..k])
+            let e = bawl.os.e(rc)
             if e == 0 {
                 head += rc.to_u64()
                 if head == tail {
                     head = 0
                     tail = 0
                 }
-            } else if e != awl.os.EAGAIN && e != awl.os.EINTR { // the command closed its input: what is left goes nowhere
-                awl.sys.close(out)
+            } else if e != bawl.os.EAGAIN && e != bawl.os.EINTR { // the command closed its input: what is left goes nowhere
+                bawl.sys.close(out)
                 out = -1
                 head = 0
                 tail = 0
             }
         }
         if pf[0].revents == 0 { continue }
-        let r = awl.sys.read(0, mut b) ?? 0
-        if r == 0 { awl.os.L.exit_now(0) } // the lifeline closed: awl is gone
+        let r = bawl.sys.read(0, mut b) ?? 0
+        if r == 0 { bawl.os.L.exit_now(0) } // the lifeline closed: bawl is gone
         let d: u64 = 0
         while d < r && !ended {
             if got < 4 {
                 let k = std.num.min(4 - got, r - d)
-                awl.bytes.copy(mut hdr[got..got + k], b[d..d + k])
+                bawl.bytes.copy(mut hdr[got..got + k], b[d..d + k])
                 got += k
                 d += k
                 if got < 4 { break }
@@ -1043,11 +1043,11 @@ priv fn forward(out_fd: i32) needs { awl.os.Os } {
                     ended = true
                     head = 0
                     tail = 0
-                    awl.sys.close(out)
+                    bawl.sys.close(out)
                     out = -1
                     break
                 }
-                awl.os.L.mem_write(q + tail, b[d..d + k])
+                bawl.os.L.mem_write(q + tail, b[d..d + k])
                 tail += k
             }
             left -= k
@@ -1057,128 +1057,128 @@ priv fn forward(out_fd: i32) needs { awl.os.Os } {
     }
 }
 
-// `awl sandbox-exec FLAGS -- argv...`: `args` is what follows
-// "sandbox-exec" (awl.sys.os_args()[2..]), `envp` the process's environment.
+// `bawl sandbox-exec FLAGS -- argv...`: `args` is what follows
+// "sandbox-exec" (bawl.sys.os_args()[2..]), `envp` the process's environment.
 // The seccomp filter and no_new_privs of the bubblewrap sandbox's commands, then argv as a child in
 // its own process group. FLAGS: `p` print its pid (the first line of stdout, before it runs), `l`
 // stdin is the lifeline: the command gets /dev/null and the group is killed when stdin closes, `f`
 // with `l`: the command's input comes first on stdin, in frames (exec_client). Exits with the
 // command's status.
-pub fn exec_main(args: [Vec<u8>], envp: awl.sys.Args) -> u8 needs { awl.os.Os } {
-    if args.len() < 3 || !awl.bytes.eql(args[1], "--") {
-        awl.sys.show(.err, "usage: awl sandbox-exec FLAGS -- COMMAND...\n")
+pub fn exec_main(args: [Vec<u8>], envp: bawl.sys.Args) -> u8 needs { bawl.os.Os } {
+    if args.len() < 3 || !bawl.bytes.eql(args[1], "--") {
+        bawl.sys.show(.err, "usage: bawl sandbox-exec FLAGS -- COMMAND...\n")
         return 2
     }
-    let life = awl.bytes.index_of_scalar(args[0], 'l').is_some()
-    let framed = life && awl.bytes.index_of_scalar(args[0], 'f').is_some()
-    let show = awl.bytes.index_of_scalar(args[0], 'p').is_some()
-    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // a command may not ptrace its runner
-    if !awl.sandbox.restrict() { return 126 }
-    let sync = awl.os.Pipe.none()
-    if show && awl.os.L.pipe2(mut sync, awl.os.O_CLOEXEC) != 0 { return 126 }
+    let life = bawl.bytes.index_of_scalar(args[0], 'l').is_some()
+    let framed = life && bawl.bytes.index_of_scalar(args[0], 'f').is_some()
+    let show = bawl.bytes.index_of_scalar(args[0], 'p').is_some()
+    let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // a command may not ptrace its runner
+    if !bawl.sandbox.restrict() { return 126 }
+    let sync = bawl.os.Pipe.none()
+    if show && bawl.os.L.pipe2(mut sync, bawl.os.O_CLOEXEC) != 0 { return 126 }
     // framed: a child takes the input out of the frames into a pipe (the command's stdin); it
     // ends when stdin closes, and that is the lifeline (`watch`)
-    let data = awl.os.Pipe.none()
-    let done = awl.os.Pipe.none()
+    let data = bawl.os.Pipe.none()
+    let done = bawl.os.Pipe.none()
     let watch: i32 = 0
     if framed {
-        if awl.os.L.pipe2(mut data, awl.os.O_CLOEXEC) != 0 || awl.os.L.pipe2(mut done, awl.os.O_CLOEXEC) != 0 { return 126 }
-        let me = awl.os.L.getpid()
-        let fw = awl.os.L.fork()
+        if bawl.os.L.pipe2(mut data, bawl.os.O_CLOEXEC) != 0 || bawl.os.L.pipe2(mut done, bawl.os.O_CLOEXEC) != 0 { return 126 }
+        let me = bawl.os.L.getpid()
+        let fw = bawl.os.L.fork()
         if fw < 0 { return 126 }
         if fw == 0 {
-            awl.sys.die_with(me, awl.os.SIGKILL)
-            awl.sys.close(data.r)
-            awl.sys.close(done.r)
+            bawl.sys.die_with(me, bawl.os.SIGKILL)
+            bawl.sys.close(data.r)
+            bawl.sys.close(done.r)
             block_pipe() // a command that stops reading its input is no reason to end
             forward(data.w)
         }
-        awl.sys.close(data.w)
-        awl.sys.close(done.w)
+        bawl.sys.close(data.w)
+        bawl.sys.close(done.w)
         watch = done.r
     }
-    // (built before the fork; the path whole, where awl.sys.execve would cut it at 4095 bytes)
+    // (built before the fork; the path whole, where bawl.sys.execve would cut it at 4095 bytes)
     let path = args[2].clone()
     path.push(0)
-    let argv = awl.sys.envp_args(args[2..])
-    let owner = awl.os.L.getpid()
-    let child = awl.os.L.fork()
+    let argv = bawl.sys.envp_args(args[2..])
+    let owner = bawl.os.L.getpid()
+    let child = bawl.os.L.fork()
     if child < 0 { return 126 }
     if child == 0 {
-        let _ = awl.os.L.setpgid(0, 0)
-        awl.sys.die_with(owner, awl.os.SIGKILL)
+        let _ = bawl.os.L.setpgid(0, 0)
+        bawl.sys.die_with(owner, bawl.os.SIGKILL)
         if framed {
-            let _ = awl.os.L.dup2(data.r, 0)
+            let _ = bawl.os.L.dup2(data.r, 0)
         } else if life {
-            let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDONLY, 0)
-            let _ = awl.os.L.dup2(devnull, 0)
-            if devnull > 2 { let _ = awl.os.L.close(devnull) }
+            let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDONLY, 0)
+            let _ = bawl.os.L.dup2(devnull, 0)
+            if devnull > 2 { let _ = bawl.os.L.close(devnull) }
         }
         if show {
-            awl.sys.close(sync.w)
+            bawl.sys.close(sync.w)
             let x: [u8; 1] = [0; 1]
-            let _ = try awl.sys.read(sync.r, mut x)
-            awl.sys.close(sync.r)
+            let _ = try bawl.sys.read(sync.r, mut x)
+            bawl.sys.close(sync.r)
         }
-        let _ = awl.os.L.execve(path, argv.blob, envp.blob)
+        let _ = bawl.os.L.execve(path, argv.blob, envp.blob)
         let cut = args[2][0..std.num.min(args[2].len(), 400)]
-        awl.sys.show(.err, awl.buf.format("awl: {s}: not found in the sandbox image\n", [.S(cut)]))
-        awl.os.L.exit_now(127)
+        bawl.sys.show(.err, bawl.buf.format("bawl: {s}: not found in the sandbox image\n", [.S(cut)]))
+        bawl.os.L.exit_now(127)
     }
-    if data.r >= 0 { awl.sys.close(data.r) }
+    if data.r >= 0 { bawl.sys.close(data.r) }
     if show {
-        awl.sys.close(sync.r)
-        awl.sys.give(1, awl.buf.format("{d}\n", [.U(child.to_u64())]))
-        let _ = try awl.sys.write_all(sync.w, "x")
-        awl.sys.close(sync.w)
+        bawl.sys.close(sync.r)
+        bawl.sys.give(1, bawl.buf.format("{d}\n", [.U(child.to_u64())]))
+        let _ = try bawl.sys.write_all(sync.w, "x")
+        bawl.sys.close(sync.w)
     }
     if life {
-        let pfd = awl.os.L.pidfd_open(child, 0)
+        let pfd = bawl.os.L.pidfd_open(child, 0)
         if pfd < 0 { pfd = -1 }
         let open = true
         loop {
-            let pf: [awl.os.PollFd; 2] = [awl.os.PollFd.in_(if open { watch } else { -1 }), awl.os.PollFd.in_(pfd)]
-            let _ = awl.os.L.poll(mut pf, if pfd < 0 { 200 } else { -1 })
+            let pf: [bawl.os.PollFd; 2] = [bawl.os.PollFd.in_(if open { watch } else { -1 }), bawl.os.PollFd.in_(pfd)]
+            let _ = bawl.os.L.poll(mut pf, if pfd < 0 { 200 } else { -1 })
             if pf[1].revents != 0 { break }
             if pfd < 0 {
                 let st: i32 = 0
-                if awl.os.L.wait4(child, mut st, 1, 0) == child { return code(st) } // WNOHANG
+                if bawl.os.L.wait4(child, mut st, 1, 0) == child { return code(st) } // WNOHANG
             }
             if open && pf[0].revents != 0 {
                 let b: [u8; 64] = [0; 64]
-                let r = awl.sys.read(watch, mut b) ?? 0
-                if r == 0 { // awl's waiter is gone: so is the command, with what it started
-                    // TERM first, as awl gives its jobs when it exits, then KILL
-                    let _ = awl.os.L.kill(-child, awl.os.SIGTERM)
-                    let _ = awl.os.L.kill(child, awl.os.SIGTERM)
+                let r = bawl.sys.read(watch, mut b) ?? 0
+                if r == 0 { // bawl's waiter is gone: so is the command, with what it started
+                    // TERM first, as bawl gives its jobs when it exits, then KILL
+                    let _ = bawl.os.L.kill(-child, bawl.os.SIGTERM)
+                    let _ = bawl.os.L.kill(child, bawl.os.SIGTERM)
                     if pfd >= 0 {
-                        let pw: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(pfd)]
-                        let _ = awl.os.L.poll(mut pw, 500)
+                        let pw: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(pfd)]
+                        let _ = bawl.os.L.poll(mut pw, 500)
                     }
-                    let _ = awl.os.L.kill(-child, awl.os.SIGKILL)
-                    let _ = awl.os.L.kill(child, awl.os.SIGKILL)
+                    let _ = bawl.os.L.kill(-child, bawl.os.SIGKILL)
+                    let _ = bawl.os.L.kill(child, bawl.os.SIGKILL)
                     open = false
                 }
             }
         }
     }
     let st: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(child, mut st, 0, 0)) == awl.os.EINTR {}
+    while bawl.os.e32(bawl.os.L.wait4(child, mut st, 0, 0)) == bawl.os.EINTR {}
     code(st)
 }
 
-priv fn read_full(fd: i32, mut buf: [u8]) -> bool needs { awl.os.Os } {
+priv fn read_full(fd: i32, mut buf: [u8]) -> bool needs { bawl.os.Os } {
     let n: u64 = 0
     while n < buf.len() {
-        let r = awl.sys.read(fd, mut buf[n..]) ?? return false
+        let r = bawl.sys.read(fd, mut buf[n..]) ?? return false
         if r == 0 { return false }
         n += r
     }
     true
 }
 
-priv fn block_pipe() needs { awl.os.Os } {
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, awl.os.SigSet.of([awl.os.SIGPIPE]), 0)
+priv fn block_pipe() needs { bawl.os.Os } {
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, bawl.os.SigSet.of([bawl.os.SIGPIPE]), 0)
 }
 
 priv fn code(st: i32) -> u8 { (if st & 127 == 0 { (st >> 8) & 255 } else { 128 + (st & 127) }).to_u8() }

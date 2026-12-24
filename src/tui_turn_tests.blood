@@ -1,44 +1,44 @@
 /// Tests of src/tui_turn.blood: the type-ahead
 /// keys, the queue and the turn's end, on a state without a terminal.
-namespace awl.tui
+namespace bawl.tui
 
 test "pasted bytes are text: only the end marker, whole or in pieces, ends a paste" {
     let p = Paste {}
-    let got = awl.buf.Buf.init(4096)
+    let got = bawl.buf.Buf.init(4096)
     let in_ = "a\rb\r\nc\n\td\x03\x04\x7f\x1b[A\x1b\x1b[20x\x1b[201"
-    for c in awl.bytes.b(in_) {
-        let n = p.feed(c) ?? awl.bytes.never()
+    for c in bawl.bytes.b(in_) {
+        let n = p.feed(c) ?? bawl.bytes.never()
         got.add(p.b[0..n])
     }
-    assert awl.bytes.eql(got.items(), "a\nb\nc\n\td[A[20x")
+    assert bawl.bytes.eql(got.items(), "a\nb\nc\n\td[A[20x")
     assert p.feed('~') == .None
     assert p.m == 0
 }
 
 /// An App whose input functions find no terminal: fd 0 of a test is not one, and `key` only polls it
 /// for Enter and Tab with nothing behind them.
-priv fn type_keys(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
+priv fn type_keys(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
     for i in 0..s.len() { key(mut a, s[i], s[i + 1..]) }
 }
 
 test "type-ahead: text, pastes, escapes and what is left for the editor" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        a.tui.ed.hist = awl.buf.Buf.init(4096)
+        a.tui.ed.hist = bawl.buf.Buf.init(4096)
         a.tui.hist_on = false
         type_keys(mut a, "h\u{e9}llo\x7f\x7f\x7f\x7f")
-        assert awl.bytes.eql(a.tui.draft_mem.items(), "h") && a.ui.draft_changed
+        assert bawl.bytes.eql(a.tui.draft_mem.items(), "h") && a.ui.draft_changed
         type_keys(mut a, "x\x15ab\ncd\rrest") // Ctrl-U; a CR with text behind it is a newline of a paste
-        assert awl.bytes.eql(a.tui.draft_mem.items(), "ab\ncd\nrest")
+        assert bawl.bytes.eql(a.tui.draft_mem.items(), "ab\ncd\nrest")
         type_keys(mut a, "\x15a\r\nb") // CR LF is one newline
-        assert awl.bytes.eql(a.tui.draft_mem.items(), "a\nb")
+        assert bawl.bytes.eql(a.tui.draft_mem.items(), "a\nb")
         type_keys(mut a, "\x15\x1b[200~p\x03q\x1b[A\r\x1b[201~z\x1b\r")
-        assert awl.bytes.eql(a.tui.draft_mem.items(), "pq[A\nz\n") && !a.tui.ta_paste && a.tui.esc == .none
+        assert bawl.bytes.eql(a.tui.draft_mem.items(), "pq[A\nz\n") && !a.tui.ta_paste && a.tui.esc == .none
         type_keys(mut a, "\x1b[A\x1bOH\x1b[3")
-        assert awl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H") && a.tui.esc == .seq && a.tui.seq_n == 1
+        assert bawl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H") && a.tui.esc == .seq && a.tui.seq_n == 1
         type_keys(mut a, "~\x1b[I")
-        assert awl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H\x1b[3~") && a.agents.focus == .in_
+        assert bawl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H\x1b[3~") && a.agents.focus == .in_
         type_keys(mut a, "\x1b[O\x1b[D")
         assert a.agents.focus == .out && !a.tui.want_dash // a draft: ← is the editor's
         a.tui.have_editor = true
@@ -51,19 +51,19 @@ test "type-ahead: text, pastes, escapes and what is left for the editor" {
         for _ in 0..100 { replay_add(mut a, "\x1b[C") }
         assert a.tui.replay_n == 256
         type_keys(mut a, "\x1b[12345678901234567890m") // longer than the 16 bytes kept
-        assert a.tui.seq_n == 21 && awl.bytes.eql(a.tui.ta_seq, "1234567890123456")
+        assert a.tui.seq_n == 21 && bawl.bytes.eql(a.tui.ta_seq, "1234567890123456")
     }
 }
 
 test "the queue: messages join, a command waits for the turn's end, what does not fit stays" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let a = awl.app.App.new()
-        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), awl.buf.format("HOME={s}", [.S(d)])]
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), bawl.buf.format("HOME={s}", [.S(d)])]
         a.ui.quiet = true
         a.tui.hist_on = true
-        a.tui.ed.hist = awl.buf.Buf.init(4096)
+        a.tui.ed.hist = bawl.buf.Buf.init(4096)
         add_draft(mut a, "  \n ")
         queue_draft(mut a)
         assert a.tui.q_count == 0 && a.tui.draft_mem.len() == 4
@@ -72,16 +72,16 @@ test "the queue: messages join, a command waits for the turn's end, what does no
         queue_draft(mut a)
         add_draft(mut a, "/two\nlines")
         queue_draft(mut a)
-        assert a.tui.q_count == 2 && awl.bytes.eql(a.tui.q_mem.items(), "one\n\n/two\nlines") && a.tui.draft_mem.len() == 0
+        assert a.tui.q_count == 2 && bawl.bytes.eql(a.tui.q_mem.items(), "one\n\n/two\nlines") && a.tui.draft_mem.len() == 0
         add_draft(mut a, "!ls ")
         queue_draft(mut a)
-        assert awl.bytes.eql(a.tui.cmd, "!ls") && awl.bytes.eql(a.ui.held, "!ls") && a.tui.q_count == 2
-        let t = take_queued(mut a) ?? awl.sys.unreachable_()
-        assert awl.bytes.eql(t, "one\n\n/two\nlines") && a.tui.q_count == 0 && a.tui.q_mem.len() == 0
+        assert bawl.bytes.eql(a.tui.cmd, "!ls") && bawl.bytes.eql(a.ui.held, "!ls") && a.tui.q_count == 2
+        let t = take_queued(mut a) ?? bawl.sys.unreachable_()
+        assert bawl.bytes.eql(t, "one\n\n/two\nlines") && a.tui.q_count == 0 && a.tui.q_mem.len() == 0
         assert take_queued(mut a) == .None
-        assert awl.bytes.eql(held_command(mut a), "!ls") && a.tui.cmd.len() == 0
-        assert awl.bytes.eql(a.tui.ed.hist.items(), "one\n\n/two\nlines\0!ls\0")
-        add_draft(mut a, awl.golden.rep("x", 1025)) // no room for a command this long: it is a message
+        assert bawl.bytes.eql(held_command(mut a), "!ls") && a.tui.cmd.len() == 0
+        assert bawl.bytes.eql(a.tui.ed.hist.items(), "one\n\n/two\nlines\0!ls\0")
+        add_draft(mut a, bawl.golden.rep("x", 1025)) // no room for a command this long: it is a message
         a.tui.draft_mem.set(0, '/')
         queue_draft(mut a)
         assert a.tui.q_count == 1 && a.tui.cmd.len() == 0
@@ -89,25 +89,25 @@ test "the queue: messages join, a command waits for the turn's end, what does no
         assert a.tui.q_mem.len() == input_cap
         add_draft(mut a, "more")
         queue_draft(mut a)
-        assert a.tui.q_count == 1 && awl.bytes.eql(a.tui.draft_mem.items(), "more")
+        assert a.tui.q_count == 1 && bawl.bytes.eql(a.tui.draft_mem.items(), "more")
     }
 }
 
 /// Asks about a command on a pty of its own, answers with the keys of `keys` one after the other, each
 /// 200 ms after the last; the answer's code (`yes` 0, `no` 1, `always` 2, `cancel` 3), and what was drawn.
-priv struct Asked { pub code: i32, pub shown: awl.buf.Buf }
-priv fn asked_on_pty(mode: awl.tools.Mode, keys: [[u8]], want: (awl.app.App) -> bool) -> Option<Asked> needs { awl.os.Os } {
-    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+priv struct Asked { pub code: i32, pub shown: bawl.buf.Buf }
+priv fn asked_on_pty(mode: bawl.tools.Mode, keys: [[u8]], want: (bawl.app.App) -> bool) -> Option<Asked> needs { bawl.os.Os } {
+    let pty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
     if pty < 0 { return .None } // no ptys here
     let far = c_far_end(pty)
-    let ws = awl.os.Winsize { row: 30, col: 100, xpixel: 0, ypixel: 0 }
-    let _ = awl.os.L.ioctl_winsize(pty, awl.os.TIOCSWINSZ, mut ws)
-    let pid = awl.os.L.fork()
+    let ws = bawl.os.Winsize { row: 30, col: 100, xpixel: 0, ypixel: 0 }
+    let _ = bawl.os.L.ioctl_winsize(pty, bawl.os.TIOCSWINSZ, mut ws)
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        for fd in [0i32, 1, 2] { let _ = awl.os.L.dup2(far, fd) }
-        awl.sys.close(far)
-        awl.sys.close(pty)
-        let a = awl.app.App.new()
+        for fd in [0i32, 1, 2] { let _ = bawl.os.L.dup2(far, fd) }
+        bawl.sys.close(far)
+        bawl.sys.close(pty)
+        let a = bawl.app.App.new()
         a.sys.envp = [b"HOME=/nonexistent".to_vec(), b"PATH=/nonexistent".to_vec()]
         a.ui.color = true
         a.ui.no_color = true
@@ -115,31 +115,31 @@ priv fn asked_on_pty(mode: awl.tools.Mode, keys: [[u8]], want: (awl.app.App) -> 
         a.tools.ask_text = b"cargo build -r".to_vec()
         a.tools.ask_command = b"cargo build -r".to_vec()
         a.tools.ask_why = b"It asks.".to_vec()
-        awl.ui.start_turn(mut a) // the keys are drawn in the area of a running turn
+        bawl.ui.start_turn(mut a) // the keys are drawn in the area of a running turn
         let r = ask_user(mut a)
-        if a.tui.asking || awl.ui.asking(a) || !want(a) { awl.os.L.exit_now(9) }
-        awl.os.L.exit_now(match r { .yes => 0, .no => 1, .always => 2, .cancel => 3 })
+        if a.tui.asking || bawl.ui.asking(a) || !want(a) { bawl.os.L.exit_now(9) }
+        bawl.os.L.exit_now(match r { .yes => 0, .no => 1, .always => 2, .cancel => 3 })
     }
-    awl.sys.close(far)
-    let o = Asked { code: -1, shown: awl.buf.Buf.init(1 << 20) }
-    while awl.bytes.index_of(o.shown.items(), "stop").is_none() { // the question is up with its keys
-        if (awl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) == 0 { break }
+    bawl.sys.close(far)
+    let o = Asked { code: -1, shown: bawl.buf.Buf.init(1 << 20) }
+    while bawl.bytes.index_of(o.shown.items(), "stop").is_none() { // the question is up with its keys
+        if (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) == 0 { break }
     }
     for k in keys {
-        awl.sys.sleep_ns(200 * awl.sys.ns_per_ms)
-        let _ = try awl.sys.write_all(pty, k)
+        bawl.sys.sleep_ns(200 * bawl.sys.ns_per_ms)
+        let _ = try bawl.sys.write_all(pty, k)
     }
-    while (awl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) > 0 {}
-    awl.sys.close(pty)
-    o.code = awl.os.WEXITSTATUS(awl.sys.wait_pid(pid))
+    while (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) > 0 {}
+    bawl.sys.close(pty)
+    o.code = bawl.os.WEXITSTATUS(bawl.sys.wait_pid(pid))
     return .Some(move o)
 }
 
 test "a question: one key answers, more than one at once is text for the prompt" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let one: [[u8]; 1] = ["y"]
         let r = asked_on_pty(.ask, one, { x => x.tui.draft_mem.len() == 0 }) ?? return
-        assert r.code == 0 && awl.bytes.index_of(r.shown.items(), "allow every `cargo build` command in this session").is_some()
+        assert r.code == 0 && bawl.bytes.index_of(r.shown.items(), "allow every `cargo build` command in this session").is_some()
         one = ["N"]
         r = asked_on_pty(.ask, one, { _ => true }) ?? return
         assert r.code == 1
@@ -148,13 +148,13 @@ test "a question: one key answers, more than one at once is text for the prompt"
         assert r.code == 3
         one = ["a"]
         r = asked_on_pty(.edits, one, { _ => true }) ?? return
-        assert r.code == 2 && awl.bytes.index_of(r.shown.items(), "mode is now Auto: nothing in the project asks from here on").is_some()
+        assert r.code == 2 && bawl.bytes.index_of(r.shown.items(), "mode is now Auto: nothing in the project asks from here on").is_some()
         one = ["p"]
-        r = asked_on_pty(.auto, one, { x => x.tools.prefixes.len() == 1 && awl.bytes.eql(x.tools.prefixes[0], "cargo build") }) ?? return
-        assert r.code == 0 && awl.bytes.index_of(r.shown.items(), "`cargo build` runs without asking from now on").is_some()
+        r = asked_on_pty(.auto, one, { x => x.tools.prefixes.len() == 1 && bawl.bytes.eql(x.tools.prefixes[0], "cargo build") }) ?? return
+        assert r.code == 0 && bawl.bytes.index_of(r.shown.items(), "`cargo build` runs without asking from now on").is_some()
         // a paste, whole or not bracketed, an arrow and a letter that is no answer: none of them answers
         let five: [[u8]; 5] = ["\x1b[200~y\ny\x1b[201~", "yes", "\x1b[D", "x", "n"]
-        r = asked_on_pty(.ask, five, { x => awl.bytes.eql(x.tui.draft_mem.items(), "y\nyyes") && !x.tui.want_dash }) ?? return
-        assert r.code == 1 && awl.bytes.index_of(r.shown.items(), "text kept for the prompt · answer with one key").is_some()
+        r = asked_on_pty(.ask, five, { x => bawl.bytes.eql(x.tui.draft_mem.items(), "y\nyyes") && !x.tui.want_dash }) ?? return
+        assert r.code == 1 && bawl.bytes.index_of(r.shown.items(), "text kept for the prompt · answer with one key").is_some()
     }
 }

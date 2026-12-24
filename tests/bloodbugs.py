@@ -2,7 +2,7 @@
 """Code that Blood compiles and then runs wrong, without a word: open issues of github.com/anomalyco/blood.
 
 tests/lint.sh runs it on src/. It reads lines, not the program, so it finds the plain forms only. When an issue is
-closed in a release awl is on, its line here goes. Usage: bloodbugs.py FILE...
+closed in a release bawl is on, its line here goes. Usage: bloodbugs.py FILE...
 """
 import re
 import sys

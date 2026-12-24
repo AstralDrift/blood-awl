@@ -6,15 +6,15 @@
 #
 # One round = every harness on every model once, one attempt per task (sweep.sh tb, TB_K=1). Rounds interleave
 # the arms, so a night cut short still leaves about the same number of attempts per arm. Settings are the same for
-# every arm: one awl build, reasoning TB_REASONING (default xhigh; the proxy sets it on every request), window 131072.
+# every arm: one bawl build, reasoning TB_REASONING (default xhigh; the proxy sets it on every request), window 131072.
 #   ROUNDS (default 3)   MODELS (recipe ids)   TASKS (task names; default: the hard 10 of 2026-12-11)
-#   HARNESSES (default "awl"; e.g. "awl pi opencode"): each harness runs every model in every round, and the
+#   HARNESSES (default "bawl"; e.g. "bawl pi opencode"): each harness runs every model in every round, and the
 #   order rotates by one each round so no harness always gets the same hour of the night.
 #   STALL_MIN (default 20): no model traffic and no new file in the job for this long stops that arm's run
 #   (only the Harbor process of that job is interrupted). An arm (harness on model) whose run ends with no
 #   scored trial or no answered model request is dropped from later rounds; one whose model did not start is not.
 #   The report at the end (also printed when the script is stopped) lists every job of the night.
-# Start:  cd arena && setsid nohup systemd-inhibit --what=sleep:idle --why="awl overnight" ./overnight.sh \
+# Start:  cd arena && setsid nohup systemd-inhibit --what=sleep:idle --why="bawl overnight" ./overnight.sh \
 #           > results/overnight-$(date +%m%d-%H%M).log 2>&1 < /dev/null &
 # Stop:   pkill -f 'arena/overnight.sh|\./overnight.sh'; pkill -INT -f 'bin/harbor run'   (sweep.sh stops the model;
 #         in this order, or the script starts the next arm when Harbor ends)
@@ -24,7 +24,7 @@ cd "$HERE" || exit 2
 ROUNDS=${ROUNDS:-3}
 export TB_REASONING=${TB_REASONING:-xhigh}
 STALL_MIN=${STALL_MIN:-20}
-read -r -a HARNESSES <<<"${HARNESSES:-awl}"
+read -r -a HARNESSES <<<"${HARNESSES:-bawl}"
 read -r -a MODELS <<<"${MODELS:-qwen4-35b-a3b.llamacpp.128k.rtx-4090-24gb qwen4-35b-a3b-gsq-iq3s.llamacpp.128k.rtx-4090-24gb swift-qwen4-35b-a3b-gsq-iq3s.llamacpp.256k.rtx-4090-24gb}"
 TASKS=${TASKS:-gcode-to-text sanitize-git-repo query-optimize largest-eigenval polyglot-c-py openssl-selfsigned-cert build-cython-ext cobol-modernization overfull-hbox git-multibranch}
 JOBS=$HERE/results/tb/jobs
@@ -35,8 +35,8 @@ STAMP='[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]' # tb.sh names a job 
 
 preflight() {
   local bad=0 r n
-  # tb.sh would name the jobs awl-MODE-RECIPE, and the watchdog and the dead-arm test would look elsewhere
-  [ -z "${AWL_CTX_MODE:-}" ] || { echo "preflight: AWL_CTX_MODE is set ($AWL_CTX_MODE); unset it"; bad=1; }
+  # tb.sh would name the jobs bawl-MODE-RECIPE, and the watchdog and the dead-arm test would look elsewhere
+  [ -z "${BAWL_CTX_MODE:-}" ] || { echo "preflight: BAWL_CTX_MODE is set ($BAWL_CTX_MODE); unset it"; bad=1; }
   for r in "${MODELS[@]}"; do
     jq -e --arg r "$r" '.hardware[]?.recipes[]? | select(.id == $r)' "$RECIPES" >/dev/null ||
       { echo "preflight: recipe not in recipes.json: $r"; bad=1; }
@@ -50,7 +50,7 @@ preflight() {
     [ -d "$HERE/results/tb/tb2/terminal-bench/$r" ] || { echo "preflight: no such task: $r"; bad=1; }
   done
   (cd "$HERE/.." && ./dev build) ||
-    { echo "preflight: awl does not build"; bad=1; }
+    { echo "preflight: bawl does not build"; bad=1; }
   return $bad
 }
 
@@ -107,7 +107,7 @@ watchdog() { # $1 = HARNESS-RECIPE: stop its harbor when neither the proxy log n
   start=$(date +%s)
   while :; do
     read -rt 60 -u "$tick"
-    # no harbor yet (model load, warm-up, awl build) or any more: the clock starts when harbor does
+    # no harbor yet (model load, warm-up, bawl build) or any more: the clock starts when harbor does
     pgrep -f "$(harbor_of "$r")" >/dev/null || { start=$(date +%s); continue; }
     j=$(jobs_of "$r" | xargs -r -d '\n' ls -td | head -1)
     last=$(newest "$PROXYLOG/$r.jsonl" "$PROXYLOG/$r.active" ${j:+"$j"})
@@ -121,9 +121,9 @@ watchdog() { # $1 = HARNESS-RECIPE: stop its harbor when neither the proxy log n
 }
 
 n_tasks=$(wc -w <<<"$TASKS")
-echo "overnight: $ROUNDS rounds x ${#HARNESSES[@]} harnesses (${HARNESSES[*]}) x ${#MODELS[@]} models x $n_tasks tasks, awl $(git -C "$HERE/.." rev-parse --short HEAD), reasoning $TB_REASONING"
+echo "overnight: $ROUNDS rounds x ${#HARNESSES[@]} harnesses (${HARNESSES[*]}) x ${#MODELS[@]} models x $n_tasks tasks, bawl $(git -C "$HERE/.." rev-parse --short HEAD), reasoning $TB_REASONING"
 printf '  %s\n' "${MODELS[@]}"
-echo "  about $((ROUNDS * ${#HARNESSES[@]} * ${#MODELS[@]} * n_tasks * 47 / 10)) min at the 47 min per 10 tasks measured on 2026-12-11 (awl at medium; other harnesses and a higher effort differ)"
+echo "  about $((ROUNDS * ${#HARNESSES[@]} * ${#MODELS[@]} * n_tasks * 47 / 10)) min at the 47 min per 10 tasks measured on 2026-12-11 (bawl at medium; other harnesses and a higher effort differ)"
 preflight || { echo "overnight: preflight failed; nothing started"; exit 2; }
 [ "${1:-}" = --check ] && { echo "preflight ok; nothing started"; exit 0; }
 

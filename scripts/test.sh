@@ -11,7 +11,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"; export PATH
-[ -f src/buildinfo.blood ] || scripts/build.sh --gen
+scripts/build.sh --gen
 db=
 [ -z "${BLOOD_DB:-}" ] || db="--db $BLOOD_DB"
 # shellcheck disable=SC2086

@@ -1,14 +1,14 @@
 #!/bin/bash
-# Milliseconds per turn of `awl -p` over N turns that each run one sandboxed bash command,
+# Milliseconds per turn of `bawl -p` over N turns that each run one sandboxed bash command,
 # against the instant fake server. Prints one number.
-#   tests/turns.sh [AWL] [N] [COMMAND]       defaults: blood-out/awl 300 true
+#   tests/turns.sh [BAWL] [N] [COMMAND]       defaults: blood-out/bawl 300 true
 # A/B: alternate two binaries, both orders, several pairs; the machine is shared.
 set -eu
-AWL=$(realpath "${1:-blood-out/awl}")
+BAWL=$(realpath "${1:-blood-out/bawl}")
 N=${2:-300}
 CMD=${3:-true}
 HERE=$(cd "$(dirname "$0")" && pwd)
-unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_AGENTS AWL_CTX_MODE AWL_REASONING AWL_MODE AWL_SANDBOX
+unset BAWL_URL BAWL_MODEL BAWL_KEY BAWL_SYSTEM BAWL_MAX_STEPS BAWL_AGENTS BAWL_CTX_MODE BAWL_REASONING BAWL_MODE BAWL_SANDBOX
 export XDG_CONFIG_HOME=/nonexistent
 W=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
@@ -23,7 +23,7 @@ serve "$W/s.json" # not --keepalive: fake_sse.py sets no TCP_NODELAY, so a kept 
 mkdir "$W/p"
 cd "$W/p"
 t0=$(date +%s%N)
-XDG_STATE_HOME=$W/state AWL_MAX_STEPS=$((N + 5)) "$AWL" -p go >/dev/null 2>"$W/err"
+XDG_STATE_HOME=$W/state BAWL_MAX_STEPS=$((N + 5)) "$BAWL" -p go >/dev/null 2>"$W/err"
 t1=$(date +%s%N)
 got=$(wc -l <"$LOG")
 [ "$got" -eq $((N + 1)) ] || { echo "FAIL $got requests, want $((N + 1))" >&2; tail -3 "$W/err" >&2; exit 1; }

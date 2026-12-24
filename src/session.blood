@@ -1,4 +1,4 @@
-/// awl.session: sessions, one JSON message per line in ~/.local/state/awl/sessions/<utc>.jsonl.
+/// bawl.session: sessions, one JSON message per line in ~/.local/state/bawl/sessions/<utc>.jsonl.
 ///
 /// - The caps of the path, cwd and meta texts are `path_cap`, `cwd_cap`, `meta_cap`.
 /// - A function that writes into `mut buf: [u8]` returns the length (`Option<u64>` when there may
@@ -8,7 +8,7 @@
 /// - `new_file` is a cover of `make_file`, which also gives the path when no file could be made:
 ///   main names it in the "not being saved" note.
 /// - `Json` owns its texts; an optional field `x` is `x` + `has_x`.
-namespace awl.session
+namespace bawl.session
 
 pub const path_cap: u64 = 512
 pub const cwd_cap: u64 = 4096
@@ -20,12 +20,12 @@ pub struct State {
     /// Starts as ".".
     pub start_cwd: Vec<u8>
     pub start_meta: Vec<u8>
-    pub on_lost: awl.hooks.SessionLost = .None
+    pub on_lost: bawl.hooks.SessionLost = .None
     pub lost: bool = false
     /// the last write stopped inside a line
     pub torn: bool = false
-    pub on_start: awl.hooks.SessionStart = .None
-    pub rec: awl.buf.Buf
+    pub on_start: bawl.hooks.SessionStart = .None
+    pub rec: bawl.buf.Buf
     /// Lines in the session file: the next record is line `lines + 1`. A line's number never
     /// changes (the file is append-only), so the model and the view can cite it.
     pub lines: u32 = 0
@@ -44,15 +44,15 @@ pub struct State {
     pub new_file_next: u64 = 0
 }
 pub fn new_state() -> State {
-    State { path: [], start_cwd: std.bytes.of_str("."), start_meta: [], rec: awl.buf.Buf.init(1 << 16), view_path: [] }
+    State { path: [], start_cwd: std.bytes.of_str("."), start_meta: [], rec: bawl.buf.Buf.init(1 << 16), view_path: [] }
 }
 
 pub struct Usage { pub requests: u64 = 0, pub in_: u64 = 0, pub out: u64 = 0, pub cached: u64 = 0 }
 
 /// Where a message is: its line in the session file, and its body in the view (first line, line
-/// count). 0 = none. `todo`: the result of a todo call. `awl`: a user message awl wrote itself.
+/// count). 0 = none. `todo`: the result of a todo call. `bawl`: a user message bawl wrote itself.
 @derive(Copy, Eq)
-pub struct Rec { pub n: u32 = 0, pub at: u32 = 0, pub len: u32 = 0, pub todo: bool = false, pub awl: bool = false }
+pub struct Rec { pub n: u32 = 0, pub at: u32 = 0, pub len: u32 = 0, pub todo: bool = false, pub bawl: bool = false }
 
 /// What the view shows of a message. Views: a Msg lives inside one function (section 4.2).
 pub struct Call { pub name: [u8], pub args: [u8] }
@@ -65,7 +65,7 @@ pub struct NewFile { pub fd: i32, pub path: Vec<u8> }
 /// whose images read `[image]`.
 pub struct Content { pub v: Vec<u8> }
 
-/// One message line (awl.agent and awl.log use it too). An optional field `x` is `has_x` + `x`
+/// One message line (bawl.agent and bawl.log use it too). An optional field `x` is `has_x` + `x`
 /// (empty when absent or null).
 pub struct JsonFn { pub name: Vec<u8>, pub arguments: Vec<u8> }
 pub struct JsonCall { pub id: Vec<u8>, pub function: JsonFn }
@@ -91,27 +91,27 @@ pub struct Parser {
     pub n_out: u64 = 0
     /// the call the last tool result answers
     pub of_i: Option<u64> = .None
-    /// each call's id as a hash (awl.bytes.wyhash(0, id))
+    /// each call's id as a hash (bawl.bytes.wyhash(0, id))
     pub ids: [u64; 16] = [0; 16]
     pub sums: Vec<Vec<u8>>
     pub n_calls: u64 = 0
-    /// The result each call gets if its own never came (awl was killed while it ran): a request with a call and
+    /// The result each call gets if its own never came (bawl was killed while it ran): a request with a call and
     /// no result is refused by OpenAI, Anthropic and most others, so a resumed session could not go on.
     pub answered: [bool; 16] = [false; 16]
-    pub owed: awl.buf.Buf
+    pub owed: bawl.buf.Buf
     pub owed_at: [u64; 17] = [0; 17]
     /// the owed results of calls a later message showed will get none, one per line
-    pub due: awl.buf.Buf
+    pub due: bawl.buf.Buf
     /// The last tool result answers no open call (its call already has a result, or got an owed one, or never was):
-    /// a result written late by an awl still running, a resume of an older awl. Left out of the request, which a
+    /// a result written late by a bawl still running, a resume of an older bawl. Left out of the request, which a
     /// provider refuses with a result that follows no call of its own; the file and the view keep it.
     pub orphan: bool = false
-    /// the last assistant made more calls than are tracked (not awl's): its results pass, none owed
+    /// the last assistant made more calls than are tracked (not bawl's): its results pass, none owed
     pub wide: bool = false
 }
 
 /// The result a resumed session gives a call whose own is not in the file.
-pub const no_result: str = "[no result: awl was stopped (killed or crashed) before this call finished; it may have run in part or not at all. Check before running it again.]"
+pub const no_result: str = "[no result: bawl was stopped (killed or crashed) before this call finished; it may have run in part or not at all. Check before running it again.]"
 
 priv const LOCK_SH: i32 = 1
 priv const LOCK_EX: i32 = 2
@@ -132,19 +132,19 @@ pub struct Entry {
 // ---- records, files, the parser ----
 
 // The sessions folder into `buf`; its length.
-pub fn dir_path(a: awl.app.App, mut buf: [u8]) -> Option<u64> { dir(a, mut buf) }
+pub fn dir_path(a: bawl.app.App, mut buf: [u8]) -> Option<u64> { dir(a, mut buf) }
 
-priv fn dir(a: awl.app.App, mut buf: [u8]) -> Option<u64> {
-    if awl.sys.getenv_in(a.sys.envp, "XDG_STATE_HOME") is .Some(x) {
-        let n = awl.buf.buf_print(mut buf, "{s}/awl/sessions", [.S(x)]) ?? return .None
+priv fn dir(a: bawl.app.App, mut buf: [u8]) -> Option<u64> {
+    if bawl.sys.getenv_in(a.sys.envp, "XDG_STATE_HOME") is .Some(x) {
+        let n = bawl.buf.buf_print(mut buf, "{s}/bawl/sessions", [.S(x)]) ?? return .None
         return .Some(n)
     }
-    let home = awl.sys.getenv_in(a.sys.envp, "HOME") ?? return .None
-    let n = awl.buf.buf_print(mut buf, "{s}/.local/state/awl/sessions", [.S(home)]) ?? return .None
+    let home = bawl.sys.getenv_in(a.sys.envp, "HOME") ?? return .None
+    let n = bawl.buf.buf_print(mut buf, "{s}/.local/state/bawl/sessions", [.S(home)]) ?? return .None
     return .Some(n)
 }
 
-pub fn mkdirs(p: [u8]) needs { awl.os.Os } {
+pub fn mkdirs(p: [u8]) needs { bawl.os.Os } {
     let zb: [u8; 512] = [0; 512]
     let i: u64 = 1
     while i <= p.len() {
@@ -152,24 +152,24 @@ pub fn mkdirs(p: [u8]) needs { awl.os.Os } {
             i += 1
             continue
         }
-        let _ = awl.sys.z(mut zb, p[0..i])
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, zb, 448)
+        let _ = bawl.sys.z(mut zb, p[0..i])
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, zb, 448)
         i += 1
     }
 }
 
-/// The meta line (line 1) of the session files this process starts: awl's version, the model, the
+/// The meta line (line 1) of the session files this process starts: bawl's version, the model, the
 /// working directory. `cwd` stays last: `describe` matches the line's end. Set at startup and again
 /// when /model switches, so a later /new names the model in use.
 // Buf only: no OS. Always copies `cwd`.
-pub fn set_meta(mut a: awl.app.App, model: [u8], cwd: [u8]) {
-    let w = awl.buf.Buf.init(8192)
+pub fn set_meta(mut a: bawl.app.App, model: [u8], cwd: [u8]) {
+    let w = bawl.buf.Buf.init(8192)
     w.add("{\"awl\":\"")
-    w.add(awl.build_options.version)
+    w.add(bawl.build_options.version)
     w.add("\",\"model\":")
-    awl.buf.str_(mut w, model)
+    bawl.buf.str_(mut w, model)
     w.add(",\"cwd\":")
-    awl.buf.str_(mut w, cwd)
+    bawl.buf.str_(mut w, cwd)
     w.byte('}')
     let k = std.num.min(w.len(), meta_cap)
     a.session.start_meta = w.items()[0..k].to_vec()
@@ -178,27 +178,27 @@ pub fn set_meta(mut a: awl.app.App, model: [u8], cwd: [u8]) {
 }
 
 /// Start a new session file with the saved meta line (see main).
-pub fn restart(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn restart(mut a: bawl.app.App) needs { bawl.os.Os } {
     close(mut a)
     let meta = a.session.start_meta.clone()
     create(mut a, meta)
 }
 
 /// Start a new session file. Failure leaves sessions off (fd = -1).
-pub fn create(mut a: awl.app.App, meta: [u8]) needs { awl.os.Os } {
+pub fn create(mut a: bawl.app.App, meta: [u8]) needs { bawl.os.Os } {
     if !open_(mut a, meta) { return }
     let h = a.session.on_start
-    if h != .None { awl.hooks.session_start(mut a, h, "new") }
+    if h != .None { bawl.hooks.session_start(mut a, h, "new") }
 }
 
-priv fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn not_saved(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.session.lost { return }
     a.session.lost = true
     let h = a.session.on_lost
-    if h != .None { awl.hooks.session_lost(mut a, h) }
+    if h != .None { bawl.hooks.session_lost(mut a, h) }
 }
 
-priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
+priv fn open_(mut a: bawl.app.App, meta: [u8]) -> bool needs { bawl.os.Os } {
     a.session.lines = 0
     a.session.lost = false
     a.session.torn = false
@@ -212,9 +212,9 @@ priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
         return false
     }
     a.session.fd = fd
-    let _ = awl.os.L.flock(fd, LOCK_EX | LOCK_NB) // see load
+    let _ = bawl.os.L.flock(fd, LOCK_EX | LOCK_NB) // see load
     append(mut a, meta)
-    awl.agents.begin(mut a)
+    bawl.agents.begin(mut a)
     true
 }
 
@@ -222,7 +222,7 @@ priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
 // A record is a line {"awl":"<kind>","t":"<UTC time>",..}. Everything that reads a session for its
 // messages already skips a line with an "awl" key (the meta line has one): `load`, the view, the
 // ← view, an embedder (docs/embedding.md). So records never reach the model, and a session file
-// written with them resumes in an awl from before they existed. A record about a message comes
+// written with them resumes in a bawl from before they existed. A record about a message comes
 // right before it: `prompt` before a user message, `request` before the assistant message it
 // produced, `tool` before a tool result.
 
@@ -230,9 +230,9 @@ priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
 // "2026-12-12T18:03:11.482Z" into `out` (24 bytes); the length (0: no text).
 pub fn stamp(ms: i64, mut out: [u8]) -> u64 {
     let secs = std.num.max(div_floor(ms, 1000), 0).to_u64()
-    let day = awl.bytes.epoch_ymd(secs)
-    let ds = awl.bytes.day_seconds(secs)
-    awl.buf.buf_print(mut out[0..24], "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z", [
+    let day = bawl.bytes.epoch_ymd(secs)
+    let ds = bawl.bytes.day_seconds(secs)
+    bawl.buf.buf_print(mut out[0..24], "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z", [
         .U(day.year), .U(day.month), .U(day.day),
         .U(ds / 3600), .U(ds % 3600 / 60), .U(ds % 60), .U(mod_floor(ms, 1000).to_u64()),
     ]) ?? 0
@@ -250,7 +250,7 @@ priv fn mod_floor(x: i64, d: i64) -> i64 {
 /// Begin a record of `kind` that happened at `t_ms`. False when sessions are off; else add its
 /// other fields to `a.session.rec` (each as `,"key":value`) and call `event_end`.
 // True: add fields to `a.session.rec`, then `event_end`. Needs Os.
-pub fn event(mut a: awl.app.App, kind: [u8], t_ms: i64) -> bool needs { awl.os.Os } {
+pub fn event(mut a: bawl.app.App, kind: [u8], t_ms: i64) -> bool needs { bawl.os.Os } {
     if a.session.fd < 0 { return false }
     a.session.rec.reset()
     let tb: [u8; 24] = [0; 24]
@@ -262,32 +262,32 @@ pub fn event(mut a: awl.app.App, kind: [u8], t_ms: i64) -> bool needs { awl.os.O
 /// Close the record begun by `event` and append it: one write, like a message. Credentials in it
 /// (an error text from the server) are replaced as in tool results. A record that does not fit
 /// the buffer (a model name of many kilobytes) is left out: a line cut short is not JSON.
-pub fn event_end(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn event_end(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.session.rec.byte('}')
     if a.session.rec.full() { return }
     let on = a.redact.on
-    awl.redact.scan_buf(mut a.session.rec, on)
-    let r = std.mem.replace(mut a.session.rec, awl.buf.Buf.init(1 << 16)) // out of `a` while `append` has it
+    bawl.redact.scan_buf(mut a.session.rec, on)
+    let r = std.mem.replace(mut a.session.rec, bawl.buf.Buf.init(1 << 16)) // out of `a` while `append` has it
     append(mut a, r.items())
     a.session.rec = move r
 }
 
 /// A new, empty session file named for the current UTC time.
 // No `buf`; a path longer than `path_cap` is `.None`.
-pub fn new_file(mut a: awl.app.App) -> Option<NewFile> needs { awl.os.Os } {
+pub fn new_file(mut a: bawl.app.App) -> Option<NewFile> needs { bawl.os.Os } {
     let path: Vec<u8> = []
     let fd = make_file(mut a, mut path) ?? return .None
     return .Some(NewFile { fd, path: move path })
 }
 
 /// `out` gets the path that was tried last, also when no file was made (open_ keeps it).
-priv fn make_file(mut a: awl.app.App, mut out: Vec<u8>) -> Option<i32> needs { awl.os.Os } {
+priv fn make_file(mut a: bawl.app.App, mut out: Vec<u8>) -> Option<i32> needs { bawl.os.Os } {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return .None
     mkdirs(db[0..dn])
-    let now = awl.sys.wall_sec()
-    let day = awl.bytes.epoch_ymd(now.to_u64())
-    let ds = awl.bytes.day_seconds(now.to_u64())
+    let now = bawl.sys.wall_sec()
+    let day = bawl.bytes.epoch_ymd(now.to_u64())
+    let ds = bawl.bytes.day_seconds(now.to_u64())
     // Another session in the same second: _1, _2 (sorts after the first). A parent makes its
     // subagents' files under its own pid, any number a second: it starts past the last it made.
     let seq: u64 = if a.session.new_file_sec == now { a.session.new_file_next } else { 0 }
@@ -295,13 +295,13 @@ priv fn make_file(mut a: awl.app.App, mut out: Vec<u8>) -> Option<i32> needs { a
     let buf: [u8; 512] = [0; 512]
     while seq < last {
         let sb: [u8; 24] = [0; 24]
-        let sn: u64 = if seq == 0 { 0 } else { awl.buf.buf_print(mut sb, "_{d}", [.U(seq)]) ?? 0 }
-        let n = awl.buf.buf_print(mut buf, "{s}/{d}{d:0>2}{d:0>2}-{d:0>2}{d:0>2}{d:0>2}-{d}{s}.jsonl", [
+        let sn: u64 = if seq == 0 { 0 } else { bawl.buf.buf_print(mut sb, "_{d}", [.U(seq)]) ?? 0 }
+        let n = bawl.buf.buf_print(mut buf, "{s}/{d}{d:0>2}{d:0>2}-{d:0>2}{d:0>2}{d:0>2}-{d}{s}.jsonl", [
             .S(db[0..dn]), .U(day.year), .U(day.month), .U(day.day),
-            .U(ds / 3600), .U(ds % 3600 / 60), .U(ds % 60), .I(awl.os.L.getpid().to_i64()), .S(sb[0..sn]),
+            .U(ds / 3600), .U(ds % 3600 / 60), .U(ds % 60), .I(bawl.os.L.getpid().to_i64()), .S(sb[0..sn]),
         ]) ?? return .None
         out = buf[0..n].to_vec()
-        let r = try awl.sys.open(out, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384)
+        let r = try bawl.sys.open(out, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_APPEND | bawl.os.O_CLOEXEC, 384)
         match r {
             .Ok(f) => {
                 a.session.new_file_sec = now
@@ -316,24 +316,24 @@ priv fn make_file(mut a: awl.app.App, mut out: Vec<u8>) -> Option<i32> needs { a
 }
 
 // ---- subagents ----
-// A subagent's session file is made by its parent awl, which writes the meta line with
-// "parent" (the parent's session path) before "cwd", then runs `awl --sub -r FILE`. `list`
-// (so -c and /resume) skips such a file; `awl log` marks it [sub].
+// A subagent's session file is made by its parent bawl, which writes the meta line with
+// "parent" (the parent's session path) before "cwd", then runs `bawl --sub -r FILE`. `list`
+// (so -c and /resume) skips such a file; `bawl log` marks it [sub].
 
 /// A new subagent session file whose meta line names `parent`.
 // The child's path, owned.
-pub fn new_child(mut a: awl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn new_child(mut a: bawl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let made = new_file(mut a) ?? return .None
     let f = made.fd
-    defer awl.sys.close(f)
-    let k = awl.bytes.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
-    let w = awl.buf.Buf.init(a.session.start_meta.len() + parent.len() * 6 + 32)
+    defer bawl.sys.close(f)
+    let k = bawl.bytes.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
+    let w = bawl.buf.Buf.init(a.session.start_meta.len() + parent.len() * 6 + 32)
     w.add(a.session.start_meta[0..k])
     w.add(",\"parent\":")
-    awl.buf.str_(mut w, parent)
+    bawl.buf.str_(mut w, parent)
     w.add(a.session.start_meta[k..])
     w.byte('\n')
-    let r = try awl.sys.write_all(f, w.items())
+    let r = try bawl.sys.write_all(f, w.items())
     if r.is_err() { return .None }
     return .Some(made.path.clone())
 }
@@ -342,73 +342,73 @@ pub fn new_child(mut a: awl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { aw
 /// `current`, or one `current` was rewound from: a follow-up may continue only a subagent of this
 /// conversation (not another project's). Compared by file name: -r may name the same file by
 /// another path (relative, through a symlink).
-pub fn is_child(a: awl.app.App, p: [u8], current: [u8]) -> bool needs { awl.os.Os } {
+pub fn is_child(a: bawl.app.App, p: [u8], current: [u8]) -> bool needs { bawl.os.Os } {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return false
-    if p.len() <= dn + 1 || !awl.bytes.starts_with(p, db[0..dn]) || p[dn] != '/' { return false }
+    if p.len() <= dn + 1 || !bawl.bytes.starts_with(p, db[0..dn]) || p[dn] != '/' { return false }
     let name = p[dn + 1..]
-    if awl.bytes.index_of_scalar(name, '/') != .None || !awl.bytes.ends_with(name, ".jsonl") { return false }
+    if bawl.bytes.index_of_scalar(name, '/') != .None || !bawl.bytes.ends_with(name, ".jsonl") { return false }
     let fb: Vec<u8> = Vec.filled(16384, 0)
     let mn = first_line(p, mut fb)
     let meta = fb[0..mn]
-    if !awl.bytes.starts_with(meta, "{\"awl\":") { return false }
-    let i = awl.bytes.index_of(meta, ",\"parent\":\"") ?? return false
-    let k = awl.bytes.last_index_of(meta, "\",\"cwd\":") ?? return false // new_child puts "parent" right before "cwd"
+    if !bawl.bytes.starts_with(meta, "{\"awl\":") { return false }
+    let i = bawl.bytes.index_of(meta, ",\"parent\":\"") ?? return false
+    let k = bawl.bytes.last_index_of(meta, "\",\"cwd\":") ?? return false // new_child puts "parent" right before "cwd"
     if k < i + 11 { return false }
     let want = base_name(meta[i + 11..k])
     if want.len() == 0 { return false }
-    if awl.bytes.eql(want, base_name(current)) { return true }
+    if bawl.bytes.eql(want, base_name(current)) { return true }
     let cb: Vec<u8> = Vec.filled(16384, 0)
     let q: [u8; 80] = [0; 80]
     let cn = first_line(current, mut cb)
-    let qn = awl.buf.buf_print(mut q, "\"{s}\"", [.S(want)]) ?? return false
-    awl.bytes.index_of(from_list(cb[0..cn]), q[0..qn]) != .None
+    let qn = bawl.buf.buf_print(mut q, "\"{s}\"", [.S(want)]) ?? return false
+    bawl.bytes.index_of(from_list(cb[0..cn]), q[0..qn]) != .None
 }
 
 priv fn base_name(p: [u8]) -> [u8] {
-    let from: u64 = if awl.bytes.last_index_of_scalar(p, '/') is .Some(i) { i + 1 } else { 0 }
+    let from: u64 = if bawl.bytes.last_index_of_scalar(p, '/') is .Some(i) { i + 1 } else { 0 }
     p[from..]
 }
 
 /// Line 1 of file `p`, or "" (cut at `fb`'s size).
 // Line 1 of file `p` into `fb`; its length.
-priv fn first_line(p: [u8], mut fb: [u8]) -> u64 needs { awl.os.Os } {
-    let n = awl.sys.read_file(p, mut fb) ?? return 0
-    awl.bytes.index_of_scalar(fb[0..n], '\n') ?? 0
+priv fn first_line(p: [u8], mut fb: [u8]) -> u64 needs { bawl.os.Os } {
+    let n = bawl.sys.read_file(p, mut fb) ?? return 0
+    bawl.bytes.index_of_scalar(fb[0..n], '\n') ?? 0
 }
 
 /// A rewound copy's meta line names the files it was copied from, oldest first: `"from":["a.jsonl",..]`
 /// (file names: digits, '-', '_', no escapes). The list's items, or "".
 priv fn from_list(meta: [u8]) -> [u8] {
-    let i = awl.bytes.index_of(meta, ",\"from\":[") ?? return meta[0..0]
+    let i = bawl.bytes.index_of(meta, ",\"from\":[") ?? return meta[0..0]
     let v = meta[i + 9..]
-    v[0..awl.bytes.index_of_scalar(v, ']') ?? 0]
+    v[0..bawl.bytes.index_of_scalar(v, ']') ?? 0]
 }
 
-pub fn size(p: [u8]) -> u64 needs { awl.os.Os } {
+pub fn size(p: [u8]) -> u64 needs { bawl.os.Os } {
     let zb: [u8; 512] = [0; 512]
-    let st = awl.os.Statx.zero()
-    let _ = awl.sys.z(mut zb, p)
-    if awl.os.L.statx(awl.os.AT_FDCWD, zb, 0, awl.os.STATX_SIZE, mut st) != 0 { return 0 }
+    let st = bawl.os.Statx.zero()
+    let _ = bawl.sys.z(mut zb, p)
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, zb, 0, bawl.os.STATX_SIZE, mut st) != 0 { return 0 }
     st.size
 }
 
 /// The model requests recorded in session file `p` from byte `from` on, and their tokens.
-pub fn usage_since(p: [u8], from: u64) -> Usage needs { awl.os.Os } {
+pub fn usage_since(p: [u8], from: u64) -> Usage needs { bawl.os.Os } {
     let u = Usage {}
-    let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return u
-    defer awl.sys.close(f)
-    let _ = awl.os.L.lseek(f, from.to_i64(), awl.os.SEEK_SET)
-    let mb = awl.buf.Buf.init(1 << 30)
+    let f = bawl.sys.open(p, bawl.os.O_CLOEXEC, 0) ?? return u
+    defer bawl.sys.close(f)
+    let _ = bawl.os.L.lseek(f, from.to_i64(), bawl.os.SEEK_SET)
+    let mb = bawl.buf.Buf.init(1 << 30)
     loop {
-        let n = awl.sys.read_into(mut mb, f, 1 << 16) ?? 0
+        let n = bawl.sys.read_into(mut mb, f, 1 << 16) ?? 0
         if n == 0 { break }
     }
     let text = mb.items()
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(text) is .Some(r) {
         let line = text[r.a..r.b]
-        if !awl.bytes.starts_with(line, "{\"awl\":\"request\"") { continue }
+        if !bawl.bytes.starts_with(line, "{\"awl\":\"request\"") { continue }
         u.requests += 1
         u.in_ += field(line, ",\"in\":")
         u.out += field(line, ",\"out\":")
@@ -418,34 +418,34 @@ pub fn usage_since(p: [u8], from: u64) -> Usage needs { awl.os.Os } {
 }
 
 priv fn field(line: [u8], key: [u8]) -> u64 {
-    let k = awl.bytes.index_of(line, key) ?? return 0
+    let k = bawl.bytes.index_of(line, key) ?? return 0
     let e = k + key.len()
-    while e < line.len() && awl.bytes.is_digit(line[e]) { e += 1 }
-    awl.bytes.parse_u64(line[k + key.len()..e], 10) ?? 0
+    while e < line.len() && bawl.bytes.is_digit(line[e]) { e += 1 }
+    bawl.bytes.parse_u64(line[k + key.len()..e], 10) ?? 0
 }
 
 /// One write per record, newline included: a crash can tear only the last line, never glue two.
-pub fn append(mut a: awl.app.App, json: [u8]) needs { awl.os.Os } {
+pub fn append(mut a: bawl.app.App, json: [u8]) needs { bawl.os.Os } {
     let fd = a.session.fd
     if fd < 0 { return }
     if a.session.torn { // end the line a full disk cut, so this one stands alone
-        let r = try awl.sys.write_all(fd, "\n")
+        let r = try bawl.sys.write_all(fd, "\n")
         if r.is_err() { return }
         a.session.torn = false
     }
     let want = json.len() + 1
-    let rc = awl.os.L.writev2(fd, json, "\n")
-    if awl.os.e(rc) != 0 { // not written (disk full, I/O error): later line numbers must not count it
+    let rc = bawl.os.L.writev2(fd, json, "\n")
+    if bawl.os.e(rc) != 0 { // not written (disk full, I/O error): later line numbers must not count it
         not_saved(mut a)
         return
     }
     if rc.to_u64() < want { // short write (disk full, signal): finish it
         let at = std.num.min(rc.to_u64(), json.len())
-        let r = try awl.sys.write_all(fd, json[at..])
+        let r = try bawl.sys.write_all(fd, json[at..])
         if r.is_err() {
             a.session.torn = true
         } else {
-            let r2 = try awl.sys.write_all(fd, "\n")
+            let r2 = try bawl.sys.write_all(fd, "\n")
             if r2.is_err() { a.session.torn = true }
         }
         if a.session.torn { not_saved(mut a) }
@@ -455,14 +455,14 @@ pub fn append(mut a: awl.app.App, json: [u8]) needs { awl.os.Os } {
 
 priv fn is_todo(m: Msg) -> bool {
     if m.of is .Some(c) {
-        let n = awl.bytes.index_of_scalar(c.name, ' ') ?? c.name.len() // a loaded call's name has its arguments after it
-        return awl.bytes.eql(c.name[0..n], "todo")
+        let n = bawl.bytes.index_of_scalar(c.name, ' ') ?? c.name.len() // a loaded call's name has its arguments after it
+        return bawl.bytes.eql(c.name[0..n], "todo")
     }
     false
 }
 
 /// Append a message to the session file and the view.
-pub fn record(mut a: awl.app.App, json: [u8], m: Msg) -> Rec needs { awl.os.Os } {
+pub fn record(mut a: bawl.app.App, json: [u8], m: Msg) -> Rec needs { bawl.os.Os } {
     let r = Rec {}
     if a.session.fd >= 0 {
         append(mut a, json)
@@ -475,7 +475,7 @@ pub fn record(mut a: awl.app.App, json: [u8], m: Msg) -> Rec needs { awl.os.Os }
 }
 
 /// Append a message given only as JSON (parsed for the view).
-pub fn record_json(mut a: awl.app.App, json: [u8]) -> Rec needs { awl.os.Os } {
+pub fn record_json(mut a: bawl.app.App, json: [u8]) -> Rec needs { bawl.os.Os } {
     if a.session.fd < 0 { return Rec {} }
     append(mut a, json)
     let n = a.session.lines
@@ -486,17 +486,17 @@ pub fn record_json(mut a: awl.app.App, json: [u8]) -> Rec needs { awl.os.Os } {
 }
 
 // ---- the view: the session as plain text the model can grep and read ----
-// One per awl process (<sessions>/view-<pid>.txt), rewritten in place when the session
+// One per bawl process (<sessions>/view-<pid>.txt), rewritten in place when the session
 // changes, so the sandbox can mount this one file read-only for the whole run. Each message
 // starts with a line {"n":<line in the session file>,"role":..} and its text follows as is.
 // Reasoning is left out (it is in the session file): it would bury the grep hits.
 
 /// Create the view, or empty it in place (same file: a sandbox mount of it stays valid).
-priv fn view_reset(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn view_reset(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.session.view_lines = 0
     if !a.session.view_on { return }
     if a.session.view_fd >= 0 {
-        let _ = awl.os.L.ftruncate(a.session.view_fd, 0)
+        let _ = bawl.os.L.ftruncate(a.session.view_fd, 0)
         return
     }
     let db: [u8; 400] = [0; 400]
@@ -504,56 +504,56 @@ priv fn view_reset(mut a: awl.app.App) needs { awl.os.Os } {
     mkdirs(db[0..dn])
     prune_views(db[0..dn])
     let vb: [u8; 512] = [0; 512]
-    let n = awl.buf.buf_print(mut vb, "{s}/view-{d}.txt", [.S(db[0..dn]), .I(awl.os.L.getpid().to_i64())]) ?? return
+    let n = bawl.buf.buf_print(mut vb, "{s}/view-{d}.txt", [.S(db[0..dn]), .I(bawl.os.L.getpid().to_i64())]) ?? return
     a.session.view_path = vb[0..n].to_vec()
-    a.session.view_fd = awl.sys.open(vb[0..n], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384) ?? -1
+    a.session.view_fd = bawl.sys.open(vb[0..n], bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_APPEND | bawl.os.O_CLOEXEC, 384) ?? -1
     if a.session.view_fd < 0 { a.session.view_path = [] }
 }
 
 /// At exit: the view is a copy, the session file stays.
-pub fn drop_view(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn drop_view(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.session.view_fd < 0 { return }
-    awl.sys.close(a.session.view_fd)
+    bawl.sys.close(a.session.view_fd)
     a.session.view_fd = -1
     let zb: [u8; 520] = [0; 520]
-    let _ = awl.sys.z(mut zb, a.session.view_path)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, zb, 0)
+    let _ = bawl.sys.z(mut zb, a.session.view_path)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, zb, 0)
     a.session.view_path = []
 }
 
-/// Views left by awl processes that were killed.
-priv fn prune_views(d: [u8]) needs { awl.os.Os } {
-    let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
-    defer awl.sys.close(dfd)
+/// Views left by bawl processes that were killed.
+priv fn prune_views(d: [u8]) needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(d, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
+    defer bawl.sys.close(dfd)
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return
         if got == 0 { return }
         let off: u64 = 0
         while off < got {
-            let name = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if !awl.bytes.starts_with(name, "view-") || !awl.bytes.ends_with(name, ".txt") { continue }
-            let pid = awl.bytes.parse_int(name[5..name.len() - 4], 10, 32) ?? continue
-            if awl.os.e32(awl.os.L.kill(pid.to_i32(), 0)) != awl.os.ESRCH { continue }
+            let name = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if !bawl.bytes.starts_with(name, "view-") || !bawl.bytes.ends_with(name, ".txt") { continue }
+            let pid = bawl.bytes.parse_int(name[5..name.len() - 4], 10, 32) ?? continue
+            if bawl.os.e32(bawl.os.L.kill(pid.to_i32(), 0)) != bawl.os.ESRCH { continue }
             let zb: [u8; 300] = [0; 300]
-            let _ = awl.sys.z(mut zb, name)
-            let _ = awl.os.L.unlinkat(dfd, zb, 0)
+            let _ = bawl.sys.z(mut zb, name)
+            let _ = bawl.os.L.unlinkat(dfd, zb, 0)
         }
     }
 }
 
-priv fn view_add(mut a: awl.app.App, n: u32, m: Msg) -> Rec needs { awl.os.Os } {
+priv fn view_add(mut a: bawl.app.App, n: u32, m: Msg) -> Rec needs { bawl.os.Os } {
     if a.session.view_fd < 0 { return Rec {} }
     let more: u64 = if m.calls.len() > 0 { m.calls.len() * 1024 + total_args(m.calls) } else { 0 }
-    let w = awl.buf.Buf.init(m.text.len() + m.text.len() / 16 + 4096 + more)
+    let w = bawl.buf.Buf.init(m.text.len() + m.text.len() / 16 + 4096 + more)
     w.print("{{\"n\":{d},\"role\":", [.U(n.to_u64())])
-    awl.buf.str_(mut w, m.role)
+    bawl.buf.str_(mut w, m.role)
     if m.of is .Some(c) {
         w.add(",\"call\":")
         let cb: [u8; 320] = [0; 320]
         let cn = call_line(c, mut cb)
-        awl.buf.str_(mut w, cb[0..cn])
+        bawl.buf.str_(mut w, cb[0..cn])
     }
     w.add("}\n")
     let body_start = w.len()
@@ -566,8 +566,8 @@ priv fn view_add(mut a: awl.app.App, n: u32, m: Msg) -> Rec needs { awl.os.Os } 
         for ch in c.args { w.byte(if ch == '\n' || ch == '\r' { ' ' } else { ch }) }
         w.byte('\n')
     }
-    let body_lines = awl.bytes.count(w.items()[body_start..], "\n").to_u32()
-    let r0 = try awl.sys.write_all(a.session.view_fd, w.items())
+    let body_lines = bawl.bytes.count(w.items()[body_start..], "\n").to_u32()
+    let r0 = try bawl.sys.write_all(a.session.view_fd, w.items())
     if r0.is_err() { return Rec {} }
     let r = Rec { at: a.session.view_lines + 2, len: body_lines }
     a.session.view_lines += 1 + body_lines
@@ -595,16 +595,16 @@ priv fn call_line(c: Call, mut out: [u8]) -> u64 {
     if n == out.len() { // full: drop a character cut at the end
         let k = n
         while k > 0 && (out[k - 1] & 0xC0) == 0x80 { k -= 1 }
-        if k > 0 && k - 1 + awl.utf8.seq_len_or(out[k - 1], 1) > n { n = k - 1 }
+        if k > 0 && k - 1 + bawl.utf8.seq_len_or(out[k - 1], 1) > n { n = k - 1 }
     }
     n
 }
 
 /// Text as is, except a line that would read as a record header gets a leading space.
-priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
+priv fn defuse(mut w: bawl.buf.Buf, s: [u8]) {
     let from: u64 = 0
     let at: u64 = 0
-    while awl.bytes.index_of_pos(s, at, "{\"n\":") is .Some(i) {
+    while bawl.bytes.index_of_pos(s, at, "{\"n\":") is .Some(i) {
         at = i + 1
         if i > 0 && s[i - 1] != '\n' { continue }
         w.add(s[from..i])
@@ -614,31 +614,31 @@ priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
     w.add(s[from..])
 }
 
-pub fn Content.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Content fails { awl.err.Err } {
+pub fn Content.json_parse(mut sc: bawl.js.Scanner, s: [u8]) -> Content fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? != .array_begin {
-        let x = awl.jint.Str.json_parse(mut sc, s)?
+        let x = bawl.jint.Str.json_parse(mut sc, s)?
         return Content { v: move x.v }
     }
     // Each part is added as it is read (a list that breaks further on fails all the same, and
     // nothing of it is kept).
     let out: Vec<u8> = []
-    awl.js.array_begin(mut sc, s)?
+    bawl.js.array_begin(mut sc, s)?
     let key: Vec<u8> = []
-    while awl.js.array_next(mut sc, s)? {
+    while bawl.js.array_next(mut sc, s)? {
         let type_: Vec<u8> = []
         let has_text = false
         let text: Vec<u8> = []
         let seen: u64 = 0
-        awl.js.object_begin(mut sc, s)?
-        while awl.js.next_field(mut sc, s, mut key)? {
-            if awl.bytes.eql(key, "type") {
-                awl.js.once(mut seen, 0)?
-                let x = awl.jint.Str.json_parse(mut sc, s)?
+        bawl.js.object_begin(mut sc, s)?
+        while bawl.js.next_field(mut sc, s, mut key)? {
+            if bawl.bytes.eql(key, "type") {
+                bawl.js.once(mut seen, 0)?
+                let x = bawl.jint.Str.json_parse(mut sc, s)?
                 type_ = move x.v
-            } else if awl.bytes.eql(key, "text") {
-                awl.js.once(mut seen, 1)?
-                if !awl.js.parse_null(mut sc, s)? {
-                    let x = awl.jint.Str.json_parse(mut sc, s)?
+            } else if bawl.bytes.eql(key, "text") {
+                bawl.js.once(mut seen, 1)?
+                if !bawl.js.parse_null(mut sc, s)? {
+                    let x = bawl.jint.Str.json_parse(mut sc, s)?
                     has_text = true
                     text = move x.v
                 }
@@ -647,54 +647,54 @@ pub fn Content.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Content fails { aw
             }
         }
         if !has_text {
-            if !awl.bytes.eql(type_, "image_url") { continue }
+            if !bawl.bytes.eql(type_, "image_url") { continue }
             text = std.bytes.of_str("[image]")
         }
         if out.len() > 0 { out.push('\n') }
-        awl.bytes.append(mut out, text)
+        bawl.bytes.append(mut out, text)
     }
     Content { v: move out }
 }
 
 // One line of a session file; unknown fields are ignored.
-pub fn Json.parse(line: [u8]) -> Json fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+pub fn Json.parse(line: [u8]) -> Json fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let m = Json.empty()
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, line)?
-    while awl.js.next_field(mut sc, line, mut key)? {
-        if awl.bytes.eql(key, "role") {
-            awl.js.once(mut seen, 0)?
-            let x = awl.jint.Str.json_parse(mut sc, line)?
+    bawl.js.object_begin(mut sc, line)?
+    while bawl.js.next_field(mut sc, line, mut key)? {
+        if bawl.bytes.eql(key, "role") {
+            bawl.js.once(mut seen, 0)?
+            let x = bawl.jint.Str.json_parse(mut sc, line)?
             m.role = move x.v
-        } else if awl.bytes.eql(key, "content") {
-            awl.js.once(mut seen, 1)?
-            if !awl.js.parse_null(mut sc, line)? {
+        } else if bawl.bytes.eql(key, "content") {
+            bawl.js.once(mut seen, 1)?
+            if !bawl.js.parse_null(mut sc, line)? {
                 let x = Content.json_parse(mut sc, line)?
                 m.has_content = true
                 m.content = move x.v
             }
-        } else if awl.bytes.eql(key, "reasoning_content") {
-            awl.js.once(mut seen, 2)?
-            if !awl.js.parse_null(mut sc, line)? {
-                let x = awl.jint.Str.json_parse(mut sc, line)?
+        } else if bawl.bytes.eql(key, "reasoning_content") {
+            bawl.js.once(mut seen, 2)?
+            if !bawl.js.parse_null(mut sc, line)? {
+                let x = bawl.jint.Str.json_parse(mut sc, line)?
                 m.has_reasoning_content = true
                 m.reasoning_content = move x.v
             }
-        } else if awl.bytes.eql(key, "tool_call_id") {
-            awl.js.once(mut seen, 3)?
-            if !awl.js.parse_null(mut sc, line)? {
-                let x = awl.jint.Str.json_parse(mut sc, line)?
+        } else if bawl.bytes.eql(key, "tool_call_id") {
+            bawl.js.once(mut seen, 3)?
+            if !bawl.js.parse_null(mut sc, line)? {
+                let x = bawl.jint.Str.json_parse(mut sc, line)?
                 m.has_tool_call_id = true
                 m.tool_call_id = move x.v
             }
-        } else if awl.bytes.eql(key, "tool_calls") {
-            awl.js.once(mut seen, 4)?
-            if !awl.js.parse_null(mut sc, line)? {
+        } else if bawl.bytes.eql(key, "tool_calls") {
+            bawl.js.once(mut seen, 4)?
+            if !bawl.js.parse_null(mut sc, line)? {
                 m.has_tool_calls = true
-                awl.js.array_begin(mut sc, line)?
-                while awl.js.array_next(mut sc, line)? {
+                bawl.js.array_begin(mut sc, line)?
+                while bawl.js.array_next(mut sc, line)? {
                     let c = json_call(mut sc, line)?
                     m.tool_calls.push(move c)
                 }
@@ -703,34 +703,34 @@ pub fn Json.parse(line: [u8]) -> Json fails { awl.err.Err } {
             sc.skip_value(line)?
         }
     }
-    if seen & 1 == 0 { fail awl.err.Err { e: .MissingField } } // role
-    awl.js.end_of_document(mut sc, line)?
+    if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } } // role
+    bawl.js.end_of_document(mut sc, line)?
     m
 }
 
 /// One element of `tool_calls`.
-priv fn json_call(mut sc: awl.js.Scanner, s: [u8]) -> JsonCall fails { awl.err.Err } {
+priv fn json_call(mut sc: bawl.js.Scanner, s: [u8]) -> JsonCall fails { bawl.err.Err } {
     let c = JsonCall { id: [], function: JsonFn { name: [], arguments: [] } }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "id") {
-            awl.js.once(mut seen, 0)?
-            let x = awl.jint.Str.json_parse(mut sc, s)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "id") {
+            bawl.js.once(mut seen, 0)?
+            let x = bawl.jint.Str.json_parse(mut sc, s)?
             c.id = move x.v
-        } else if awl.bytes.eql(key, "function") {
-            awl.js.once(mut seen, 1)?
+        } else if bawl.bytes.eql(key, "function") {
+            bawl.js.once(mut seen, 1)?
             let seen_f: u64 = 0
-            awl.js.object_begin(mut sc, s)?
-            while awl.js.next_field(mut sc, s, mut key)? {
-                if awl.bytes.eql(key, "name") {
-                    awl.js.once(mut seen_f, 0)?
-                    let x = awl.jint.Str.json_parse(mut sc, s)?
+            bawl.js.object_begin(mut sc, s)?
+            while bawl.js.next_field(mut sc, s, mut key)? {
+                if bawl.bytes.eql(key, "name") {
+                    bawl.js.once(mut seen_f, 0)?
+                    let x = bawl.jint.Str.json_parse(mut sc, s)?
                     c.function.name = move x.v
-                } else if awl.bytes.eql(key, "arguments") {
-                    awl.js.once(mut seen_f, 1)?
-                    let x = awl.jint.Str.json_parse(mut sc, s)?
+                } else if bawl.bytes.eql(key, "arguments") {
+                    bawl.js.once(mut seen_f, 1)?
+                    let x = bawl.jint.Str.json_parse(mut sc, s)?
                     c.function.arguments = move x.v
                 } else {
                     sc.skip_value(s)?
@@ -744,7 +744,7 @@ priv fn json_call(mut sc: awl.js.Scanner, s: [u8]) -> JsonCall fails { awl.err.E
 }
 
 pub fn Parser.init() -> Parser {
-    Parser { cur: Json.empty(), sums: [], owed: awl.buf.Buf.init(16 * (8 << 20)), due: awl.buf.Buf.init(16 * (8 << 20)) }
+    Parser { cur: Json.empty(), sums: [], owed: bawl.buf.Buf.init(16 * (8 << 20)), due: bawl.buf.Buf.init(16 * (8 << 20)) }
 }
 
 /// The calls of the last assistant message that have no result will get none: their owed results become due.
@@ -764,7 +764,7 @@ pub fn Parser.owe(mut p: Parser) {
 /// broken line): nothing changes then.
 // The bookkeeping half of `msg`: false = null (the meta line, a torn or broken line).
 pub fn Parser.step(mut p: Parser, line: [u8]) -> bool {
-    if line.len() < 2 || line[0] != '{' || awl.bytes.starts_with(line, "{\"awl\"") { return false }
+    if line.len() < 2 || line[0] != '{' || bawl.bytes.starts_with(line, "{\"awl\"") { return false }
     let m = Json.parse(line) ?? return false
     p.n_out = 0
     p.of_i = .None
@@ -778,20 +778,20 @@ pub fn Parser.step(mut p: Parser, line: [u8]) -> bool {
             p.answered[i] = false
             p.owed_at[i] = p.owed.len()
             p.owed.add("{\"role\":\"tool\",\"tool_call_id\":")
-            awl.buf.str_(mut p.owed, m.tool_calls[i].id)
+            bawl.buf.str_(mut p.owed, m.tool_calls[i].id)
             p.owed.add(",\"content\":\"")
             p.owed.add(no_result)
             p.owed.add("\"}")
             p.owed_at[i + 1] = p.owed.len()
-            p.ids[i] = awl.bytes.wyhash(0, m.tool_calls[i].id)
+            p.ids[i] = bawl.bytes.wyhash(0, m.tool_calls[i].id)
             let sb: [u8; 320] = [0; 320]
             let n = call_line(Call { name: m.tool_calls[i].function.name, args: m.tool_calls[i].function.arguments }, mut sb)
-            awl.bytes.put_at(mut p.sums, i, sb[0..n].to_vec(), [])
+            bawl.bytes.put_at(mut p.sums, i, sb[0..n].to_vec(), [])
         }
         p.n_out = p.n_calls
     }
     if m.has_tool_call_id {
-        let h = awl.bytes.wyhash(0, m.tool_call_id)
+        let h = bawl.bytes.wyhash(0, m.tool_call_id)
         // the first open call with this id: two calls that share an id get one result each
         let found = false
         for i in 0..p.n_calls {

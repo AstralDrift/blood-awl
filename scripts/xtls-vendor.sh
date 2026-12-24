@@ -1,12 +1,12 @@
 #!/bin/sh
 # Vendor Blood's TLS 1.3 package (anomalyco/blood pkg/tls, MIT, "early pre-alpha and unaudited")
-# into src/xtls_*.blood. The files keep `namespace tls`, so awl code writes `tls.Session`,
+# into src/xtls_*.blood. The files keep `namespace tls`, so bawl code writes `tls.Session`,
 # `tls.TlsHandshake.client(..)` exactly as with the package; pkg/tls/io and the tests stay out.
 #
 #   scripts/xtls-vendor.sh BLOOD_REPO      (a checkout of the release package.blood pins)
 #
 # Why a copy and not `deps: [Dep { name: "tls" }]`, with three patches (each checked below):
-#   1. `tls.Session` holds a linear guard, and a linear value anywhere in awl.app.App makes the
+#   1. `tls.Session` holds a linear guard, and a linear value anywhere in bawl.app.App makes the
 #      App linear, which refuses the whole tree. The guards lose `linear`, so the one TLS
 #      connection can live in `a.tls`.
 #   2. A leaf certificate that says cA is refused (`CaAsLeaf`). tests/e2e.sh serves a self-signed
@@ -36,7 +36,7 @@ patch("xtls_types.blood", "priv linear struct SessionGuard", "priv struct Sessio
 patch("xtls_ct.blood", "pub linear struct WipeGuard", "pub struct WipeGuard")
 patch("xtls_x509_verify.blood",
       "    if x509_leaf_policy(leaf) is .Some(fault) { return .Some(fault) }\n    x509_out_of_date(leaf, when)",
-      "    // awl: a leaf that says cA is not held to the leaf policy (people serve them at home, and\n"
+      "    // bawl: a leaf that says cA is not held to the leaf policy (people serve them at home, and\n"
       "    // tests/e2e.sh serves a self-signed certificate that is its own trust anchor).\n"
       "    if !leaf.ca { if x509_leaf_policy(leaf) is .Some(fault) { return .Some(fault) } }\n    x509_out_of_date(leaf, when)")
 PY

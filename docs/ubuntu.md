@@ -1,17 +1,17 @@
-# awl on Ubuntu
+# bawl on Ubuntu
 
-awl runs the model's commands in a sandbox made with bubblewrap. Ubuntu lets only programs that have an
+bawl runs the model's commands in a sandbox made with bubblewrap. Ubuntu lets only programs that have an
 AppArmor profile for it make such a sandbox.
 
-**awl is made for Omarchy, and nothing tests it on Ubuntu now.** These steps worked with awl 0.6.
+**bawl is made for Omarchy, and nothing tests it on Ubuntu now.** These steps worked with bawl 0.6.
 
 | | Set-up |
 |---|---|
 | Ubuntu 26.04 | `sudo apt install bubblewrap`; the profile comes loaded |
 | Ubuntu 24.04 | the steps below, once |
 
-awl itself never needs sudo. Leave `kernel.apparmor_restrict_unprivileged_userns` at 1: turning it off
-takes the protection from every program on the machine, and awl does not need that.
+bawl itself never needs sudo. Leave `kernel.apparmor_restrict_unprivileged_userns` at 1: turning it off
+takes the protection from every program on the machine, and bawl does not need that.
 
 ## Ubuntu 24.04
 
@@ -24,7 +24,7 @@ First look for a profile that something else added for bubblewrap. Two of them f
 
     sudo grep -Rln '/usr/bin/bwrap' /etc/apparmor.d/
 
-If it prints a file, bubblewrap has a profile already: try awl before you change anything.
+If it prints a file, bubblewrap has a profile already: try bawl before you change anything.
 
 If it prints nothing, load the profile Ubuntu ships for bubblewrap but leaves off. It is one file of the package
 `apparmor-profiles`. Take it out of the package and do not install that: it would also turn on 19 profiles for other
@@ -43,7 +43,7 @@ To undo it:
     sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
     sudo rm /etc/apparmor.d/bwrap-userns-restrict
 
-A command in awl's sandbox cannot make a sandbox of its own (a browser's, for example), here as elsewhere.
+A command in bawl's sandbox cannot make a sandbox of its own (a browser's, for example), here as elsewhere.
 
 ### Before an upgrade to 26.04
 
@@ -58,13 +58,13 @@ not been tested, with or without it.
 
 ## Without sudo
 
-- **An administrator can do the steps above once.** After that nobody needs sudo to use awl.
-- **Docker, if you can already use it**: `AWL_SANDBOX=docker` runs the commands in a container
-  ([The Docker sandbox](safety.md#the-docker-sandbox)). Do not join the `docker` group for awl's sake: it
+- **An administrator can do the steps above once.** After that nobody needs sudo to use bawl.
+- **Docker, if you can already use it**: `BAWL_SANDBOX=docker` runs the commands in a container
+  ([The Docker sandbox](safety.md#the-docker-sandbox)). Do not join the `docker` group for bawl's sake: it
   [gives root-level privileges](https://docs.docker.com/engine/install/linux-postinstall/) to everything you
   run. The default image, `ubuntu:24.04`, is bare: it has no git and no Python. Name one that has what your
-  project needs in `AWL_SANDBOX_IMAGE`.
-- Otherwise awl still reads, writes and edits files with the model, and refuses its commands. `awl -p` does not start.
+  project needs in `BAWL_SANDBOX_IMAGE`.
+- Otherwise bawl still reads, writes and edits files with the model, and refuses its commands. `bawl -p` does not start.
 
 ## Desktop
 

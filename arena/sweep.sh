@@ -1,7 +1,7 @@
 #!/bin/bash
 # Model sweep: the same harnesses and tasks on each Local AI recipe in turn (one model on the card at a time).
 #
-#   arena/sweep.sh TIER "HARNESSES" [RECIPE...]    e.g. arena/sweep.sh t1 "awl" (every recipe for this card)
+#   arena/sweep.sh TIER "HARNESSES" [RECIPE...]    e.g. arena/sweep.sh t1 "bawl" (every recipe for this card)
 #   arena/sweep.sh tb "HARNESSES" [RECIPE...]      Terminal-Bench 2.0's 20-task subset through tb.sh instead,
 #                                                  TB_K attempts per task (default 2); jobs and proxy logs are named
 #                                                  HARNESS-RECIPE, so arena/tb_report.py can tell the models apart.

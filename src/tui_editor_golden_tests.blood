@@ -1,10 +1,10 @@
-/// Golden tests of the line editor and the pickers of awl.tui. Keys (typed, pasted, cut into reads at
+/// Golden tests of the line editor and the pickers of bawl.tui. Keys (typed, pasted, cut into reads at
 /// any byte, broken UTF-8, wide and joining characters, escape sequences known and unknown) go in
-/// through a SEQPACKET socket pair as fd 0; all that awl writes to its terminal, a pty whose window
+/// through a SEQPACKET socket pair as fd 0; all that bawl writes to its terminal, a pty whose window
 /// changes between 1x1 and 50x140, and the editor's state before every key are one stream, pinned
 /// section by section by its length and FNV-1a (64 bit). A change to a pinned value must be explained
 /// by an intended change of behaviour.
-namespace awl.tui
+namespace bawl.tui
 
 priv const TYPED_N: u64 = 36
 priv fn typed_frags() -> Vec<Vec<u8>> {
@@ -34,25 +34,25 @@ priv fn part_frags() -> Vec<Vec<u8>> {
 priv fn v(s: [u8]) -> Vec<u8> { s.to_vec() }
 
 priv struct Gen {
-    pub r: awl.golden.Lcg
+    pub r: bawl.golden.Lcg
     pub typed: Vec<Vec<u8>>
     /// the writing end of fd 0
     pub in_fd: i32 = -1
     /// groups of keys to go
     pub to_go: u64 = 0
     pub g: Vec<u8>
-    pub line: awl.buf.Buf
+    pub line: bawl.buf.Buf
 }
-priv fn Gen.of(seed: u64) -> Gen { Gen { r: awl.golden.Lcg { x: seed }, typed: typed_frags(), g: [], line: awl.buf.Buf.init(1 << 24) } }
+priv fn Gen.of(seed: u64) -> Gen { Gen { r: bawl.golden.Lcg { x: seed }, typed: typed_frags(), g: [], line: bawl.buf.Buf.init(1 << 24) } }
 
-priv fn send(g: Gen, s: [u8]) needs { awl.os.Os } {
-    if s.len() > 0 { awl.sys.write_all(g.in_fd, s) ?? awl.sys.panic("send") }
+priv fn send(g: Gen, s: [u8]) needs { bawl.os.Os } {
+    if s.len() > 0 { bawl.sys.write_all(g.in_fd, s) ?? bawl.sys.panic("send") }
 }
 /// One group of keys, cut into packets at any byte (but no packet is a Ctrl-C alone, which ends a paste).
-priv fn feed_group(mut g: Gen) needs { awl.os.Os } {
+priv fn feed_group(mut g: Gen) needs { bawl.os.Os } {
     let s = std.mem.take(mut g.g)
     let from: u64 = 0
-    let least: u64 = if awl.bytes.index_of_scalar(s, 3) != .None { 2 } else { 1 }
+    let least: u64 = if bawl.bytes.index_of_scalar(s, 3) != .None { 2 } else { 1 }
     let how = g.r.rnd() % 4 // 0: many small pieces, 1: a few, else whole
     while from < s.len() {
         let left = s.len() - from
@@ -62,19 +62,19 @@ priv fn feed_group(mut g: Gen) needs { awl.os.Os } {
         from += k
     }
 }
-priv fn g_show(mut g: Gen) needs { awl.os.Os } {
-    awl.sys.give(1, g.line.items())
+priv fn g_show(mut g: Gen) needs { bawl.os.Os } {
+    bawl.sys.give(1, g.line.items())
     g.line.truncate(0)
 }
-priv fn g_text(mut b: awl.buf.Buf, s: [u8]) {
-    if s.len() < 400 { b.print("{d}[{s}]", [.U(s.len()), .S(s)]) } else { b.print("{d}:{d}", [.U(s.len()), .U(awl.golden.fnv1a(s))]) }
+priv fn g_text(mut b: bawl.buf.Buf, s: [u8]) {
+    if s.len() < 400 { b.print("{d}[{s}]", [.U(s.len()), .S(s)]) } else { b.print("{d}:{d}", [.U(s.len()), .U(bawl.golden.fnv1a(s))]) }
 }
-priv fn opt(x: Option<u64>) -> awl.buf.Arg { if x is .Some(n) { .U(n + 1) } else { .U(0) } }
-priv fn bit(x: bool) -> awl.buf.Arg { .U(if x { 1 } else { 0 }) }
-priv fn entry_code(e: awl.ui.Entry) -> u64 { match e { .blank => 0, .row => 1, .open => 2 } }
-priv fn mode_code(m: awl.tools.Mode) -> u64 { match m { .ask => 0, .edits => 1, .auto => 2, .full => 3, .plan => 4 } }
+priv fn opt(x: Option<u64>) -> bawl.buf.Arg { if x is .Some(n) { .U(n + 1) } else { .U(0) } }
+priv fn bit(x: bool) -> bawl.buf.Arg { .U(if x { 1 } else { 0 }) }
+priv fn entry_code(e: bawl.ui.Entry) -> u64 { match e { .blank => 0, .row => 1, .open => 2 } }
+priv fn mode_code(m: bawl.tools.Mode) -> u64 { match m { .ask => 0, .edits => 1, .auto => 2, .full => 3, .plan => 4 } }
 
-priv fn g_state(a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn g_state(a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     let pos: u64 = if a.tui.ed.search_n != .None { a.tui.ed.search_pos } else { 0 }
     g.line.print("\n#{d} {d} {d} {d} {d}{d}{d} {d} {d} {d}{d} {d} {d} {d} {d}", [
         .U(a.tui.ed.len), .U(a.tui.ed.cur), .U(a.tui.ed.row), opt(a.tui.ed.hpos), bit(a.tui.ed.pasting), bit(a.tui.ed.last_cr), bit(a.tui.ed.ctrl_c), opt(a.tui.ed.search_n), .U(pos),
@@ -90,32 +90,32 @@ priv fn g_state(a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
     g_show(mut g)
 }
 
-priv fn window(mut g: Gen) needs { awl.os.Os } {
+priv fn window(mut g: Gen) needs { bawl.os.Os } {
     let c = COLS[g.r.rnd() % 16]
     let r = ROWS[g.r.rnd() % 10]
     size(r, c)
 }
-priv fn size(r: u16, c: u16) needs { awl.os.Os } {
-    let ws = awl.os.Winsize { row: r, col: c, xpixel: 0, ypixel: 0 }
-    if awl.os.L.ioctl_winsize(1, awl.os.TIOCSWINSZ, mut ws) < 0 { awl.sys.panic("winsize") }
+priv fn size(r: u16, c: u16) needs { bawl.os.Os } {
+    let ws = bawl.os.Winsize { row: r, col: c, xpixel: 0, ypixel: 0 }
+    if bawl.os.L.ioctl_winsize(1, bawl.os.TIOCSWINSZ, mut ws) < 0 { bawl.sys.panic("winsize") }
 }
 /// The full screen redraws at most every 30 ms: without this, what is drawn would depend on time.
-priv fn hush(mut a: awl.app.App) needs { awl.os.Os } {
-    a.ui.last_draw = awl.sys.now_ns() + 3600 * awl.sys.ns_per_s
+priv fn hush(mut a: bawl.app.App) needs { bawl.os.Os } {
+    a.ui.last_draw = bawl.sys.now_ns() + 3600 * bawl.sys.ns_per_s
     a.sys.settle_at = 0
 }
 priv const STATUS: [str; 5] = ["model,mode,branch,net,agents,ctx", "off", "", "mode", "dir,view,think"]
-priv fn setup(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn setup(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     let d = g.r.rnd() % 5
     a.ui.color = d != 0
     a.ui.no_color = d == 4
     a.look.mono = d == 4
     if d == 2 {
-        awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
+        bawl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
     } else if d == 3 {
-        awl.look.pretend(mut a, .Some([250, 250, 245]), [40, 40, 50])
+        bawl.look.pretend(mut a, .Some([250, 250, 245]), [40, 40, 50])
     } else {
-        awl.look.pretend(mut a, .None, [200, 200, 200])
+        bawl.look.pretend(mut a, .None, [200, 200, 200])
     }
     window(mut g)
     a.ui.rewraps = .Some(g.r.rnd() % 2 == 0)
@@ -128,7 +128,7 @@ priv fn setup(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
 
 priv fn add_typed(mut g: Gen) {
     let i = g.r.rnd() % TYPED_N
-    awl.bytes.append(mut g.g, g.typed[i])
+    bawl.bytes.append(mut g.g, g.typed[i])
 }
 priv fn frags_typed(mut g: Gen, most: u64) {
     let k = 1 + g.r.rnd() % most
@@ -136,28 +136,28 @@ priv fn frags_typed(mut g: Gen, most: u64) {
 }
 priv fn frags_keys(mut g: Gen, most: u64) {
     let k = 1 + g.r.rnd() % most
-    for _ in 0..k { awl.bytes.append(mut g.g, KEYS[g.r.rnd() % 46]) }
+    for _ in 0..k { bawl.bytes.append(mut g.g, KEYS[g.r.rnd() % 46]) }
 }
 priv fn add_paste(mut g: Gen, most: u64, ends: bool) {
-    awl.bytes.append(mut g.g, "\x1b[200~")
+    bawl.bytes.append(mut g.g, "\x1b[200~")
     let n = g.r.rnd() % most
     for _ in 0..n {
-        if !ends || g.r.rnd() % 2 == 0 { add_typed(mut g) } else { awl.bytes.append(mut g.g, PASTED[g.r.rnd() % 20]) }
+        if !ends || g.r.rnd() % 2 == 0 { add_typed(mut g) } else { bawl.bytes.append(mut g.g, PASTED[g.r.rnd() % 20]) }
     }
 }
-priv fn no_key(ms: i32) -> bool needs { awl.os.Os } {
-    let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(0)]
-    awl.os.L.poll(mut p, ms) == 0
+priv fn no_key(ms: i32) -> bool needs { bawl.os.Os } {
+    let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(0)]
+    bawl.os.L.poll(mut p, ms) == 0
 }
 
 /// What is done before each key `read` takes.
-priv fn g_key(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn g_key(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     loop {
         hush(mut a)
         g_state(a, mut g)
         if a.tui.ed.in_i != a.tui.ed.in_n || !no_key(0) { return }
         if g.to_go == 0 {
-            let _ = awl.os.L.shutdown(g.in_fd, awl.os.SHUT_WR)
+            let _ = bawl.os.L.shutdown(g.in_fd, bawl.os.SHUT_WR)
             return
         }
         g.to_go -= 1
@@ -174,23 +174,23 @@ priv fn g_key(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
             if g.r.rnd() % 2 == 0 { frags_typed(mut g, 2) }
         } else if k < 46 && a.tui.ed.len > 0 {
             let n = 1 + g.r.rnd() % 8
-            for _ in 0..n { awl.bytes.append(mut g.g, "\x1b[D") }
+            for _ in 0..n { bawl.bytes.append(mut g.g, "\x1b[D") }
             if g.r.rnd() % 2 == 0 { frags_typed(mut g, 2) }
         } else if k < 54 { // a bracketed paste
             let ends = g.r.rnd() % 8 > 0
             add_paste(mut g, 12, ends)
             if ends {
-                awl.bytes.append(mut g.g, "\x1b[201~")
+                bawl.bytes.append(mut g.g, "\x1b[201~")
             } else {
                 feed_group(mut g)
                 send(g, "\x03") // its end never came
             }
         } else if k < 57 {
-            awl.bytes.append(mut g.g, "\r")
+            bawl.bytes.append(mut g.g, "\r")
         } else if k < 59 {
-            awl.bytes.append(mut g.g, "\x03")
+            bawl.bytes.append(mut g.g, "\x03")
         } else if k == 59 {
-            awl.bytes.append(mut g.g, "\x1b")
+            bawl.bytes.append(mut g.g, "\x1b")
         } else if k < 63 { // a completion: with the picker it may open
             if g.r.rnd() % 2 == 0 {
                 a.tui.ed.len = 0
@@ -203,9 +203,9 @@ priv fn g_key(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
             ed_render(mut a)
             continue // (the keys the picker did not take are the editor's)
         } else if g.r.rnd() % 3 == 0 {
-            awl.bytes.append(mut g.g, "\x07") // $EDITOR
+            bawl.bytes.append(mut g.g, "\x07") // $EDITOR
         } else {
-            awl.bytes.append(mut g.g, "\t") // Tab as a key: a name with one ending only
+            bawl.bytes.append(mut g.g, "\t") // Tab as a key: a name with one ending only
             a.tui.ed.insert(" @uni")
         }
         feed_group(mut g)
@@ -217,13 +217,13 @@ priv fn pick_keys(mut g: Gen, tab: bool) {
     let n = g.r.rnd() % 8
     for _ in 0..n {
         let i = g.r.rnd() % 23
-        if tab || i != 6 { awl.bytes.append(mut g.g, PICK_KEYS[i]) }
+        if tab || i != 6 { bawl.bytes.append(mut g.g, PICK_KEYS[i]) }
     }
     let e = g.r.rnd() % 8
-    awl.bytes.append(mut g.g, if e < 6 { "\r" } else if e == 6 { "\x03" } else { "\x1bq" })
+    bawl.bytes.append(mut g.g, if e < 6 { "\r" } else if e == 6 { "\x03" } else { "\x1bq" })
 }
 /// `ed_read`, with a look at the editor before each key.
-priv fn g_read(mut a: awl.app.App, mut g: Gen) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn g_read(mut a: bawl.app.App, mut g: Gen) -> Option<Vec<u8>> needs { bawl.os.Os } {
     ed_begin(mut a)
     loop {
         g_key(mut a, mut g)
@@ -234,16 +234,16 @@ priv fn g_read(mut a: awl.app.App, mut g: Gen) -> Option<Vec<u8>> needs { awl.os
     }
 }
 
-priv fn new_input(mut g: Gen) needs { awl.os.Os } {
-    let sv = awl.os.Pipe.none()
-    if awl.os.L.socketpair(awl.os.AF_UNIX, awl.os.SOCK_SEQPACKET | awl.os.SOCK_CLOEXEC, 0, mut sv) < 0 { awl.sys.panic("socketpair") }
-    if g.in_fd >= 0 { awl.sys.close(g.in_fd) }
-    let _ = awl.os.L.dup2(sv.r, 0)
-    awl.sys.close(sv.r)
+priv fn new_input(mut g: Gen) needs { bawl.os.Os } {
+    let sv = bawl.os.Pipe.none()
+    if bawl.os.L.socketpair(bawl.os.AF_UNIX, bawl.os.SOCK_SEQPACKET | bawl.os.SOCK_CLOEXEC, 0, mut sv) < 0 { bawl.sys.panic("socketpair") }
+    if g.in_fd >= 0 { bawl.sys.close(g.in_fd) }
+    let _ = bawl.os.L.dup2(sv.r, 0)
+    bawl.sys.close(sv.r)
     g.in_fd = sv.w
 }
 
-priv fn editing(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } {
+priv fn editing(mut a: bawl.app.App, mut g: Gen, cases: u64) needs { bawl.os.Os } {
     new_input(mut g)
     g.to_go = cases
     while g.to_go > 0 {
@@ -274,7 +274,7 @@ priv fn editing(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } 
 
 priv const QUERIES: [str; 8] = ["", "", "tui", "A", "src/t", "漢", "zzz", "e"]
 priv const TITLES: [str; 3] = ["attach a file", "commands", "a title that is too long for a narrow window: 漢字"]
-priv fn pickers(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } {
+priv fn pickers(mut a: bawl.app.App, mut g: Gen, cases: u64) needs { bawl.os.Os } {
     new_input(mut g)
     let parts = part_frags()
     for ci in 0..cases {
@@ -284,7 +284,7 @@ priv fn pickers(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } 
         for _ in 0..n {
             let s: Vec<u8> = []
             let m = 1 + g.r.rnd() % 5
-            for _ in 0..m { awl.bytes.append(mut s, parts[g.r.rnd() % 17]) }
+            for _ in 0..m { bawl.bytes.append(mut s, parts[g.r.rnd() % 17]) }
             items.push(move s)
         }
         let match_: Vec<Vec<u8>> = []
@@ -307,29 +307,29 @@ priv fn pickers(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } 
     }
 }
 /// What nobody read.
-priv fn drain(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn drain(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     let n = a.tui.ed.in_n - a.tui.ed.in_i
     a.tui.ed.in_i = a.tui.ed.in_n
     a.tui.ed.pasting = false
     a.tui.paste = Paste {}
     let b: [u8; 4096] = [0; 4096]
-    while !no_key(0) { n += awl.sys.read(0, mut b) ?? 0 }
+    while !no_key(0) { n += bawl.sys.read(0, mut b) ?? 0 }
     g.line.print(" left {d}\n", [.U(n)])
     g_show(mut g)
 }
 
-priv fn key_name(k: awl.dash.Key) -> Vec<u8> {
+priv fn key_name(k: bawl.dash.Key) -> Vec<u8> {
     match k {
-        .char(c) => awl.buf.format("char {d}", [.U(c.to_u64())]),
-        .ctrl(c) => awl.buf.format("ctrl {d}", [.U(c.to_u64())]),
+        .char(c) => bawl.buf.format("char {d}", [.U(c.to_u64())]),
+        .ctrl(c) => bawl.buf.format("ctrl {d}", [.U(c.to_u64())]),
         .none => v("none"), .eof => v("eof"), .up => v("up"), .down => v("down"), .left => v("left"), .right => v("right"),
         .enter => v("enter"), .esc => v("esc"), .back => v("back"), .del => v("del"), .tab => v("tab"), .pgup => v("pgup"), .pgdn => v("pgdn"),
         .home => v("home"), .end => v("end"), .paste_start => v("paste_start"), .paste_end => v("paste_end"),
     }
 }
-priv fn focus_code(f: awl.agents.Focus) -> u64 { match f { .unknown => 0, .in_ => 1, .out => 2 } }
+priv fn focus_code(f: bawl.agents.Focus) -> u64 { match f { .unknown => 0, .in_ => 1, .out => 2 } }
 priv const LAST: [str; 6] = ["\x1b\x1b", "\r", "\t", "\x1b[D", "q", "\x03"]
-priv fn dash_keys(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } {
+priv fn dash_keys(mut a: bawl.app.App, mut g: Gen, cases: u64) needs { bawl.os.Os } {
     new_input(mut g)
     size(24, 80)
     for _ in 0..cases {
@@ -338,9 +338,9 @@ priv fn dash_keys(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os 
         frags_keys(mut g, 4)
         if g.r.rnd() % 3 == 0 {
             add_paste(mut g, 6, true)
-            awl.bytes.append(mut g.g, "\x1b[201~")
+            bawl.bytes.append(mut g.g, "\x1b[201~")
         }
-        awl.bytes.append(mut g.g, LAST[g.r.rnd() % 6])
+        bawl.bytes.append(mut g.g, LAST[g.r.rnd() % 6])
         feed_group(mut g)
         loop {
             let k = dash_key(mut a, 0)
@@ -351,7 +351,7 @@ priv fn dash_keys(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os 
         g.line.print("{d}\n", [.U(focus_code(a.agents.focus))])
         g_show(mut g)
     }
-    let _ = awl.os.L.shutdown(g.in_fd, awl.os.SHUT_WR)
+    let _ = bawl.os.L.shutdown(g.in_fd, bawl.os.SHUT_WR)
     let k = dash_key(mut a, 0)
     g.line.print("{s}\n", [.S(key_name(k))])
     g_show(mut g)
@@ -362,15 +362,15 @@ priv const LISTS: [str; 3] = [
     "/漢字\twide\nno tab\n/a-name-that-is-much-longer-than-thirty-columns\tlong\n\tempty\n/x\t",
 ]
 /// Functions that only compute: ranking, the nearest command, /help.
-priv fn pure_ones(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os } {
+priv fn pure_ones(mut a: bawl.app.App, mut g: Gen, cases: u64) needs { bawl.os.Os } {
     let parts = part_frags()
     for _ in 0..cases {
         let s: Vec<u8> = []
         let q: Vec<u8> = []
         let n = g.r.rnd() % 6
-        for _ in 0..n { awl.bytes.append(mut s, parts[g.r.rnd() % 17]) }
+        for _ in 0..n { bawl.bytes.append(mut s, parts[g.r.rnd() % 17]) }
         n = g.r.rnd() % 3
-        for _ in 0..n { awl.bytes.append(mut q, parts[g.r.rnd() % 17]) }
+        for _ in 0..n { bawl.bytes.append(mut q, parts[g.r.rnd() % 17]) }
         if g.r.rnd() % 3 == 0 && q.len() > 2 { q.truncate(2) }
         g.line.print("{d}", [.U(score(s, q).to_u64())])
     }
@@ -389,8 +389,8 @@ priv fn pure_ones(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os 
     for w in 0..190u64 {
         a.ui.color = w % 3 > 0
         a.look.mono = w % 3 == 2
-        let b = awl.buf.Buf.init(1 << 16)
-        help_text(a, mut b, w, LISTS[w % 3], "~/.local/state/awl/sessions/20261212-055535-64096.jsonl")
+        let b = bawl.buf.Buf.init(1 << 16)
+        help_text(a, mut b, w, LISTS[w % 3], "~/.local/state/bawl/sessions/20261212-055535-64096.jsonl")
         g.line.print("\n== {d}\n", [.U(w)])
         g.line.add(b.items())
     }
@@ -399,7 +399,7 @@ priv fn pure_ones(mut a: awl.app.App, mut g: Gen, cases: u64) needs { awl.os.Os 
 }
 
 /// Text near input_cap: what does not fit is counted, and said at the paste's end.
-priv fn large(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn large(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     new_input(mut g)
     a.ui.color = true
     if a.screen.on { leave_full(mut a) }
@@ -434,41 +434,41 @@ priv const ANSWERS: [str; 4] = [
 priv const MODEL_KEYS: [str; 5] = ["\r", "\x1b[B\r", "th\r", "\x03", "two\r"]
 priv const MODELS: [str; 4] = ["one", "two", "vendor/three-漢", "other"]
 priv const RESUME_KEYS: [str; 4] = ["\r", "漢\r", "\x1b[B\x1b[B\x1b[B\r", "\x07"]
-priv fn session_entry(name: [u8], first: [u8]) -> awl.session.Entry {
-    let e = awl.session.Entry {}
-    awl.bytes.copy(mut e.name[0..name.len()], name)
+priv fn session_entry(name: [u8], first: [u8]) -> bawl.session.Entry {
+    let e = bawl.session.Entry {}
+    bawl.bytes.copy(mut e.name[0..name.len()], name)
     e.name_n = name.len()
-    awl.bytes.copy(mut e.first[0..first.len()], first)
+    bawl.bytes.copy(mut e.first[0..first.len()], first)
     e.first_n = first.len()
     e
 }
 /// The model picker against a server of these answers; the session picker.
-priv fn servers(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn servers(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     new_input(mut g)
     a.ui.color = true
     size(24, 80)
     for ans in ANSWERS {
-        let l = awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
-        let at = awl.os.SockAddrIn.v4([127, 0, 0, 1], 0)
+        let l = bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0)
+        let at = bawl.os.SockAddrIn.v4([127, 0, 0, 1], 0)
         let n: u32 = 16
-        let _ = awl.os.L.bind_in(l, at, n)
-        let _ = awl.os.L.listen(l, 8)
-        let _ = awl.os.L.getsockname_in(l, mut at, mut n)
-        let pid = awl.os.L.fork()
+        let _ = bawl.os.L.bind_in(l, at, n)
+        let _ = bawl.os.L.listen(l, 8)
+        let _ = bawl.os.L.getsockname_in(l, mut at, mut n)
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0) // a test that fails leaves nobody behind
+            let _ = bawl.os.L.prctl(bawl.os.PR_SET_PDEATHSIG, bawl.os.SIGKILL.to_u64(), 0, 0, 0) // a test that fails leaves nobody behind
             loop {
-                let c = awl.os.L.accept4(l, 0, 0, 0)
+                let c = bawl.os.L.accept4(l, 0, 0, 0)
                 if c < 0 { break }
                 let b: [u8; 4096] = [0; 4096]
-                let _ = awl.sys.read(c, mut b) ?? 0
-                let o = awl.buf.format("HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", [.U(ans.len()), .S(ans)])
-                let _ = try awl.sys.write_all(c, o)
-                awl.sys.close(c)
+                let _ = bawl.sys.read(c, mut b) ?? 0
+                let o = bawl.buf.format("HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", [.U(ans.len()), .S(ans)])
+                let _ = try bawl.sys.write_all(c, o)
+                bawl.sys.close(c)
             }
-            awl.os.L.exit_now(0)
+            bawl.os.L.exit_now(0)
         }
-        awl.sys.close(l)
+        bawl.sys.close(l)
         a.agent.cfg.url.port = (at.port_be >> 8) | (at.port_be << 8)
         a.agent.cfg.url.host = v("server")
         a.agent.cfg.url.name = v("server")
@@ -488,19 +488,19 @@ priv fn servers(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
             g_show(mut g)
         }
         let old = a.sys.envp.clone()
-        a.sys.envp.push(v("AWL_MODELS= one,two ,, three,"))
+        a.sys.envp.push(v("BAWL_MODELS= one,two ,, three,"))
         for _ in 0..5 { cycle_model(mut a) }
         a.sys.envp = move old
         send(g, "\x03")
         cycle_model(mut a)
         drain(mut a, mut g)
-        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
-        let _ = awl.sys.wait_pid(pid)
+        let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL)
+        let _ = bawl.sys.wait_pid(pid)
     }
     a.agent.cfg.url.port = 1
     model_picker(mut a)
-    awl.agent.set_model(mut a, "m1")
-    let l: Vec<awl.session.Entry> = [
+    bawl.agent.set_model(mut a, "m1")
+    let l: Vec<bawl.session.Entry> = [
         session_entry("20991212-055535-1.jsonl", "fix the bug"), session_entry("short.jsonl", ""),
         session_entry("20990101-000000-22.jsonl", "漢字 and a prompt that is long enough to be cut in a window of eighty columns"),
     ]
@@ -515,34 +515,34 @@ priv fn servers(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
     a.session.path = Vec.new()
 }
 
-priv const PROMPTS: [str; 4] = ["first prompt", "  second\nwith two lines", "[a note awl put before it]\n\nthird 漢字 prompt that is long enough to be cut somewhere in a narrow window of eighty columns", "last"]
+priv const PROMPTS: [str; 4] = ["first prompt", "  second\nwith two lines", "[a note bawl put before it]\n\nthird 漢字 prompt that is long enough to be cut somewhere in a narrow window of eighty columns", "last"]
 /// Rewind: the prompts listed, one picked, the conversation cut there.
-priv fn rewinds(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn rewinds(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     new_input(mut g)
     a.ui.color = true
     let cwd = a.session.start_cwd.clone()
-    awl.session.set_meta(mut a, "m1", cwd)
+    bawl.session.set_meta(mut a, "m1", cwd)
     for i in 0..12u64 {
         size(24, if i % 2 == 0 { 80 } else { 30 })
-        awl.session.restart(mut a)
+        bawl.session.restart(mut a)
         a.agent.msgs.reset()
         a.agent.n_msgs = 0
         a.agent.n_starts = 0
-        for p in PROMPTS { awl.agent.user(mut a, p) }
+        for p in PROMPTS { bawl.agent.user(mut a, p) }
         let old = a.session.path.clone()
-        if i % 3 == 2 { let _ = awl.agents.put_sidecar(old, ".title", "A title (before rewind)") }
+        if i % 3 == 2 { let _ = bawl.agents.put_sidecar(old, ".title", "A title (before rewind)") }
         g.g = Vec.new()
-        for _ in 0..i % 4 { awl.bytes.append(mut g.g, "\x1b[B") }
-        awl.bytes.append(mut g.g, if i == 7 { "\x03" } else { "\r" })
+        for _ in 0..i % 4 { bawl.bytes.append(mut g.g, "\x1b[B") }
+        bawl.bytes.append(mut g.g, if i == 7 { "\x03" } else { "\r" })
         send(g, g.g)
         a.tui.ed.len = 0
         a.tui.ed.cur = 0
-        a.tui.esc_armed = awl.sys.now_ns()
+        a.tui.esc_armed = bawl.sys.now_ns()
         ed_lone_esc(mut a)
-        g.line.print("\n={d} {d} {d} {d} ", [.U(a.agent.n_msgs), .U(a.agent.n_starts), bit(awl.bytes.eql(a.session.path, old)), .U(a.tui.esc_armed)])
+        g.line.print("\n={d} {d} {d} {d} ", [.U(a.agent.n_msgs), .U(a.agent.n_starts), bit(bawl.bytes.eql(a.session.path, old)), .U(a.tui.esc_armed)])
         g_text(mut g.line, a.tui.ed.typed())
         let tb: [u8; 300] = [0; 300]
-        let tn = awl.sys.read_file(awl.bytes.concat([old[0..old.len() - 6], ".title"]), mut tb) ?? 0
+        let tn = bawl.sys.read_file(bawl.bytes.concat([old[0..old.len() - 6], ".title"]), mut tb) ?? 0
         let t: Vec<u8> = if tn > 0 { tb[0..tn].to_vec() } else { v("none") }
         g.line.print(" title {s} note {s}", [.S(t), .S(a.agent.pending_note.items())])
         a.agent.pending_note.reset()
@@ -556,17 +556,17 @@ priv fn rewinds(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
 }
 
 /// $EDITOR that fails, that writes more than fits, in full screen; piped stdin; the key log; a rewind that puts a file back.
-priv fn others(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn others(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     new_input(mut g)
     a.ui.color = true
     size(24, 80)
     a.tui.ed.insert("one\ntwo ")
     ed_render(mut a)
-    awl.testing.write_file("fail", "")
+    bawl.testing.write_file("fail", "")
     ed_external_editor(mut a)
     g_state(a, mut g)
     ed_render(mut a)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs("fail"), 0)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs("fail"), 0)
     ed_external_editor(mut a)
     g_state(a, mut g)
     enter_full(mut a)
@@ -596,7 +596,7 @@ priv fn others(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
     g_show(mut g)
     drain(mut a, mut g)
     send(g, "/mode\n/mode plan")
-    let _ = awl.os.L.shutdown(g.in_fd, awl.os.SHUT_WR)
+    let _ = bawl.os.L.shutdown(g.in_fd, bawl.os.SHUT_WR)
     r = plain(mut a)
     g.line.print("\nplain {d}\n", [.U(r.to_u64())])
     g_show(mut g)
@@ -615,41 +615,41 @@ priv fn others(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
     keylog(mut a, "")
     keylog(mut a, "abc")
     a.tui.has_keylog_path = false
-    let kept = awl.testing.read_file("keys")
-    let it = awl.bytes.split_scalar('\n')
+    let kept = bawl.testing.read_file("keys")
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(kept) is .Some(l) { // without the time
         let t = kept[l.a..l.b]
-        g.line.add(t[awl.bytes.index_of_scalar(t, ' ') ?? 0..])
+        g.line.add(t[bawl.bytes.index_of_scalar(t, ' ') ?? 0..])
         g.line.byte('\n')
     }
     g_show(mut g)
 
     a.tools.mode = .full
     let cwd = a.session.start_cwd.clone()
-    awl.session.set_meta(mut a, "m1", cwd)
+    bawl.session.set_meta(mut a, "m1", cwd)
     let seconds: [str; 3] = ["\r", "\x1b[B\r", "\x03"]
     for second in seconds {
-        awl.session.restart(mut a)
+        bawl.session.restart(mut a)
         a.agent.msgs.reset()
         a.agent.n_msgs = 0
         a.agent.n_starts = 0
-        awl.testing.write_file("kept.txt", "")
-        awl.agent.user(mut a, "first")
-        awl.agent.user(mut a, "second")
-        let o = awl.buf.Buf.init(65536)
-        let wrote = awl.tools.run(mut a, "write", "{\"path\":\"kept.txt\",\"content\":\"new text\\n\"}", mut o) ?? awl.sys.panic_as("write")
+        bawl.testing.write_file("kept.txt", "")
+        bawl.agent.user(mut a, "first")
+        bawl.agent.user(mut a, "second")
+        let o = bawl.buf.Buf.init(65536)
+        let wrote = bawl.tools.run(mut a, "write", "{\"path\":\"kept.txt\",\"content\":\"new text\\n\"}", mut o) ?? bawl.sys.panic_as("write")
         g.line.print("\nwrote {d} {s}\n", [bit(wrote.ok), .S(o.items())])
         g_show(mut g)
         send(g, "\r")
-        let pid = awl.os.L.fork()
+        let pid = bawl.os.L.fork()
         if pid == 0 { // once the first Enter was taken as a key
-            awl.sys.sleep_ns(300 * awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(300 * bawl.sys.ns_per_ms)
             send(g, second)
-            awl.os.L.exit_now(0)
+            bawl.os.L.exit_now(0)
         }
         ed_rewind(mut a)
-        let _ = awl.sys.wait_pid(pid)
-        let n = awl.testing.read_file("kept.txt").len()
+        let _ = bawl.sys.wait_pid(pid)
+        let n = bawl.testing.read_file("kept.txt").len()
         g.line.print("\n={d} file {d} note {s}", [.U(a.agent.n_msgs), .U(n), .S(a.agent.pending_note.items())])
         a.agent.pending_note.reset()
         g_show(mut g)
@@ -659,7 +659,7 @@ priv fn others(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
 }
 
 /// ← at an empty prompt: the agents & sessions view, with nothing to list, closed again; the same view left open by a turn.
-priv fn view(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+priv fn view(mut a: bawl.app.App, mut g: Gen) needs { bawl.os.Os } {
     a.ui.color = true
     for i in 0..6u64 {
         new_input(mut g)
@@ -673,8 +673,8 @@ priv fn view(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
         if i % 3 == 2 {
             a.tui.modal = true
             a.tui.dash_busy = true
-            awl.ui.hold(mut a, true)
-            awl.dash.open(mut a)
+            bawl.ui.hold(mut a, true)
+            bawl.dash.open(mut a)
             ed_resume_dash(mut a)
         }
         let _ = g_read(mut a, mut g)
@@ -687,19 +687,19 @@ priv fn view(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
 
 priv const STATES: [str; 7] = ["running", "waiting", "done", "failed", "stopped", "timed_out", "idle"]
 /// Background agents' status files, and what the prompt says when one changes.
-priv fn polls(mut a: awl.app.App, mut g: Gen, dir: [u8]) needs { awl.os.Os } {
+priv fn polls(mut a: bawl.app.App, mut g: Gen, dir: [u8]) needs { bawl.os.Os } {
     a.ui.color = true
     size(24, 80)
     for i in 0..60u64 {
         let s = STATES[g.r.rnd() % 7]
         let kind = if g.r.rnd() % 6 == 0 { "tui" } else { "bg" }
         let end = g.r.rnd() % 4
-        let l = awl.buf.Buf.init(4096)
+        let l = bawl.buf.Buf.init(4096)
         l.print("{{\"role\":\"user\",\"content\":\"task {d} with a title that is quite a bit longer than fifty columns\"}}\n", [.U(i)])
         if end == 1 { l.add("{\"awl\":\"end\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"the server went away\"}\n") }
         if end == 2 { l.add("{\"awl\":\"end\",\"outcome\":\"deadline\",\"ms\":5}\n") }
-        awl.testing.write_file(awl.testing.join(dir, "agent.jsonl"), l.items())
-        awl.testing.write_file(awl.testing.join(dir, "agent.live"), awl.buf.format("{{\"pid\":4321,\"kind\":\"{s}\",\"state\":\"{s}\",\"step\":1,\"since\":1,\"at\":1}}\n", [.S(kind), .S(s)]))
+        bawl.testing.write_file(bawl.testing.join(dir, "agent.jsonl"), l.items())
+        bawl.testing.write_file(bawl.testing.join(dir, "agent.live"), bawl.buf.format("{{\"pid\":4321,\"kind\":\"{s}\",\"state\":\"{s}\",\"step\":1,\"since\":1,\"at\":1}}\n", [.S(kind), .S(s)]))
         let quiet = g.r.rnd() % 8 == 0
         let r = poll_agents_as(mut a, quiet)
         let w = watching(mut a)
@@ -708,52 +708,52 @@ priv fn polls(mut a: awl.app.App, mut g: Gen, dir: [u8]) needs { awl.os.Os } {
     }
 }
 
-priv const DIRS: [str; 11] = ["", "/proj", "/proj/.git", "/proj/d", "/proj/d/sub", "/state", "/state/awl", "/state/awl/sessions", "/conf", "/conf/awl", "/conf/awl/prompts"]
+priv const DIRS: [str; 11] = ["", "/proj", "/proj/.git", "/proj/d", "/proj/d/sub", "/state", "/state/bawl", "/state/bawl/sessions", "/conf", "/conf/bawl", "/conf/bawl/prompts"]
 priv const FILES: [str; 6] = ["/proj/unique.txt", "/proj/prefix_one", "/proj/prefix_two", "/proj/.hidden", "/proj/d/only", "/proj/wide漢字.md"]
 /// Runs in a child: fd 0 and 1 are its own.
-priv fn section(work: [u8], to: [u8], name: str, no: u64, seed: u64) needs { awl.os.Os } {
-    for d in DIRS { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([work, d])), 0o700) }
-    for f in FILES { awl.testing.write_file(awl.bytes.concat([work, f]), "") }
-    awl.testing.write_file(awl.bytes.concat([work, "/proj/.git/HEAD"]), "ref: refs/heads/main\n")
-    awl.testing.write_file(awl.bytes.concat([work, "/conf/awl/prompts/mine.md"]), "# mine\ndo $$ARGUMENTS\n")
-    awl.testing.write_file(awl.bytes.concat([work, "/ed.sh"]), "printf 'was %s\\n漢 edited \\n\\n' \"$(wc -c < \"$1\")\" > \"$1.new\"; cat \"$1.new\" > \"$1\"; rm \"$1.new\"; [ -e fail ] && exit 3; exit 0\n")
-    awl.testing.write_file(awl.bytes.concat([work, "/big.sh"]), "head -c 4194400 /dev/zero | tr '\\0' '\\351' > \"$1\"\n")
-    let proj = awl.bytes.concat([work, "/proj"])
-    let _ = awl.os.L.chdir(awl.sys.zs(proj))
-    let a = awl.app.App.new()
+priv fn section(work: [u8], to: [u8], name: str, no: u64, seed: u64) needs { bawl.os.Os } {
+    for d in DIRS { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([work, d])), 0o700) }
+    for f in FILES { bawl.testing.write_file(bawl.bytes.concat([work, f]), "") }
+    bawl.testing.write_file(bawl.bytes.concat([work, "/proj/.git/HEAD"]), "ref: refs/heads/main\n")
+    bawl.testing.write_file(bawl.bytes.concat([work, "/conf/bawl/prompts/mine.md"]), "# mine\ndo $$ARGUMENTS\n")
+    bawl.testing.write_file(bawl.bytes.concat([work, "/ed.sh"]), "printf 'was %s\\n漢 edited \\n\\n' \"$(wc -c < \"$1\")\" > \"$1.new\"; cat \"$1.new\" > \"$1\"; rm \"$1.new\"; [ -e fail ] && exit 3; exit 0\n")
+    bawl.testing.write_file(bawl.bytes.concat([work, "/big.sh"]), "head -c 4194400 /dev/zero | tr '\\0' '\\351' > \"$1\"\n")
+    let proj = bawl.bytes.concat([work, "/proj"])
+    let _ = bawl.os.L.chdir(bawl.sys.zs(proj))
+    let a = bawl.app.App.new()
     a.sys.envp = [
-        awl.bytes.concat(["HOME=", work]), awl.bytes.concat(["XDG_STATE_HOME=", work, "/state"]), awl.bytes.concat(["XDG_CONFIG_HOME=", work, "/conf"]),
-        awl.bytes.concat(["EDITOR=sh ", work, "/ed.sh"]), v("PATH=/usr/bin:/bin"),
+        bawl.bytes.concat(["HOME=", work]), bawl.bytes.concat(["XDG_STATE_HOME=", work, "/state"]), bawl.bytes.concat(["XDG_CONFIG_HOME=", work, "/conf"]),
+        bawl.bytes.concat(["EDITOR=sh ", work, "/ed.sh"]), v("PATH=/usr/bin:/bin"),
     ]
 
     // the terminal: a pty, and a child that copies what is written to it
-    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+    let pty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
     let n: i32 = 0
-    let _ = awl.os.L.ioctl_int(pty, 0x40045431, mut n) // TIOCSPTLCK
-    let _ = awl.os.L.ioctl_int(pty, 0x80045430, mut n) // TIOCGPTN
-    let tty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs(awl.buf.format("/dev/pts/{d}", [.I(n.to_i64())])), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
-    if tty < 0 { awl.sys.panic("pts") }
-    let t = awl.os.Termios.zero()
-    let _ = awl.os.L.ioctl_termios(tty, awl.os.TCGETS, mut t)
+    let _ = bawl.os.L.ioctl_int(pty, 0x40045431, mut n) // TIOCSPTLCK
+    let _ = bawl.os.L.ioctl_int(pty, 0x80045430, mut n) // TIOCGPTN
+    let tty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.buf.format("/dev/pts/{d}", [.I(n.to_i64())])), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
+    if tty < 0 { bawl.sys.panic("pts") }
+    let t = bawl.os.Termios.zero()
+    let _ = bawl.os.L.ioctl_termios(tty, bawl.os.TCGETS, mut t)
     t.iflag = 0
     t.oflag = 0
     t.lflag = 0
-    let _ = awl.os.L.ioctl_termios(tty, awl.os.TCSETS, mut t)
-    let pid = awl.os.L.fork()
+    let _ = bawl.os.L.ioctl_termios(tty, bawl.os.TCSETS, mut t)
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        awl.sys.close(tty)
-        let f = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs(to), awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC, 0o600)
+        bawl.sys.close(tty)
+        let f = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs(to), bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC, 0o600)
         let b: [u8; 65536] = [0; 65536]
         loop {
-            let k = awl.sys.read(pty, mut b) ?? 0
+            let k = bawl.sys.read(pty, mut b) ?? 0
             if k == 0 { break }
-            let _ = try awl.sys.write_all(f, b[0..k])
+            let _ = try bawl.sys.write_all(f, b[0..k])
         }
-        awl.os.L.exit_now(0)
+        bawl.os.L.exit_now(0)
     }
-    let _ = awl.os.L.dup2(tty, 1)
-    awl.sys.close(tty)
-    awl.sys.close(pty)
+    let _ = bawl.os.L.dup2(tty, 1)
+    bawl.sys.close(tty)
+    bawl.sys.close(pty)
 
     a.tui.orig = t
     a.tui.have_orig = true
@@ -778,72 +778,72 @@ priv fn section(work: [u8], to: [u8], name: str, no: u64, seed: u64) needs { awl
         6 => { rewinds(mut a, mut g) },
         8 => { others(mut a, mut g) },
         9 => { view(mut a, mut g) },
-        _ => { polls(mut a, mut g, awl.bytes.concat([work, "/state/awl/sessions"])) },
+        _ => { polls(mut a, mut g, bawl.bytes.concat([work, "/state/bawl/sessions"])) },
     }
     if a.screen.on { leave_full(mut a) }
-    awl.sys.close(1)
-    let _ = awl.sys.wait_pid(pid)
+    bawl.sys.close(1)
+    let _ = bawl.sys.wait_pid(pid)
 }
 
 /// The section's output; empty when there are no ptys here.
-priv fn output_of(name: str, no: u64, seed: u64) -> Vec<u8> needs { awl.os.Os } {
-    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+priv fn output_of(name: str, no: u64, seed: u64) -> Vec<u8> needs { bawl.os.Os } {
+    let pty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
     if pty < 0 { return Vec.new() }
-    awl.sys.close(pty)
-    let dir = awl.testing.tmp_dir()
-    let to = awl.testing.join(dir, "out")
-    let pid = awl.os.L.fork()
+    bawl.sys.close(pty)
+    let dir = bawl.testing.tmp_dir()
+    let to = bawl.testing.join(dir, "out")
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        section(awl.testing.join(dir, "work"), to, name, no, seed)
-        awl.os.L.exit_now(0)
+        section(bawl.testing.join(dir, "work"), to, name, no, seed)
+        bawl.os.L.exit_now(0)
     }
-    let st = awl.sys.wait_pid(pid)
-    let got = awl.testing.read_file(to)
-    awl.testing.remove_tree(dir)
-    if st != 0 { awl.sys.give(2, awl.buf.format("{s}: status {d}\n", [.S(name), .I(st.to_i64())])) }
+    let st = bawl.sys.wait_pid(pid)
+    let got = bawl.testing.read_file(to)
+    bawl.testing.remove_tree(dir)
+    if st != 0 { bawl.sys.give(2, bawl.buf.format("{s}: status {d}\n", [.S(name), .I(st.to_i64())])) }
     got
 }
-priv fn same(name: str, no: u64, len: u64, sum: u64) -> bool needs { awl.os.Os } {
+priv fn same(name: str, no: u64, len: u64, sum: u64) -> bool needs { bawl.os.Os } {
     let got = output_of(name, no, 0)
-    got.len() == 0 || (got.len() == len && awl.golden.fnv1a(got) == sum)
+    got.len() == 0 || (got.len() == len && bawl.golden.fnv1a(got) == sum)
 }
 
 test "golden: 4000 scores and nearest commands, /help at 190 widths" {
-    provide { awl.os.Os } { assert same("pure", 0, 802788, 18404313068090846203) }
+    provide { bawl.os.Os } { assert same("pure", 0, 803268, 11499078740233776085) }
 }
 
 test "golden: 3000 groups of keys: the text, the cursor, the history and the drawn rows" {
-    provide { awl.os.Os } { assert same("edit", 1, 8693706, 3976098854610195102) }
+    provide { bawl.os.Os } { assert same("edit", 1, 8694159, 1063870971031062499) }
 }
 
 test "golden: 400 pickers: the lists, the filters and the results" {
-    provide { awl.os.Os } { assert same("pick", 2, 365582, 2831414304965895196) }
+    provide { bawl.os.Os } { assert same("pick", 2, 365582, 2831414304965895196) }
 }
 
 test "golden: 300 groups of the dashboard's keys" {
-    provide { awl.os.Os } { assert same("dash", 3, 56468, 17543838784640910275) }
+    provide { bawl.os.Os } { assert same("dash", 3, 56468, 17543838784640910275) }
 }
 
 test "golden: text at the largest prompt's end" {
-    provide { awl.os.Os } { assert same("large", 4, 9360, 335471613236067839) }
+    provide { bawl.os.Os } { assert same("large", 4, 9361, 650286919855078607) }
 }
 
 test "golden: the model picker and the session picker" {
-    provide { awl.os.Os } { assert same("servers", 5, 7200, 2051908877201969452) }
+    provide { bawl.os.Os } { assert same("servers", 5, 7200, 2051908877201969452) }
 }
 
 test "golden: rewind" {
-    provide { awl.os.Os } { assert same("rewind", 6, 10112, 7905092474413093429) }
+    provide { bawl.os.Os } { assert same("rewind", 6, 10112, 7905092474413093429) }
 }
 
 test "golden: what is said of background agents" {
-    provide { awl.os.Os } { assert same("poll", 7, 3656, 11803637071731872985) }
+    provide { bawl.os.Os } { assert same("poll", 7, 3656, 11803637071731872985) }
 }
 
 test "golden: $$EDITOR, piped stdin, the key log, a rewind that puts files back" {
-    provide { awl.os.Os } { assert same("others", 8, 5786, 8089067054261087362) }
+    provide { bawl.os.Os } { assert same("others", 8, 5786, 8089067054261087362) }
 }
 
 test "golden: the agents & sessions view opened with ← and closed" {
-    provide { awl.os.Os } { assert same("view", 9, 18517, 829842444294229208) }
+    provide { bawl.os.Os } { assert same("view", 9, 18523, 18248358211372480712) }
 }

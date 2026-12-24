@@ -1,9 +1,9 @@
-/// Tests of awl.plan. The expected values are pinned ("golden") outputs: a change to one must be
+/// Tests of bawl.plan. The expected values are pinned ("golden") outputs: a change to one must be
 /// explained by an intended change of behaviour.
-namespace awl.plan
+namespace bawl.plan
 
 test "member and strip: first, middle, last and only member, nested then untouched" {
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     let cases: Vec<[str; 2]> = [
         ["{\"then\":[{\"command\":\"b\"}],\"command\":\"a\"}", "{\"command\":\"a\"}"],
         ["{\"command\":\"a\", \"then\" : [{\"command\":\"b,}\"}] , \"timeout\":3}", "{\"command\":\"a\",  \"timeout\":3}"],
@@ -14,13 +14,13 @@ test "member and strip: first, middle, last and only member, nested then untouch
     ]
     for c in cases {
         assert strip(c[0], mut o)
-        assert awl.bytes.eql(o.items(), c[1])
-        assert awl.js.validate(o.items())
+        assert bawl.bytes.eql(o.items(), c[1])
+        assert bawl.js.validate(o.items())
     }
     o.reset()
     o.add("kept")
     assert !strip("{\"command\":\"a\",\"x\":{\"then\":1}}", mut o)
-    assert awl.bytes.eql(o.items(), "kept")
+    assert bawl.bytes.eql(o.items(), "kept")
 }
 
 /// The steps of `p`; an empty list when it is not `.steps`.
@@ -35,10 +35,10 @@ test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated 
     assert is_none(parse(mut s, "{\"command\":\"make\",\"then\":[]}"))
     let p = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\"make test\",\"timeout\":\"30\",\"contains\":\"PASS\"},{\"command\":\"grep -q x f\",\"exit\":1.0}]}"))
     assert p.len() == 2
-    assert awl.bytes.eql(p[0].command, "make test")
+    assert bawl.bytes.eql(p[0].command, "make test")
     assert p[0].timeout == .Some(30)
     assert p[0].exit == 0
-    assert p[0].has_contains && awl.bytes.eql(p[0].contains, "PASS")
+    assert p[0].has_contains && bawl.bytes.eql(p[0].contains, "PASS")
     assert p[1].exit == 1
     assert !p[1].has_contains
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":\"make test\"}")).len() > 0
@@ -46,12 +46,12 @@ test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated 
     let nul = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\"make test\",\"timeout\":null,\"exit\":null,\"contains\":null}]}"))
     assert nul[0].timeout == .None && nul[0].exit == 0 && !nul[0].has_contains
     let bare = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[\"make test\",{\"command\":\"make lint\",\"exit\":2}]}"))
-    assert awl.bytes.eql(bare[0].command, "make test")
+    assert bawl.bytes.eql(bare[0].command, "make test")
     assert bare[1].exit == 2
     let text = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":\"[{\\\"command\\\":\\\"make test\\\"}]\"}"))
-    assert awl.bytes.eql(text[0].command, "make test")
+    assert bawl.bytes.eql(text[0].command, "make test")
     let k = bad_of(parse(mut s, "{\"command\":\"echo FAIL\",\"then\":[{\"command\":\"deploy\",\"if_contains\":\"PASS\"}]}"))
-    assert awl.bytes.eql(k, "a step has the key \"if_contains\", which steps do not take: their keys are command, timeout, exit and contains")
+    assert bawl.bytes.eql(k, "a step has the key \"if_contains\", which steps do not take: their keys are command, timeout, exit and contains")
     assert bad_of(parse(mut s, "{\"command\":\"a\",\"then\":[{\"command\":\"b\",\"\\u001b[2J\":1}]}"))[20] == '?'
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"timeout\":3}]}")).len() > 0
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\" \"}]}")).len() > 0
@@ -60,24 +60,24 @@ test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated 
 }
 
 test "refused: exit code, contains, and every way the command before can end without one" {
-    let b = awl.buf.Buf.init(4096)
+    let b = bawl.buf.Buf.init(4096)
     let s = Step { command: std.bytes.of_str("x"), contains: [] }
     assert !refused(s, .exited(0), "", mut b)
     assert refused(s, .exited(2), "", mut b)
-    assert awl.bytes.eql(b.items(), "the command before it exited 2, not 0")
+    assert bawl.bytes.eql(b.items(), "the command before it exited 2, not 0")
     assert !refused(Step { command: std.bytes.of_str("x"), exit: 1, contains: [] }, .exited(1), "", mut b)
     let c = Step { command: std.bytes.of_str("x"), has_contains: true, contains: std.bytes.of_str("PASS") }
     assert !refused(c, .exited(0), "3 tests PASS\n", mut b)
     b.reset()
     assert refused(c, .exited(0), "FAIL", mut b)
-    assert awl.bytes.eql(b.items(), "the output before it does not contain \"PASS\"")
-    let ends: [awl.summary.Ran; 4] = [.timed_out, .background(1), .interrupted, .not_run]
+    assert bawl.bytes.eql(b.items(), "the output before it does not contain \"PASS\"")
+    let ends: [bawl.summary.Ran; 4] = [.timed_out, .background(1), .interrupted, .not_run]
     for r in ends { assert refused(s, r, "", mut b) }
 }
 
 
 /// `n` pieces of `frags`, `sep` between them.
-priv fn glue(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, n: u64, sep: [u8], frags: [str]) {
+priv fn glue(mut b: bawl.buf.Buf, mut g: bawl.golden.Lcg, n: u64, sep: [u8], frags: [str]) {
     for i in 0..n {
         if i > 0 { b.add(sep) }
         b.add(frags[g.rnd() % frags.len()])
@@ -113,7 +113,7 @@ priv fn soup_frags() -> Vec<str> {
 }
 
 /// One made-up text in `b`.
-priv fn plan_text(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, i: u64, steps: [str], odds: [str], members: [str], soup: [str]) {
+priv fn plan_text(mut b: bawl.buf.Buf, mut g: bawl.golden.Lcg, i: u64, steps: [str], odds: [str], members: [str], soup: [str]) {
     b.reset()
     b.add("{")
     if i % 4 == 3 {
@@ -140,7 +140,7 @@ priv fn plan_text(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, i: u64, steps: [str
     if g.rnd() % 16 == 0 { b.add("]") }
 }
 
-priv fn plan_parse(mut w: awl.buf.Buf, mut s: State, args: [u8]) {
+priv fn plan_parse(mut w: bawl.buf.Buf, mut s: State, args: [u8]) {
     match parse(mut s, args) {
         .none => w.add("none\n"),
         .bad(m) => w.print("bad {s}\n", [.S(m)]),
@@ -157,16 +157,16 @@ priv fn plan_parse(mut w: awl.buf.Buf, mut s: State, args: [u8]) {
 }
 
 test "golden: then is read, cut out and guarded; the schema's text" {
-    let w = awl.buf.Buf.init(1 << 28)
+    let w = bawl.buf.Buf.init(1 << 28)
     let s = new_state()
-    let g = awl.golden.Lcg { x: 21 }
+    let g = bawl.golden.Lcg { x: 21 }
     let steps = step_frags()
     let odds = odd_frags()
     let members = member_frags()
     let soup = soup_frags()
-    let b = awl.buf.Buf.init(1 << 16)
-    let o = awl.buf.Buf.init(1 << 16)
-    let q = awl.buf.Buf.init(1 << 16)
+    let b = bawl.buf.Buf.init(1 << 16)
+    let o = bawl.buf.Buf.init(1 << 16)
+    let q = bawl.buf.Buf.init(1 << 16)
     w.add(schema_then)
     w.add("\n")
     for i in 0..12000u64 {
@@ -175,14 +175,14 @@ test "golden: then is read, cut out and guarded; the schema's text" {
         if i % 8 == 0 { // the list sent as a JSON string
             q.reset()
             q.add("{\"then\":")
-            let l = awl.buf.Buf.init(1 << 16)
+            let l = bawl.buf.Buf.init(1 << 16)
             l.add("[")
             let n = g.rnd() % 4
             glue(mut l, mut g, n, ",", steps)
             if g.rnd() % 4 == 0 { glue(mut l, mut g, 1, "", odds) }
             l.add("]")
             if g.rnd() % 8 == 0 { l.add(" 1") }
-            awl.buf.str_(mut q, l.items())
+            bawl.buf.str_(mut q, l.items())
             q.add("}")
             plan_parse(mut w, mut s, q.items())
         }
@@ -201,9 +201,9 @@ test "golden: then is read, cut out and guarded; the schema's text" {
         Step { command: std.bytes.of_str("x"), exit: 7, contains: [] },
         Step { command: std.bytes.of_str("x"), has_contains: true, contains: std.bytes.of_str("PASS") },
         Step { command: std.bytes.of_str("x"), has_contains: true, contains: [] },
-        Step { command: std.bytes.of_str("x"), has_contains: true, contains: awl.golden.rep("w", 230) },
+        Step { command: std.bytes.of_str("x"), has_contains: true, contains: bawl.golden.rep("w", 230) },
     ]
-    let ends: [awl.summary.Ran; 7] = [.not_run, .exited(0), .exited(7), .exited(4294967295), .timed_out, .interrupted, .background(3)]
+    let ends: [bawl.summary.Ran; 7] = [.not_run, .exited(0), .exited(7), .exited(4294967295), .timed_out, .interrupted, .background(3)]
     for i in 0..st.len() {
         for r in ends {
             for text in ["", "all PASS\n"] {
@@ -213,12 +213,12 @@ test "golden: then is read, cut out and guarded; the schema's text" {
         }
     }
     assert w.len() == 987152
-    assert awl.golden.fnv1a(w.items()) == 3683179656599987414
+    assert bawl.golden.fnv1a(w.items()) == 3683179656599987414
 }
 
 test "state: the refusal of an unknown key is written to the state and handed out as a copy" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let m = bad_of(parse(mut a.plan, "{\"then\":[{\"command\":\"b\",\"k\":1}]}"))
-    assert awl.bytes.starts_with(a.plan.bad, "a step has the key \"k\"") && awl.bytes.eql(m, a.plan.bad)
+    assert bawl.bytes.starts_with(a.plan.bad, "a step has the key \"k\"") && bawl.bytes.eql(m, a.plan.bad)
     assert !a.plan.on && max_steps == 8 && header_max == 2000
 }

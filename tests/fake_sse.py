@@ -13,7 +13,7 @@ index: -3 keeps all but the finish, usage and [DONE]), then the connection close
 "hold": the turn is served again to every request that arrives within that many seconds of its first
 serving, like a rate limit window that has not reset.
 "for": the turn is out of the order above: it answers the request whose first user message is that text (a
-subagent's prompt), once. Two awls that run side by side ask in any order.
+subagent's prompt), once. Two bawls that run side by side ask in any order.
 "pace" (chunked mode) sends one event per chunk with that many seconds between them, like a live model.
 Prints the bound port on stdout, then serves until killed.
 Each request body is appended to --log as one JSON line, plus "_path" and "_auth" (the
@@ -227,7 +227,7 @@ def quiet(c, cid):
         while handle(c, cid) is not False and keepalive and mode != "close":
             pass
         c.close()
-    except OSError:  # the client closed first (awl stops at [DONE]); over TLS that is an SSLEOFError
+    except OSError:  # the client closed first (bawl stops at [DONE]); over TLS that is an SSLEOFError
         pass
 
 

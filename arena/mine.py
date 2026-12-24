@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failure detectors over awl session files (issue #112).
+"""Failure detectors over bawl session files (issue #112).
 
   arena/mine.py SESSIONS... [--by model,tier,task] [--results FILE]
 
@@ -46,11 +46,11 @@ DETECTORS = (
     "question",
 )
 CUT_RE = re.compile(
-    r"omitted: the (?:full )?output .* is in (/tmp/awl-\S+?\.log)"
-    r"|bytes omitted; full output .* in (/tmp/awl-\S+)",
+    r"omitted: the (?:full )?output .* is in (/tmp/bawl-\S+?\.log)"
+    r"|bytes omitted; full output .* in (/tmp/bawl-\S+)",
     re.I,
 )
-LOG_RE = re.compile(r"/tmp/awl-[^\s\]'\"]+\.log")
+LOG_RE = re.compile(r"/tmp/bawl-[^\s\]'\"]+\.log")
 ABSENT_RE = re.compile(r"not found|no such", re.I)
 GIVE_UP_RE = re.compile(
     r"\bgive up\b|\bgiving up\b|\bi cannot\b|\bunable to (?:find|locate|proceed)\b|"
@@ -277,7 +277,7 @@ def match_verdict(sess, rows):
 
 
 def load_session(path):
-    """Parse one awl session file into metadata and tool calls."""
+    """Parse one bawl session file into metadata and tool calls."""
     sess = {
         "path": path, "model": "", "ui": "", "cwd": "", "task": "", "tier": "",
         "harness": "", "rep": None, "verdict": None, "calls": [], "ends": [],
@@ -477,7 +477,7 @@ def cut_log(result):
     m = CUT_RE.search(result)
     if m:
         return m.group(1) or m.group(2) or ""
-    if "omitted" in result and "awl-" in result:
+    if "omitted" in result and "bawl-" in result:
         found = LOG_RE.search(result)
         return found.group(0) if found else "log"
     return ""

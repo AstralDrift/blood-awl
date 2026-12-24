@@ -1,61 +1,61 @@
-/// awl.agent: the run's deadline (AWL_DEADLINE), its token budget (AWL_BUDGET_TOKENS) and the
+/// bawl.agent: the run's deadline (BAWL_DEADLINE), its token budget (BAWL_BUDGET_TOKENS) and the
 /// budget line every tool result ends with. Types and State are in src/agent.blood.
 /// Tests: src/agent_budget_tests.blood.
-namespace awl.agent
+namespace bawl.agent
 
-/// Time left before the run's steps stop (AWL_DEADLINE), in ms; .None with no deadline.
-pub fn time_left_ms(a: awl.app.App) -> Option<u64> needs { awl.os.Os } {
+/// Time left before the run's steps stop (BAWL_DEADLINE), in ms; .None with no deadline.
+pub fn time_left_ms(a: bawl.app.App) -> Option<u64> needs { bawl.os.Os } {
     if a.agent.stop_at == 0 { return .None }
     // rounded up: a command cut by it ends past the stop point
-    .Some(a.agent.stop_at.saturating_sub(awl.sys.now_ns()).wrapping_add(awl.sys.ns_per_ms - 1) / awl.sys.ns_per_ms)
+    .Some(a.agent.stop_at.saturating_sub(bawl.sys.now_ns()).wrapping_add(bawl.sys.ns_per_ms - 1) / bawl.sys.ns_per_ms)
 }
 
-/// The run's stop point in Unix seconds (rounded down), for a subagent's AWL_DEADLINE: it ends before
+/// The run's stop point in Unix seconds (rounded down), for a subagent's BAWL_DEADLINE: it ends before
 /// its parent's steps do.
-pub fn stop_wall(a: awl.app.App) -> Option<u64> needs { awl.os.Os } {
+pub fn stop_wall(a: bawl.app.App) -> Option<u64> needs { bawl.os.Os } {
     let ms = time_left_ms(a) ?? return .None
-    .Some((awl.sys.wall_ms().to_u64() + ms) / 1000)
+    .Some((bawl.sys.wall_ms().to_u64() + ms) / 1000)
 }
 
-priv fn past_stop(a: awl.app.App) -> bool needs { awl.os.Os } {
-    a.agent.stop_at != 0 && awl.sys.now_ns() >= a.agent.stop_at
+priv fn past_stop(a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    a.agent.stop_at != 0 && bawl.sys.now_ns() >= a.agent.stop_at
 }
 
-/// Set the run's deadline from AWL_DEADLINE at its start (`t0`). The reserve: a tenth of it, at most 60 s.
-priv fn start_deadline(mut a: awl.app.App, t0: u64) needs { awl.os.Os } {
+/// Set the run's deadline from BAWL_DEADLINE at its start (`t0`). The reserve: a tenth of it, at most 60 s.
+priv fn start_deadline(mut a: bawl.app.App, t0: u64) needs { bawl.os.Os } {
     let from = if a.agent.deadline_from != 0 { a.agent.deadline_from } else { t0 }
     a.agent.deadline_from = 0 // a later run (a background agent's follow-up, the next prompt) counts from its own start
     a.agent.end_at = 0
     a.agent.stop_at = 0
     a.agent.wrap_at = 0
     if a.agent.deadline_at != 0 {
-        let ms: i64 = std.num.max(a.agent.deadline_at.wrapping_mul(1000).wrapping_sub(awl.sys.wall_ms()), 0)
-        a.agent.end_at = t0.wrapping_add(ms.to_u64().wrapping_mul(awl.sys.ns_per_ms))
+        let ms: i64 = std.num.max(a.agent.deadline_at.wrapping_mul(1000).wrapping_sub(bawl.sys.wall_ms()), 0)
+        a.agent.end_at = t0.wrapping_add(ms.to_u64().wrapping_mul(bawl.sys.ns_per_ms))
         if a.agent.end_at == t0 { a.agent.end_at = t0.wrapping_add(1) } // already past: still a deadline (0 is none)
     } else if a.agent.deadline_s > 0 {
-        a.agent.end_at = from.wrapping_add(a.agent.deadline_s.wrapping_mul(awl.sys.ns_per_s))
+        a.agent.end_at = from.wrapping_add(a.agent.deadline_s.wrapping_mul(bawl.sys.ns_per_s))
     } else {
         return
     }
     a.agent.dl_from = from
     let len = a.agent.end_at.saturating_sub(from)
-    a.agent.dl_total = len.wrapping_add(awl.sys.ns_per_s / 2) / awl.sys.ns_per_s // the meter's "of", counted from where its time is
-    a.agent.stop_at = a.agent.end_at - std.num.min(len / 10, 60 * awl.sys.ns_per_s)
-    // the wrap-up note comes before the stop point, whatever AWL_DEADLINE_WRAP says (past it the report is next)
+    a.agent.dl_total = len.wrapping_add(bawl.sys.ns_per_s / 2) / bawl.sys.ns_per_s // the meter's "of", counted from where its time is
+    a.agent.stop_at = a.agent.end_at - std.num.min(len / 10, 60 * bawl.sys.ns_per_s)
+    // the wrap-up note comes before the stop point, whatever BAWL_DEADLINE_WRAP says (past it the report is next)
     if a.agent.deadline_wrap > 0 {
-        a.agent.wrap_at = std.num.min(from.wrapping_add((len / 100).wrapping_mul(a.agent.deadline_wrap)), a.agent.stop_at.saturating_sub(awl.sys.ns_per_s))
+        a.agent.wrap_at = std.num.min(from.wrapping_add((len / 100).wrapping_mul(a.agent.deadline_wrap)), a.agent.stop_at.saturating_sub(bawl.sys.ns_per_s))
     }
 }
 
-/// AWL_PRICE: "in,cached,out", each a decimal number of dollars; .None when it is not that.
+/// BAWL_PRICE: "in,cached,out", each a decimal number of dollars; .None when it is not that.
 pub fn parse_price(s: [u8]) -> Option<[f64; 3]> {
     let p: [f64; 3] = [0.0; 3]
-    let it = awl.bytes.split_scalar(',')
+    let it = bawl.bytes.split_scalar(',')
     for i in 0..3 {
         let r = it.next(s) ?? return .None
-        let t = awl.bytes.trim(s[r.a..r.b], " ")
-        for c in t { if !awl.bytes.is_digit(c) && c != '.' { return .None } } // no nan, inf or sign
-        let x = awl.fmt.parse_float(t) ?? return .None
+        let t = bawl.bytes.trim(s[r.a..r.b], " ")
+        for c in t { if !bawl.bytes.is_digit(c) && c != '.' { return .None } } // no nan, inf or sign
+        let x = bawl.fmt.parse_float(t) ?? return .None
         if x > std.f64.MAX { return .None } // 400 digits are infinite
         p[i] = x
     }
@@ -64,7 +64,7 @@ pub fn parse_price(s: [u8]) -> Option<[f64; 3]> {
 }
 
 /// Tokens this run has used: every request's, its report's, retries' and subagents' too.
-pub fn budget_used(a: awl.app.App) -> u64 { used_of(a.agent) }
+pub fn budget_used(a: bawl.app.App) -> u64 { used_of(a.agent) }
 priv fn used_of(s: State) -> u64 {
     let u = s.token_use.since(s.run_use0)
     u.input.wrapping_add(u.output)
@@ -78,20 +78,20 @@ priv fn budget_left(s: State) -> u64 {
 priv fn prompt_est(s: State, bytes: u64) -> u64 { std.num.max(bytes / 3, bytes.wrapping_mul(s.seen_tokens) / s.seen_bytes) + 1 }
 
 /// Bytes the final report's request would have now, with the note that asks for it.
-priv fn report_bytes(a: awl.app.App) -> u64 {
-    let n = est_bytes(a.agent, a.agent.head.len() + a.agent.msgs.len()) + awl.image.seen_count(a) * awl.image.est_bytes + 800
+priv fn report_bytes(a: bawl.app.App) -> u64 {
+    let n = est_bytes(a.agent, a.agent.head.len() + a.agent.msgs.len()) + bawl.image.seen_count(a) * bawl.image.est_bytes + 800
     for p in a.tools.files_changed.items { n += p.len() + 2 }
     n
 }
 
 /// What the run keeps back while it still works: the final report's request after one more step's results.
-priv fn reserve(a: awl.app.App) -> u64 { prompt_est(a.agent, report_bytes(a)) + step_results + report_out }
+priv fn reserve(a: bawl.app.App) -> u64 { prompt_est(a.agent, report_bytes(a)) + step_results + report_out }
 
 /// The largest max_tokens a request of `sent` bytes may have so that it, and the final report after
 /// it, fit in the budget; .None when it may not be sent. A step's reply is counted three times: as
 /// output, then in the report's prompt, whose estimate from its bytes can be twice its tokens.
-priv fn budget_room(a: awl.app.App, sent: u64) -> Option<u64> {
-    if awl.bytes.eql(a.agent.req_purpose, "report") {
+priv fn budget_room(a: bawl.app.App, sent: u64) -> Option<u64> {
+    if bawl.bytes.eql(a.agent.req_purpose, "report") {
         let n = budget_left(a.agent).saturating_sub(prompt_est(a.agent, sent))
         return if n < report_out / 4 { .None } else { .Some(n) }
     }
@@ -100,9 +100,9 @@ priv fn budget_room(a: awl.app.App, sent: u64) -> Option<u64> {
     return if n < min_reply { .None } else { .Some(n) }
 }
 
-/// A subagent's share, as its own AWL_BUDGET_TOKENS: what this run can spend is split evenly between
+/// A subagent's share, as its own BAWL_BUDGET_TOKENS: what this run can spend is split evenly between
 /// itself and the `k` agent calls about to start. 0 with no budget.
-pub fn sub_share(a: awl.app.App, k: u64) -> u64 {
+pub fn sub_share(a: bawl.app.App, k: u64) -> u64 {
     if a.agent.run_budget == 0 { return 0 }
     std.num.max(budget_left(a.agent).saturating_sub(reserve(a)) / (k + 1), 1)
 }
@@ -110,7 +110,7 @@ pub fn sub_share(a: awl.app.App, k: u64) -> u64 {
 /// Cut a tool result that would leave no room for the final report (`calls`: results still to come,
 /// this one included). Only the last step before it has one to cut: budget_room keeps step_results for
 /// each. `o` is not a place of `a`.
-priv fn cut_result(a: awl.app.App, mut o: awl.buf.Buf, calls: u64) {
+priv fn cut_result(a: bawl.app.App, mut o: bawl.buf.Buf, calls: u64) {
     let t = budget_left(a.agent).saturating_sub(report_out)
     let by_rate = if a.agent.seen_tokens > 0 { t.wrapping_mul(a.agent.seen_bytes) / a.agent.seen_tokens } else { std.u64.MAX }
     let fit = std.num.min(t.wrapping_mul(3), by_rate) // prompt_est's inverse
@@ -136,11 +136,11 @@ priv fn cut_result(a: awl.app.App, mut o: awl.buf.Buf, calls: u64) {
     while i > 0 && o.items()[i] & 0xC0 == 0x80 { i -= 1 }
     if i > 0 && o.items()[i - 1] == '\n' { i -= 1 } // the note brings its own line end
     o.truncate(i)
-    o.add("\n[awl: the rest of this result is left out: the run's token budget (AWL_BUDGET_TOKENS) has room only for the final report.]")
+    o.add("\n[bawl: the rest of this result is left out: the run's token budget (BAWL_BUDGET_TOKENS) has room only for the final report.]")
 }
 
 /// Once, on a tool result: the budget's wrap-up note, as the deadline's.
-priv fn wrap_budget(mut a: awl.app.App, mut o: awl.buf.Buf) needs { awl.os.Os } {
+priv fn wrap_budget(mut a: bawl.app.App, mut o: bawl.buf.Buf) needs { bawl.os.Os } {
     if a.agent.run_budget == 0 || a.agent.budget_wrapped || a.agent.deadline_wrap == 0 { return }
     let p = prompt_est(a.agent, est_bytes(a.agent, a.agent.head.len() + a.agent.msgs.len()) + o.len())
     let steps = budget_left(a.agent).saturating_sub(reserve(a) + prompt_est(a.agent, o.len())) / (p + 3 * min_reply)
@@ -148,21 +148,21 @@ priv fn wrap_budget(mut a: awl.app.App, mut o: awl.buf.Buf) needs { awl.os.Os } 
     a.agent.budget_wrapped = true
     let b: [u8; 24] = [0; 24]
     let n = short(budget_left(a.agent), mut b)
-    o.print("\n[awl: {s} tokens, room for about {d} more {s} at this context size,", [.S(b[0..n]), .U(steps), .S(if steps == 1 { "reply" } else { "replies" })])
+    o.print("\n[bawl: {s} tokens, room for about {d} more {s} at this context size,", [.S(b[0..n]), .U(steps), .S(if steps == 1 { "reply" } else { "replies" })])
     o.add(" are left before this run's token budget")
     o.add(wrap_tail)
-    awl.ui.note(mut a, "the token budget is near (AWL_BUDGET_TOKENS); the model was told to wrap up", [])
+    bawl.ui.note(mut a, "the token budget is near (BAWL_BUDGET_TOKENS); the model was told to wrap up", [])
 }
 
 /// Every tool result ends with the time this run has taken and the context used, so the model sees
 /// the window filling before it resets: "[time 3m12s, context 48k of 180k]" (about 15 tokens).
-/// With AWL_DEADLINE the time has its limit: "[time 3m12s of 15m, …]". With AWL_BUDGET_TOKENS or
-/// AWL_METER=full the run's tokens follow: "…, tokens 1.2M of 3M]", "…, tokens 1.2M (in 1.2M, cached
+/// With BAWL_DEADLINE the time has its limit: "[time 3m12s of 15m, …]". With BAWL_BUDGET_TOKENS or
+/// BAWL_METER=full the run's tokens follow: "…, tokens 1.2M of 3M]", "…, tokens 1.2M (in 1.2M, cached
 /// 1.1M, out 22k), cost $0.84]". `o` is not a place of `s`.
-priv fn budget(s: State, mut o: awl.buf.Buf, ns: u64) {
+priv fn budget(s: State, mut o: bawl.buf.Buf, ns: u64) {
     let tb: [u8; 24] = [0; 24]
     let db: [u8; 24] = [0; 24]
-    let tn = dur(mut tb, ns / awl.sys.ns_per_s, false)
+    let tn = dur(mut tb, ns / bawl.sys.ns_per_s, false)
     let dn = if s.end_at != 0 { dur(mut db, s.dl_total, true) } else { 0 }
     if !(o.len() > 0 && o.items()[o.len() - 1] == '\n') { o.byte('\n') } // output that ends a line gets no blank line
     o.add("[time ")
@@ -182,7 +182,7 @@ priv fn budget(s: State, mut o: awl.buf.Buf, ns: u64) {
     o.byte(']')
 }
 
-priv fn meter_tokens(s: State, mut o: awl.buf.Buf, u: Usage) {
+priv fn meter_tokens(s: State, mut o: bawl.buf.Buf, u: Usage) {
     let b0: [u8; 24] = [0; 24]
     let b1: [u8; 24] = [0; 24]
     let b2: [u8; 24] = [0; 24]
@@ -208,24 +208,24 @@ priv fn usd(n: u64, per_m: f64) -> f64 { n.to_f64() * per_m / 1000000.0 }
 priv fn short(n: u64, mut b: [u8]) -> u64 {
     if n < 1000000 { return tokens(n, mut b) }
     let t = n / 100000
-    if t % 10 == 0 { return awl.buf.buf_print(mut b, "{d}M", [.U(t / 10)]) ?? 0 }
-    awl.buf.buf_print(mut b, "{d}.{d}M", [.U(t / 10), .U(t % 10)]) ?? 0
+    if t % 10 == 0 { return bawl.buf.buf_print(mut b, "{d}M", [.U(t / 10)]) ?? 0 }
+    bawl.buf.buf_print(mut b, "{d}.{d}M", [.U(t / 10), .U(t % 10)]) ?? 0
 }
 
 /// "7s", "3m12s", "1h02m"; `whole`: a limit, "15m" and "2h" without the zero part. Into `b`; the length.
 priv fn dur(mut b: [u8], s: u64, whole: bool) -> u64 {
     let n = if s < 60 {
-        awl.buf.buf_print(mut b, "{d}s", [.U(s)]) ?? 0
+        bawl.buf.buf_print(mut b, "{d}s", [.U(s)]) ?? 0
     } else if s < 3600 {
-        awl.buf.buf_print(mut b, "{d}m{d:0>2}s", [.U(s / 60), .U(s % 60)]) ?? 0
+        bawl.buf.buf_print(mut b, "{d}m{d:0>2}s", [.U(s / 60), .U(s % 60)]) ?? 0
     } else {
-        awl.buf.buf_print(mut b, "{d}h{d:0>2}m", [.U(s / 3600), .U(s / 60 % 60)]) ?? 0
+        bawl.buf.buf_print(mut b, "{d}h{d:0>2}m", [.U(s / 3600), .U(s / 60 % 60)]) ?? 0
     }
-    if whole && s >= 60 && awl.bytes.eql(b[n - 3..n - 1], "00") { n - 3 } else { n } // "15m00s", "2h00m"
+    if whole && s >= 60 && bawl.bytes.eql(b[n - 3..n - 1], "00") { n - 3 } else { n } // "15m00s", "2h00m"
 }
 
 /// Into `b`; the length.
 priv fn tokens(n: u64, mut b: [u8]) -> u64 {
-    if n < 10000 { return awl.buf.buf_print(mut b, "{d}", [.U(n)]) ?? 0 }
-    awl.buf.buf_print(mut b, "{d}k", [.U(n / 1000)]) ?? 0
+    if n < 10000 { return bawl.buf.buf_print(mut b, "{d}", [.U(n)]) ?? 0 }
+    bawl.buf.buf_print(mut b, "{d}k", [.U(n / 1000)]) ?? 0
 }

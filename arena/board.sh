@@ -3,7 +3,7 @@
 # one reasoning effort for every agent, the benchmark's own time limits, and each agent's own defaults, so a score
 # reads against huggingface.co/spaces/harness-hub/harness-leaderboard (v0.1.19, read 2026-12-19).
 #
-#   arena/board.sh AGENT [harbor run args...]      AGENT as tb.sh takes it (awl, mini-swe-agent, pi, ...)
+#   arena/board.sh AGENT [harbor run args...]      AGENT as tb.sh takes it (bawl, mini-swe-agent, pi, ...)
 #   arena/tb_report.py JOB... --board               the board's numbers: macro average, interval, ties
 #
 # Datasets, once (folders tb_report.py reads to tell the benchmarks apart):
@@ -28,10 +28,10 @@ AGENT=${1:?usage: board.sh AGENT [harbor run args...]}
 shift
 TB=$HERE/results/tb
 export TB_REASONING=${TB_REASONING:-high}
-# The board sets no step, token or cost limit per task and runs each harness with its own defaults. awl's step
-# limit (AWL_MAX_STEPS, 10000 model calls) is a runaway guard, out of reach in Terminal-Bench 2.1's longest time
+# The board sets no step, token or cost limit per task and runs each harness with its own defaults. bawl's step
+# limit (BAWL_MAX_STEPS, 10000 model calls) is a runaway guard, out of reach in Terminal-Bench 2.1's longest time
 # limit (12000 s) unless a step takes under 1.2 s, so none is set here; one set in the environment still goes to
-# awl through the Harbor adapter.
+# bawl through the Harbor adapter.
 excl=()
 if [ -f "$HERE/board-exclude.txt" ]; then
   # With -p, harbor matches -x against task folder names, which carry no "org/" (the board's names may).

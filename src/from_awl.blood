@@ -1,0 +1,107 @@
+/// bawl.from_awl: bawl was called awl. What a user set up for awl goes on working: its settings under
+/// their old names, and a copy of its settings folder and sessions, made once. awl's own files stay as
+/// they are, so awl works on. Tests in src/from_awl_tests.blood.
+namespace bawl.from_awl
+
+/// `AWL_X=v` becomes `BAWL_X=v`; where both are set, BAWL_X counts.
+pub fn rename_settings(envp: [Vec<u8>]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for e in envp {
+        if !std.bytes.starts_with(e, "AWL_") {
+            out.push(e.clone())
+            continue
+        }
+        let name = bawl.bytes.concat(["B", e[0..bawl.bytes.index_of_scalar(e, '=') ?? e.len()]])
+        if bawl.sys.getenv_in(envp, name).is_none() { out.push(bawl.bytes.concat(["B", e])) }
+    }
+    out
+}
+
+/// The first start: awl's settings and session files, copied where bawl has none yet, whole or not at all.
+pub fn bring(a: bawl.app.App) needs { bawl.os.Os } {
+    let ob: [u8; 4200] = [0; 4200]
+    let nb: [u8; 4200] = [0; 4200]
+    let on = bawl.sys.config_path(a, mut ob, "awl")
+    let nn = bawl.sys.config_path(a, mut nb, "bawl")
+    let set = bring_folder(ob[0..on], nb[0..nn], false)
+    let sb: [u8; 400] = [0; 400] // sandbox's sessions_cap
+    let sn = bawl.session.dir_path(a, mut sb) ?? 0
+    let to: [u8] = sb[0..sn]
+    let k = bawl.bytes.last_index_of(to, "/bawl/sessions") ?? 0
+    let talks = if k > 0 { bring_folder(bawl.bytes.concat([to[0..k], "/awl/sessions"]), to, true) } else { 0u64 }
+    if set + talks == 0 { return }
+    bawl.sys.show(.err, bawl.buf.format("bawl: copied from awl: {d} settings file{s}, {d} session{s} (awl keeps its own)\n", [.U(set), .S(if set == 1 { "" } else { "s" }), .U(talks), .S(if talks == 1 { "" } else { "s" })]))
+}
+
+/// The files of `from` to `to`, when there is no `to`; how many. `sessions`: only its *.jsonl.
+priv fn bring_folder(from: [u8], to: [u8], sessions: bool) -> u64 needs { bawl.os.Os } {
+    if from.len() == 0 || to.len() == 0 || to.len() > 480 || bawl.sys.exists(to) || !bawl.sys.exists(from) { return 0 }
+    let c = Copy { made: [] }
+    let tmp = bawl.buf.format("{s}.new-{d}", [.S(to), .I(bawl.os.L.getpid().to_i64())])
+    bawl.session.mkdirs(bawl.bytes.dirname(to) ?? return 0)
+    let ok = c.folder(from, tmp, sessions, 0) && c.files > 0
+    if ok && bawl.os.L.renameat(bawl.os.AT_FDCWD, bawl.sys.zs(tmp), bawl.os.AT_FDCWD, bawl.sys.zs(to)) == 0 { return c.files }
+    for i in 0..c.made.len() {
+        let p: [u8] = c.made[c.made.len() - 1 - i]
+        if bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0) != 0 { let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), bawl.os.AT_REMOVEDIR) }
+    }
+    0
+}
+
+priv struct Copy { made: Vec<Vec<u8>>, files: u64 = 0 }
+
+/// The deepest folder copied: a link that leads up again ends here.
+priv const deep: u64 = 6
+
+/// False: something could not be copied. Links are followed, as dotfiles are often kept that way.
+priv fn Copy.folder(mut c: Copy, from: [u8], to: [u8], sessions: bool, depth: u64) -> bool needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(from, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(dfd)
+    if bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(to), 448) != 0 { return false } // 0o700
+    c.made.push(to.to_vec())
+    let b: [u8; 8192] = [0; 8192]
+    loop {
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return false
+        if got == 0 { return true }
+        let off: u64 = 0
+        while off < got {
+            let nm = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if nm.eq(b".") || nm.eq(b"..") || nm.eq(b".git") || (sessions && !bawl.bytes.ends_with(nm, ".jsonl")) { continue }
+            let f = bawl.bytes.concat([from, "/", nm])
+            let t = bawl.bytes.concat([to, "/", nm])
+            let st = bawl.os.Statx.zero()
+            if bawl.os.L.statx(bawl.os.AT_FDCWD, bawl.sys.zs(f), 0, bawl.os.STATX_TYPE | bawl.os.STATX_MODE | bawl.os.STATX_MTIME, mut st) != 0 { continue } // a link to nothing
+            let kind = st.mode.to_u32() & bawl.os.S_IFMT
+            if kind == bawl.os.S_IFREG {
+                if !c.file(f, t, st) { return false }
+            } else if kind == bawl.os.S_IFDIR && !sessions && depth < deep {
+                if !c.folder(f, t, false, depth + 1) { return false }
+            }
+        }
+    }
+}
+
+priv fn Copy.file(mut c: Copy, from: [u8], to: [u8], st: bawl.os.Statx) -> bool needs { bawl.os.Os } {
+    let i = bawl.sys.open(from, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(i)
+    let o = bawl.sys.open(to, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_CLOEXEC, st.mode.to_u32() & 448) ?? return false
+    defer bawl.sys.close(o)
+    c.made.push(to.to_vec())
+    let b: Vec<u8> = Vec.filled(1 << 18, 0)
+    loop {
+        let n = bawl.sys.read(i, mut b) ?? return false
+        if n == 0 { break }
+        bawl.sys.write_all(o, b[0..n]) ?? return false
+    }
+    let times: [u8; 32] = [0; 32] // the file's age: two timespecs, access and change
+    for at in [0u64, 16] {
+        put_u64(mut times, at, st.mtime_sec.to_u64())
+        put_u64(mut times, at + 8, st.mtime_nsec.to_u64())
+    }
+    let _ = bawl.os.L.utimensat(bawl.os.AT_FDCWD, bawl.sys.zs(to), times, 0)
+    c.files += 1
+    true
+}
+
+priv fn put_u64(mut b: [u8], at: u64, v: u64) { for i in 0..8u64 { b[at + i] = ((v >> (8 * i)) & 255).to_u8() } }

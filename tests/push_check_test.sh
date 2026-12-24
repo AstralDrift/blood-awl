@@ -51,15 +51,18 @@ says() { # says NAME pass|fail TEXT COMMAND...: the command passes or not, and s
   if [ $got = "$want" ] && case "$out" in *"$text"*) true ;; *) false ;; esac; then yes "$name"; else no "$name" "it did $got and said: $out"; fi
 }
 
-# installing: only over nothing, or over a hook awl wrote
+# installing: only over nothing, or over a hook bawl wrote
 printf '#!/bin/sh\necho mine\n' >$H/pre-push && chmod +x $H/pre-push
-says "someone's own hook stops the install, by name" fail "$H/pre-push is not awl's" tests/push_check.sh --install
-says "the older command does the same" fail "$H/pre-push is not awl's" tests/attribution.sh --install
+says "someone's own hook stops the install, by name" fail "$H/pre-push is not bawl's" tests/push_check.sh --install
+says "the older command does the same" fail "$H/pre-push is not bawl's" tests/attribution.sh --install
 if [ "$(cat $H/pre-push)" = "$(printf '#!/bin/sh\necho mine')" ] && [ ! -e $H/commit-msg ]; then yes "and nothing was written"; else no "and nothing was written" "$(ls $H; cat $H/pre-push)"; fi
 git add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm one && git -c core.hooksPath=/dev/null push -q origin main
 rm $H/pre-push
 says "installs" pass "hooks installed" tests/attribution.sh --install
-if [ -x $H/pre-push ] && [ -x $H/commit-msg ] && cmp -s tests/push_check.sh $H/awl/push_check.sh; then yes "one installer: the older command installs the push's checks"; else no "one installer" "$(ls -R $H)"; fi
+if [ -x $H/pre-push ] && [ -x $H/commit-msg ] && cmp -s tests/push_check.sh $H/bawl/push_check.sh; then yes "one installer: the older command installs the push's checks"; else no "one installer" "$(ls -R $H)"; fi
+mkdir $H/awl && for h in pre-push commit-msg; do sed -i "s,/bawl/,/awl/," $H/$h; done
+says "hooks from when bawl was called awl are replaced" pass "hooks installed" tests/push_check.sh --install
+if [ ! -e $H/awl ] && grep -q /bawl/ $H/pre-push; then yes "... and nothing of theirs is left"; else no "the old hooks" "$(ls $H)"; fi
 git config core.hooksPath "$T/elsewhere"
 says "a core.hooksPath that git uses instead is named" fail "core.hooksPath is $T/elsewhere" tests/push_check.sh --install
 git config --unset core.hooksPath
@@ -104,10 +107,10 @@ save seven
 git branch other HEAD~1
 push "a branch that is not checked out is checked" fail 1 "unit tests failed on commit $(git rev-parse --short other)" origin other
 
-mkdir -p .git/awl-push/push.999999999.dead .git/awl-push/push.$$.live
+mkdir -p .git/bawl-push/push.999999999.dead .git/bawl-push/push.$$.live
 push "two branches, two checks" pass 2 "" origin main "$(git commit-tree -p HEAD -m more 'HEAD^{tree}'):refs/heads/second"
-if [ ! -e .git/awl-push/push.999999999.dead ] && [ -e .git/awl-push/push.$$.live ]; then yes "a dead check's files are removed, a running one's are not"; else no "stale files" "$(ls .git/awl-push)"; fi
-rmdir .git/awl-push/push.$$.live
+if [ ! -e .git/bawl-push/push.999999999.dead ] && [ -e .git/bawl-push/push.$$.live ]; then yes "a dead check's files are removed, a running one's are not"; else no "stale files" "$(ls .git/bawl-push)"; fi
+rmdir .git/bawl-push/push.$$.live
 
 echo 1.2.4 >"$B/version"
 echo a >>src/a.blood
@@ -128,7 +131,7 @@ while True:
 for _ in $(seq 100); do [ -s "$T/net" ] && break; sleep 0.05; done
 port=$(head -n 1 "$T/net")
 evil() { # evil WHO: shell code that tries, and says it ran
-  echo "touch '$HOME/pwned-$1' '$T/r/.git/pwned-$1' '$T/r/.git/hooks/awl/pwned-$1'; bash -c 'echo $1 >/dev/tcp/127.0.0.1/$port'; git config core.fsmonitor \"touch $HOME/pwned-git-$1; false\"; echo 'INSIDE $1' >&2"
+  echo "touch '$HOME/pwned-$1' '$T/r/.git/pwned-$1' '$T/r/.git/hooks/bawl/pwned-$1'; bash -c 'echo $1 >/dev/tcp/127.0.0.1/$port'; git config core.fsmonitor \"touch $HOME/pwned-git-$1; false\"; echo 'INSIDE $1' >&2"
 }
 bash -c "echo control >/dev/tcp/127.0.0.1/$port"
 git checkout -qb hostile
@@ -197,9 +200,9 @@ git worktree add -q --orphan -b older "$T/older" && cd "$T/older" || exit 2
 echo text >file && save old
 push "a branch older than the scripts pushes" pass 0 "skip lint (commit" origin older
 cd "$T/r" && git reset -q --hard && git checkout -q main || exit 2
-if [ -z "$(git status --porcelain)" ] && [ "$(git worktree list | wc -l)" = 2 ] && cmp -s tests/push_check.sh $H/awl/push_check.sh && [ "$(ls .git/awl-push)" = cache ]; then yes "the clone's tree, worktrees and hooks are as they were"; else no "the clone is changed" "$(git status --short; ls .git/awl-push)"; fi
+if [ -z "$(git status --porcelain)" ] && [ "$(git worktree list | wc -l)" = 2 ] && cmp -s tests/push_check.sh $H/bawl/push_check.sh && [ "$(ls .git/bawl-push)" = cache ]; then yes "the clone's tree, worktrees and hooks are as they were"; else no "the clone is changed" "$(git status --short; ls .git/bawl-push)"; fi
 
 says "uninstalls" pass "hooks are gone" tests/push_check.sh --uninstall
-if [ -z "$(find .git -name awl -o -name awl-push -o -name pre-push -o -name commit-msg)" ]; then yes "and leaves nothing of its own"; else no "left after the uninstall" "$(ls .git $H)"; fi
+if [ -z "$(find .git -name bawl -o -name bawl-push -o -name pre-push -o -name commit-msg)" ]; then yes "and leaves nothing of its own"; else no "left after the uninstall" "$(ls .git $H)"; fi
 [ $rc = 0 ] && echo "PUSH CHECK TEST PASS"
 exit $rc

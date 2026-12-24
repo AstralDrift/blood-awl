@@ -57,8 +57,8 @@ check(
     paths.shape_of("chromium --headless --screenshot=/tmp/bear-3.png file:///tmp/bears.html")
     == "chromium --headless --screenshot=PATH file:PATH",
 )
-check("arena cwd yields the task name", paths.task_of("/tmp/awl-arena/t/awl-refactor-0", "x.jsonl") == "refactor")
-check("hyphenated task names survive", paths.task_of("/tmp/awl-arena/t/awl-feature-cli-1", "x.jsonl") == "feature-cli")
+check("arena cwd yields the task name", paths.task_of("/tmp/bawl-arena/t/bawl-refactor-0", "x.jsonl") == "refactor")
+check("hyphenated task names survive", paths.task_of("/tmp/bawl-arena/t/bawl-feature-cli-1", "x.jsonl") == "feature-cli")
 
 # --- fixtures load ---
 cata = paths.load_session(os.path.join(FIX, "known-cata-loops.jsonl"))

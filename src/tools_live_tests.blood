@@ -1,28 +1,28 @@
 /// Tests of src/tools_live.blood. The running preview is a local
 /// `Preview.init()` here: these functions take no App.
 /// Shared helpers: src/tools_shared_tests.blood (`test_keys`, `leaks`).
-namespace awl.tools
+namespace bawl.tools
 
 priv const L64: str = "MIIEowIBAAKCAQEAq7Bz/9f+aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5AbC7d"
 
 /// The first Preview test for the keys `from..to` of test_keys twice over, the second time in
 /// color. Cut into six tests: a make over 32 KB takes 10 ms in a test build, 17 s in all.
-priv fn never_shows(from: u64, to: u64) fails { awl.err.Err } {
+priv fn never_shows(from: u64, to: u64) fails { bawl.err.Err } {
     let p = Preview.init()
     let cap = preview_cap
     let keys = test_keys()
     let nk = keys.len()
-    let fill = awl.golden.rep("ab cd\n", cap / 6 / 2)
+    let fill = bawl.golden.rep("ab cd\n", cap / 6 / 2)
     for nth in from..to {
         let key = keys[nth % nk].clone()
         let text: Vec<u8> = []
-        awl.bytes.append(mut text, "first line\nkey: ")
+        bawl.bytes.append(mut text, "first line\nkey: ")
         for i in 0..key.len() { // the second time in color, codes inside the key too
-            if nth >= nk && (i % 9 == 4 || i == 0) { awl.bytes.append(mut text, b"\x1b[1;32m") }
+            if nth >= nk && (i % 9 == 4 || i == 0) { bawl.bytes.append(mut text, b"\x1b[1;32m") }
             text.push(key[i])
         }
         let key_len = text.len() - 16
-        awl.bytes.append(mut text, " after\nlast line\n")
+        bawl.bytes.append(mut text, " after\nlast line\n")
         for k in 0..text.len() { // in two reads
             p.start()
             p.feed(true, text[0..k], 1)
@@ -31,8 +31,8 @@ priv fn never_shows(from: u64, to: u64) fails { awl.err.Err } {
             p.feed(true, text[k..], 1)
             p.b_n = p.make(true)
             leaks(p.b[0..p.b_n], key)?
-            assert awl.bytes.starts_with(p.b[0..p.b_n], "first line\n") && awl.bytes.ends_with(p.b[0..p.b_n], "last line\n")
-            assert awl.bytes.index_of(p.b[0..p.b_n], awl.redact.marker) is .Some(_)
+            assert bawl.bytes.starts_with(p.b[0..p.b_n], "first line\n") && bawl.bytes.ends_with(p.b[0..p.b_n], "last line\n")
+            assert bawl.bytes.index_of(p.b[0..p.b_n], bawl.redact.marker) is .Some(_)
         }
         for k in 0..key_len + 8 { // older bytes dropped up to byte k of it
             p.start()
@@ -44,10 +44,10 @@ priv fn never_shows(from: u64, to: u64) fails { awl.err.Err } {
             let rest = cap - 8 - p.n
             p.feed(true, fill[0..rest], 1)
             p.feed(true, "the end is\nhere now\n", 1)
-            assert p.lines > awl.bytes.count(p.raw[0..p.n], "\n") // so they were
+            assert p.lines > bawl.bytes.count(p.raw[0..p.n], "\n") // so they were
             p.b_n = p.make(true)
             leaks(p.b[0..p.b_n], key)?
-            assert awl.bytes.ends_with(p.b[0..p.b_n], "ab cd\nthe end is\nhere now\n") || awl.bytes.ends_with(p.b[0..p.b_n], "the end is\nhere now\n")
+            assert bawl.bytes.ends_with(p.b[0..p.b_n], "ab cd\nthe end is\nhere now\n") || bawl.bytes.ends_with(p.b[0..p.b_n], "the end is\nhere now\n")
         }
     }
 }
@@ -59,14 +59,14 @@ test "Preview: a credential never shows, wherever two reads or the kept text cut
 test "Preview: a credential never shows, wherever two reads or the kept text cut it (key 7 in color)" { never_shows(13, 14)? }
 
 /// Every 8 bytes of `secret` in the preview are in the finished output too.
-priv fn not_ahead(mut p: Preview, secret: [u8], finished: [u8]) fails { awl.err.Err } {
+priv fn not_ahead(mut p: Preview, secret: [u8], finished: [u8]) fails { bawl.err.Err } {
     p.b_n = p.make(true)
     let i: u64 = 0
     while i + 8 <= secret.len() {
         let part = secret[i..i + 8]
         i += 1
-        if awl.bytes.index_of(p.b[0..p.b_n], part) is .None || awl.bytes.index_of(finished, part) is .Some(_) { continue }
-        fail awl.err.Err { e: .Leak }
+        if bawl.bytes.index_of(p.b[0..p.b_n], part) is .None || bawl.bytes.index_of(finished, part) is .Some(_) { continue }
+        fail bawl.err.Err { e: .Leak }
     }
 }
 
@@ -76,33 +76,33 @@ priv enum KStyle { plain, inside, lines, cat_n, grep, diff, indent, json }
 priv enum KPart { whole, no_end, no_begin, dots }
 
 /// The second Preview test for the keys `from..to` of test_keys and the long private key (the 8th).
-priv fn withheld(from: u64, to: u64) fails { awl.err.Err } {
+priv fn withheld(from: u64, to: u64) fails { bawl.err.Err } {
     let p = Preview.init()
     let keys = test_keys()
-    let long = awl.bytes.concat(["-----BEGIN RSA ", "PRIVATE KEY-----\n", L64])
+    let long = bawl.bytes.concat(["-----BEGIN RSA ", "PRIVATE KEY-----\n", L64])
     for x in ["Q2", "R3", "S4", "T5", "U6", "V7", "W8"] {
         long.push('\n')
-        awl.bytes.append(mut long, x)
-        awl.bytes.append(mut long, std.bytes.of_str(L64)[2..])
+        bawl.bytes.append(mut long, x)
+        bawl.bytes.append(mut long, std.bytes.of_str(L64)[2..])
     }
-    awl.bytes.append(mut long, "\n5rS7tU9vZz==\n-----END RSA ")
-    awl.bytes.append(mut long, "PRIVATE KEY-----")
+    bawl.bytes.append(mut long, "\n5rS7tU9vZz==\n-----END RSA ")
+    bawl.bytes.append(mut long, "PRIVATE KEY-----")
     keys.push(move long)
     let styles: [KStyle; 8] = [.plain, .inside, .lines, .cat_n, .grep, .diff, .indent, .json]
     let parts: [KPart; 4] = [.whole, .no_end, .no_begin, .dots]
-    let fill = awl.golden.rep("ab cd\n", 50)
+    let fill = bawl.golden.rep("ab cd\n", 50)
     for nk in from..to { for style in styles { for part in parts {
         let key: [u8] = keys[nk]
         let is_pem = key[0] == '-'
         if part != .whole && !is_pem { continue }
         let body: [u8] = match part {
             .whole => key[0..],
-            .no_begin => key[(awl.bytes.index_of_scalar(key, '\n') ?? awl.bytes.never()) + 1..],
-            _ => key[0..awl.bytes.index_of(key, "\n-----END") ?? awl.bytes.never()],
+            .no_begin => key[(bawl.bytes.index_of_scalar(key, '\n') ?? bawl.bytes.never()) + 1..],
+            _ => key[0..bawl.bytes.index_of(key, "\n-----END") ?? bawl.bytes.never()],
         }
-        let text = awl.buf.Buf.init(4096)
+        let text = bawl.buf.Buf.init(4096)
         text.add("first line\n")
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         let ln: u64 = 8
         while it.next(body) is .Some(r) {
             ln += 1
@@ -123,12 +123,12 @@ priv fn withheld(from: u64, to: u64) fails { awl.err.Err } {
         }
         text.add(if part == .dots { "... and so on\nlast line\n" } else { "\nlast line\n" })
         // the bytes that are secret: the key without its BEGIN and END lines and its name
-        let secret: [u8] = if is_pem { awl.bytes.trim_left(body, "-BEGINRSPVATKY ") } else if awl.bytes.starts_with(key, "aws_") { key[24..] } else { key[0..] }
-        let stop = awl.bytes.index_of(secret, "\n-----END") ?? secret.len()
+        let secret: [u8] = if is_pem { bawl.bytes.trim_left(body, "-BEGINRSPVATKY ") } else if bawl.bytes.starts_with(key, "aws_") { key[24..] } else { key[0..] }
+        let stop = bawl.bytes.index_of(secret, "\n-----END") ?? secret.len()
         let fb: Vec<u8> = text.items().to_vec()
         let done: [u8; 2048] = [0; 2048]
-        let fbn = awl.redact.scan(mut fb).len
-        let dn = awl.width.plain_text(mut done, fb[0..fbn])
+        let fbn = bawl.redact.scan(mut fb).len
+        let dn = bawl.width.plain_text(mut done, fb[0..fbn])
         let tl = text.len()
         let step: u64 = if tl < 300 { 1 } else { 7 }
         let k: u64 = 0
@@ -138,7 +138,7 @@ priv fn withheld(from: u64, to: u64) fails { awl.err.Err } {
             not_ahead(mut p, secret[0..stop], done[0..dn])?
             p.feed(true, text.items()[k..], 1)
             not_ahead(mut p, secret[0..stop], done[0..dn])?
-            assert awl.bytes.ends_with(p.b[0..p.b_n], " line\n") // what is no key shows
+            assert bawl.bytes.ends_with(p.b[0..p.b_n], " line\n") // what is no key shows
             k += step
         }
         k = 1
@@ -173,49 +173,49 @@ priv fn expect_views(raw: [u8], secret: [u8], seen: [u8]) {
     p.b_n = p.make(true)
     let b = raw.to_vec()
     let v = live_text(true, mut b, 0, true)
-    assert awl.bytes.index_of(p.b[0..p.b_n], secret) is .None
-    assert awl.bytes.index_of(p.b[0..p.b_n], seen) is .Some(_)
-    assert awl.bytes.index_of(b[v.a..v.b], secret) is .None
-    assert awl.bytes.index_of(b[v.a..v.b], seen) is .Some(_)
+    assert bawl.bytes.index_of(p.b[0..p.b_n], secret) is .None
+    assert bawl.bytes.index_of(p.b[0..p.b_n], seen) is .Some(_)
+    assert bawl.bytes.index_of(b[v.a..v.b], secret) is .None
+    assert bawl.bytes.index_of(b[v.a..v.b], seen) is .Some(_)
 }
 
 test "live output: base64 right after an END line does not undo the private key before it" {
     let l64 = std.bytes.of_str(L64)
-    let end = awl.bytes.concat(["-----END ", "PRIVATE KEY-----"])
+    let end = bawl.bytes.concat(["-----END ", "PRIVATE KEY-----"])
     // tail -n +2 key.pem; cat ca.b64: the file has no line end
-    expect_views(awl.bytes.concat(["start\n", l64, "\n", l64, "\n5rS7tU9v==\n", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
-    expect_views(awl.bytes.concat(["start\nk.pem:-----BEGIN ", "PRIVATE KEY-----\nk.pem:", l64, "\nk.pem:", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
+    expect_views(bawl.bytes.concat(["start\n", l64, "\n", l64, "\n5rS7tU9v==\n", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
+    expect_views(bawl.bytes.concat(["start\nk.pem:-----BEGIN ", "PRIVATE KEY-----\nk.pem:", l64, "\nk.pem:", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
 }
 
 test "live output: a key joined to its neighbour text once the escape sequences are out" {
     let keys = test_keys()
     let key = keys[0].clone()
     let secret = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2yZ3a"
-    expect_views(awl.bytes.concat([b"\x1b[1mtoken\x1b[0m", key, "\n"]), key[4..], "token${awl.redact.marker}\n")
-    expect_views(awl.bytes.concat([b"token\x1b[20G", key, "\n"]), key[4..], "token${awl.redact.marker}\n")
-    expect_views(awl.bytes.concat(["aws_secret_access_key=", secret, b"\x1b[0mregion=us-east-1\n"]), secret, "aws_secret_access_key=${awl.redact.marker}region=us-east-1\n")
+    expect_views(bawl.bytes.concat([b"\x1b[1mtoken\x1b[0m", key, "\n"]), key[4..], "token${bawl.redact.marker}\n")
+    expect_views(bawl.bytes.concat([b"token\x1b[20G", key, "\n"]), key[4..], "token${bawl.redact.marker}\n")
+    expect_views(bawl.bytes.concat(["aws_secret_access_key=", secret, b"\x1b[0mregion=us-east-1\n"]), secret, "aws_secret_access_key=${bawl.redact.marker}region=us-east-1\n")
 }
 
 test "live output: no byte of a key that is still being written" {
     let keys = test_keys()
     for k in 1..keys[0].len() {
-        let s = awl.buf.format("ready\nkey {s}", [.S(keys[0][0..k])])
+        let s = bawl.buf.format("ready\nkey {s}", [.S(keys[0][0..k])])
         let v = live_text(true, mut s, 0, true)
-        assert awl.bytes.eql(s[v.a..v.b], "ready\nkey ")
+        assert bawl.bytes.eql(s[v.a..v.b], "ready\nkey ")
     }
 }
 
 test "Preview: text dropped up to a private key's END line; the next key, with other text before its lines, is still known" {
     let p = Preview.init()
     let l64 = std.bytes.of_str(L64)
-    let h = awl.bytes.concat(["-----BEGIN ", "PRIVATE KEY-----\n"])
-    let e = awl.bytes.concat(["-----END ", "PRIVATE KEY-----\n"])
-    let one = awl.bytes.concat(["    10\t", h, awl.golden.rep(awl.bytes.concat(["    11\t", l64, "\n"]), 20), "    12\t", e])
+    let h = bawl.bytes.concat(["-----BEGIN ", "PRIVATE KEY-----\n"])
+    let e = bawl.bytes.concat(["-----END ", "PRIVATE KEY-----\n"])
+    let one = bawl.bytes.concat(["    10\t", h, bawl.golden.rep(bawl.bytes.concat(["    11\t", l64, "\n"]), 20), "    12\t", e])
     p.start()
-    p.feed(true, awl.bytes.concat([one, "web-1 | 10:00:38Z ", h, awl.golden.rep(awl.bytes.concat(["web-1 | 10:00:39Z Q2", l64[2..], "\n"]), 5), "all is done\nand well\n"]), 1)
+    p.feed(true, bawl.bytes.concat([one, "web-1 | 10:00:38Z ", h, bawl.golden.rep(bawl.bytes.concat(["web-1 | 10:00:39Z Q2", l64[2..], "\n"]), 5), "all is done\nand well\n"]), 1)
     p.trim(true, one.len() - 9)
     p.b_n = p.make(true)
-    assert awl.bytes.index_of(p.b[0..p.b_n], l64[8..]) is .None
+    assert bawl.bytes.index_of(p.b[0..p.b_n], l64[8..]) is .None
 }
 
 test "Preview: an AWS secret whose key name, id or neighbour secret was dropped just before it does not show" {
@@ -223,23 +223,23 @@ test "Preview: an AWS secret whose key name, id or neighbour secret was dropped 
     let keys = test_keys()
     let secret = b"aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2yZ3a".to_vec()
     let befores: [Vec<u8>] = [
-        awl.bytes.concat([keys[5], "\n"]),
-        awl.bytes.concat([keys[3], "\n"]),
-        awl.bytes.concat([keys[3], "\n", awl.golden.rep(awl.bytes.concat(["Zz", secret[2..], "\n"]), 40)]),
+        bawl.bytes.concat([keys[5], "\n"]),
+        bawl.bytes.concat([keys[3], "\n"]),
+        bawl.bytes.concat([keys[3], "\n", bawl.golden.rep(bawl.bytes.concat(["Zz", secret[2..], "\n"]), 40)]),
     ]
-    let lead = awl.golden.rep("\n", 16 << 10)
+    let lead = bawl.golden.rep("\n", 16 << 10)
     for before in befores { for j in 0..12 {
         p.start()
         // the buffer is full, with its middle a little after the secret's line starts
         let key = before.len() + j * 4
         p.feed(true, lead[0..lead.len() - std.num.min(key, lead.len())], 1)
         p.feed(true, before, 1)
-        p.feed(true, awl.bytes.concat([secret, "\n"]), 1)
+        p.feed(true, bawl.bytes.concat([secret, "\n"]), 1)
         while p.n + 100 <= preview_cap { p.feed(true, "{\"a\": 1, \"b\": 22}, {\"a\": 1}\n", 1) }
         for _ in 0..8 { p.feed(true, "{\"a\": 1, \"b\": 22}, {\"a\": 1}\n", 1) }
         p.b_n = p.make(true)
-        assert awl.bytes.index_of(p.b[0..p.b_n], secret) is .None
-        assert awl.bytes.ends_with(p.b[0..p.b_n], "{\"a\": 1}\n")
+        assert bawl.bytes.index_of(p.b[0..p.b_n], secret) is .None
+        assert bawl.bytes.ends_with(p.b[0..p.b_n], "{\"a\": 1}\n")
     } }
 }
 
@@ -253,25 +253,25 @@ test "live output: the word being written shows as far as it can be no key" {
     for c in cases {
         let b = std.bytes.of_str(c[0])
         let v = live_text(true, mut b, 0, true)
-        assert awl.bytes.eql(b[v.a..v.b], c[1])
+        assert bawl.bytes.eql(b[v.a..v.b], c[1])
     }
 }
 
 test "Preview: output of digits alone goes on showing" {
     let p = Preview.init()
     p.start()
-    for i in 0..20000 { p.feed(true, awl.buf.format("{d}\n", [.U(i)]), 1) }
+    for i in 0..20000 { p.feed(true, bawl.buf.format("{d}\n", [.U(i)]), 1) }
     p.b_n = p.make(true)
-    assert awl.bytes.ends_with(p.b[0..p.b_n], "\n19999\n")
+    assert bawl.bytes.ends_with(p.b[0..p.b_n], "\n19999\n")
 }
 
 test "Preview: lines after a long progress bar show at once" {
     let p = Preview.init()
     p.start()
-    for i in 0..4000 { p.feed(true, awl.buf.format("\r{d} of 4000 files done", [.U(i + 1)]), 1) }
+    for i in 0..4000 { p.feed(true, bawl.buf.format("\r{d} of 4000 files done", [.U(i + 1)]), 1) }
     p.feed(true, "\nlinking\n", 1)
     p.b_n = p.make(true)
-    assert awl.bytes.eql(p.b[0..p.b_n], "4000 of 4000 files done\nlinking\n")
+    assert bawl.bytes.eql(p.b[0..p.b_n], "4000 of 4000 files done\nlinking\n")
 }
 
 test "Preview: the finished output's redaction and more; no control or escape sequence" {
@@ -280,32 +280,32 @@ test "Preview: the finished output's redaction and more; no control or escape se
     p.start()
     p.feed(true, b"\x1b[31mred\x1b[0m\x1b]52;c;aGk=\x07 \xc2\x9b2J\x07ok\x08\n10%\r55%\r99% of it", 5)
     p.b_n = p.make(true)
-    assert awl.bytes.eql(p.b[0..p.b_n], "red 2Jok\n99% of ") // the word being written is not certain yet
+    assert bawl.bytes.eql(p.b[0..p.b_n], "red 2Jok\n99% of ") // the word being written is not certain yet
     // colors inside a key: joined on screen, so masked as joined
     p.start()
-    p.feed(true, awl.bytes.concat([keys[0][0..20], b"\x1b[1m", keys[0][20..], "\n"]), 5)
+    p.feed(true, bawl.bytes.concat([keys[0][0..20], b"\x1b[1m", keys[0][20..], "\n"]), 5)
     p.b_n = p.make(true)
-    assert awl.bytes.eql(p.b[0..p.b_n], "${awl.redact.marker}\n")
+    assert bawl.bytes.eql(p.b[0..p.b_n], "${bawl.redact.marker}\n")
     p.start() // and the first part of one, before the rest comes
-    p.feed(true, awl.bytes.concat(["x ", keys[0][0..20], b"\x1b[1m"]), 5)
+    p.feed(true, bawl.bytes.concat(["x ", keys[0][0..20], b"\x1b[1m"]), 5)
     p.b_n = p.make(true)
-    assert awl.bytes.eql(p.b[0..p.b_n], "x ")
+    assert bawl.bytes.eql(p.b[0..p.b_n], "x ")
     // a long progress line, with no line end in all of the kept text: its last frame
     p.start()
-    for i in 0..2000 { p.feed(true, awl.buf.format("\r{d} of 2000 files done", [.U(i + 1)]), 5) }
+    for i in 0..2000 { p.feed(true, bawl.buf.format("\r{d} of 2000 files done", [.U(i + 1)]), 5) }
     p.b_n = p.make(true)
-    assert awl.bytes.eql(p.b[0..p.b_n], "2000 of 2000 files ")
-    // AWL_REDACT=off: as the finished output, everything
+    assert bawl.bytes.eql(p.b[0..p.b_n], "2000 of 2000 files ")
+    // BAWL_REDACT=off: as the finished output, everything
     p.start()
     p.feed(false, keys[0], 5)
     p.b_n = p.make(false)
-    assert awl.bytes.eql(p.b[0..p.b_n], keys[0])
+    assert bawl.bytes.eql(p.b[0..p.b_n], keys[0])
 }
 
 test "collapseCr and utf8Floor" {
     let s1 = b"a\rb\r\nc\rd\re\n\r".to_vec()
     let n = collapse_cr(mut s1)
-    assert awl.bytes.eql(s1[0..n], "b\ne\n")
+    assert bawl.bytes.eql(s1[0..n], "b\ne\n")
     assert utf8_floor(b"a\xc3") == 1
     assert utf8_floor(b"a\xc3\xa9") == 3
     assert utf8_floor(b"a\xe2\x82") == 1
@@ -314,14 +314,14 @@ test "collapseCr and utf8Floor" {
 
 
 test "Preview.text: at most once a second, and the table of a State keeps what feed wrote" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.tools.running.start()
     assert a.tools.running.on
     a.tools.running.feed(true, "one\n", 7)
     assert a.tools.running.last == 7 && a.tools.running.lines == 1 && a.tools.running.n == 4
     assert a.tools.running.text(true, 5) == 0 // not a second since 0
     let n = a.tools.running.text(true, preview_every)
-    assert awl.bytes.eql(a.tools.running.b[0..n], "one\n") && a.tools.running.shown == 1
+    assert bawl.bytes.eql(a.tools.running.b[0..n], "one\n") && a.tools.running.shown == 1
     a.tools.running.feed(true, "two\n", 8)
     assert a.tools.running.text(true, 2 * preview_every - 1) == 4
     assert a.tools.running.text(true, 2 * preview_every) == 8
@@ -331,8 +331,8 @@ test "Preview.text: at most once a second, and the table of a State keeps what f
 /// Pieces of made-up output: keys whole and in part, progress frames, color codes, prefixes.
 priv fn diff_parts() -> Vec<Vec<u8>> {
     let v = test_keys()
-    let h = awl.bytes.concat(["-----BEGIN RSA ", "PRIVATE KEY-----"])
-    let e = awl.bytes.concat(["-----END RSA ", "PRIVATE KEY-----"])
+    let h = bawl.bytes.concat(["-----BEGIN RSA ", "PRIVATE KEY-----"])
+    let e = bawl.bytes.concat(["-----END RSA ", "PRIVATE KEY-----"])
     let more: [[u8]] = [
         h, h, e, e, L64, L64, "\n", "\n", "\n", "\r", "\r", "\r\n", b"\x1b[32m", b"\x1b[m\x1b[K", b"\x1b[20G", b"\x1b[", b"\x1b", "aws_secret_access_key=",
         " ", ": ", "k.pem:12:", "     7\t", "\t", "word", "55% of it", "\\n", "-", "sk-", "eyJ", "AK", "1234567", "é",
@@ -341,24 +341,24 @@ priv fn diff_parts() -> Vec<Vec<u8>> {
     v
 }
 
-priv fn put_span(mut w: awl.buf.Buf, s: [u8]) {
+priv fn put_span(mut w: bawl.buf.Buf, s: [u8]) {
     w.print("{d} ", [.U(s.len())])
     w.add(s)
     w.byte('\n')
 }
-priv fn opt_str(x: Option<u64>) -> Vec<u8> { if x is .Some(n) { awl.buf.format("{d}", [.U(n)]) } else { std.bytes.of_str("n") } }
+priv fn opt_str(x: Option<u64>) -> Vec<u8> { if x is .Some(n) { bawl.buf.format("{d}", [.U(n)]) } else { std.bytes.of_str("n") } }
 
-priv fn live_diff_out() -> awl.buf.Buf {
-    let w = awl.buf.Buf.init(1 << 26)
-    let r = awl.golden.Lcg { x: 43 }
+priv fn live_diff_out() -> bawl.buf.Buf {
+    let w = bawl.buf.Buf.init(1 << 26)
+    let r = bawl.golden.Lcg { x: 43 }
     let parts = diff_parts()
-    let fill = awl.golden.rep("ab cd\n", 1000)
+    let fill = bawl.golden.rep("ab cd\n", 1000)
     let p = Preview.init()
     for round in 0..500 {
         let on = round % 16 != 15
         let t: Vec<u8> = []
         let np = 1 + r.rnd() % 14
-        for _ in 0..np { awl.bytes.append(mut t, parts[r.rnd() % parts.len()]) }
+        for _ in 0..np { bawl.bytes.append(mut t, parts[r.rnd() % parts.len()]) }
         let n = t.len()
         if r.rnd() % 4 == 0 { n = r.rnd() % (n + 1) }
         t.truncate(n)
@@ -393,5 +393,5 @@ priv fn live_diff_out() -> awl.buf.Buf {
 test "golden: made-up output through collapse, clear_of, utf8_floor, live_text and Preview" {
     let w = live_diff_out()
     assert w.len() == 4979725
-    assert awl.golden.fnv1a(w.items()) == 10347737859810455943
+    assert bawl.golden.fnv1a(w.items()) == 10347737859810455943
 }

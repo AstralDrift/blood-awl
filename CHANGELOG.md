@@ -6,6 +6,12 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
+  settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
+  model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep
+  their format, and with it the `"awl"` key that programs look for. What was undoable in an old session is not
+  copied. Everything below up to v0.6.0 is awl's history.
+- The license is now the [Open Together License 1.0](LICENSE), as awl's is, in place of the AstralDrift License v1.0.
 - awl is rewritten in [Blood](https://github.com/anomalyco/blood). It looks and works as before, reads the same settings
   and session files, and passes the same end-to-end, TUI and sandbox suites. What is different: the binary is 3 MB,
   not 1.2, and uses about 4 MB of memory in a long session, not 2; https needs a server with TLS 1.3. The last commit
@@ -310,7 +316,7 @@ error when it did not start), and the ways on: `AWL_SANDBOX=off` in a throwaway 
 run, `AWL_SANDBOX=docker`, or `AWL_SANDBOX=on`. `--output-format json` prints the same line as its `error`, and so
 does `AWL_SUMMARY`. awl still never runs commands unsandboxed on its own. Supervised and Auto-accept edits, which
 refuse every command under `-p` anyway, the TUI, background agents and subagents go on as before; the TUI now also
-says once, on a note, when the sandbox does not start. [docs/safety.md](docs/safety.md#running-awl-in-a-benchmark-or-ci-container)
+says once, on a note, when the sandbox does not start. [docs/safety.md](docs/safety.md#running-bawl-in-a-benchmark-or-ci-container)
 has what to set in a benchmark or CI container and what `AWL_SANDBOX=off` leaves unprotected there. The Harbor
 adapter sets `AWL_SANDBOX=off` after the host's settings, so a host's own `AWL_SANDBOX` no longer reaches the task
 container. Breaking for an embedder that runs `awl -p` where bubblewrap cannot start and wants the run with every
@@ -431,7 +437,7 @@ through the same approvals, sandbox and redaction as any bash call (a step canno
 `[then N: COMMAND]`, and gets its own `tool` record and run-summary entry (`"then": N`). A step with an unknown
 key is refused, so a misnamed guard never runs a step unguarded. After HarnessMinusMinus's guarded decision reuse
 ([arXiv 2610.32813](https://arxiv.org/abs/2610.32813)). Off by default until an A/B on a local model shows it
-saves tokens without losing tasks ([docs/using.md](docs/using.md#planned-steps-awl_plan)).
+saves tokens without losing tasks ([docs/using.md](docs/using.md#planned-steps-bawl_plan)).
 
 **A server started with `&` keeps working** ([#107](https://github.com/AstralDrift/awl/issues/107)). awl stopped
 reading a command's output once the command exited, so a process it left running in the background that still

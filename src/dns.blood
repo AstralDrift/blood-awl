@@ -1,27 +1,27 @@
-/// awl.dns: Host names for AWL_URL without libc: /etc/hosts first, then one A
+/// bawl.dns: Host names for BAWL_URL without libc: /etc/hosts first, then one A
 /// query over UDP to each nameserver in /etc/resolv.conf (2 s each). IPv4 only, like the rest of
-/// awl.http.
-namespace awl.dns
+/// bawl.http.
+namespace bawl.dns
 
 pub struct State {}
 pub fn new_state() -> State { State {} }
 
 /// The IPv4 address of `name`, or null when nothing answers.
-pub fn resolve(name: [u8]) -> Option<[u8; 4]> needs { awl.os.Os } {
+pub fn resolve(name: [u8]) -> Option<[u8; 4]> needs { bawl.os.Os } {
     if name.len() == 0 || name.len() > 253 { return .None }
     let fb: Vec<u8> = Vec.filled(64 * 1024, 0)
-    let h = try awl.sys.read_file("/etc/hosts", mut fb)
+    let h = try bawl.sys.read_file("/etc/hosts", mut fb)
     if h is .Ok(n) {
         if from_hosts(fb[0..n], name) is .Some(ip) { return .Some(ip) }
     }
-    let conf_n = awl.sys.read_file("/etc/resolv.conf", mut fb) ?? return .None
+    let conf_n = bawl.sys.read_file("/etc/resolv.conf", mut fb) ?? return .None
     let conf = fb[0..conf_n]
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     let tried: u64 = 0
     while it.next(conf) is .Some(r) {
         let line = conf[r.a..r.b]
-        if !awl.bytes.starts_with(line, "nameserver") { continue }
-        let ns = parse_ip(awl.bytes.trim(line["nameserver".len()..], " \t\r")) ?? continue
+        if !bawl.bytes.starts_with(line, "nameserver") { continue }
+        let ns = parse_ip(bawl.bytes.trim(line["nameserver".len()..], " \t\r")) ?? continue
         tried += 1
         if query(ns, name) is .Some(ip) { return .Some(ip) }
         if tried == 3 { break }
@@ -32,10 +32,10 @@ pub fn resolve(name: [u8]) -> Option<[u8; 4]> needs { awl.os.Os } {
 /// "a.b.c.d" as bytes, else null.
 pub fn parse_ip(s: [u8]) -> Option<[u8; 4]> {
     let ip: [u8; 4] = [0; 4]
-    let it = awl.bytes.split_scalar('.')
+    let it = bawl.bytes.split_scalar('.')
     for i in 0..4 {
         let r = it.next(s) ?? return .None
-        let v = awl.bytes.parse_uint(s[r.a..r.b], 10, 255) ?? return .None
+        let v = bawl.bytes.parse_uint(s[r.a..r.b], 10, 255) ?? return .None
         ip[i] = v.to_u8()
     }
     if it.next(s) is .Some(_) { return .None }
@@ -43,52 +43,52 @@ pub fn parse_ip(s: [u8]) -> Option<[u8; 4]> {
 }
 
 priv fn from_hosts(text: [u8], name: [u8]) -> Option<[u8; 4]> {
-    let lines = awl.bytes.split_scalar('\n')
+    let lines = bawl.bytes.split_scalar('\n')
     while lines.next(text) is .Some(r) {
         let l0 = text[r.a..r.b]
-        let l = l0[0..awl.bytes.index_of_scalar(l0, '#') ?? l0.len()]
-        let w = awl.bytes.tokenize_any(" \t\r")
+        let l = l0[0..bawl.bytes.index_of_scalar(l0, '#') ?? l0.len()]
+        let w = bawl.bytes.tokenize_any(" \t\r")
         let first = w.next(l) ?? continue
         let ip = parse_ip(l[first.a..first.b]) ?? continue
         while w.next(l) is .Some(h) {
-            if awl.bytes.eql_ignore_case(l[h.a..h.b], name) { return .Some(ip) }
+            if bawl.bytes.eql_ignore_case(l[h.a..h.b], name) { return .Some(ip) }
         }
     }
     return .None
 }
 
 // Socket AF_INET/SOCK_DGRAM|SOCK_CLOEXEC, sendto port 53, poll 2000 ms, recv 1024
-priv fn query(ns: [u8; 4], name: [u8]) -> Option<[u8; 4]> needs { awl.os.Os } {
+priv fn query(ns: [u8; 4], name: [u8]) -> Option<[u8; 4]> needs { bawl.os.Os } {
     let pkt: [u8; 512] = [0; 512]
     let id: [u8; 2] = [0; 2]
-    awl.sys.random(mut id)
+    bawl.sys.random(mut id)
     let n = build_query(mut pkt, id, name) ?? return .None
-    let fd = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_DGRAM | awl.os.SOCK_CLOEXEC, 0)) ?? return .None
-    defer awl.sys.close(fd)
-    let addr = awl.os.SockAddrIn.v4(ns, 53)
-    let _ = awl.sys.check(awl.os.L.sendto_in(fd, pkt[0..n], 0, addr, awl.os.SOCKADDR_IN_LEN)) ?? return .None
-    let p: [awl.os.PollFd; 1] = [awl.os.PollFd { fd, events: awl.os.POLLIN, revents: 0 }]
-    let ready = awl.sys.check32(awl.os.L.poll(mut p, 2000)) ?? return .None
+    let fd = bawl.sys.check32(bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_DGRAM | bawl.os.SOCK_CLOEXEC, 0)) ?? return .None
+    defer bawl.sys.close(fd)
+    let addr = bawl.os.SockAddrIn.v4(ns, 53)
+    let _ = bawl.sys.check(bawl.os.L.sendto_in(fd, pkt[0..n], 0, addr, bawl.os.SOCKADDR_IN_LEN)) ?? return .None
+    let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd { fd, events: bawl.os.POLLIN, revents: 0 }]
+    let ready = bawl.sys.check32(bawl.os.L.poll(mut p, 2000)) ?? return .None
     if ready == 0 { return .None }
     let rb: [u8; 1024] = [0; 1024]
-    let got = awl.sys.check(awl.os.L.recv(fd, mut rb, 0, 0, 0)) ?? return .None
+    let got = bawl.sys.check(bawl.os.L.recv(fd, mut rb, 0, 0, 0)) ?? return .None
     return parse_answer(rb[0..got], id)
 }
 
 /// A standard recursive A query for `name`; its length in `pkt`, or null for a bad name.
 pub fn build_query(mut pkt: [u8], id: [u8; 2], name: [u8]) -> Option<u64> {
-    awl.bytes.copy(mut pkt[0..12], [id[0], id[1], 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0])
+    bawl.bytes.copy(mut pkt[0..12], [id[0], id[1], 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0])
     let n: u64 = 12
-    let labels = awl.bytes.split_scalar('.')
-    let trimmed = awl.bytes.trim_right(name, ".")
+    let labels = bawl.bytes.split_scalar('.')
+    let trimmed = bawl.bytes.trim_right(name, ".")
     while labels.next(trimmed) is .Some(r) {
         let l = trimmed[r.a..r.b]
         if l.len() == 0 || l.len() > 63 || n + 1 + l.len() + 5 > pkt.len() { return .None }
         pkt[n] = l.len().to_u8()
-        awl.bytes.copy(mut pkt[n + 1..n + 1 + l.len()], l)
+        bawl.bytes.copy(mut pkt[n + 1..n + 1 + l.len()], l)
         n += 1 + l.len()
     }
-    awl.bytes.copy(mut pkt[n..n + 5], [0, 0, 1, 0, 1]) // root label, type A, class IN
+    bawl.bytes.copy(mut pkt[n..n + 5], [0, 0, 1, 0, 1]) // root label, type A, class IN
     return .Some(n + 5)
 }
 

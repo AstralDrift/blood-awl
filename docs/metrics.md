@@ -8,12 +8,12 @@ nor the copied TLS package.
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-24 | 3774013 | 3090 | 0.56 | 0.87 | 3.421 | 3164 | 3948 | 38812 | 48941 |
 
-## Against the Zig program it began as
+## Against awl, the Zig program it began as
 
 Both measured on 2026-12-24 on the same 4-core cloud machine, three rounds, the Zig binary built as it was released.
 Better is **bold**.
 
-| | Blood | Zig 0.6.0 |
+| | Blood Awl | awl 0.6.0 |
 |---|---|---|
 | Binary | 3.09 MB | **1.32 MB** |
 | Binary, gzipped | 1.56 MB | **0.68 MB** |

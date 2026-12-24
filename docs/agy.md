@@ -2,19 +2,19 @@
 
 The agy tool hands a task to Google's own Antigravity CLI, `agy`, and brings back its answer.
 agy runs on your Antigravity sign-in, so the work draws on what that account includes, such as a
-Gemini Enterprise seat's weekly credits, instead of being billed by awl's model server.
-awl's own model still plans and decides; agy is one more tool it can call, like the agent tool.
+Gemini Enterprise seat's weekly credits, instead of being billed by bawl's model server.
+bawl's own model still plans and decides; agy is one more tool it can call, like the agent tool.
 
-awl never reads agy's credentials and never calls Google in agy's name: it runs the real `agy`
+bawl never reads agy's credentials and never calls Google in agy's name: it runs the real `agy`
 binary, unmodified, through its documented headless mode. Antigravity's terms allow calling agy
 as a tool or subagent from another harness this way. They do not allow other software to use
-agy's sign-in or entitlement directly, so awl's own requests cannot run on the seat.
+agy's sign-in or entitlement directly, so bawl's own requests cannot run on the seat.
 
 ## Set up
 
 1. Install Antigravity CLI and sign in once, in a terminal: run `agy`, and for a Gemini Enterprise
    seat choose Use Business Account. Headless runs reuse that login.
-2. Start awl. If it finds agy, the model gets the agy tool. `/agy` shows which agy awl found,
+2. Start bawl. If it finds agy, the model gets the agy tool. `/agy` shows which agy bawl found,
    the model its calls run on, whether it is signed in (`agy login --status`) and its quota (`agy usage`).
    With a Google Cloud account set up, `/quota` shows the project's tokens, limits and throttling beside
    it, and a quota error from agy tells the model how close the project is ([quota.md](quota.md)).
@@ -26,42 +26,42 @@ The model calls agy when you ask for agy, Antigravity or Gemini, or for work on 
 
 | Setting | Effect |
 |---|---|
-| `AWL_AGY` | an absolute path to agy, or `off` for no agy tool. Unset: the first of `~/.local/bin/agy` (where agy's installer puts it), `/usr/local/bin/agy`, `/usr/bin/agy` |
-| `AWL_AGY_MODEL` | passed to agy as `--model` (`agy models` lists them). Unset: agy's own default. `/agy model NAME` replaces it until awl exits (background agents too) |
-| `AWL_AGY_MODELS` | more models a call may name, separated by commas or spaces: `gemini-4-flash,gemini-4-carbon-high` |
+| `BAWL_AGY` | an absolute path to agy, or `off` for no agy tool. Unset: the first of `~/.local/bin/agy` (where agy's installer puts it), `/usr/local/bin/agy`, `/usr/bin/agy` |
+| `BAWL_AGY_MODEL` | passed to agy as `--model` (`agy models` lists them). Unset: agy's own default. `/agy model NAME` replaces it until bawl exits (background agents too) |
+| `BAWL_AGY_MODELS` | more models a call may name, separated by commas or spaces: `gemini-4-flash,gemini-4-carbon-high` |
 
-awl never looks for agy on `PATH`: the model's commands can write folders that are often on it
-(a project's `.venv/bin`). agy runs as you, outside awl's sandbox, so awl skips an agy that the
+bawl never looks for agy on `PATH`: the model's commands can write folders that are often on it
+(a project's `.venv/bin`). agy runs as you, outside bawl's sandbox, so bawl skips an agy that the
 model's commands could write or replace (inside the project, under `/tmp`, or in an
-`AWL_SANDBOX_WRITE` folder), and it skips itself (an awl that was once installed as `agy`).
-`/agy` says why one was skipped. A subagent (`awl --sub`) gets no agy tool.
+`BAWL_SANDBOX_WRITE` folder), and it skips itself (a bawl that was once installed as `agy`).
+`/agy` says why one was skipped. A subagent (`bawl --sub`) gets no agy tool.
 
 ## A call
 
-awl runs, in the folder it started in:
+bawl runs, in the folder it started in:
 
     agy -p PROMPT --output-format json --sandbox --mode accept-edits [--conversation ID] [--model M]
 
-- **Modes.** In awl's plan mode agy gets `--mode plan` and only reads. In every other mode agy may
+- **Modes.** In bawl's plan mode agy gets `--mode plan` and only reads. In every other mode agy may
   edit files (`accept-edits`). agy's `auto` mode is never asked for: it is not offered to business
   and enterprise accounts. `--sandbox` turns on agy's own terminal sandbox where the machine has one.
 - **Model.** A call can name its own agy model (`model`), so the model can hand a review to a stronger
   one and a quick search to a faster one mid-session when you say, for example, "have agy use
-  gemini-4-carbon-high for this". Once you set a model (`/agy model`, `AWL_AGY_MODEL`) or a list
-  (`AWL_AGY_MODELS`), awl holds calls to it: one naming any other model is refused, in every mode, before
-  agy starts. `/agy model NAME` replaces `AWL_AGY_MODEL` in that rule too; the list stays. To let calls
-  choose between models, put them in `AWL_AGY_MODELS`. With none of these set, a call may name any model,
+  gemini-4-carbon-high for this". Once you set a model (`/agy model`, `BAWL_AGY_MODEL`) or a list
+  (`BAWL_AGY_MODELS`), bawl holds calls to it: one naming any other model is refused, in every mode, before
+  agy starts. `/agy model NAME` replaces `BAWL_AGY_MODEL` in that rule too; the list stays. To let calls
+  choose between models, put them in `BAWL_AGY_MODELS`. With none of these set, a call may name any model,
   and the model is only told to use a name you gave. Without one the
-  call runs on the session's model: `/agy model NAME`, else `AWL_AGY_MODEL`, else agy's default. A name
+  call runs on the session's model: `/agy model NAME`, else `BAWL_AGY_MODEL`, else agy's default. A name
   must be letters, digits and `- _ . : /`, starting with a letter or digit, so it cannot pass agy a
   flag. The approval and the result name the model when there is one (`[agy on M: …]`).
   `/agy model` shows the session's model and `agy models`; `/agy model none` uses agy's own default, and holds calls to it;
-  `/agy model default` goes back to `AWL_AGY_MODEL` (so `none` and `default` are not model names there; a
+  `/agy model default` goes back to `BAWL_AGY_MODEL` (so `none` and `default` are not model names there; a
   call's `model` can still be either). Background agents (`/bg`) get the session's model.
 - **Approval.** The call is gated like a command: Supervised and Auto-accept edits ask first, Auto and
-  Full access run it. With no terminal (`awl -p`), Supervised and Auto-accept edits refuse it.
+  Full access run it. With no terminal (`bawl -p`), Supervised and Auto-accept edits refuse it.
 - **agy's own permissions.** Headless agy cannot ask you, so it declines what its settings
-  (`~/.gemini/antigravity-cli/settings.json`, `permissions.allow`) do not allow. awl does not change them.
+  (`~/.gemini/antigravity-cli/settings.json`, `permissions.allow`) do not allow. bawl does not change them.
 - **The result** is agy's answer, then `[agy: N turns, X tokens in, Y out; conversation …: ID]`.
   The model passes that ID as `conversation` to follow up in the same agy conversation.
 - **Limits.** The prompt goes as one argument, so over 100 KB is refused (the model can write details
@@ -74,19 +74,19 @@ awl runs, in the folder it started in:
 
 ## What to know
 
-- agy's file changes are its own: `/undo` and `/rewind` do not put them back, and awl's guarded
+- agy's file changes are its own: `/undo` and `/rewind` do not put them back, and bawl's guarded
   files (`.git`, `AGENTS.md`, `.agents/`) are not guarded from agy. Use git.
-- agy's commands run in agy's sandbox (if any), not awl's, with your network and your home folder.
+- agy's commands run in agy's sandbox (if any), not bawl's, with your network and your home folder.
 - The model's own commands still cannot read `~/.gemini`, where agy keeps its login.
-- A folder with no `AGENTS.md` gives awl its `GEMINI.md` (Gemini CLI's and agy's name) instead, in a
-  trusted folder only. agy reads the folder's own `GEMINI.md` and `AGENTS.md` itself, whatever awl
-  decided, and its answer comes back to awl's model; so does a CLI in `AWL_ADVISOR_CMD` that reads them.
+- A folder with no `AGENTS.md` gives bawl its `GEMINI.md` (Gemini CLI's and agy's name) instead, in a
+  trusted folder only. agy reads the folder's own `GEMINI.md` and `AGENTS.md` itself, whatever bawl
+  decided, and its answer comes back to bawl's model; so does a CLI in `BAWL_ADVISOR_CMD` that reads them.
 
 ## Gemini through an API
 
-awl can also talk to Gemini directly as an OpenAI-compatible server, billed per token by Google:
-set `AWL_URL` to `https://generativelanguage.googleapis.com/v1beta/openai` with `AWL_KEY` (a Gemini
-API key), or to your Google Cloud project's endpoint with `AWL_KEY_CMD='gcloud auth print-access-token'`
-(`AWL_URL=gcp` builds that endpoint from the accounts file, [quota.md](quota.md)).
+bawl can also talk to Gemini directly as an OpenAI-compatible server, billed per token by Google:
+set `BAWL_URL` to `https://generativelanguage.googleapis.com/v1beta/openai` with `BAWL_KEY` (a Gemini
+API key), or to your Google Cloud project's endpoint with `BAWL_KEY_CMD='gcloud auth print-access-token'`
+(`BAWL_URL=gcp` builds that endpoint from the accounts file, [quota.md](quota.md)).
 Gemini's thought signatures go back with their tool calls on any `*.googleapis.com` host. That route
 does not use a seat; the agy tool does.

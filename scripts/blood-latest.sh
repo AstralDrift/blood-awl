@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keeps awl on the newest release of Blood. package.blood pins the version; nothing else names it.
+# Keeps bawl on the newest release of Blood. package.blood pins the version; nothing else names it.
 #
 #   scripts/blood-latest.sh --check    says whether there is a newer one; exit 1 when there is
 #   scripts/blood-latest.sh            moves to it: the pin, and the copy of its TLS package (./dev blood)

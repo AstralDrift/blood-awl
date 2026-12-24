@@ -4,13 +4,13 @@ model write more. Reads the final request a harness sent (proxy/<run>.last.json)
 it just before assistant message N (so it is the request for turn N), and sends each
 variant K times to the upstream, printing completion tokens and reasoning length.
 
-  arena/replay.py RESULTS_DIR AWL_RUN PI_RUN TURN [--k 4] [--upstream URL]
-  e.g. arena/replay.py arena/results/20261022-114258-010 awl-wrongfix-0 pi-wrongfix-0 5
+  arena/replay.py RESULTS_DIR BAWL_RUN PI_RUN TURN [--k 4] [--upstream URL]
+  e.g. arena/replay.py arena/results/20261022-114258-010 bawl-wrongfix-0 pi-wrongfix-0 5
 
-Variants (all share awl's conversation up to that turn):
-  awl          the request as awl sent it
-  pi-system    pi's system prompt instead of awl's
-  pi-tools     pi's tool definitions instead of awl's
+Variants (all share bawl's conversation up to that turn):
+  bawl          the request as bawl sent it
+  pi-system    pi's system prompt instead of bawl's
+  pi-tools     pi's tool definitions instead of bawl's
   pi-params    + pi's reasoning_effort and max_completion_tokens
   pi-all       all three
   effort-low / effort-medium / effort-high   only reasoning_effort
@@ -25,7 +25,7 @@ import time
 import urllib.request
 
 args = sys.argv[1:]
-opt = {"--k": "4", "--upstream": "http://127.0.0.1:12434", "--variants": "awl,pi-system,pi-tools,pi-params,pi-all"}
+opt = {"--k": "4", "--upstream": "http://127.0.0.1:12434", "--variants": "bawl,pi-system,pi-tools,pi-params,pi-all"}
 pos = []
 i = 0
 while i < len(args):
@@ -35,24 +35,24 @@ while i < len(args):
     else:
         pos.append(args[i])
         i += 1
-res, awl_run, pi_run, turn = pos[0], pos[1], pos[2], int(pos[3])
-awl = json.load(open(os.path.join(res, "proxy", awl_run + ".last.json")))
+res, bawl_run, pi_run, turn = pos[0], pos[1], pos[2], int(pos[3])
+bawl = json.load(open(os.path.join(res, "proxy", bawl_run + ".last.json")))
 pi = json.load(open(os.path.join(res, "proxy", pi_run + ".last.json")))
 
 # the request for turn N: everything before the N-th assistant message
 msgs, seen = [], 0
-for m in awl["messages"]:
+for m in bawl["messages"]:
     if m["role"] == "assistant":
         seen += 1
         if seen == turn:
             break
     msgs.append(m)
-assert seen == turn, f"awl's run has only {seen} assistant turns"
+assert seen == turn, f"bawl's run has only {seen} assistant turns"
 key = open(os.path.expanduser("~/.local/state/omarchy/local-ai/gateway.key")).read().strip()
 
 
 def variant(name):
-    body = {"model": awl["model"], "messages": [dict(m) for m in msgs], "tools": awl["tools"], "stream": False}
+    body = {"model": bawl["model"], "messages": [dict(m) for m in msgs], "tools": bawl["tools"], "stream": False}
     if name in ("pi-system", "pi-all"):
         body["messages"][0] = pi["messages"][0]
     if name in ("pi-tools", "pi-all"):
@@ -78,8 +78,8 @@ def send(body):
     return r["usage"]["completion_tokens"], len(reason), time.time() - t0
 
 
-print(f"turn {turn} of {awl_run}: {len(msgs)} messages; k={opt['--k']}")
-names = opt.get("--variants", "awl,pi-system,pi-tools,pi-params,pi-all").split(",")
+print(f"turn {turn} of {bawl_run}: {len(msgs)} messages; k={opt['--k']}")
+names = opt.get("--variants", "bawl,pi-system,pi-tools,pi-params,pi-all").split(",")
 for name in names:
     toks, reasons, secs = [], [], []
     for _ in range(int(opt["--k"])):

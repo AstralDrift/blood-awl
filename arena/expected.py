@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write each task's expected step count from a finished arena run.
 
-  arena/expected.py RESULTS.jsonl [--harness awl] [--write]
+  arena/expected.py RESULTS.jsonl [--harness bawl] [--write]
 
 For every task, the median turns and tool calls of the harness's passing runs. Without --write it
 prints them; with --write it stores arena/tasks/<id>/expected.json ({"turns": N, "tool_calls": M})
@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 if not args or not args[0].endswith(".jsonl"):
     sys.exit(__doc__)
-harness = args[args.index("--harness") + 1] if "--harness" in args else "awl"
+harness = args[args.index("--harness") + 1] if "--harness" in args else "bawl"
 rows = [json.loads(line) for line in open(args[0])]
 rows = [r for r in rows if not r.get("meta") and r["harness"] == harness and r["success"]]
 for t in sorted({r["task"] for r in rows}):

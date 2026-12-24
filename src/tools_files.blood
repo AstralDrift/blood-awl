@@ -1,4 +1,4 @@
-/// awl.tools: error text, path hints, read (text, images, PDF), write, todo. Types and State: the
+/// bawl.tools: error text, path hints, read (text, images, PDF), write, todo. Types and State: the
 /// header of src/tools.blood.
 ///
 /// - `Map` owns the file's bytes (tools.blood). map_file still maps the file, so that one the
@@ -8,10 +8,10 @@
 /// - find_under returns the LENGTH of the path it left in `pb`.
 /// - mkdirs: the walk is a function of its own (`mkdirs_in`) that returns the fd it has got to,
 ///   for mkdirs to close.
-namespace awl.tools
+namespace bawl.tools
 
 /// `what path: why` into `out`, with a did-you-mean for a missing path. Always false.
-priv fn err_msg(mut a: awl.app.App, mut out: awl.buf.Buf, what: [u8], path: [u8], e: awl.err.E) -> bool needs { awl.os.Os } {
+priv fn err_msg(mut a: bawl.app.App, mut out: bawl.buf.Buf, what: [u8], path: [u8], e: bawl.err.E) -> bool needs { bawl.os.Os } {
     let why: Vec<u8> = match e {
         .NotFound => std.bytes.of_str("no such file or directory"),
         .Access => std.bytes.of_str("permission denied"),
@@ -19,11 +19,11 @@ priv fn err_msg(mut a: awl.app.App, mut out: awl.buf.Buf, what: [u8], path: [u8]
         .NotRegular => std.bytes.of_str("is not a regular file (a pipe, socket or device)"),
         .Hidden => {
             let ab: [u8; 4096] = [0; 4096]
-            let n = awl.sandbox.absolute(path, workdir(), mut ab)
-            awl.sandbox.why_hidden(a, ab[0..n], 4400)
+            let n = bawl.sandbox.absolute(path, workdir(), mut ab)
+            bawl.sandbox.why_hidden(a, ab[0..n], 4400)
         },
         .Exists => std.bytes.of_str("already exists"),
-        _ => std.bytes.of_str(awl.os.errno_name(awl.sys.last_errno())),
+        _ => std.bytes.of_str(bawl.os.errno_name(bawl.sys.last_errno())),
     }
     out.print("{s} {s}: {s}", [.S(what), .S(path), .S(why)])
     if e == .Hidden { refuse(mut a, .sandbox) }
@@ -36,15 +36,15 @@ priv fn err_msg(mut a: awl.app.App, mut out: awl.buf.Buf, what: [u8], path: [u8]
 /// or repeat them (…/app/app/app.html for …/app/app.html). From the deepest folder that exists: the missing
 /// part with leading folders left out, then the missing part under a folder up to 3 levels down, else the
 /// names there that start like the missing one. False when there is nothing to say.
-pub fn path_hint(a: awl.app.App, mut out: awl.buf.Buf, path: [u8]) -> bool needs { awl.os.Os } {
-    let p = awl.bytes.trim_right(path, "/")
-    if p.len() == 0 || p.len() > 1024 || awl.sys.exists(p) { return false }
+pub fn path_hint(a: bawl.app.App, mut out: bawl.buf.Buf, path: [u8]) -> bool needs { bawl.os.Os } {
+    let p = bawl.bytes.trim_right(path, "/")
+    if p.len() == 0 || p.len() > 1024 || bawl.sys.exists(p) { return false }
     let dir: [u8] = "."
     let ms: u64 = 0 // p[ms..] is the missing part
     let end = p.len()
-    while awl.bytes.last_index_of_scalar(p[0..end], '/') is .Some(i) {
+    while bawl.bytes.last_index_of_scalar(p[0..end], '/') is .Some(i) {
         let d: [u8] = if i == 0 { "/" } else { p[0..i] }
-        if awl.sys.exists(d) {
+        if bawl.sys.exists(d) {
             dir = d
             ms = i + 1
             break
@@ -54,41 +54,41 @@ pub fn path_hint(a: awl.app.App, mut out: awl.buf.Buf, path: [u8]) -> bool needs
     let miss = p[ms..]
     let pb: [u8; 2048] = [0; 2048]
     // extra folders: leave out leading parts of the missing path
-    let k = awl.bytes.index_of_scalar(miss, '/')
+    let k = bawl.bytes.index_of_scalar(miss, '/')
     while k is .Some(i) {
-        let n = awl.buf.buf_print(mut pb, "{s}/{s}", [.S(dir), .S(miss[i + 1..])]) ?? return false
-        if awl.sys.exists(pb[0..n]) && !awl.sandbox.hidden(a, pb[0..n]) {
+        let n = bawl.buf.buf_print(mut pb, "{s}/{s}", [.S(dir), .S(miss[i + 1..])]) ?? return false
+        if bawl.sys.exists(pb[0..n]) && !bawl.sandbox.hidden(a, pb[0..n]) {
             out.print(" Did you mean {s}?", [.S(pb[0..n])])
             return true
         }
-        k = awl.bytes.index_of_scalar_pos(miss, i + 1, '/')
+        k = bawl.bytes.index_of_scalar_pos(miss, i + 1, '/')
     }
     // dropped folders: the missing part under a folder below `dir`
     let budget: u64 = 400 // folders opened at most
-    let n = awl.buf.buf_print(mut pb, "{s}", [.S(dir)]) ?? return false
-    if awl.bytes.index_of_scalar(miss, '/') is .Some(_) {
+    let n = bawl.buf.buf_print(mut pb, "{s}", [.S(dir)]) ?? return false
+    if bawl.bytes.index_of_scalar(miss, '/') is .Some(_) {
         if find_under(a, mut pb, n, miss, 3, mut budget) is .Some(c) {
             out.print(" Did you mean {s}?", [.S(pb[0..c])])
             return true
         }
     }
     // else: names in `dir` that start like the missing one
-    let want = miss[0..awl.bytes.index_of_scalar(miss, '/') ?? miss.len()]
-    if awl.sandbox.hidden(a, dir) { return false } // a command's "No such file" line must not list ~/.ssh
-    let dfd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(dfd)
+    let want = miss[0..bawl.bytes.index_of_scalar(miss, '/') ?? miss.len()]
+    if bawl.sandbox.hidden(a, dir) { return false } // a command's "No such file" line must not list ~/.ssh
+    let dfd = bawl.sys.open(dir, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(dfd)
     let best: Vec<Vec<u8>> = [[], [], [], [], []]
     let score: [u64; 5] = [0; 5]
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
-            let name = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
+            let name = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
             let s: u64 = 0
-            while s < std.num.min(name.len(), want.len()) && awl.bytes.to_lower(name[s]) == awl.bytes.to_lower(want[s]) { s += 1 }
+            while s < std.num.min(name.len(), want.len()) && bawl.bytes.to_lower(name[s]) == bawl.bytes.to_lower(want[s]) { s += 1 }
             if s < 3 || name.len() > 255 { continue }
             let w: u64 = 0 // replace the weakest kept name
             for j in 0..5 {
@@ -111,24 +111,24 @@ pub fn path_hint(a: awl.app.App, mut out: awl.buf.Buf, path: [u8]) -> bool needs
 /// Depth-first search below `pb[0..n]` (a folder) for a subfolder `f` with `f/miss` existing;
 /// leaves that path in `pb` and returns its length. Skips hidden folders and node_modules; stops
 /// after `budget` folders.
-priv fn find_under(a: awl.app.App, mut pb: [u8], n: u64, miss: [u8], depth: u8, mut budget: u64) -> Option<u64> needs { awl.os.Os } {
+priv fn find_under(a: bawl.app.App, mut pb: [u8], n: u64, miss: [u8], depth: u8, mut budget: u64) -> Option<u64> needs { bawl.os.Os } {
     if depth == 0 || budget == 0 { return .None }
     budget -= 1
-    let dfd = awl.sys.open(pb[0..n], awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return .None
-    defer awl.sys.close(dfd)
+    let dfd = bawl.sys.open(pb[0..n], bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return .None
+    defer bawl.sys.close(dfd)
     let b: [u8; 4096] = [0; 4096]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return .None
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return .None
         if got == 0 { return .None }
         let off: u64 = 0
         while off < got {
-            let name = awl.os.dirent_name(b, off)
-            let kind = awl.os.dirent_type(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if kind != awl.os.DT_DIR || name[0] == '.' || awl.bytes.eql(name, "node_modules") { continue }
-            let m = (awl.buf.buf_print(mut pb[n..], "/{s}", [.S(name)]) ?? continue) + n
-            let c = awl.buf.buf_print(mut pb[m..], "/{s}", [.S(miss)]) ?? continue
-            if awl.sys.exists(pb[0..m + c]) && !awl.sandbox.hidden(a, pb[0..m + c]) { return .Some(m + c) }
+            let name = bawl.os.dirent_name(b, off)
+            let kind = bawl.os.dirent_type(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if kind != bawl.os.DT_DIR || name[0] == '.' || bawl.bytes.eql(name, "node_modules") { continue }
+            let m = (bawl.buf.buf_print(mut pb[n..], "/{s}", [.S(name)]) ?? continue) + n
+            let c = bawl.buf.buf_print(mut pb[m..], "/{s}", [.S(miss)]) ?? continue
+            if bawl.sys.exists(pb[0..m + c]) && !bawl.sandbox.hidden(a, pb[0..m + c]) { return .Some(m + c) }
             if find_under(a, mut pb, m, miss, depth - 1, mut budget) is .Some(r) { return .Some(r) }
         }
     }
@@ -136,28 +136,28 @@ priv fn find_under(a: awl.app.App, mut pb: [u8], n: u64, miss: [u8], depth: u8, 
 }
 
 /// Absolute paths a command reported missing ("…: No such file or directory"), at most 2, each with a hint.
-priv fn missing_hints(a: awl.app.App, mut out: awl.buf.Buf, base: u64) needs { awl.os.Os } {
-    let hb = awl.buf.Buf.init(8192)
+priv fn missing_hints(a: bawl.app.App, mut out: bawl.buf.Buf, base: u64) needs { bawl.os.Os } {
+    let hb = bawl.buf.Buf.init(8192)
     missing_in(a, out.items()[base..], mut hb)
     out.add(hb.items())
 }
 /// missing_hints' loop: `text` is a view of the buffer the hints go to at the end.
-priv fn missing_in(a: awl.app.App, text: [u8], mut hb: awl.buf.Buf) needs { awl.os.Os } {
+priv fn missing_in(a: bawl.app.App, text: [u8], mut hb: bawl.buf.Buf) needs { bawl.os.Os } {
     let seen: Vec<Vec<u8>> = []
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(text) is .Some(r) {
         if seen.len() == 2 { break }
         let line = text[r.a..r.b]
-        let at = awl.bytes.index_of(line, ": No such file or directory") ?? continue
-        let sp = awl.bytes.last_index_of_any(line[0..at], " '\"`") ?? continue
-        let pth = awl.bytes.trim(line[sp + 1..at], "'\"`")
+        let at = bawl.bytes.index_of(line, ": No such file or directory") ?? continue
+        let sp = bawl.bytes.last_index_of_any(line[0..at], " '\"`") ?? continue
+        let pth = bawl.bytes.trim(line[sp + 1..at], "'\"`")
         if pth.len() < 2 || pth[0] != '/' { continue }
         let dup = false
-        for s in seen { dup = dup || awl.bytes.eql(s, pth) }
+        for s in seen { dup = dup || bawl.bytes.eql(s, pth) }
         if dup { continue }
         seen.push(pth.to_vec())
-        if awl.sandbox.hidden(a, pth) {
-            hb.print("\n[{s} {s}]", [.S(pth), .S(awl.sandbox.why_hidden(a, pth, 4400))])
+        if bawl.sandbox.hidden(a, pth) {
+            hb.print("\n[{s} {s}]", [.S(pth), .S(bawl.sandbox.why_hidden(a, pth, 4400))])
             continue
         }
         let mark = hb.len()
@@ -168,70 +168,70 @@ priv fn missing_in(a: awl.app.App, text: [u8], mut hb: awl.buf.Buf) needs { awl.
 
 /// The bytes of a regular file the sandbox rules allow (errors: NotFound, Access, IsDir,
 /// NotRegular, Hidden, Sys).
-priv fn map_file(a: awl.app.App, path: [u8]) -> Map needs { awl.os.Os } fails { awl.err.Err } {
+priv fn map_file(a: bawl.app.App, path: [u8]) -> Map needs { bawl.os.Os } fails { bawl.err.Err } {
     // NONBLOCK: a named pipe with no writer would otherwise block the open forever (Ctrl-C is masked)
-    let fd = awl.sys.open(path, awl.os.O_CLOEXEC | awl.os.O_NONBLOCK, 0)?
-    defer awl.sys.close(fd)
-    let st = awl.os.Statx.zero()
-    let _ = awl.sys.check32(awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_SIZE | awl.os.STATX_TYPE, mut st))?
-    if awl.os.S_ISDIR(st.mode) { fail awl.err.Err { e: .IsDir } }
-    if !awl.os.S_ISREG(st.mode) { fail awl.err.Err { e: .NotRegular } }
+    let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK, 0)?
+    defer bawl.sys.close(fd)
+    let st = bawl.os.Statx.zero()
+    let _ = bawl.sys.check32(bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_SIZE | bawl.os.STATX_TYPE, mut st))?
+    if bawl.os.S_ISDIR(st.mode) { fail bawl.err.Err { e: .IsDir } }
+    if !bawl.os.S_ISREG(st.mode) { fail bawl.err.Err { e: .NotRegular } }
     // The rule is checked on the file the kernel opened: "link/../x" is not the lexical x.
     let rb: [u8; 4096] = [0; 4096]
-    if awl.sandbox.fd_path(fd, mut rb) is .Some(n) {
-        if awl.sandbox.hidden(a, rb[0..n]) { fail awl.err.Err { e: .Hidden } }
-    } else if a.sandbox.enforce { fail awl.err.Err { e: .Hidden } }
+    if bawl.sandbox.fd_path(fd, mut rb) is .Some(n) {
+        if bawl.sandbox.hidden(a, rb[0..n]) { fail bawl.err.Err { e: .Hidden } }
+    } else if a.sandbox.enforce { fail bawl.err.Err { e: .Hidden } }
     if st.size == 0 { return Map { bytes: [] } }
     // Mapped for mmap's errors, then read (header).
-    let at = awl.os.L.mmap(0, st.size, awl.os.PROT_READ, awl.os.MAP_PRIVATE, fd, 0)
-    if at == awl.os.MAP_FAILED { let _ = awl.sys.check(-1)? }
-    let _ = awl.os.L.munmap(at, st.size)
+    let at = bawl.os.L.mmap(0, st.size, bawl.os.PROT_READ, bawl.os.MAP_PRIVATE, fd, 0)
+    if at == bawl.os.MAP_FAILED { let _ = bawl.sys.check(-1)? }
+    let _ = bawl.os.L.munmap(at, st.size)
     let bytes: Vec<u8> = Vec.filled(st.size, 0)
     let have: u64 = 0
     while have < st.size {
-        let r = try awl.sys.check(awl.os.L.pread(fd, mut bytes[have..], have.to_i64()))
+        let r = try bawl.sys.check(bawl.os.L.pread(fd, mut bytes[have..], have.to_i64()))
         match r {
             .Ok(k) => {
                 if k == 0 { break }
                 have += k
             },
-            .Err(x) => { if x.e != .Interrupted { fail awl.err.Err { e: x.e } } },
+            .Err(x) => { if x.e != .Interrupted { fail bawl.err.Err { e: x.e } } },
         }
     }
     bytes.truncate(have)
     Map { bytes }
 }
 
-/// The read tool. `see`: an image (or a scanned PDF's pages) goes to the model (awl.image.attach);
-/// false for awl's own callers (the advisor's files), which get the line without it.
-priv fn read(mut a: awl.app.App, path: [u8], offset: u64, limit: Option<u64>, mut out: awl.buf.Buf, see: bool) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+/// The read tool. `see`: an image (or a scanned PDF's pages) goes to the model (bawl.image.attach);
+/// false for bawl's own callers (the advisor's files), which get the line without it.
+priv fn read(mut a: bawl.app.App, path: [u8], offset: u64, limit: Option<u64>, mut out: bawl.buf.Buf, see: bool) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     let ab: [u8; 4096] = [0; 4096]
     let nb: [u8; 4096] = [0; 4096]
-    let an = awl.sandbox.absolute(path, workdir(), mut ab)
-    let rn = awl.sandbox.resolve(ab[0..an], mut nb)
-    if awl.sandbox.hidden(a, nb[0..rn]) {
-        out.print("not read: {s} {s}", [.S(path), .S(awl.sandbox.why_hidden(a, ab[0..an], 4400))])
+    let an = bawl.sandbox.absolute(path, workdir(), mut ab)
+    let rn = bawl.sandbox.resolve(ab[0..an], mut nb)
+    if bawl.sandbox.hidden(a, nb[0..rn]) {
+        out.print("not read: {s} {s}", [.S(path), .S(bawl.sandbox.why_hidden(a, ab[0..an], 4400))])
         refuse(mut a, .sandbox)
         return false
     }
-    let sig: Option<awl.reads.Sig> = if see { awl.reads.sign(path) } else { .None }
+    let sig: Option<bawl.reads.Sig> = if see { bawl.reads.sign(path) } else { .None }
     let r = try map_file(a, path)
     let m = match r {
         .Ok(x) => x,
         .Err(x) => return err_msg(mut a, mut out, "read", path, x.e),
     }
     if see {
-        rn = awl.sandbox.resolve(ab[0..an], mut nb) // (again: a link may have moved)
-        awl.reads.saw(mut a, path, nb[0..rn], sig, m.bytes)
+        rn = bawl.sandbox.resolve(ab[0..an], mut nb) // (again: a link may have moved)
+        bawl.reads.saw(mut a, path, nb[0..rn], sig, m.bytes)
     }
     let len = m.bytes.len()
     if len == 0 {
         out.add("(empty file)")
         return true
     }
-    if awl.image.mime_of(m.bytes) is .Some(mime) { return read_image(mut a, path, mime, m.bytes, mut out, see) }
-    if awl.bytes.starts_with(m.bytes, "%PDF-") { return read_pdf(mut a, path, m.bytes, offset, limit, mut out, see)? }
-    if awl.bytes.index_of_scalar(m.bytes[0..std.num.min(len, 8192)], 0) is .Some(_) {
+    if bawl.image.mime_of(m.bytes) is .Some(mime) { return read_image(mut a, path, mime, m.bytes, mut out, see) }
+    if bawl.bytes.starts_with(m.bytes, "%PDF-") { return read_pdf(mut a, path, m.bytes, offset, limit, mut out, see)? }
+    if bawl.bytes.index_of_scalar(m.bytes[0..std.num.min(len, 8192)], 0) is .Some(_) {
         out.print("(binary file, {d} bytes)", [.U(len)])
         return true
     }
@@ -239,17 +239,17 @@ priv fn read(mut a: awl.app.App, path: [u8], offset: u64, limit: Option<u64>, mu
 }
 
 /// A line as read shows it, at most 2000 bytes of it. `on`: `a.redact.on`.
-priv fn add_line(on: bool, mut out: awl.buf.Buf, line: [u8]) {
+priv fn add_line(on: bool, mut out: bawl.buf.Buf, line: [u8]) {
     if line.len() > 2000 {
-        out.add(line[0..2000 - awl.redact.edge(on, line[0..2000])]) // a key cut in two goes with the cut
+        out.add(line[0..2000 - bawl.redact.edge(on, line[0..2000])]) // a key cut in two goes with the cut
         out.add("…")
     } else { out.add(line) }
 }
 
 /// Lines `offset`.. of text `b`, numbered, as `read` shows them (see read_budget).
-priv fn show_lines(mut a: awl.app.App, b: [u8], offset: u64, limit: Option<u64>, mut out: awl.buf.Buf) -> bool {
+priv fn show_lines(mut a: bawl.app.App, b: [u8], offset: u64, limit: Option<u64>, mut out: bawl.buf.Buf) -> bool {
     let on = a.redact.on
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     let ln: u64 = 0
     let shown: u64 = 0
     let start = std.num.max(offset, 1)
@@ -258,7 +258,7 @@ priv fn show_lines(mut a: awl.app.App, b: [u8], offset: u64, limit: Option<u64>,
     let cap: u64 = if limit is .None { read_budget } else { out_cap }
     let last: u64 = 0
     let full = false // the first line that does not fit ends what is shown: the range stays whole
-    let keys = awl.redact.Keys { s: b } // looked for in the file: a number before a line, or a start inside one, would hide a key
+    let keys = bawl.redact.Keys { s: b } // looked for in the file: a number before a line, or a start inside one, would hide a key
     let number = false // the next line gets its number: a key's lines were left out before it
     let in_key = false // its mark is written, its end not reached
     while it.next(b) is .Some(r) {
@@ -270,12 +270,12 @@ priv fn show_lines(mut a: awl.app.App, b: [u8], offset: u64, limit: Option<u64>,
         }
         if ln < start { continue }
         if full || shown == max { continue }
-        let line = awl.bytes.trim_right(line0, "\r")
+        let line = bawl.bytes.trim_right(line0, "\r")
         let lo = r.a
         let hi = lo + line.len()
         let has_key = keys.cut(on, lo, hi)
         if !in_key { // else its lines are left out, and take no room
-            if out.len() - base + std.num.min(line0.len(), 2000) + 24 + (if has_key { awl.redact.keys_mark.len() } else { 0 }) > cap {
+            if out.len() - base + std.num.min(line0.len(), 2000) + 24 + (if has_key { bawl.redact.keys_mark.len() } else { 0 }) > cap {
                 full = true
                 continue
             }
@@ -285,7 +285,7 @@ priv fn show_lines(mut a: awl.app.App, b: [u8], offset: u64, limit: Option<u64>,
         if has_key {
             if !in_key {
                 if keys.start > lo { add_line(on, mut out, line[0..keys.start - lo]) }
-                out.add(awl.redact.keys_mark)
+                out.add(bawl.redact.keys_mark)
             }
             in_key = keys.end > hi
             if !in_key { add_line(on, mut out, line[keys.end - lo..]) }
@@ -306,18 +306,18 @@ priv fn show_lines(mut a: awl.app.App, b: [u8], offset: u64, limit: Option<u64>,
     true
 }
 
-/// An image file goes to the model in the user message after this step's results (awl.image.attach).
-priv fn read_image(mut a: awl.app.App, path: [u8], mime: [u8], b: [u8], mut out: awl.buf.Buf, see: bool) -> bool needs { awl.os.Os } {
+/// An image file goes to the model in the user message after this step's results (bawl.image.attach).
+priv fn read_image(mut a: bawl.app.App, path: [u8], mime: [u8], b: [u8], mut out: bawl.buf.Buf, see: bool) -> bool needs { bawl.os.Os } {
     out.print("{s}: {s}, {d} bytes; ", [.S(path), .S(mime), .U(b.len())])
     if !see {
         out.add(not_seen)
         return false
     }
     if !a.image.vision {
-        out.print("not shown: {s}", [.S(awl.image.no_vision)])
+        out.print("not shown: {s}", [.S(bawl.image.no_vision)])
         return false
     }
-    let r = try awl.image.attach(mut a, b, path)
+    let r = try bawl.image.attach(mut a, b, path)
     if r is .Err(x) {
         out.add(match x.e {
             .TooLarge => "not shown: over the 10 MB an image may be",
@@ -327,32 +327,32 @@ priv fn read_image(mut a: awl.app.App, path: [u8], mime: [u8], b: [u8], mut out:
         return false
     }
     out.add("the image is attached below")
-    if !a.image.listed { out.add(awl.image.unsure) }
+    if !a.image.listed { out.add(bawl.image.unsure) }
     true
 }
 
 /// A PDF: its text (pdftotext -layout, in the sandbox), shown like a text file with a
 /// `--- page N ---` line where each page starts. One without text (scanned) is rendered instead
 /// (pdftoppm), pages offset.. as images, three per call.
-priv fn read_pdf(mut a: awl.app.App, path: [u8], b: [u8], offset: u64, limit: Option<u64>, mut out: awl.buf.Buf, see: bool) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn read_pdf(mut a: bawl.app.App, path: [u8], b: [u8], offset: u64, limit: Option<u64>, mut out: bawl.buf.Buf, see: bool) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     let eb: [u8; 4096] = [0; 4096]
-    let en = awl.sys.system_tool(a, "pdftotext", mut eb) ?? {
+    let en = bawl.sys.system_tool(a, "pdftotext", mut eb) ?? {
         out.print("{s} is a PDF; ", [.S(path)])
         out.print(poppler_hint, [.S("pdftotext")])
         return false
     }
     if !sandbox_ready(mut a, mut out) { return false }
     let fd = pdf_fd(b) ?? return err_msg(mut a, mut out, "read", path, .Sys)
-    defer awl.sys.close(fd)
-    let raw = awl.buf.Buf.init(64 << 20)
-    let av = awl.sys.Args.new()
+    defer bawl.sys.close(fd)
+    let raw = bawl.buf.Buf.init(64 << 20)
+    let av = bawl.sys.Args.new()
     av.add(eb[0..en])
     for x in ["-layout", "-q", "-", "-"] { av.add(x) }
     if !pdf_run(mut a, av, fd, mut raw, mut out)? {
         out.print("{s}: pdftotext could not read this PDF (damaged, encrypted, over 64 MB of text, or over 30 s{s})", [.S(path), .S(if a.sandbox.backend == .docker { in_docker_pdf_text } else { "" })])
         return false
     }
-    let text = awl.buf.Buf.init(raw.len() + (awl.bytes.count(raw.items(), "\x0c") + 1) * 32) // a page line each
+    let text = bawl.buf.Buf.init(raw.len() + (bawl.bytes.count(raw.items(), "\x0c") + 1) * 32) // a page line each
     let pages = pdf_pages(raw.items(), mut text)
     if !scanned(raw.items(), pages) { return show_lines(mut a, text.items(), offset, limit, mut out) }
     // no text layer: the pages as images
@@ -362,10 +362,10 @@ priv fn read_pdf(mut a: awl.app.App, path: [u8], b: [u8], offset: u64, limit: Op
         return false
     }
     if !a.image.vision {
-        out.print("not shown: {s}", [.S(awl.image.no_vision)])
+        out.print("not shown: {s}", [.S(bawl.image.no_vision)])
         return false
     }
-    let pn = awl.sys.system_tool(a, "pdftoppm", mut eb) ?? {
+    let pn = bawl.sys.system_tool(a, "pdftoppm", mut eb) ?? {
         out.print(poppler_hint, [.S("pdftoppm")])
         return false
     }
@@ -375,16 +375,16 @@ priv fn read_pdf(mut a: awl.app.App, path: [u8], b: [u8], offset: u64, limit: Op
         return false
     }
     let last = std.num.min(first + pdf_pages_max - 1, pages)
-    let png = awl.buf.Buf.init(awl.image.max_bytes + 1)
+    let png = bawl.buf.Buf.init(bawl.image.max_bytes + 1)
     let n: u64 = 0
-    let why: str = if a.sandbox.backend == .docker { "pdftoppm could not render its pages (with AWL_SANDBOX=docker it runs in the sandbox's image, which needs poppler-utils)" } else { "pdftoppm could not render its pages" }
+    let why: str = if a.sandbox.backend == .docker { "pdftoppm could not render its pages (with BAWL_SANDBOX=docker it runs in the sandbox's image, which needs poppler-utils)" } else { "pdftoppm could not render its pages" }
     for pg in first..last + 1 {
-        if awl.image.seen_count(a) == awl.image.max_images {
+        if bawl.image.seen_count(a) == bawl.image.max_images {
             why = "not shown: this step already attached 8 images; read it again in the next step"
             break
         }
-        let f = awl.buf.format("{d}", [.U(pg)])
-        let pv = awl.sys.Args.new()
+        let f = bawl.buf.format("{d}", [.U(pg)])
+        let pv = bawl.sys.Args.new()
         pv.add(eb[0..pn])
         for x in ["-png", "-r", "100", "-f"] { pv.add(x) }
         pv.add(f)
@@ -392,20 +392,20 @@ priv fn read_pdf(mut a: awl.app.App, path: [u8], b: [u8], offset: u64, limit: Op
         pv.add(f)
         pv.add("-")
         png.reset()
-        let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+        let _ = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET)
         let jail = a.sandbox.on
         let cap = png.cap
-        let done = awl.image.capture(mut a, pv, fd, jail, true, mut png, cap, 30000) catch {
-            awl.err.Err { e } => {
+        let done = bawl.image.capture(mut a, pv, fd, jail, true, mut png, cap, 30000) catch {
+            bawl.err.Err { e } => {
                 if n > 0 { out.print("pages {d}-{d} are attached below; ", [.U(first), .U(first + n - 1)]) }
                 out.add("[interrupted by user]")
-                fail awl.err.Err { e: .Cancel }
+                fail bawl.err.Err { e: .Cancel }
             }
         }
         if !done { break }
         let nb: [u8; 4200] = [0; 4200]
-        let k = awl.buf.buf_print(mut nb, "{s} page {d}", [.S(path), .U(pg)]) ?? 0
-        let r = try awl.image.attach(mut a, png.items(), if k > 0 { nb[0..k] } else { path })
+        let k = bawl.buf.buf_print(mut nb, "{s} page {d}", [.S(path), .U(pg)]) ?? 0
+        let r = try bawl.image.attach(mut a, png.items(), if k > 0 { nb[0..k] } else { path })
         if r is .Err(x) {
             why = match x.e {
                 .TooLarge => "a page image is over the 10 MB an image may be",
@@ -422,47 +422,47 @@ priv fn read_pdf(mut a: awl.app.App, path: [u8], b: [u8], offset: u64, limit: Op
     }
     out.print("pages {d}-{d} are attached below as images", [.U(first), .U(first + n - 1)])
     if first + n - 1 < pages { out.print("; read with offset={d} for the next pages", [.U(first + n)]) }
-    if !a.image.listed { out.add(awl.image.unsure) }
+    if !a.image.listed { out.add(bawl.image.unsure) }
     true
 }
 
 /// A poppler tool on the PDF (`fd`), in the sandbox when it is on, 30 s at most; Ctrl-C stops it.
-priv fn pdf_run(mut a: awl.app.App, argv: awl.sys.Args, fd: i32, mut into: awl.buf.Buf, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn pdf_run(mut a: bawl.app.App, argv: bawl.sys.Args, fd: i32, mut into: bawl.buf.Buf, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     let jail = a.sandbox.on
     let cap = into.cap
-    awl.image.capture(mut a, argv, fd, jail, true, mut into, cap, 30000) catch {
-        awl.err.Err { e } => {
+    bawl.image.capture(mut a, argv, fd, jail, true, mut into, cap, 30000) catch {
+        bawl.err.Err { e } => {
             out.add("[interrupted by user]")
-            fail awl.err.Err { e: .Cancel }
+            fail bawl.err.Err { e: .Cancel }
         }
     }
 }
 
 /// The PDF's bytes in a memfd for poppler's stdin: the bytes the sandbox rules were checked on, not
 /// a path a link could move.
-priv fn pdf_fd(b: [u8]) -> Option<i32> needs { awl.os.Os } {
-    let fd = awl.os.L.memfd_create(awl.sys.zs("awl-pdf"), awl.os.MFD_CLOEXEC)
+priv fn pdf_fd(b: [u8]) -> Option<i32> needs { bawl.os.Os } {
+    let fd = bawl.os.L.memfd_create(bawl.sys.zs("bawl-pdf"), bawl.os.MFD_CLOEXEC)
     if fd < 0 { return .None }
-    let r = try awl.sys.write_all(fd, b)
+    let r = try bawl.sys.write_all(fd, b)
     if r.is_err() {
-        awl.sys.close(fd)
+        bawl.sys.close(fd)
         return .None
     }
-    let _ = awl.os.L.lseek(fd, 0, awl.os.SEEK_SET)
+    let _ = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET)
     .Some(fd)
 }
 
 /// pdftotext's output (a form feed ends each page) with a `--- page N ---` line where each page
 /// starts, into `out`. Returns the page count.
-priv fn pdf_pages(raw: [u8], mut out: awl.buf.Buf) -> u64 {
-    let it = awl.bytes.split_scalar(0x0c)
+priv fn pdf_pages(raw: [u8], mut out: bawl.buf.Buf) -> u64 {
+    let it = bawl.bytes.split_scalar(0x0c)
     let n: u64 = 0
     while it.next(raw) is .Some(r) {
         let pg = raw[r.a..r.b]
-        if r.b == raw.len() && awl.bytes.trim(pg, " \n").len() == 0 { break } // after the last form feed
+        if r.b == raw.len() && bawl.bytes.trim(pg, " \n").len() == 0 { break } // after the last form feed
         n += 1
         out.print("--- page {d} ---\n", [.U(n)])
-        out.add(awl.bytes.trim_right(pg, "\n"))
+        out.add(bawl.bytes.trim_right(pg, "\n"))
         out.byte('\n')
     }
     n
@@ -471,30 +471,30 @@ priv fn pdf_pages(raw: [u8], mut out: awl.buf.Buf) -> u64 {
 /// Too little text for its pages: a scan (a page number or a stamp is not a text layer).
 priv fn scanned(raw: [u8], pages: u64) -> bool {
     let k: u64 = 0
-    for c in raw { if !awl.bytes.is_whitespace(c) { k += 1 } }
+    for c in raw { if !bawl.bytes.is_whitespace(c) { k += 1 } }
     k < 8 * std.num.max(pages, 1)
 }
 
 /// The folders above `path` (resolved: no link in it), made one inside the other and never
 /// through a link: a command that swaps a folder for a link while write runs gets no folder
 /// made where its link points.
-priv fn mkdirs(path: [u8]) needs { awl.os.Os } {
-    let fd = awl.sys.open("/", awl.os.O_PATH | awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
-    awl.sys.close(mkdirs_in(fd, path))
+priv fn mkdirs(path: [u8]) needs { bawl.os.Os } {
+    let fd = bawl.sys.open("/", bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
+    bawl.sys.close(mkdirs_in(fd, path))
 }
 /// mkdirs' walk from the root's `fd`: the fd it got to, the only one still open.
-priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { awl.os.Os } {
+priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { bawl.os.Os } {
     let fd = root
-    let slash = awl.bytes.last_index_of_scalar(path, '/') ?? return fd
+    let slash = bawl.bytes.last_index_of_scalar(path, '/') ?? return fd
     let dirs = path[0..slash]
-    let it = awl.bytes.tokenize_scalar('/')
+    let it = bawl.bytes.tokenize_scalar('/')
     while it.next(dirs) is .Some(r) {
         if r.b - r.a >= 256 { return fd }
-        let nz = awl.sys.zs(dirs[r.a..r.b])
-        let _ = awl.os.L.mkdirat(fd, nz, 493)
-        let next = awl.os.L.openat(fd, nz, awl.os.O_PATH | awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0)
+        let nz = bawl.sys.zs(dirs[r.a..r.b])
+        let _ = bawl.os.L.mkdirat(fd, nz, 493)
+        let next = bawl.os.L.openat(fd, nz, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0)
         if next < 0 { return fd }
-        awl.sys.close(fd)
+        bawl.sys.close(fd)
         fd = next
     }
     fd
@@ -505,77 +505,77 @@ priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { awl.os.Os } {
 /// or ".." in the model's path, or one a background job plants between the check and the write,
 /// cannot move the target. The temp name is random and opened O_EXCL|O_NOFOLLOW, so a planted
 /// link cannot catch it either.
-priv fn write(mut a: awl.app.App, path: [u8], parts: [[u8]], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let ab: [u8; 4096] = [0; 4096]
     let rb: [u8; 4096] = [0; 4096]
-    let an = awl.sandbox.absolute(path, workdir(), mut ab)
-    let rn = awl.sandbox.resolve(ab[0..an], mut rb)
+    let an = bawl.sandbox.absolute(path, workdir(), mut ab)
+    let rn = bawl.sandbox.resolve(ab[0..an], mut rb)
     let real = rb[0..rn]
-    let slash = awl.bytes.last_index_of_scalar(real, '/') ?? return err_msg(mut a, mut out, "write", path, .Sys)
+    let slash = bawl.bytes.last_index_of_scalar(real, '/') ?? return err_msg(mut a, mut out, "write", path, .Sys)
     let leaf = real[slash + 1..]
     if leaf.len() == 0 || leaf.len() > 255 { return err_msg(mut a, mut out, "write", path, .Sys) }
-    if awl.sandbox.user_hidden(a, real) { return err_msg(mut a, mut out, "write", path, .Hidden) } // (undo's writes come here too)
-    if awl.sandbox.unlockable(a) is .Some(why) { return not_locked(mut a, mut out, "written", why) }
-    if !awl.sandbox.writable(a, real) { return err_msg(mut a, mut out, "write", path, .Access) } // before any folder is made
+    if bawl.sandbox.user_hidden(a, real) { return err_msg(mut a, mut out, "write", path, .Hidden) } // (undo's writes come here too)
+    if bawl.sandbox.unlockable(a) is .Some(why) { return not_locked(mut a, mut out, "written", why) }
+    if !bawl.sandbox.writable(a, real) { return err_msg(mut a, mut out, "write", path, .Access) } // before any folder is made
     mkdirs(real)
     let dir: [u8] = if slash == 0 { "/" } else { real[0..slash] }
-    let dr = try awl.sys.open(dir, awl.os.O_PATH | awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0)
+    let dr = try bawl.sys.open(dir, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)
     let dfd = match dr {
         .Ok(x) => x,
         .Err(x) => return err_msg(mut a, mut out, "write", path, x.e),
     }
-    defer awl.sys.close(dfd)
+    defer bawl.sys.close(dfd)
     let db: [u8; 4096] = [0; 4096]
-    let dn = awl.sandbox.fd_path(dfd, mut db) ?? return err_msg(mut a, mut out, "write", path, .Access)
+    let dn = bawl.sandbox.fd_path(dfd, mut db) ?? return err_msg(mut a, mut out, "write", path, .Access)
     let fb: [u8; 4400] = [0; 4400]
-    let fnn = awl.buf.buf_print(mut fb, "{s}/{s}", [.S(if dn == 1 { awl.bytes.b("") } else { db[0..dn] }), .S(leaf)]) ?? return err_msg(mut a, mut out, "write", path, .Sys)
+    let fnn = bawl.buf.buf_print(mut fb, "{s}/{s}", [.S(if dn == 1 { bawl.bytes.b("") } else { db[0..dn] }), .S(leaf)]) ?? return err_msg(mut a, mut out, "write", path, .Sys)
     let freal = fb[0..fnn]
-    if awl.sandbox.user_hidden(a, freal) { return err_msg(mut a, mut out, "write", path, .Hidden) }
-    if !awl.sandbox.writable(a, freal) { return err_msg(mut a, mut out, "write", path, .Access) }
+    if bawl.sandbox.user_hidden(a, freal) { return err_msg(mut a, mut out, "write", path, .Hidden) }
+    if !bawl.sandbox.writable(a, freal) { return err_msg(mut a, mut out, "write", path, .Access) }
     // the path was checked before the directory was opened: a link swapped in since then
     // must not turn an ordinary write into one to a guarded file
-    if awl.sandbox.guarded_path(a, freal) && !a.tools.guard_ok {
+    if bawl.sandbox.guarded_path(a, freal) && !a.tools.guard_ok {
         out.print("not written: {s} is guarded and this call was not approved for it", [.S(freal)])
         refuse(mut a, .sandbox)
         return false
     }
     let rnd: [u8; 4] = [0; 4]
-    awl.sys.random(mut rnd)
-    let tmp = awl.buf.format("{s}.awl-{x}", [.S(leaf), .U(std.bytes.load_u32_le(rnd, 0).to_u64())]) // (at most 268 bytes)
+    bawl.sys.random(mut rnd)
+    let tmp = bawl.buf.format("{s}.bawl-{x}", [.S(leaf), .U(std.bytes.load_u32_le(rnd, 0).to_u64())]) // (at most 268 bytes)
     let fmode: u32 = 420
-    let zl = awl.sys.zs(leaf)
-    let zt = awl.sys.zs(tmp)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(dfd, zl, 0, awl.os.STATX_MODE, mut st) == 0 { fmode = (st.mode & 4095).to_u32() }
-    let fr = try awl.sys.check32(awl.os.L.openat(dfd, zt, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, fmode))
+    let zl = bawl.sys.zs(leaf)
+    let zt = bawl.sys.zs(tmp)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(dfd, zl, 0, bawl.os.STATX_MODE, mut st) == 0 { fmode = (st.mode & 4095).to_u32() }
+    let fr = try bawl.sys.check32(bawl.os.L.openat(dfd, zt, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, fmode))
     let fd = match fr {
         .Ok(x) => x,
         .Err(x) => return err_msg(mut a, mut out, "write", path, x.e),
     }
     let ok = true
     for p in parts {
-        let w = try awl.sys.write_all(fd, p)
+        let w = try bawl.sys.write_all(fd, p)
         if w.is_err() { ok = false }
     }
-    awl.sys.close(fd)
-    if ok { ok = awl.os.L.renameat(dfd, zt, dfd, zl) == 0 }
+    bawl.sys.close(fd)
+    if ok { ok = bawl.os.L.renameat(dfd, zt, dfd, zl) == 0 }
     if !ok {
-        let _ = awl.os.L.unlinkat(dfd, zt, 0)
+        let _ = bawl.os.L.unlinkat(dfd, zt, 0)
         return err_msg(mut a, mut out, "write", path, .Sys)
     }
-    awl.reads.wrote(mut a, freal, parts)
+    bawl.reads.wrote(mut a, freal, parts)
     true
 }
 
 /// The todo tool: the checklist into `out`.
-priv fn todo(items: [TodoItem], mut out: awl.buf.Buf) -> bool {
+priv fn todo(items: [TodoItem], mut out: bawl.buf.Buf) -> bool {
     if items.len() > 50 {
         out.add("too many items (max 50); group them")
         return false
     }
     for it in items {
         let known = false
-        for k in ["pending", "doing", "done", "skip"] { if awl.bytes.eql(it.status, k) { known = true } }
+        for k in ["pending", "doing", "done", "skip"] { if bawl.bytes.eql(it.status, k) { known = true } }
         if !known {
             out.print("unknown status \"{s}\" for \"{s}\"; use pending, doing, done or skip", [.S(it.status), .S(it.text)])
             return false
@@ -584,8 +584,8 @@ priv fn todo(items: [TodoItem], mut out: awl.buf.Buf) -> bool {
     out.add(todo_marker)
     let done: u64 = 0
     for it in items {
-        let mark: str = if awl.bytes.eql(it.status, "done") { "[x]" } else if awl.bytes.eql(it.status, "doing") { "[>]" } else if awl.bytes.eql(it.status, "skip") { "[-]" } else { "[ ]" }
-        if awl.bytes.eql(it.status, "done") || awl.bytes.eql(it.status, "skip") { done += 1 }
+        let mark: str = if bawl.bytes.eql(it.status, "done") { "[x]" } else if bawl.bytes.eql(it.status, "doing") { "[>]" } else if bawl.bytes.eql(it.status, "skip") { "[-]" } else { "[ ]" }
+        if bawl.bytes.eql(it.status, "done") || bawl.bytes.eql(it.status, "skip") { done += 1 }
         out.print("\n{s} {s}", [.S(mark), .S(it.text)])
     }
     out.print("\n({d}/{d} done)", [.U(done), .U(items.len())])

@@ -1,42 +1,42 @@
-/// awl.session: rewind, locks, load, the session list, prompt history.
+/// bawl.session: rewind, locks, load, the session list, prompt history.
 /// Types and State are in src/session.blood. Tests: src/session_load_tests.blood.
-namespace awl.session
+namespace bawl.session
 
 /// Start a new session file holding lines 2..upto-1 of the current one (rewind): line numbers
 /// and the view stay as they were. False if the current file cannot be read.
-pub fn restart_copy(mut a: awl.app.App, upto: u32) -> bool needs { awl.os.Os } {
+pub fn restart_copy(mut a: bawl.app.App, upto: u32) -> bool needs { bawl.os.Os } {
     if a.session.path.len() == 0 { return false }
-    let mb = awl.buf.Buf.init(1 << 30)
-    let f = awl.sys.open(a.session.path, awl.os.O_CLOEXEC, 0) ?? return false
+    let mb = bawl.buf.Buf.init(1 << 30)
+    let f = bawl.sys.open(a.session.path, bawl.os.O_CLOEXEC, 0) ?? return false
     let whole = slurp(f, mut mb) ?? false
-    awl.sys.close(f)
+    bawl.sys.close(f)
     if !whole { return false } // a cut copy would lose the end: start a new file instead
     let text = mb.items()
     // The copy's meta line names the files it came from ("from"), so the subagents named in the
     // copied lines stay this conversation's (is_child).
-    let old = from_list(text[0..awl.bytes.index_of_scalar(text, '\n') ?? 0])
+    let old = from_list(text[0..bawl.bytes.index_of_scalar(text, '\n') ?? 0])
     let start: Vec<u8> = a.session.start_meta.clone()
-    let w = awl.buf.Buf.init(start.len() + old.len() + a.session.path.len() * 6 + 32)
-    let k = awl.bytes.last_index_of(start, ",\"cwd\":") ?? start.len()
+    let w = bawl.buf.Buf.init(start.len() + old.len() + a.session.path.len() * 6 + 32)
+    let k = bawl.bytes.last_index_of(start, ",\"cwd\":") ?? start.len()
     w.add(start[0..k])
     w.add(",\"from\":[")
     w.add(old)
     if old.len() > 0 { w.byte(',') }
-    awl.buf.str_(mut w, base_name(a.session.path))
+    bawl.buf.str_(mut w, base_name(a.session.path))
     w.byte(']')
     w.add(start[k..])
     close(mut a)
     let opened = if k < start.len() { open_(mut a, w.items()) } else { open_(mut a, start) }
     if !opened { return true }
     let parser = Parser.init()
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     let ln: u32 = 0
     while it.next(text) is .Some(r) {
         let line = text[r.a..r.b]
         ln += 1
         if ln == 1 { continue } // the old meta line: open_ wrote a new one
         if ln >= upto { break }
-        if ln + 1 == upto && awl.bytes.starts_with(line, "{\"awl\":\"prompt\"") { break } // the record of the message cut away
+        if ln + 1 == upto && bawl.bytes.starts_with(line, "{\"awl\":\"prompt\"") { break } // the record of the message cut away
         append(mut a, line)
         if parser.step(line) {
             let n = a.session.lines
@@ -44,15 +44,15 @@ pub fn restart_copy(mut a: awl.app.App, upto: u32) -> bool needs { awl.os.Os } {
         }
     }
     let h = a.session.on_start
-    if h != .None { awl.hooks.session_start(mut a, h, "rewind") } // after the copied lines, so they keep their numbers
+    if h != .None { bawl.hooks.session_start(mut a, h, "rewind") } // after the copied lines, so they keep their numbers
     true
 }
 
-/// Is another process writing the session at `p`? Each awl holds a lock on the session file it writes.
-pub fn locked(p: [u8]) -> bool needs { awl.os.Os } {
-    let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(f)
-    awl.os.e32(awl.os.L.flock(f, LOCK_SH | LOCK_NB)) == awl.os.EAGAIN
+/// Is another process writing the session at `p`? Each bawl holds a lock on the session file it writes.
+pub fn locked(p: [u8]) -> bool needs { bawl.os.Os } {
+    let f = bawl.sys.open(p, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(f)
+    bawl.os.e32(bawl.os.L.flock(f, LOCK_SH | LOCK_NB)) == bawl.os.EAGAIN
 }
 
 /// A flock in the lock table (/proc/locks: "3: FLOCK  ADVISORY  WRITE 1092981 00:20:605418 0 EOF") on inode `ino`,
@@ -60,42 +60,42 @@ pub fn locked(p: [u8]) -> bool needs { awl.os.Os } {
 /// its filesystem does, which is not always the one stat gives (a btrfs subvolume: 00:3d by stat, 00:20 here).
 // Pure: a scan of the lock table's text.
 priv fn flock_on(locks: [u8], pid: i32, dev: [u8], ino: u64) -> Option<Flock> {
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(locks) is .Some(r) {
         let l = locks[r.a..r.b]
-        let f = awl.bytes.tokenize_scalar(' ')
+        let f = bawl.bytes.tokenize_scalar(' ')
         let _ = f.next(l)
         let kind = f.next(l) ?? continue
-        if !awl.bytes.eql(l[kind.a..kind.b], "FLOCK") { continue } // also skips a waiter's "->" line
+        if !bawl.bytes.eql(l[kind.a..kind.b], "FLOCK") { continue } // also skips a waiter's "->" line
         let _ = f.next(l)
         let _ = f.next(l)
         let ps = f.next(l) ?? continue
-        let lp = (awl.bytes.parse_int(l[ps.a..ps.b], 10, 32) ?? continue).to_i32()
+        let lp = (bawl.bytes.parse_int(l[ps.a..ps.b], 10, 32) ?? continue).to_i32()
         let ks = f.next(l) ?? continue
         let key = l[ks.a..ks.b]
-        let c = awl.bytes.last_index_of_scalar(key, ':') ?? continue
+        let c = bawl.bytes.last_index_of_scalar(key, ':') ?? continue
         if pid != 0 && lp != pid { continue }
-        if dev.len() > 0 && !awl.bytes.eql(key[0..c], dev) { continue }
-        if (awl.bytes.parse_u64(key[c + 1..], 10) ?? continue) != ino { continue }
+        if dev.len() > 0 && !bawl.bytes.eql(key[0..c], dev) { continue }
+        if (bawl.bytes.parse_u64(key[c + 1..], 10) ?? continue) != ino { continue }
         return .Some(Flock { pid: lp, dev: key[0..c] })
     }
     return .None
 }
 
 /// The pid that took the lock on the session at `p`, or 0 if it cannot be told. The device the lock table names
-/// is learned from a shared lock this awl takes on the session's folder for the moment (same filesystem).
-priv fn lock_pid(p: [u8]) -> i32 needs { awl.os.Os } {
-    let dfd = awl.sys.open(awl.bytes.dirname(p) ?? awl.bytes.b("."), awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
-    defer awl.sys.close(dfd)
-    if awl.os.L.flock(dfd, LOCK_SH | LOCK_NB) != 0 { return 0 }
-    let ds = awl.os.Statx.zero()
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(dfd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_INO, mut ds) != 0 { return 0 }
-    if awl.os.L.statx(awl.os.AT_FDCWD, awl.sys.zs(p), 0, awl.os.STATX_INO, mut st) != 0 { return 0 }
+/// is learned from a shared lock this bawl takes on the session's folder for the moment (same filesystem).
+priv fn lock_pid(p: [u8]) -> i32 needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(bawl.bytes.dirname(p) ?? bawl.bytes.b("."), bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return 0
+    defer bawl.sys.close(dfd)
+    if bawl.os.L.flock(dfd, LOCK_SH | LOCK_NB) != 0 { return 0 }
+    let ds = bawl.os.Statx.zero()
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(dfd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_INO, mut ds) != 0 { return 0 }
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0, bawl.os.STATX_INO, mut st) != 0 { return 0 }
     let lb: Vec<u8> = Vec.filled(65536, 0)
-    let n = awl.sys.read_file("/proc/locks", mut lb) ?? return 0
+    let n = bawl.sys.read_file("/proc/locks", mut lb) ?? return 0
     let locks = lb[0..n]
-    let mine = flock_on(locks, awl.os.L.getpid(), "", ds.ino) ?? return 0
+    let mine = flock_on(locks, bawl.os.L.getpid(), "", ds.ino) ?? return 0
     let his = flock_on(locks, 0, mine.dev, st.ino) ?? return 0
     his.pid
 }
@@ -104,34 +104,34 @@ priv const busy_cap: u64 = 4500
 
 /// What to tell the user when the session at `p` is locked: the pid that holds it, and whether it still runs.
 // An owner.
-pub fn busy_note(p: [u8]) -> Vec<u8> needs { awl.os.Os } { busy_text(p, lock_pid(p)) }
+pub fn busy_note(p: [u8]) -> Vec<u8> needs { bawl.os.Os } { busy_text(p, lock_pid(p)) }
 
 // Once the pid is known.
-priv fn busy_text(p: [u8], pid: i32) -> Vec<u8> needs { awl.os.Os } {
+priv fn busy_text(p: [u8], pid: i32) -> Vec<u8> needs { bawl.os.Os } {
     // 0: /proc/locks does not list the lock. In a pid namespace (WSL2, a container) the kernel leaves out a lock
-    // whose taker has exited, so it may be what a dead awl left as well as a live awl outside this namespace.
+    // whose taker has exited, so it may be what a dead bawl left as well as a live bawl outside this namespace.
     if pid == 0 {
-        let t = awl.buf.format("that session is in use by another awl, or by a process one left (fuser -v {s} names it); wait for it to finish, or start a new session", [.S(p)])
-        if t.len() > busy_cap { return std.bytes.of_str("that session is in use by another awl; wait for it to finish, or start a new session") }
+        let t = bawl.buf.format("that session is in use by another bawl, or by a process one left (fuser -v {s} names it); wait for it to finish, or start a new session", [.S(p)])
+        if t.len() > busy_cap { return std.bytes.of_str("that session is in use by another bawl; wait for it to finish, or start a new session") }
         return t
     }
-    if awl.sys.exists(awl.buf.format("/proc/{d}", [.I(pid.to_i64())])) {
-        return awl.buf.format("that session is in use by another awl (pid {d}, awl -p); wait for it to finish, or start a new session", [.I(pid.to_i64())])
+    if bawl.sys.exists(bawl.buf.format("/proc/{d}", [.I(pid.to_i64())])) {
+        return bawl.buf.format("that session is in use by another bawl (pid {d}, bawl -p); wait for it to finish, or start a new session", [.I(pid.to_i64())])
     }
-    // the awl that took it is gone, but a process it left still has the file open
-    let t = awl.buf.format("that session is locked by a process left by awl pid {d}, which is no longer running; it is free once that process ends (fuser -v {s} names it)", [.I(pid.to_i64()), .S(p)])
+    // the bawl that took it is gone, but a process it left still has the file open
+    let t = bawl.buf.format("that session is locked by a process left by bawl pid {d}, which is no longer running; it is free once that process ends (fuser -v {s} names it)", [.I(pid.to_i64()), .S(p)])
     if t.len() > busy_cap { return std.bytes.of_str("that session is locked") }
     t
 }
 
 /// Read all of `f` into `mb`; false when `mb` filled up first (the rest is not read).
-priv fn slurp(f: i32, mut mb: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn slurp(f: i32, mut mb: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     loop {
         if mb.full() { // nothing more fits
             let one: [u8; 1] = [0; 1]
-            return awl.sys.read(f, mut one)? == 0
+            return bawl.sys.read(f, mut one)? == 0
         }
-        let n = awl.sys.read_into(mut mb, f, 1 << 16)?
+        let n = bawl.sys.read_into(mut mb, f, 1 << 16)?
         if n == 0 { return true }
     }
 }
@@ -140,39 +140,39 @@ priv fn slurp(f: i32, mut mb: awl.buf.Buf) -> bool needs { awl.os.Os } fails { a
 /// and writes the view. A line that is not a message (meta, torn by a crash) is skipped but
 /// keeps its number; a torn last line gets its newline so the next record starts clean.
 // `on_msg` is handed the App back.
-pub fn load(mut a: awl.app.App, p: [u8], on_msg: (mut awl.app.App, [u8], Rec) -> ()) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    // Another awl writing this file (awl -p in another terminal, killed or not) holds its lock: a call of its may
+pub fn load(mut a: bawl.app.App, p: [u8], on_msg: (mut bawl.app.App, [u8], Rec) -> ()) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
+    // Another bawl writing this file (bawl -p in another terminal, killed or not) holds its lock: a call of its may
     // still be running, and two writers would interleave their turns. Refused, before anything is read.
-    let wfd = awl.sys.open(p, awl.os.O_WRONLY | awl.os.O_APPEND | awl.os.O_CLOEXEC, 0) ?? -1
-    if wfd >= 0 && awl.os.e32(awl.os.L.flock(wfd, LOCK_EX | LOCK_NB)) == awl.os.EAGAIN {
-        awl.sys.close(wfd)
-        fail awl.err.Err { e: .Busy }
+    let wfd = bawl.sys.open(p, bawl.os.O_WRONLY | bawl.os.O_APPEND | bawl.os.O_CLOEXEC, 0) ?? -1
+    if wfd >= 0 && bawl.os.e32(bawl.os.L.flock(wfd, LOCK_EX | LOCK_NB)) == bawl.os.EAGAIN {
+        bawl.sys.close(wfd)
+        fail bawl.err.Err { e: .Busy }
     }
-    errdefer if wfd >= 0 { awl.sys.close(wfd) }
+    errdefer if wfd >= 0 { bawl.sys.close(wfd) }
     a.session.filled = 0
     a.session.dropped = 0
-    let mb = awl.buf.Buf.init(1 << 30)
-    let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0)?
-    defer awl.sys.close(f)
+    let mb = bawl.buf.Buf.init(1 << 30)
+    let f = bawl.sys.open(p, bawl.os.O_CLOEXEC, 0)?
+    defer bawl.sys.close(f)
     a.session.cut = !slurp(f, mut mb)?
-    // a session written before redaction, or with AWL_REDACT=off: its keys stay on disk, not in the request
-    awl.redact.scan_buf(mut mb, a.redact.on)
+    // a session written before redaction, or with BAWL_REDACT=off: its keys stay on disk, not in the request
+    bawl.redact.scan_buf(mut mb, a.redact.on)
     view_reset(mut a)
     let parser = Parser.init()
     let count: u64 = 0
     a.session.lines = 0
     let all = mb.items()
     let text = if all.len() > 0 && all[all.len() - 1] == '\n' { all[0..all.len() - 1] } else { all }
-    let it = awl.bytes.split_scalar('\n')
-    let by_awl = false // the line before is the `prompt` record of a message awl wrote
+    let it = bawl.bytes.split_scalar('\n')
+    let by_bawl = false // the line before is the `prompt` record of a message bawl wrote
     while it.next(text) is .Some(sp) {
         if text.len() == 0 { break }
         let line = text[sp.a..sp.b]
         a.session.lines += 1
-        let was = by_awl
-        by_awl = awl.bytes.starts_with(line, "{\"awl\":\"prompt\",") && awl.bytes.ends_with(line, ",\"by\":\"awl\"}")
+        let was = by_bawl
+        by_bawl = bawl.bytes.starts_with(line, "{\"awl\":\"prompt\",") && bawl.bytes.ends_with(line, ",\"by\":\"awl\"}")
         if !parser.step(line) { continue }
-        let due = awl.bytes.split_scalar('\n') // results the calls before this message never got
+        let due = bawl.bytes.split_scalar('\n') // results the calls before this message never got
         while due.next(parser.due.items()) is .Some(d) {
             if d.len() == 0 { continue }
             on_msg(mut a, parser.due.items()[d.a..d.b], Rec {})
@@ -186,26 +186,26 @@ pub fn load(mut a: awl.app.App, p: [u8], on_msg: (mut awl.app.App, [u8], Rec) ->
         }
         r.n = n
         r.todo = is_todo(parser.view())
-        r.awl = was
+        r.bawl = was
         on_msg(mut a, line, r)
         count += 1
     }
-    parser.owe() // killed while a call ran: the file ends at its call (no other awl runs it: the lock above)
-    let due = awl.bytes.split_scalar('\n')
+    parser.owe() // killed while a call ran: the file ends at its call (no other bawl runs it: the lock above)
+    let due = bawl.bytes.split_scalar('\n')
     while due.next(parser.due.items()) is .Some(d) {
         if d.len() == 0 { continue }
         on_msg(mut a, parser.due.items()[d.a..d.b], Rec {})
         a.session.filled += 1
     }
-    a.session.path = awl.bytes.first(p, path_cap).to_vec()
+    a.session.path = bawl.bytes.first(p, path_cap).to_vec()
     a.session.lost = false
     a.session.torn = false
     a.session.fd = wfd
     if wfd < 0 { not_saved(mut a) }
     if a.session.fd >= 0 && all.len() > 0 && all[all.len() - 1] != '\n' { a.session.torn = true } // the next line closes it
-    awl.agents.begin(mut a)
+    bawl.agents.begin(mut a)
     let h = a.session.on_start
-    if h != .None { awl.hooks.session_start(mut a, h, if count == 0 { "new" } else { "resume" }) } // 0: a subagent's first run
+    if h != .None { bawl.hooks.session_start(mut a, h, if count == 0 { "new" } else { "resume" }) } // 0: a subagent's first run
     count
 }
 
@@ -216,7 +216,7 @@ pub fn Entry.prompt(e: Entry) -> [u8] { e.first[0..e.first_n] }
 /// How long ago it started ("just now", "5 min ago", "3 h ago", "2 d ago"). File
 /// names carry UTC, so this needs no time zone.
 // Into `out`; the length.
-pub fn Entry.age(e: Entry, mut out: [u8]) -> u64 needs { awl.os.Os } { ago(e.file(), awl.sys.wall_sec(), mut out) }
+pub fn Entry.age(e: Entry, mut out: [u8]) -> u64 needs { bawl.os.Os } { ago(e.file(), bawl.sys.wall_sec(), mut out) }
 
 /// "20261022-152614-..." (UTC) as an age relative to `now` (Unix seconds).
 // Into `out` (also the literal "just now"); the length, 0 for "".
@@ -235,37 +235,37 @@ priv fn ago(f: [u8], now: i64, mut out: [u8]) -> u64 {
     let days = era * 146097 + doe - 719468
     let t = days * 86400 + ago_n(f[9..11]) * 3600 + ago_n(f[11..13]) * 60 + ago_n(f[13..15])
     let s = std.num.max(now - t, 0)
-    if s < 60 { return awl.buf.buf_print(mut out, "just now", []) ?? 0 }
-    if s < 3600 { return awl.buf.buf_print(mut out, "{d} min ago", [.I(div_floor(s, 60))]) ?? 0 }
-    if s < 86400 { return awl.buf.buf_print(mut out, "{d} h ago", [.I(div_floor(s, 3600))]) ?? 0 }
-    awl.buf.buf_print(mut out, "{d} d ago", [.I(div_floor(s, 86400))]) ?? 0
+    if s < 60 { return bawl.buf.buf_print(mut out, "just now", []) ?? 0 }
+    if s < 3600 { return bawl.buf.buf_print(mut out, "{d} min ago", [.I(div_floor(s, 60))]) ?? 0 }
+    if s < 86400 { return bawl.buf.buf_print(mut out, "{d} h ago", [.I(div_floor(s, 3600))]) ?? 0 }
+    bawl.buf.buf_print(mut out, "{d} d ago", [.I(div_floor(s, 86400))]) ?? 0
 }
 
 // The local `n`
-priv fn ago_n(s: [u8]) -> i64 { awl.bytes.parse_i64(s, 10) ?? 0 }
+priv fn ago_n(s: [u8]) -> i64 { bawl.bytes.parse_i64(s, 10) ?? 0 }
 
 /// Sessions started in `cwd`, newest first (at most out.len()).
 // Fills `out`; how many entries.
-pub fn list(a: awl.app.App, cwd: [u8], mut out: [Entry]) -> u64 needs { awl.os.Os } {
+pub fn list(a: bawl.app.App, cwd: [u8], mut out: [Entry]) -> u64 needs { bawl.os.Os } {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return 0
-    let dfd = awl.sys.open(db[0..dn], awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
-    defer awl.sys.close(dfd)
+    let dfd = bawl.sys.open(db[0..dn], bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return 0
+    defer bawl.sys.close(dfd)
     let n: u64 = 0
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
-            let name = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if !awl.bytes.ends_with(name, ".jsonl") || name.len() > 64 { continue }
+            let name = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if !bawl.bytes.ends_with(name, ".jsonl") || name.len() > 64 { continue }
             let ent = Entry {}
             if !describe(a, db[0..dn], name, cwd, mut ent) { continue }
             // keep the newest out.len(), sorted by name (time) descending
             let i = n
-            while i > 0 && awl.bytes.order(out[i - 1].file(), name) == .lt {
+            while i > 0 && bawl.bytes.order(out[i - 1].file(), name) == .lt {
                 if i < out.len() { out[i] = out[i - 1] }
                 i -= 1
             }
@@ -279,34 +279,34 @@ pub fn list(a: awl.app.App, cwd: [u8], mut out: [Entry]) -> u64 needs { awl.os.O
 }
 
 /// Fill `e` if session file `name` was started in `cwd` and has a user prompt.
-priv fn describe(a: awl.app.App, d: [u8], name: [u8], cwd: [u8], mut e: Entry) -> bool needs { awl.os.Os } {
+priv fn describe(a: bawl.app.App, d: [u8], name: [u8], cwd: [u8], mut e: Entry) -> bool needs { bawl.os.Os } {
     let pb: [u8; 512] = [0; 512]
-    let pn = awl.buf.buf_print(mut pb, "{s}/{s}", [.S(d), .S(name)]) ?? return false
+    let pn = bawl.buf.buf_print(mut pb, "{s}/{s}", [.S(d), .S(name)]) ?? return false
     let fb: [u8; 16384] = [0; 16384]
-    let tn = awl.sys.read_file(pb[0..pn], mut fb) ?? return false
+    let tn = bawl.sys.read_file(pb[0..pn], mut fb) ?? return false
     let text = fb[0..tn]
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     let mr = it.next(text) ?? return false
     let meta = text[mr.a..mr.b]
-    // awl writes these lines itself: match the escaped cwd instead of parsing JSON
-    let cw = awl.buf.Buf.init(cwd.len() * 6 + 16)
+    // bawl writes these lines itself: match the escaped cwd instead of parsing JSON
+    let cw = bawl.buf.Buf.init(cwd.len() * 6 + 16)
     cw.add(",\"cwd\":")
-    awl.buf.str_(mut cw, cwd)
+    bawl.buf.str_(mut cw, cwd)
     cw.byte('}')
-    if !awl.bytes.ends_with(meta, cw.items()) { return false }
-    if awl.bytes.index_of(meta, ",\"parent\":") != .None { return false } // a subagent's
+    if !bawl.bytes.ends_with(meta, cw.items()) { return false }
+    if bawl.bytes.index_of(meta, ",\"parent\":") != .None { return false } // a subagent's
     while it.next(text) is .Some(r) {
         let line = text[r.a..r.b]
-        let body = awl.agents.prompt_body(line) ?? continue
+        let body = bawl.agents.prompt_body(line) ?? continue
         let whole: [u8; 1024] = [0; 1024] // more than is shown: a key that the end cuts is seen too
         let c = unescape(body, mut whole)
-        if awl.bytes.starts_with(whole[0..c], "[") { // skip a leading [note] from /undo, /mode or !cmd
-            if awl.bytes.index_of(line, "]\\n\\n") is .Some(k) { c = unescape(line[k + 5..], mut whole) }
+        if bawl.bytes.starts_with(whole[0..c], "[") { // skip a leading [note] from /undo, /mode or !cmd
+            if bawl.bytes.index_of(line, "]\\n\\n") is .Some(k) { c = unescape(line[k + 5..], mut whole) }
         }
-        if a.redact.on { c = awl.redact.scan(mut whole[0..c]).len }
-        e.first_n = awl.text.cut(whole[0..c], e.first.len()).len()
-        awl.bytes.copy(mut e.first[0..e.first_n], whole[0..e.first_n])
-        awl.bytes.copy(mut e.name[0..name.len()], name)
+        if a.redact.on { c = bawl.redact.scan(mut whole[0..c]).len }
+        e.first_n = bawl.text.cut(whole[0..c], e.first.len()).len()
+        bawl.bytes.copy(mut e.first[0..e.first_n], whole[0..e.first_n])
+        bawl.bytes.copy(mut e.name[0..name.len()], name)
         e.name_n = name.len()
         return true
     }
@@ -342,68 +342,68 @@ priv fn unescape(s: [u8], mut out: [u8]) -> u64 {
     n
 }
 
-pub fn path_of(a: awl.app.App, e: Entry, mut out: [u8]) -> Option<u64> {
+pub fn path_of(a: bawl.app.App, e: Entry, mut out: [u8]) -> Option<u64> {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return .None
-    let n = awl.buf.buf_print(mut out, "{s}/{s}", [.S(db[0..dn]), .S(e.file())]) ?? return .None
+    let n = bawl.buf.buf_print(mut out, "{s}/{s}", [.S(db[0..dn]), .S(e.file())]) ?? return .None
     return .Some(n)
 }
 
 /// Prompt history shared by all sessions: entries end with a 0 byte.
-priv fn history_path(a: awl.app.App, mut buf: [u8]) -> Option<u64> {
+priv fn history_path(a: bawl.app.App, mut buf: [u8]) -> Option<u64> {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return .None
-    let n = awl.buf.buf_print(mut buf, "{s}/history", [.S(db[0..dn - 9])]) ?? return .None // without "/sessions"
+    let n = bawl.buf.buf_print(mut buf, "{s}/history", [.S(db[0..dn - 9])]) ?? return .None // without "/sessions"
     return .Some(n)
 }
 
 /// Load the newest history (up to 256 KB, whole entries) into `out`.
-pub fn load_history(a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } {
+pub fn load_history(a: bawl.app.App, mut out: bawl.buf.Buf) needs { bawl.os.Os } {
     let pb: [u8; 512] = [0; 512]
     let pn = history_path(a, mut pb) ?? return
-    let f = awl.sys.open(pb[0..pn], awl.os.O_CLOEXEC, 0) ?? return
-    defer awl.sys.close(f)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(f, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_SIZE, mut st) != 0 { return }
+    let f = bawl.sys.open(pb[0..pn], bawl.os.O_CLOEXEC, 0) ?? return
+    defer bawl.sys.close(f)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(f, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_SIZE, mut st) != 0 { return }
     let keep: u64 = 256 << 10
     let from = st.size.saturating_sub(keep)
     let k = out.extend(st.size - from)
     let got: u64 = 0
     let dst = out.tail_mut(k)
     while got < k {
-        let n = awl.sys.check(awl.os.L.pread(f, mut dst[got..], (from + got).to_i64())) ?? break
+        let n = bawl.sys.check(bawl.os.L.pread(f, mut dst[got..], (from + got).to_i64())) ?? break
         if n == 0 { break }
         got += n
     }
     out.truncate(out.len() - (k - got))
     if from > 0 { // drop the partial first entry
         let len = out.len()
-        let z = awl.bytes.index_of_scalar(out.items(), 0) ?? {
+        let z = bawl.bytes.index_of_scalar(out.items(), 0) ?? {
             out.truncate(0)
             return
         }
         let items = out.items_mut()
-        awl.bytes.copy_within(mut items, 0, z + 1, len - z - 1)
+        bawl.bytes.copy_within(mut items, 0, z + 1, len - z - 1)
         out.truncate(len - z - 1)
     }
     if out.len() > 0 && out.items()[out.len() - 1] != 0 { out.byte(0) }
 }
 
-pub fn append_history(a: awl.app.App, entry: [u8]) needs { awl.os.Os } {
+pub fn append_history(a: bawl.app.App, entry: [u8]) needs { bawl.os.Os } {
     let pb: [u8; 512] = [0; 512]
     let pn = history_path(a, mut pb) ?? return
-    let f = awl.sys.open(pb[0..pn], awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384) ?? return
-    defer awl.sys.close(f)
-    let b = awl.buf.Buf.init(entry.len() + 1)
+    let f = bawl.sys.open(pb[0..pn], bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_APPEND | bawl.os.O_CLOEXEC, 384) ?? return
+    defer bawl.sys.close(f)
+    let b = bawl.buf.Buf.init(entry.len() + 1)
     b.add(entry)
     b.byte(0)
-    let _ = try awl.sys.write_all(f, b.items())
+    let _ = try bawl.sys.write_all(f, b.items())
 }
 
 /// Stop writing to the current session file.
-pub fn close(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.agents.end(mut a)
-    if a.session.fd >= 0 { awl.sys.close(a.session.fd) }
+pub fn close(mut a: bawl.app.App) needs { bawl.os.Os } {
+    bawl.agents.end(mut a)
+    if a.session.fd >= 0 { bawl.sys.close(a.session.fd) }
     a.session.fd = -1
     a.session.path = []
 }

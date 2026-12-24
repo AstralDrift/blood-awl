@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Drive the awl TUI through a pseudo-terminal against fake_sse.py.
-Usage: tui.py path/to/awl"""
+"""Drive the bawl TUI through a pseudo-terminal against fake_sse.py.
+Usage: tui.py path/to/bawl"""
 import glob
 import json
 import re
@@ -12,7 +12,7 @@ import signal
 import subprocess
 import sys
 
-# the version awl prints, from package.blood, so a version bump needs no test edit
+# the version bawl prints, from package.blood, so a version bump needs no test edit
 VERSION = re.search(rb'(?m)^ *version: "([^"]+)"$', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package.blood"), "rb").read()).group(1)
 import tempfile
 import termios
@@ -21,16 +21,16 @@ import unicodedata
 
 import budget
 
-AWL = os.path.abspath(sys.argv[1])
+BAWL = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 W = tempfile.mkdtemp()
 fails = 0
-os.environ["XDG_RUNTIME_DIR"] = W  # awl writes nothing to the real /run/user/UID
-# nor reads or writes the caller's settings, sessions and keys: a home of its own, and none of the caller's AWL_*
+os.environ["XDG_RUNTIME_DIR"] = W  # bawl writes nothing to the real /run/user/UID
+# nor reads or writes the caller's settings, sessions and keys: a home of its own, and none of the caller's BAWL_*
 # (e2e.sh's fake notify-send stays)
-for k in [k for k in os.environ if k.startswith("AWL_") and k != "AWL_TOOL_DIR"]:
+for k in [k for k in os.environ if k.startswith("BAWL_") and k != "BAWL_TOOL_DIR"]:
     del os.environ[k]
-os.environ.update(HOME=os.path.join(W, "home"), XDG_CONFIG_HOME="/nonexistent", XDG_STATE_HOME=os.path.join(W, "state"), AWL_AGY="off")
+os.environ.update(HOME=os.path.join(W, "home"), XDG_CONFIG_HOME="/nonexistent", XDG_STATE_HOME=os.path.join(W, "state"), BAWL_AGY="off")
 THEME = os.path.join(W, "home/.local/state/omarchy/current/theme")
 os.makedirs(THEME)
 open(os.path.join(THEME, "colors.toml"), "w").write('accent = "#7aa2f7"\n')
@@ -164,19 +164,19 @@ port = srv.stdout.readline().decode().strip()
 # No check reads the user's real clipboard (Ctrl-V would find a screenshot there): no display at all;
 # images() sets WAYLAND_DISPLAY with its own fake wl-paste.
 env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "WAYLAND_DISPLAY", "DISPLAY")}
-env.update(AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(W, "state"), TERM="xterm-256color", AWL_ACCOUNTS="off")  # no quota tool, no calls to a real account
-# No check sends a real desktop notification: awl looks in AWL_TOOL_DIR first, and the notify-send
+env.update(BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(W, "state"), TERM="xterm-256color", BAWL_ACCOUNTS="off")  # no quota tool, no calls to a real account
+# No check sends a real desktop notification: bawl looks in BAWL_TOOL_DIR first, and the notify-send
 # there is a fake that logs each call, its arguments joined by "|", one line per call (e2e.sh's
 # lib.sh has made one already).
 if not env.get("NOTIFY_LOG"):
     os.makedirs(os.path.join(W, "fakebin"))
     open(os.path.join(W, "fakebin", "notify-send"), "w").write('#!/bin/sh\nprintf "%s|" "$@" >>"$NOTIFY_LOG"; echo >>"$NOTIFY_LOG"\n')
     os.chmod(os.path.join(W, "fakebin", "notify-send"), 0o755)
-    env.update(NOTIFY_LOG=os.path.join(W, "notify.log"), AWL_TOOL_DIR=os.path.join(W, "fakebin"))
+    env.update(NOTIFY_LOG=os.path.join(W, "notify.log"), BAWL_TOOL_DIR=os.path.join(W, "fakebin"))
 pid, fd = pty.fork()
 if pid == 0:
     os.chdir(W)
-    os.execve(AWL, [AWL], env)
+    os.execve(BAWL, [BAWL], env)
 
 import fcntl, struct
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
@@ -204,7 +204,7 @@ def send(s):
 
 
 def send_drain(s):
-    """Write a large payload while reading awl's output, as a terminal does (a plain write deadlocks on a full pty)."""
+    """Write a large payload while reading bawl's output, as a terminal does (a plain write deadlocks on a full pty)."""
     global buf
     d = s.encode() if isinstance(s, str) else s
     i = 0
@@ -260,7 +260,7 @@ check(f"ctrl-c during stream ({dt:.0f} ms)", got and dt < 100, buf[-200:])
 # Idle is the terminal title without a mark, written when the turn is over. Not "› ": the busy
 # line draws that too, and a message typed while the cancelled turn was still ending joined
 # its queue and was never sent (this check then passed early and the next 18 failed).
-IDLE = "\x1b]2;%s · awl\x07" % os.path.basename(W)
+IDLE = "\x1b]2;%s · bawl\x07" % os.path.basename(W)
 check("prompt back", read_until(IDLE, 4), buf[-200:])
 
 # Ctrl-C while a tool runs
@@ -406,7 +406,7 @@ def keys_during_run():
     pid2, fd2 = pty.fork()
     if pid2 == 0:
         os.chdir(W)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port2}"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port2}"))
 
     def drain(t):
         out = b""
@@ -462,7 +462,7 @@ def safety():
     pid3, fd3 = pty.fork()
     if pid3 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port3}", XDG_STATE_HOME=os.path.join(d, "state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port3}", XDG_STATE_HOME=os.path.join(d, "state")))
     out = [b""]
 
     def until(pat, t=3.0):
@@ -518,7 +518,7 @@ def safety():
     os.write(fd3, b"and k too\r")
     check("steered turn finishes", until("both done", 5) and os.path.exists(os.path.join(d, "k.txt")), out[0][-200:])
     # the session's records: who decided what, and when the mode changed
-    sdir = os.path.join(d, "state", "awl", "sessions")
+    sdir = os.path.join(d, "state", "bawl", "sessions")
     recs = [json.loads(l) for f in sorted(os.listdir(sdir)) if f.endswith(".jsonl") for l in open(os.path.join(sdir, f)) if l.startswith('{"awl":"') and '"t":' in l]
     got = [(r["mode"], r["by"]) for r in recs if r["awl"] == "mode"]
     check("records: each /mode change, by the user", got == [("ask", "user"), ("plan", "user"), ("auto", "user")], got)
@@ -571,7 +571,7 @@ def lockdown():
     p8, f8 = pty.fork()
     if p8 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL, "--trust"], dict(env, AWL_URL=f"http://127.0.0.1:{port8}", AWL_MODE="auto"))  # its AGENTS.md loads without the question
+        os.execve(BAWL, [BAWL, "--trust"], dict(env, BAWL_URL=f"http://127.0.0.1:{port8}", BAWL_MODE="auto"))  # its AGENTS.md loads without the question
     out = [b""]
 
     def until(pat, t=5.0):
@@ -649,7 +649,7 @@ def mcp_approval():
     p9, f9 = pty.fork()
     if p9 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port9}", AWL_MODE="auto", AWL_MCP=os.path.join(m, "mcp.json"), XDG_STATE_HOME=os.path.join(m, "state")))  # (a state folder under /tmp starts no server)
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port9}", BAWL_MODE="auto", BAWL_MCP=os.path.join(m, "mcp.json"), XDG_STATE_HOME=os.path.join(m, "state")))  # (a state folder under /tmp starts no server)
     out = [b""]
 
     def until(pat, t=5.0):
@@ -699,7 +699,7 @@ def permission_modes():
     and a write outside the project are asked, run unasked, or refused. Every question is answered y."""
     d = tempfile.mkdtemp()
     pf = os.path.join(d, "port")
-    outside = f"/var/tmp/awl-tui-outside-{os.getpid()}.txt"
+    outside = f"/var/tmp/bawl-tui-outside-{os.getpid()}.txt"
     probe = 'curl -s -o /dev/null -w REACHED-%{http_code} "http://127.0.0.1:$(cat ' + pf + ')/v1/models"'
     calls = [{"name": "edit", "arguments": {"path": "f.txt", "old_string": "one", "new_string": "two"}},
              {"name": "bash", "arguments": {"command": "echo B-RAN"}},
@@ -724,7 +724,7 @@ def permission_modes():
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port}", AWL_MODE=mode, XDG_STATE_HOME=state))
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port}", BAWL_MODE=mode, XDG_STATE_HOME=state))
         out = b""
         end = time.time() + 5
         named = ("   fake-model \u00b7 " + name + "\r").encode()
@@ -734,10 +734,10 @@ def permission_modes():
             if select.select([f], [], [], 0.05)[0]:
                 try:
                     out += os.read(f, 65536)
-                except OSError:  # awl exited
+                except OSError:  # bawl exited
                     break
         plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out)
-        check(f"AWL_MODE={mode}: the status line names {name}", named in plain, plain[-300:])
+        check(f"BAWL_MODE={mode}: the status line names {name}", named in plain, plain[-300:])
         try:
             os.write(f, b"go\r")
         except OSError:
@@ -758,12 +758,12 @@ def permission_modes():
         os.kill(p, signal.SIGKILL)
         os.waitpid(p, 0)
         srv.kill()
-        sdir = os.path.join(state, "awl", "sessions")
+        sdir = os.path.join(state, "bawl", "sessions")
         got = [(r["status"], r.get("by")) for x in sorted(os.listdir(sdir) if os.path.isdir(sdir) else []) if x.endswith(".jsonl") for l in open(os.path.join(sdir, x)) if l.startswith('{"awl":"tool"') for r in [json.loads(l)]]
         reqs = [json.loads(l) for l in log_lines(lg)] if os.path.exists(lg) else []
         tools_out = [x["content"].split("\n")[0][:24] for x in reqs[-1]["messages"] if x["role"] == "tool"] if reqs else []
-        check(f"AWL_MODE={mode}: edit, bash, network, outside -> {recs}", got == recs and asked == sum(b == "user" for _, b in recs), (got, asked, tools_out))
-        check(f"AWL_MODE={mode}: the edit, the command and the network ran; the outside write did not",
+        check(f"BAWL_MODE={mode}: edit, bash, network, outside -> {recs}", got == recs and asked == sum(b == "user" for _, b in recs), (got, asked, tools_out))
+        check(f"BAWL_MODE={mode}: the edit, the command and the network ran; the outside write did not",
               len(tools_out) == 4 and open(os.path.join(d, "f.txt")).read() == "two\n" and tools_out[1] == "B-RAN" and re.match(r"REACHED-[1-5]", tools_out[2]) is not None and tools_out[3].startswith("not written: ") and not os.path.exists(outside), tools_out)
         if os.path.exists(outside):
             os.remove(outside)
@@ -773,7 +773,7 @@ permission_modes()
 
 
 def mode_key_and_network():
-    """Shift-Tab cycles the mode (at the prompt and mid-turn); /network on|off and /online, /offline; AWL_NETWORK=off wins."""
+    """Shift-Tab cycles the mode (at the prompt and mid-turn); /network on|off and /online, /offline; BAWL_NETWORK=off wins."""
     d = tempfile.mkdtemp()
     pf = os.path.join(d, "port")
     probe = 'curl -s -o /dev/null -w REACHED-%{http_code} "http://127.0.0.1:$(cat ' + pf + ')/v1/models"'
@@ -804,7 +804,7 @@ def mode_key_and_network():
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port}", AWL_MODE="auto", XDG_STATE_HOME=state, **extra))
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port}", BAWL_MODE="auto", XDG_STATE_HOME=state, **extra))
         return p, f
     p, f = start()
     out = [b""]
@@ -885,7 +885,7 @@ def mode_key_and_network():
     until("offline ok")
     t = last_tool()
     check("/offline: the next command is offline again", "REACHED-000" in t, t[:200])
-    sdir = os.path.join(state, "awl", "sessions")
+    sdir = os.path.join(state, "bawl", "sessions")
     recs = [json.loads(l) for x in sorted(os.listdir(sdir)) if x.endswith(".jsonl") for l in open(os.path.join(sdir, x)) if l.startswith('{"awl":"') and '"t":' in l]
     got = [(r["network"], r["by"]) for r in recs if r["awl"] == "network"]
     check("records: each /network change, by the user", got == [("on", "user"), ("off", "user")], got)
@@ -900,18 +900,18 @@ def mode_key_and_network():
     check("Shift-Tab in Full access goes to Supervised", shift_tab("Supervised"), out[0][-200:])
     os.kill(p, signal.SIGKILL)
     os.waitpid(p, 0)
-    # AWL_NETWORK=off: /network is refused, and a command asking for it still is
-    p, f = start(AWL_NETWORK="off")
+    # BAWL_NETWORK=off: /network is refused, and a command asking for it still is
+    p, f = start(BAWL_NETWORK="off")
     out[0] = b""
     until("› ")
     os.write(f, b"/network on\r")
-    check("/network under AWL_NETWORK=off: refused", until("AWL_NETWORK=off: commands cannot use the network"), out[0][-200:])
+    check("/network under BAWL_NETWORK=off: refused", until("BAWL_NETWORK=off: commands cannot use the network"), out[0][-200:])
     os.write(f, b"/online\r")
     time.sleep(0.3)
     os.write(f, b"try\r")
     until("refused ok")
     t = last_tool()
-    check("/online under AWL_NETWORK=off: the command is still refused", t.startswith("not run: AWL_NETWORK=off") and b"network on:" not in out[0], t[:200])
+    check("/online under BAWL_NETWORK=off: the command is still refused", t.startswith("not run: BAWL_NETWORK=off") and b"network on:" not in out[0], t[:200])
     os.kill(p, signal.SIGKILL)
     os.waitpid(p, 0)
     srv.kill()
@@ -940,15 +940,15 @@ def images():
     wl = os.path.join(bindir, "wl-paste")
     open(wl, "w").write(f'#!/bin/sh\nif [ "$1" = --list-types ]; then cat {types}; else cat {os.path.join(d, "shot.png")}; fi\n')
     os.chmod(wl, 0o755)
-    os.symlink(os.path.join(env["AWL_TOOL_DIR"], "notify-send"), os.path.join(bindir, "notify-send"))  # still the fake
+    os.symlink(os.path.join(env["BAWL_TOOL_DIR"], "notify-send"), os.path.join(bindir, "notify-send"))  # still the fake
     sp = os.path.join(d, "s.json")
     refused = {"status": 400, "content": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"}
     json.dump([{"content": "seen"}, {"content": "seen"}, refused, {"content": "seen"}, {"content": "again"}], open(sp, "w"))
     log = os.path.join(d, "req.jsonl")
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp, "--log", log], stdout=subprocess.PIPE)
     port = srv.stdout.readline().decode().strip()
-    envi = dict(env, AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state"),
-                WAYLAND_DISPLAY="wayland-test", AWL_TOOL_DIR=bindir)
+    envi = dict(env, BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state"),
+                WAYLAND_DISPLAY="wayland-test", BAWL_TOOL_DIR=bindir)
     out = [b""]
 
     def until(f, pat, t=3.0):
@@ -971,7 +971,7 @@ def images():
     p, f = pty.fork()
     if p == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], envi)
+        os.execve(BAWL, [BAWL], envi)
     until(f, "› ")
     os.write(f, b"\x16")  # Ctrl-V
     check("ctrl-v: the clipboard image is attached as [image 1]", until(f, "attached as [image 1]"), out[0][-200:])
@@ -1004,8 +1004,8 @@ def images():
           and any(x.get("type") == "image_url" for m in rs[-1]["messages"][:-1] for x in (m["content"] if isinstance(m["content"], list) else [])), json.dumps(parts(rs[-1]))[:300])
     os.write(f, b"\x04")
     os.waitpid(p, 0)
-    sess = sorted(glob.glob(os.path.join(d, "state", "awl", "sessions", "*.jsonl")))[-1]
-    subprocess.run([AWL, "-r", sess, "-p", "and now?"], env=envi, cwd=d, capture_output=True, timeout=30)
+    sess = sorted(glob.glob(os.path.join(d, "state", "bawl", "sessions", "*.jsonl")))[-1]
+    subprocess.run([BAWL, "-r", sess, "-p", "and now?"], env=envi, cwd=d, capture_output=True, timeout=30)
     first = reqs()[-1]["messages"][1]
     check("a resumed session sends the pasted image again",
           isinstance(first["content"], list) and first["content"][1]["image_url"]["url"] == url, json.dumps(first)[:200])
@@ -1035,7 +1035,7 @@ def quota_then_drop():
     p, f = pty.fork()
     if p == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state")))
     until(f, "\u203a ")
     os.write(f, b"hi\r")
     check("a spent quota is not retried", until(f, "quota or credit is used up") and until(f, "model error"), out[0][-300:])
@@ -1060,14 +1060,14 @@ def inputs():
     log4 = os.path.join(d, "req.jsonl")
     srv4 = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp4, "--log", log4], stdout=subprocess.PIPE)
     port4 = srv4.stdout.readline().decode().strip()
-    env4 = dict(env, AWL_URL=f"http://127.0.0.1:{port4}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=d)  # HOME: no ~/.agents/skills in the picker
+    env4 = dict(env, BAWL_URL=f"http://127.0.0.1:{port4}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=d)  # HOME: no ~/.agents/skills in the picker
     out = [b""]
 
     def start():
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], env4)
+            os.execve(BAWL, [BAWL], env4)
         return p, f
 
     def until(f, pat, t=3.0):
@@ -1126,7 +1126,7 @@ def inputs():
     r = reqs()[-1]
     check("!cmd output goes to the model", r["messages"][-1]["content"] == "[The user ran `echo hi-from-shell` in the shell:\nhi-from-shell\n]\n\nnext", r["messages"][-1]["content"][:100])
     check("next request uses the new model", r["model"] == "other-model", r["model"])
-    sess = sorted(glob.glob(os.path.join(d, "state", "awl", "sessions", "*.jsonl")))
+    sess = sorted(glob.glob(os.path.join(d, "state", "bawl", "sessions", "*.jsonl")))
     recs = [json.loads(l) for l in open(sess[-1]) if '"awl":"model"' in l] if sess else []
     check("session model record names from, to and step",
           recs and recs[-1].get("to") == "other-model" and recs[-1].get("from") and "step" in recs[-1], recs)
@@ -1140,7 +1140,7 @@ def inputs():
     time.sleep(0.3)
     out[0] = b""
     os.write(f4, b"/resume 99\r")
-    check("/resume with a bad number keeps awl running", until(f4, "no session 99") and until(f4, "› "), out[0][-200:])
+    check("/resume with a bad number keeps bawl running", until(f4, "no session 99") and until(f4, "› "), out[0][-200:])
     out[0] = b""
     os.write(f4, b"/resume\r")
     check("/resume opens a picker of this folder's sessions", until(f4, "resume a conversation") and until(f4, "read @src/parser.py") and b"second chat  (this one)" in out[0], out[0][-300:])
@@ -1160,7 +1160,7 @@ def inputs():
     os.write(f4, b"/context\r")
     check("held /command shown while waiting", until(f4, "then /context"), out[0][-200:])
     check("held /command runs after the turn", until(f4, "slow-seen") and until(f4, "context: ") and len(reqs()) == n_before + 1, out[0][-200:])
-    check("/context shows token use: in and out as bars", until(f4, "since awl started") and until(f4, "↓ out") and b"\xe2\x86\x91 in" in out[0], out[0][-400:])
+    check("/context shows token use: in and out as bars", until(f4, "since bawl started") and until(f4, "↓ out") and b"\xe2\x86\x91 in" in out[0], out[0][-400:])
     out[0] = b""
     os.write(f4, b"/usage\r")
     check("/usage: chart of input per request and a table by turn", until(f4, "input per request, last") and until(f4, "req      in     out  cached") and until(f4, "after resume"), out[0][-600:])
@@ -1180,7 +1180,7 @@ inputs()
 
 
 def switch_reasoning():
-    """AWL_SWITCH_REASONING=drop strips reasoning written before /model; keep (default) leaves it."""
+    """BAWL_SWITCH_REASONING=drop strips reasoning written before /model; keep (default) leaves it."""
     d = tempfile.mkdtemp()
     sp = os.path.join(d, "s.json")
     json.dump([{"reasoning": "old plan", "tool_calls": [{"name": "bash", "arguments": {"command": "true"}}]},
@@ -1194,14 +1194,14 @@ def switch_reasoning():
     port = srv.stdout.readline().decode().strip()
 
     def once(drop):
-        env_ = dict(env, AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state" + ("d" if drop else "k")), HOME=d)
+        env_ = dict(env, BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state" + ("d" if drop else "k")), HOME=d)
         if drop:
-            env_["AWL_SWITCH_REASONING"] = "drop"
+            env_["BAWL_SWITCH_REASONING"] = "drop"
         out = [b""]
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], env_)
+            os.execve(BAWL, [BAWL], env_)
 
         def until(pat, t=3.0):
             end = time.time() + t
@@ -1262,7 +1262,7 @@ def reset_carry():
     p, f = pty.fork()
     if p == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=d))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=d))
 
     def until(pat, t=10.0):
         end = time.time() + t
@@ -1306,7 +1306,7 @@ quota_then_drop()
 
 
 def resume_held():
-    """/resume N on a session awl -p still writes, on one whose lock is taken after the check, on one killed mid-call,
+    """/resume N on a session bawl -p still writes, on one whose lock is taken after the check, on one killed mid-call,
     and on the one open. On the repo's disk, not tmpfs: btrfs's lock table names a device stat does not."""
     os.makedirs(os.path.join(HERE, "..", "blood-out/tmp"), exist_ok=True)
     d = tempfile.mkdtemp(dir=os.path.join(HERE, "..", "blood-out/tmp"))
@@ -1320,11 +1320,11 @@ def resume_held():
         lg = sp_ + ".log"
         s = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp_, "--log", lg], stdout=subprocess.PIPE)
         return s, f"http://127.0.0.1:{s.stdout.readline().decode().strip()}", lg
-    base = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_SANDBOX="off")
-    sess = os.path.join(d, "state", "awl", "sessions")
+    base = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_SANDBOX="off")
+    sess = os.path.join(d, "state", "bawl", "sessions")
 
     def run_p(prompt, url):
-        return subprocess.Popen([AWL, "-p", prompt], cwd=proj, env=dict(base, AWL_URL=url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.Popen([BAWL, "-p", prompt], cwd=proj, env=dict(base, BAWL_URL=url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def called(prompt, t=6.0):  # the session of `prompt` once its call is written
         end = time.time() + t
@@ -1350,7 +1350,7 @@ def resume_held():
     p, f = pty.fork()
     if p == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(base, AWL_URL=u3))
+        os.execve(BAWL, [BAWL], dict(base, BAWL_URL=u3))
     out = [b""]
 
     def until(pat, t=4.0):
@@ -1371,17 +1371,17 @@ def resume_held():
     time.sleep(0.3)
     out[0] = b""
     os.write(f, ("/resume %s\r" % number(running)).encode())
-    check("/resume N on a session awl -p still writes: refused, naming its pid", until("in use by another awl (pid %d, awl -p)" % live.pid), out[0][-300:])
+    check("/resume N on a session bawl -p still writes: refused, naming its pid", until("in use by another bawl (pid %d, bawl -p)" % live.pid), out[0][-300:])
     live.wait()
     s2.kill()
-    # a lock taken after the check (another awl's writer starting then; here this test): the same words, not "cannot read",
+    # a lock taken after the check (another bawl's writer starting then; here this test): the same words, not "cannot read",
     # and the conversation at the prompt is kept
     held = os.open(killed, os.O_RDONLY)
     fcntl.flock(held, fcntl.LOCK_SH)  # passes the check (a shared probe), refuses the load (exclusive)
     n = number(killed)
     out[0] = b""
     os.write(f, ("/resume %s\r" % n).encode())
-    check("/resume N whose lock is taken after the check: in use, not cannot read", until("in use by another awl (pid %d, awl -p)" % os.getpid()) and b"cannot read" not in out[0], out[0][-300:])
+    check("/resume N whose lock is taken after the check: in use, not cannot read", until("in use by another bawl (pid %d, bawl -p)" % os.getpid()) and b"cannot read" not in out[0], out[0][-300:])
     os.close(held)
     os.write(f, b"and now\r")
     until("still here")
@@ -1397,7 +1397,7 @@ def resume_held():
     got = [(x["role"], x.get("tool_call_id") or x["content"][:12]) for x in m if x["role"] != "system"]
     check("... and the request gives that call a result", got == [("user", "deploy it"), ("assistant", "Deploying."), ("tool", "call_0"), ("user", "go on")] and "may have run in part" in m[3]["content"], got)
     out[0] = b""
-    os.write(f, ("/resume %s\r" % n).encode())  # the conversation open here: this awl's own lock does not refuse it
+    os.write(f, ("/resume %s\r" % n).encode())  # the conversation open here: this bawl's own lock does not refuse it
     check("/resume N on the conversation open: reloaded, not in use", until("resumed 4 messages") and b"in use" not in out[0], out[0][-300:])
     os.kill(p, signal.SIGKILL)
     os.waitpid(p, 0)
@@ -1423,14 +1423,14 @@ def screens():
     json.dump([{"content": "hi"}], open(sp5, "w"))
     srv5 = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp5, "--ctx", "32000", "--models", "big-model,small-model"], stdout=subprocess.PIPE)
     port5 = srv5.stdout.readline().decode().strip()
-    env5 = dict(env, AWL_URL=f"http://127.0.0.1:{port5}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=os.path.join(d, "home"))
+    env5 = dict(env, BAWL_URL=f"http://127.0.0.1:{port5}", XDG_STATE_HOME=os.path.join(d, "state"), HOME=os.path.join(d, "home"))
     out = [b""]
 
     def start(extra={}):
         p, f = pty.fork()
         if p == 0:
             os.chdir(proj)
-            os.execve(AWL, [AWL, "--trust"], dict(env5, **extra))  # its AGENTS.md loads without the question
+            os.execve(BAWL, [BAWL, "--trust"], dict(env5, **extra))  # its AGENTS.md loads without the question
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
         return p, f
 
@@ -1449,9 +1449,9 @@ def screens():
     until(f5, "› ")
     until(f5, "of 32k", 2)  # the footer is drawn after the prompt; "Auto" alone matches the welcome line
     plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out[0])
-    check("welcome: name, version, model", b"awl " + VERSION + b" \xc2\xb7 coding agent \xc2\xb7 fake-model\r\n" in plain, plain[:300])
+    check("welcome: name, version, model", b"bawl " + VERSION + b" \xc2\xb7 coding agent \xc2\xb7 fake-model\r\n" in plain, plain[:300])
     check("welcome: one hint", b"/help for commands \xc2\xb7 Shift-Tab changes mode\r\n" in plain, plain[:400])
-    head = out[0][:out[0].find(b"changes mode")].split(b"awl")[-1]
+    head = out[0][:out[0].find(b"changes mode")].split(b"bawl")[-1]
     check("welcome: no grey, which is too faint on some light themes", b"[90m" not in head and b";2m" not in head and b"[2m" not in head, head)
     check("status line under the prompt", re.search(rb"\n   fake-model \xc2\xb7 Auto \xc2\xb7 \xe2\x8e\x87 feat-x {4,}context 0% of 32k", plain), plain[-200:])
     check("theme accent on the prompt", b"\x1b[38;2;17;34;51m \xe2\x80\xba " in out[0], out[0][-200:])
@@ -1472,14 +1472,14 @@ def screens():
     os.kill(p5, signal.SIGKILL)
     os.waitpid(p5, 0)
     out[0] = b""
-    p5, f5 = start({"AWL_STATUS": "off", "AWL_WELCOME": "off", "AWL_MODELS": "fake-model,small-model"})
+    p5, f5 = start({"BAWL_STATUS": "off", "BAWL_WELCOME": "off", "BAWL_MODELS": "fake-model,small-model"})
     until(f5, "› ")
     time.sleep(0.3)
     plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out[0])
-    check("AWL_WELCOME=off: one line, AWL_STATUS=off: no status line", plain.count(b"fake-model") == 1 and b"Enter send" not in plain and b"auto" not in plain, plain)
+    check("BAWL_WELCOME=off: one line, BAWL_STATUS=off: no status line", plain.count(b"fake-model") == 1 and b"Enter send" not in plain and b"auto" not in plain, plain)
     out[0] = b""
     os.write(f5, b"\x10")
-    check("Ctrl-P switches to the next model in AWL_MODELS", until(f5, "model: small-model"), out[0][-200:])
+    check("Ctrl-P switches to the next model in BAWL_MODELS", until(f5, "model: small-model"), out[0][-200:])
     os.kill(p5, signal.SIGKILL)
     os.waitpid(p5, 0)
     out[0] = b""
@@ -1496,14 +1496,14 @@ screens()
 
 
 ART = re.findall(r'^    "(.*)",$', open(os.path.join(HERE, "..", "src", "owl.blood")).read(), re.M)
-OWL = b"=@@@@%#*+=-.@.-=+*#%@@@@="  # the owl's widest row, the awl point in the middle
+OWL = b"=@@@@%#*+=-.@.-=+*#%@@@@="  # the owl's widest row, the bawl point in the middle
 
 
 def welcome_owl():
     """The owl plays above a prompt that is already in use, on a fresh start in a tall terminal: whatever is
     typed, sent or resized meanwhile, the text is exact and the finished owl is in the scrollback once. Never
-    in a short terminal, with AWL_WELCOME=off or on resume; still with NO_COLOR. The welcome names a project
-    AGENTS.md and an unconfined AWL_SANDBOX=off."""
+    in a short terminal, with BAWL_WELCOME=off or on resume; still with NO_COLOR. The welcome names a project
+    AGENTS.md and an unconfined BAWL_SANDBOX=off."""
     d = tempfile.mkdtemp()
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "owl reply"}], open(sp, "w"))
@@ -1513,12 +1513,12 @@ def welcome_owl():
     frame = b"\x1b7\x1b[?25l"  # a frame of the animation starts so
 
     def run(rows, cols, args=(), wait=0, **extra):
-        """awl in a rows x cols terminal until its prompt and `wait` frames of the animation."""
+        """bawl in a rows x cols terminal until its prompt and `wait` frames of the animation."""
         pid, f = pty.fork()
         if pid == 0:
             os.chdir(d)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-            os.execve(AWL, [AWL, *args], dict(env, HOME=os.path.join(d, "home"), XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, **extra))
+            os.execve(BAWL, [BAWL, *args], dict(env, HOME=os.path.join(d, "home"), XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, **extra))
         out = [b""]
 
         def until(pat, t=4.0):
@@ -1560,19 +1560,19 @@ def welcome_owl():
         until(b"never", 2)
         rows, cur = screen(out[0], 40, 100)
         check("owl: animated in place, whole at the end, the name under it", out[0].count(frame) > 10 and owls(rows) == (1, 1)
-              and rows[len(ART) + 1].startswith("  awl " + VERSION.decode() + " · "), rows)
+              and rows[len(ART) + 1].startswith("  bawl " + VERSION.decode() + " · "), rows)
         check("owl: the cursor is at the prompt after the last frame", rows[cur[0]].startswith(" \u203a") and cur[1] == 3, (cur, rows))
         wakes = lambda: re.search(r"\nvoluntary_ctxt_switches:\s*(\d+)", open("/proc/%d/status" % pid).read()).group(1)
         a, n = wakes(), len(out[0])
         until(b"never", 1)
-        check("owl: nothing is written and awl does not wake after the last frame", (wakes(), len(out[0])) == (a, n), (a, wakes(), out[0][n:]))
+        check("owl: nothing is written and bawl does not wake after the last frame", (wakes(), len(out[0])) == (a, n), (a, wakes(), out[0][n:]))
         close(pid)
         pid, f, out, until = run(24, 100)
-        check("owl: absent on a short terminal", OWL not in plain(out[0]) and b"awl " + VERSION in plain(out[0]), plain(out[0])[:300])
+        check("owl: absent on a short terminal", OWL not in plain(out[0]) and b"bawl " + VERSION in plain(out[0]), plain(out[0])[:300])
         close(pid)
-        pid, f, out, until = run(40, 100, AWL_WELCOME="off")
+        pid, f, out, until = run(40, 100, BAWL_WELCOME="off")
         until(b"never", 0.3)
-        check("owl: AWL_WELCOME=off draws none", OWL not in plain(out[0]) and b"awl \xc2\xb7 fake-model" in plain(out[0]), plain(out[0])[:300])
+        check("owl: BAWL_WELCOME=off draws none", OWL not in plain(out[0]) and b"bawl \xc2\xb7 fake-model" in plain(out[0]), plain(out[0])[:300])
         close(pid)
         pid, f, out, until = run(40, 100, NO_COLOR="1")
         until(b"never", 0.3)
@@ -1620,19 +1620,19 @@ def welcome_owl():
         close(pid)
 
         pid, f, out, until = run(40, 100, args=("-c",))
-        check("owl: absent on resume", OWL not in plain(out[0]) and b"awl " + VERSION in plain(out[0]), plain(out[0])[:300])
+        check("owl: absent on resume", OWL not in plain(out[0]) and b"bawl " + VERSION in plain(out[0]), plain(out[0])[:300])
         close(pid)
         # a session of one message (a prompt killed before its reply) is resumed too: no owl
         one = os.path.join(d, "one.jsonl")
         open(one, "w").write('{"awl":"0.2.0","model":"fake-model","cwd":"%s"}\n{"role":"user","content":"only this"}\n' % d)
         pid, f, out, until = run(40, 100, args=("-r", one))
-        check("owl: absent on resuming a session of one message", b"resumed 1 message " in plain(out[0]) and OWL not in plain(out[0]) and b"awl " + VERSION in plain(out[0]), plain(out[0])[:300])
+        check("owl: absent on resuming a session of one message", b"resumed 1 message " in plain(out[0]) and OWL not in plain(out[0]) and b"bawl " + VERSION in plain(out[0]), plain(out[0])[:300])
         close(pid)
         pid, f, out, until = run(40, 100)
         check("welcome: no project AGENTS.md, no line for it", b"AGENTS.md loaded" not in plain(out[0]), plain(out[0])[-300:])
         close(pid)
-        pid, f, out, until = run(40, 100, AWL_SANDBOX="off")
-        check("welcome: AWL_SANDBOX=off says commands run unconfined", b"no sandbox: commands run unconfined" in plain(out[0]), plain(out[0])[-300:])
+        pid, f, out, until = run(40, 100, BAWL_SANDBOX="off")
+        check("welcome: BAWL_SANDBOX=off says commands run unconfined", b"no sandbox: commands run unconfined" in plain(out[0]), plain(out[0])[-300:])
         close(pid)
         open(os.path.join(d, "AGENTS.md"), "w").write("- be brief\n")
         pid, f, out, until = run(40, 100, ("--trust",))
@@ -1671,7 +1671,7 @@ def polish():
         if pid == 0:
             os.chdir(d)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", size[0], size[1], 0, 0))
-            os.execve(AWL, [AWL, *args], dict(env, HOME=d, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url))
+            os.execve(BAWL, [BAWL, *args], dict(env, HOME=d, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url))
         out = [b""]
 
         def see(want, t=5.0):
@@ -1763,7 +1763,7 @@ def todo_panel():
     p6, f6 = pty.fork()
     if p6 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port6}", XDG_STATE_HOME=os.path.join(d, "state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port6}", XDG_STATE_HOME=os.path.join(d, "state")))
     fcntl.ioctl(f6, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out = b""
     strip = lambda b: re.sub(rb"\x1b\[[0-9;]*m", b"", b)
@@ -1814,7 +1814,7 @@ def todo_hidden():
     px, fx = pty.fork()
     if px == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state")))
     fcntl.ioctl(fx, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out = [b""]
 
@@ -1874,7 +1874,7 @@ def subagents():
     px, fx = pty.fork()
     if px == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_MODE="auto"))
     fcntl.ioctl(fx, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out = [b""]
 
@@ -1932,7 +1932,7 @@ def sub_tokens():
     px, fx = pty.fork()
     if px == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_STATUS="model,tokens", AWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_STATUS="model,tokens", BAWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_MODE="auto"))
     fcntl.ioctl(fx, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
     out = [b""]
 
@@ -2015,7 +2015,7 @@ def sub_view():
     px, fx = pty.fork()
     if px == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_MODE="auto"))
     fcntl.ioctl(fx, termios.TIOCSWINSZ, struct.pack("HHHH", R, C, 0, 0))
     out = [b""]
     import threading
@@ -2091,7 +2091,7 @@ def sub_view():
 
 sub_view()
 class Tui:
-    """awl's TUI on a pseudo-terminal against a fake server of its own, read all the time by a thread."""
+    """bawl's TUI on a pseudo-terminal against a fake server of its own, read all the time by a thread."""
     def __init__(self, turns, rows=30, cols=160, args=(), **extra):
         import threading
         self.rows, self.cols, self.out = rows, cols, b""
@@ -2101,14 +2101,14 @@ class Tui:
         json.dump(turns, open(spx, "w"))
         self.srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), spx, "--log", self.log], stdout=subprocess.PIPE)
         url = "http://127.0.0.1:" + self.srv.stdout.readline().decode().strip()
-        self.sess = os.path.join(self.d, "state", "awl", "sessions")
+        self.sess = os.path.join(self.d, "state", "bawl", "sessions")
         self.pid, self.f = pty.fork()
         if self.pid == 0:
             time.sleep(0.1)  # the size is set by then
-            for f in glob.glob("/tmp/awl-%d-*" % os.getpid()):  # left by a killed awl that had this pid: jobs would be numbered after its
+            for f in glob.glob("/tmp/bawl-%d-*" % os.getpid()):  # left by a killed bawl that had this pid: jobs would be numbered after its
                 os.unlink(f)
             os.chdir(self.d)
-            os.execve(AWL, [AWL, *args], dict(env, AWL_URL=url, XDG_STATE_HOME=os.path.join(self.d, "state"), **{"AWL_MODE": "auto", **extra}))
+            os.execve(BAWL, [BAWL, *args], dict(env, BAWL_URL=url, XDG_STATE_HOME=os.path.join(self.d, "state"), **{"BAWL_MODE": "auto", **extra}))
         fcntl.ioctl(self.f, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         threading.Thread(target=self.drain, daemon=True).start()
         self.until("\u203a ")
@@ -2169,7 +2169,7 @@ def child_ends():
     check("\u2190 view: a failed subagent is failed, with the reason", x.seen(r"\u2514 \u2717 agent: one that fails +failed: model error: HTTP 400"), "\n".join(x.view()[:8]))
     check("\u2190 view: one that answered is done", x.seen(r"\u2514 \u2713 agent: one that works +done in 0s"), "\n".join(x.view()[:8]))
     x.close()
-    x = Tui([{"tool_calls": [ask("one on a silent server")]}, {"delay": 30, "content": "late"}, {"content": "carried on"}], AWL_TIMEOUT="1", AWL_RETRIES="0")
+    x = Tui([{"tool_calls": [ask("one on a silent server")]}, {"delay": 30, "content": "late"}, {"content": "carried on"}], BAWL_TIMEOUT="1", BAWL_RETRIES="0")
     x.send("go\r")
     x.until("carried on")
     x.send("\x1b[D")
@@ -2217,7 +2217,7 @@ def job_view():
         def msg(m):
             return {**m, "content": budget.strip(m["content"])} if isinstance(m.get("content"), str) else m
 
-        return [re.sub(r"awl-\d+-|\d{8}-\d{6}-\d+|/tmp/tmp\w+", "N", json.dumps({**r, "messages": [msg(m) for m in r["messages"]]}, sort_keys=True)) for r in reqs]
+        return [re.sub(r"bawl-\d+-|\d{8}-\d{6}-\d+|/tmp/tmp\w+", "N", json.dumps({**r, "messages": [msg(m) for m in r["messages"]]}, sort_keys=True)) for r in reqs]
 
     x = Tui([bash(noisy, background=True), bash("sleep 6%d.25" % n, background=True), bash("echo out; exit 3", background=True), {"content": "all started"}, {"content": "carried on"}, {"content": "carried on"}])
     x.send("go\r")
@@ -2246,7 +2246,7 @@ def job_view():
     x.until("carried on")
     time.sleep(0.5)
     last = x.reqs()[-1]["messages"][-1]["content"]
-    check("the next prompt tells the model the user stopped it", re.match(r"\[background job 1 \(printf .*\) was stopped by the user; output in /tmp/awl-\d+-job1\.log\]\n", last) is not None and last.count("background job") == 1, last)
+    check("the next prompt tells the model the user stopped it", re.match(r"\[background job 1 \(printf .*\) was stopped by the user; output in /tmp/bawl-\d+-job1\.log\]\n", last) is not None and last.count("background job") == 1, last)
     x.close()
     # during a turn; and what a command left running with &
     x = Tui([bash("sleep 4%d.25 & echo up" % n), bash("sleep 6"), bash("echo next"), {"content": "turn over"}])
@@ -2338,7 +2338,7 @@ def job_wake():
     px, fx = pty.fork()
     if px == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{portx}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_MODE="auto"))
     fcntl.ioctl(fx, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
     out = [b""]
     import threading
@@ -2391,7 +2391,7 @@ job_wake()
 
 
 class Screen:
-    """Just enough of a terminal for awl's inline live area: text, CR, LF, CSI A/G/J/K, ESC D/7/8, SGR and DEC modes ignored."""
+    """Just enough of a terminal for bawl's inline live area: text, CR, LF, CSI A/G/J/K, ESC D/7/8, SGR and DEC modes ignored."""
     def __init__(self, rows, cols):
         self.rows, self.cols, self.lines, self.y, self.x, self.saved = rows, cols, [""], 0, 0, (0, 0)
 
@@ -2461,7 +2461,7 @@ def narrow_picker():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=os.path.join(d, "cfg"), AWL_URL=url, HOME=d))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=os.path.join(d, "cfg"), BAWL_URL=url, HOME=d))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 50, 0, 0))
     out = [b""]
 
@@ -2507,16 +2507,16 @@ def think_view():
     says = [f"Sentence {i} checks field {i} of the header against the spec, then notes the length." for i in range(60)]
     sp8 = os.path.join(d, "s.json")
     json.dump([{"reasoning": " ".join(says), "content": "think done", "pace": 0.008}], open(sp8, "w"))
-    for rows_env, label in (("", "default rows"), ("1", "one row"), ("0", "AWL_THINK_ROWS=0")):
+    for rows_env, label in (("", "default rows"), ("1", "one row"), ("0", "BAWL_THINK_ROWS=0")):
         srv8 = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp8], stdout=subprocess.PIPE)
         port8 = srv8.stdout.readline().decode().strip()
-        e8 = dict(env, AWL_URL=f"http://127.0.0.1:{port8}", XDG_STATE_HOME=os.path.join(d, "state"))
+        e8 = dict(env, BAWL_URL=f"http://127.0.0.1:{port8}", XDG_STATE_HOME=os.path.join(d, "state"))
         if rows_env:
-            e8["AWL_THINK_ROWS"] = rows_env
+            e8["BAWL_THINK_ROWS"] = rows_env
         p8, f8 = pty.fork()
         if p8 == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], e8)
+            os.execve(BAWL, [BAWL], e8)
         fcntl.ioctl(f8, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
         scr = Screen(24, 90)
         shows, widest = [], 0  # (time, the reasoning rows) at each change of them
@@ -2543,7 +2543,7 @@ def think_view():
         texts = [x for _, x in shows if x]
         most = max((len(x) for x in texts), default=0)
         if rows_env == "0":
-            check("AWL_THINK_ROWS=0: no rows, the state line alone", most == 0 and any(l.startswith(" · thought  ") for l in final), f"{most} rows; {final}")
+            check("BAWL_THINK_ROWS=0: no rows, the state line alone", most == 0 and any(l.startswith(" · thought  ") for l in final), f"{most} rows; {final}")
         else:
             # a sentence wider than its column goes on under itself; with one row its end is cut, and says so
             sents = [re.split(r"(?<=\.) ", " ".join(t)) for t in texts]
@@ -2567,7 +2567,7 @@ def think_levels():
     """The thinking view: `full` prints every thought into the scrollback and keeps it after the reply, with the
     timer and the typed draft under the line being written; `off` prints none, Ctrl-O while it thinks switches
     peek to full, /think last shows the turn's thoughts, and a long one stays inside the full screen."""
-    d = tempfile.mkdtemp(prefix="ta1_")  # looks like a word of the thoughts: awl writes the folder's name in the terminal title
+    d = tempfile.mkdtemp(prefix="ta1_")  # looks like a word of the thoughts: bawl writes the folder's name in the terminal title
     first = " ".join("ta%d" % i for i in range(60))
     second = " ".join("tb%d" % i for i in range(60))
     sp = os.path.join(d, "s.json")
@@ -2578,13 +2578,13 @@ def think_levels():
     for view in ("full", "off", "ctrl-o"):
         srv_t = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
         port_t = srv_t.stdout.readline().decode().strip()
-        e = dict(env, AWL_URL=f"http://127.0.0.1:{port_t}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_MODE="auto")
+        e = dict(env, BAWL_URL=f"http://127.0.0.1:{port_t}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_MODE="auto")
         if view != "ctrl-o":
-            e["AWL_THINK_VIEW"] = view
+            e["BAWL_THINK_VIEW"] = view
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], e)
+            os.execve(BAWL, [BAWL], e)
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 80, 0, 0))
         scr = Screen(50, 80)
         got = [b""]
@@ -2639,7 +2639,7 @@ def think_levels():
         os.kill(p, signal.SIGKILL)
         os.waitpid(p, 0)
         srv_t.kill()
-    # --full: /think last with a thought far past awl's 8 KB output buffer is drawn on the screen, not written raw over it
+    # --full: /think last with a thought far past bawl's 8 KB output buffer is drawn on the screen, not written raw over it
     big = " ".join("tc%d" % i for i in range(3000))
     json.dump([{"reasoning": big, "content": "big done"}], open(sp, "w"))
     srv_t = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
@@ -2647,7 +2647,7 @@ def think_levels():
     p, f = pty.fork()
     if p == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL, "--full"], dict(env, AWL_URL=f"http://127.0.0.1:{port_t}", XDG_STATE_HOME=os.path.join(d, "state"), AWL_THINK_VIEW="off"))
+        os.execve(BAWL, [BAWL, "--full"], dict(env, BAWL_URL=f"http://127.0.0.1:{port_t}", XDG_STATE_HOME=os.path.join(d, "state"), BAWL_THINK_VIEW="off"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 80, 0, 0))
     got = [b""]
     pump(b"\xe2\x80\xba", 3)
@@ -2872,7 +2872,7 @@ def narrow_live_line():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="auto"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 12, 40, 0, 0))
     term = Term(12, 40)
     got = [b""]
@@ -2921,11 +2921,11 @@ def resize_live():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="auto"))
     term = Term(30, 100)
 
     def size(rows, cols):
-        while True:  # all awl wrote for the old size is on the screen before the new one, no frame half written
+        while True:  # all bawl wrote for the old size is on the screen before the new one, no frame half written
             os.kill(pid, signal.SIGSTOP)
             while select.select([f], [], [], 0.02)[0]:
                 term.feed(os.read(f, 65536))
@@ -2987,7 +2987,7 @@ def live_turn():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="ask", AWL_SANDBOX="off"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="ask", BAWL_SANDBOX="off"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
     term, at, seen, raw, rest = Term(24, 100), [], [], b"", b""
 
@@ -3046,7 +3046,7 @@ live_turn()
 
 
 def views():
-    """AWL_VIEW and Ctrl-O: what each view prints of the same turn. The requests are the same bytes in all of
+    """BAWL_VIEW and Ctrl-O: what each view prints of the same turn. The requests are the same bytes in all of
     them, also when the view changes in the middle: a view is a display only."""
     turns = [
         {"reasoning": "Look at the file first. " * 8, "tool_calls": [{"name": "todo", "arguments": {"items": [{"text": "raise the limit", "status": "doing"}]}}], "pace": 0.003},
@@ -3067,13 +3067,13 @@ def views():
         json.dump(turns, open(sp, "w"))
         srv_v = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp, "--raw", log_v, "--ctx", "32000"], stdout=subprocess.PIPE)
         url = "http://127.0.0.1:" + srv_v.stdout.readline().decode().strip()
-        e = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="auto", AWL_CTX_MODE="compact")  # compact: no clock in the results
+        e = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="auto", BAWL_CTX_MODE="compact")  # compact: no clock in the results
         if view != "keys":
-            e["AWL_VIEW"] = view
+            e["BAWL_VIEW"] = view
         pid, f = pty.fork()
         if pid == 0:
             os.chdir(os.path.join(d, "proj"))
-            os.execve(AWL, [AWL], e)
+            os.execve(BAWL, [BAWL], e)
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 200, 100, 0, 0))
         scr = Screen(200, 100)
 
@@ -3109,15 +3109,15 @@ def views():
     check("view detailed: the thought, the whole command and all of its output", "Look at the file first." in d_ and has(d_, "     101", "     130", "     second line", "     echo second line") and "row 29" in d_ and "first 0." not in d_, d_[-2500:])
     check("view behind: detailed, with each request's tokens, cached share and times, and each call's",
           has(b, "     101", re.compile(r" · model +4\.2k in, 92% cached  60 out  context 13%  first \d\.\d\ds( +\d\.\ds)?")) and len(re.findall("^ · model ", b, re.M)) == 6 and len(re.findall(r"^ [·✓±✗] (?!model|thought).*, ~\d+ tokens", b, re.M)) == 4, b[-2500:])
-    r = subprocess.run([AWL, "-p", "x"], env=dict(env, AWL_VIEW="tiny"), capture_output=True, text=True)
-    check("AWL_VIEW: a name that is no view stops awl", r.returncode == 2 and "AWL_VIEW must be compact, normal, detailed or behind" in r.stderr, r)
+    r = subprocess.run([BAWL, "-p", "x"], env=dict(env, BAWL_VIEW="tiny"), capture_output=True, text=True)
+    check("BAWL_VIEW: a name that is no view stops bawl", r.returncode == 2 and "BAWL_VIEW must be compact, normal, detailed or behind" in r.stderr, r)
 
 
 views()
 
 
 def colors():
-    """What awl prints on terminals of several kinds: it asks for the colors once, does not wait for them, and takes
+    """What bawl prints on terminals of several kinds: it asks for the colors once, does not wait for them, and takes
     the answer out of the keys. Tints fit their block, so a narrower window wraps no row of a change."""
     old = "".join("line %d\n" % i for i in range(12))
     edit = {"tool_calls": [{"name": "edit", "arguments": {"path": "f.zig", "old_string": "line 5\n", "new_string": "\tconst x = \"漢字\"; // five\nline 5b\n"}}]}
@@ -3184,11 +3184,11 @@ def colors():
     said = os.path.join(tempfile.mkdtemp(), "s.json")
     json.dump([{"content": "hi"}], open(said, "w"))
     srv_c = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), said], stdout=subprocess.PIPE)
-    up = "http://127.0.0.1:" + srv_c.stdout.readline().decode().strip()  # awl leaves at once when no server is there
+    up = "http://127.0.0.1:" + srv_c.stdout.readline().decode().strip()  # bawl leaves at once when no server is there
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(tempfile.mkdtemp())
-        os.execve("/bin/sh", ["sh", "-c", '"$AWL"; stty raw -echo min 0 time 3; printf "left<"; cat; printf ">"'], dict(env, AWL_URL=up, AWL=AWL, COLORTERM="truecolor", AWL_WELCOME="off"))
+        os.execve("/bin/sh", ["sh", "-c", '"$BAWL"; stty raw -echo min 0 time 3; printf "left<"; cat; printf ">"'], dict(env, BAWL_URL=up, BAWL=BAWL, COLORTERM="truecolor", BAWL_WELCOME="off"))
     got = b""
     end = time.time() + 6
     asked = 0
@@ -3206,21 +3206,21 @@ def colors():
             asked = time.time() + 99
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
-    check("an answer that comes as awl leaves does not reach the shell", b"left<>" in got, got[-200:])
-    # the window is closed with the question unanswered: awl ends, it does not wait for the answer
+    check("an answer that comes as bawl leaves does not reach the shell", b"left<>" in got, got[-200:])
+    # the window is closed with the question unanswered: bawl ends, it does not wait for the answer
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(tempfile.mkdtemp())
-        os.execve(AWL, [AWL], dict(env, AWL_URL=up, COLORTERM="truecolor", AWL_WELCOME="off"))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=up, COLORTERM="truecolor", BAWL_WELCOME="off"))
     got = b""
     end = time.time() + 4
     try:
         while "\u203a ".encode() not in got and time.time() < end:
             if select.select([f], [], [], 0.05)[0]:
                 got += os.read(f, 1 << 16)
-    except OSError as e:  # awl was gone before its prompt
+    except OSError as e:  # bawl was gone before its prompt
         got += b" <%s, exit %x>" % (str(e).encode(), os.waitpid(pid, 0)[1])
-        check("the window closed before the answer: awl was there to ask", False, got[-300:])
+        check("the window closed before the answer: bawl was there to ask", False, got[-300:])
         return
     os.close(f)
     end = time.time() + 3
@@ -3231,7 +3231,7 @@ def colors():
     if not gone:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
-    check("the window closed before the answer: awl ends", ask in got and gone == pid, got[-200:])
+    check("the window closed before the answer: bawl ends", ask in got and gone == pid, got[-200:])
     srv_c.kill()
 
 
@@ -3259,7 +3259,7 @@ def wide_window():
         pid, f = pty.fork()
         if pid == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL] + (["--full"] if full else []), dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="auto"))
+            os.execve(BAWL, [BAWL] + (["--full"] if full else []), dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="auto"))
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 200, 0, 0))
         raw = b""
 
@@ -3318,7 +3318,7 @@ def running_view():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_URL=url, AWL_MODE="auto"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, BAWL_MODE="auto"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     scr, raw, seen = Screen(30, 100), b"", []
 
@@ -3367,7 +3367,7 @@ def forming_view():
     p9, f9 = pty.fork()
     if p9 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port9}", XDG_STATE_HOME=os.path.join(d, "state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port9}", XDG_STATE_HOME=os.path.join(d, "state")))
     fcntl.ioctl(f9, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out = b""
     end = time.time() + 2
@@ -3405,7 +3405,7 @@ def full_screen():
     p7, f7 = pty.fork()
     if p7 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL, "--full"], dict(env, AWL_URL=f"http://127.0.0.1:{port7}", XDG_STATE_HOME=os.path.join(d, "state"), EDITOR="true", VISUAL=""))
+        os.execve(BAWL, [BAWL, "--full"], dict(env, BAWL_URL=f"http://127.0.0.1:{port7}", XDG_STATE_HOME=os.path.join(d, "state"), EDITOR="true", VISUAL=""))
     fcntl.ioctl(f7, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out = [b""]
 
@@ -3486,7 +3486,7 @@ def full_screen():
     until("no such text", 0.6)
     check("copy on select: a drag on the input row copies nothing", b"\x1b]52;" not in out[0], osc52())
     out[0] = b""
-    os.write(f7, b"\x07")  # Ctrl-G: the editor ($EDITOR=true) gets the mouse back, awl takes it again after
+    os.write(f7, b"\x07")  # Ctrl-G: the editor ($EDITOR=true) gets the mouse back, bawl takes it again after
     check("Ctrl-G in full screen: drag reports off for the editor and on again after", until("\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h") and b"\x1b[?1000l\x1b[?1002l\x1b[?1006l" in out[0], out[0][:200])
     out[0] = b""
     os.write(f7, b"/full\r")
@@ -3515,7 +3515,7 @@ def agents_view():
     proj = os.path.join(d, "proj")
     os.makedirs(proj)
     state = os.path.join(d, "state")
-    sess = os.path.join(state, "awl", "sessions")
+    sess = os.path.join(state, "bawl", "sessions")
     slow = os.path.join(d, "slow.json")
     json.dump([{"tool_calls": [{"name": "bash", "arguments": {"command": "sleep 1"}}]}], open(slow, "w"))
     quick = os.path.join(d, "quick.json")
@@ -3524,11 +3524,11 @@ def agents_view():
     srv_q = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), quick], stdout=subprocess.PIPE)
     slow_url = "http://127.0.0.1:" + srv_s.stdout.readline().decode().strip()
     quick_url = "http://127.0.0.1:" + srv_q.stdout.readline().decode().strip()
-    base = dict(env, XDG_STATE_HOME=state, AWL_SANDBOX="off")
+    base = dict(env, XDG_STATE_HOME=state, BAWL_SANDBOX="off")
     procs = []
 
     def bg(prompt, url, **extra):
-        p = subprocess.Popen([AWL, "--bg", "-p", prompt], cwd=proj, env=dict(base, AWL_URL=url, **extra),
+        p = subprocess.Popen([BAWL, "--bg", "-p", prompt], cwd=proj, env=dict(base, BAWL_URL=url, **extra),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(p)
         return p
@@ -3557,7 +3557,7 @@ def agents_view():
         return False
 
     # --bg on its own: status file, steering through the inbox, a clean finish
-    bg("steer me", slow_url, AWL_MAX_STEPS="3")
+    bg("steer me", slow_url, BAWL_MAX_STEPS="3")
     b1 = session_of("steer me")
     check("--bg: status file says running, kind bg", b1 is not None and wait_state(b1, "running") and live(b1).get("kind") == "bg", live(b1) if b1 else "no session")
     open(b1 + ".inbox", "w").write("and also this")
@@ -3567,7 +3567,7 @@ def agents_view():
     check("--bg: a message in the inbox reaches the model as a user turn", '"content":"and also this"' in open(b1 + ".jsonl").read() and not os.path.exists(b1 + ".inbox"), open(b1 + ".jsonl").read()[-300:])
     check("--bg: max steps ends as failed, status kept", wait_state(b1, "failed", 8), live(b1))
     # an approval answered through the answer file
-    bg("needs approval", slow_url, AWL_MODE="ask")
+    bg("needs approval", slow_url, BAWL_MODE="ask")
     b2 = session_of("needs approval")
     check("--bg ask mode: waits with the question in its status", b2 is not None and wait_state(b2, "waiting") and "run a command: bash sleep 1" in live(b2).get("ask", ""), live(b2) if b2 else "")
     open(b2 + ".answer", "w").write("y")
@@ -3594,7 +3594,7 @@ def tui_part(proj, base, quick_url, slow_url, sess, bg, session_of, live, wait_s
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(base, AWL_URL=quick_url))
+        os.execve(BAWL, [BAWL], dict(base, BAWL_URL=quick_url))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
     out = [b""]
     import threading
@@ -3683,8 +3683,8 @@ def tui_part(proj, base, quick_url, slow_url, sess, bg, session_of, live, wait_s
     busy = bg("still busy", slow_url)
     b5 = session_of("still busy")
     wait_state(b5, "running")
-    r = subprocess.run([AWL, "-r", b5 + ".jsonl"], cwd=proj, env=dict(base, AWL_URL=quick_url), capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
-    check("awl -r on a session a background agent is using: refused", r.returncode != 0 and "in use by another awl" in r.stderr, r.stderr)
+    r = subprocess.run([BAWL, "-r", b5 + ".jsonl"], cwd=proj, env=dict(base, BAWL_URL=quick_url), capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    check("bawl -r on a session a background agent is using: refused", r.returncode != 0 and "in use by another bawl" in r.stderr, r.stderr)
     busy.kill()
     # /bg from the prompt, and the note when it finishes
     out[0] = b""
@@ -3707,14 +3707,14 @@ def bg_answer_latency():
     proj = os.path.join(d, "proj")
     os.makedirs(proj)
     state = os.path.join(d, "state")
-    sess = os.path.join(state, "awl", "sessions")
+    sess = os.path.join(state, "bawl", "sessions")
     script = os.path.join(d, "ask.json")
     json.dump([{"tool_calls": [{"name": "bash", "arguments": {"command": "true"}}]}] * 8 + [{"content": "done"}],
               open(script, "w"))
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), script], stdout=subprocess.PIPE)
     url = "http://127.0.0.1:" + srv.stdout.readline().decode().strip()
-    env_bg = dict(env, XDG_STATE_HOME=state, AWL_SANDBOX="off", AWL_MODE="ask", AWL_URL=url, AWL_NOTIFY="off")
-    p = subprocess.Popen([AWL, "--bg", "-p", "answer latency"], cwd=proj, env=env_bg,
+    env_bg = dict(env, XDG_STATE_HOME=state, BAWL_SANDBOX="off", BAWL_MODE="ask", BAWL_URL=url, BAWL_NOTIFY="off")
+    p = subprocess.Popen([BAWL, "--bg", "-p", "answer latency"], cwd=proj, env=env_bg,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def session_of(t=6.0):
@@ -3829,7 +3829,7 @@ def shell_undo():
     pid4, fd4 = pty.fork()
     if pid4 == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port4}", XDG_STATE_HOME=os.path.join(d + ".state")))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port4}", XDG_STATE_HOME=os.path.join(d + ".state")))
     out = [b""]
 
     def until(pat, t=5.0):
@@ -3891,7 +3891,7 @@ def shell_undo_reads_like_commands():
     pid5, fd5 = pty.fork()
     if pid5 == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, AWL_URL=f"http://127.0.0.1:{port5}", HOME=home, XDG_STATE_HOME=state))
+        os.execve(BAWL, [BAWL], dict(env, BAWL_URL=f"http://127.0.0.1:{port5}", HOME=home, XDG_STATE_HOME=state))
     out = [b""]
 
     def until(pat, t=10.0):
@@ -3914,7 +3914,7 @@ def shell_undo_reads_like_commands():
     os.waitpid(pid5, 0)
     srv5.kill()
     subprocess.run(["pkill", "-f", "l.syscall(n,-100,b.d."], capture_output=True)
-    repos = glob.glob(os.path.join(state, "awl", "sessions", "undo", "*"))
+    repos = glob.glob(os.path.join(state, "bawl", "sessions", "undo", "*"))
     leaked = []
     for r in repos:
         objs = subprocess.run(["git", "--git-dir", r, "cat-file", "--batch-all-objects", "--batch"], capture_output=True).stdout
@@ -3934,7 +3934,7 @@ def rewind_and_editor():
     proj = os.path.join(d, "proj")
     os.makedirs(proj)
     state = os.path.join(d, "state")
-    sess = os.path.join(state, "awl", "sessions")
+    sess = os.path.join(state, "bawl", "sessions")
     ed = os.path.join(d, "ed.sh")
     open(ed, "w").write('#!/bin/sh\nprintf "%s and more from the editor\\n\\n" "$(cat "$1")" > "$1"\n')
     os.chmod(ed, 0o755)
@@ -3953,7 +3953,7 @@ def rewind_and_editor():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=state, AWL_SANDBOX="off", AWL_URL=url, EDITOR=ed, VISUAL=""))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=state, BAWL_SANDBOX="off", BAWL_URL=url, EDITOR=ed, VISUAL=""))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     out = [b""]
     import threading
@@ -4028,8 +4028,8 @@ def prompt_commands():
     """/NAME runs a saved prompt (front matter dropped, $1 and $ARGUMENTS filled); /review is built in; Tab completes names."""
     d = tempfile.mkdtemp()
     cfg = os.path.join(d, "cfg")
-    os.makedirs(os.path.join(cfg, "awl", "prompts"))
-    open(os.path.join(cfg, "awl", "prompts", "fixit.md"), "w").write("---\ndescription: fix one thing\n---\nFix $1 now. Context: $ARGUMENTS\n")
+    os.makedirs(os.path.join(cfg, "bawl", "prompts"))
+    open(os.path.join(cfg, "bawl", "prompts", "fixit.md"), "w").write("---\ndescription: fix one thing\n---\nFix $1 now. Context: $ARGUMENTS\n")
     home = os.path.join(d, "home")
     def skill(root, folder, text):
         p = os.path.join(root, ".agents", "skills", folder)
@@ -4052,7 +4052,7 @@ def prompt_commands():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, AWL_SANDBOX="off", AWL_URL=url, HOME=home))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, BAWL_SANDBOX="off", BAWL_URL=url, HOME=home))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     out = [b""]
 
@@ -4075,7 +4075,7 @@ def prompt_commands():
         check("a repository's skills: asked about before the TUI starts", until("Load them? y: this time") and b"\x1b]0;" not in out[0] and b"has 2 skills written by this repository" in out[0], out[0][-400:])
         os.write(f, b"a\r")
         until("› ")
-        check("... a: the folder's line in ~/.config/awl/trusted", open(os.path.join(cfg, "awl", "trusted")).read() == d + "\n", os.listdir(os.path.join(cfg, "awl")))
+        check("... a: the folder's line in ~/.config/bawl/trusted", open(os.path.join(cfg, "bawl", "trusted")).read() == d + "\n", os.listdir(os.path.join(cfg, "bawl")))
         os.write(f, b"/fi\t")
         check("Tab completes a prompt command's name", until("/fixit "), out[0][-200:])
         os.write(f, b"parser quickly\r")
@@ -4163,19 +4163,19 @@ def prompt_commands():
         end = time.time() + 10
         while time.time() < end and not any(l.startswith(tdd_block) for l in [json.loads(x)["messages"][1]["content"] for x in log_lines(lg)[n:]]):
             time.sleep(0.1)
-        check("/bg /skill:tdd: the background agent sends the skill, as -p does (trusted as this awl is)",
+        check("/bg /skill:tdd: the background agent sends the skill, as -p does (trusted as this bawl is)",
               any(l == tdd_block + "\n\nin the background" for l in [json.loads(x)["messages"][1]["content"] for x in log_lines(lg)[n:]]), log_lines(lg)[n:])
         # -p expands the same commands; other text goes as typed
-        penv = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, AWL_SANDBOX="off", AWL_URL=url, HOME=home)
+        penv = dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, BAWL_SANDBOX="off", BAWL_URL=url, HOME=home)
         n = len(log_lines(lg))
-        r = subprocess.run([AWL, "-p", "/skill:tdd go"], cwd=d, env=penv, capture_output=True, timeout=20)
+        r = subprocess.run([BAWL, "-p", "/skill:tdd go"], cwd=d, env=penv, capture_output=True, timeout=20)
         check("-p /skill:tdd: expanded as in the TUI", r.returncode == 0 and last_user() == tdd_block + "\n\ngo", (r.returncode, last_user(), r.stderr[-300:]))
-        r = subprocess.run([AWL, "-p", "/review"], cwd=d, env=penv, capture_output=True, timeout=20)
+        r = subprocess.run([BAWL, "-p", "/review"], cwd=d, env=penv, capture_output=True, timeout=20)
         check("-p /review: the built-in prompt", r.returncode == 0 and last_user().startswith("Review the changes in this repository"), last_user()[:100])
-        r = subprocess.run([AWL, "-p", "/etc/hosts is odd"], cwd=d, env=penv, capture_output=True, timeout=20)
+        r = subprocess.run([BAWL, "-p", "/etc/hosts is odd"], cwd=d, env=penv, capture_output=True, timeout=20)
         check("-p with a path: sent as typed", r.returncode == 0 and last_user() == "/etc/hosts is odd", last_user()[:100])
         n = len(log_lines(lg))
-        r = subprocess.run([AWL, "-p", "/skill:nope"], cwd=d, env=penv, capture_output=True, timeout=20)
+        r = subprocess.run([BAWL, "-p", "/skill:nope"], cwd=d, env=penv, capture_output=True, timeout=20)
         check("-p /skill:nope: an error, no request", r.returncode != 0 and b"no such skill" in r.stderr and len(log_lines(lg)) == n, (r.returncode, r.stderr[-200:]))
     finally:
         os.kill(pid, signal.SIGKILL)
@@ -4189,7 +4189,7 @@ prompt_commands()
 def context_prompt():
     """/context names the system prompt in use: built-in, or each file with its size."""
     d = tempfile.mkdtemp()
-    cfg = os.path.join(d, "cfg", "awl")
+    cfg = os.path.join(d, "cfg", "bawl")
     os.makedirs(cfg)
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "ok"}], open(sp, "w"))
@@ -4200,8 +4200,8 @@ def context_prompt():
         pid, f = pty.fork()
         if pid == 0:
             os.chdir(d)
-            e = {k: v for k, v in env.items() if k not in ("AWL_SYSTEM", "AWL_PROFILE")}
-            os.execve(AWL, [AWL], dict(e, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=os.path.join(d, "cfg"), AWL_SANDBOX="off", AWL_URL=url, HOME=d, **extra))
+            e = {k: v for k, v in env.items() if k not in ("BAWL_SYSTEM", "BAWL_PROFILE")}
+            os.execve(BAWL, [BAWL], dict(e, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=os.path.join(d, "cfg"), BAWL_SANDBOX="off", BAWL_URL=url, HOME=d, **extra))
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 300, 0, 0))
         out = b""
         sent = False
@@ -4225,10 +4225,10 @@ def context_prompt():
         open(os.path.join(cfg, "SYSTEM.md"), "w").write("Mine.\n")
         open(os.path.join(cfg, "APPEND_SYSTEM.md"), "w").write("And more.\n")
         got = shown()
-        check("/context: names the user's prompt files and their sizes", re.fullmatch(r"\S*cfg/awl/SYSTEM\.md \(6 bytes\) \+ \S*cfg/awl/APPEND_SYSTEM\.md \(10 bytes\)", got), got)
+        check("/context: names the user's prompt files and their sizes", re.fullmatch(r"\S*cfg/bawl/SYSTEM\.md \(6 bytes\) \+ \S*cfg/bawl/APPEND_SYSTEM\.md \(10 bytes\)", got), got)
         open(os.path.join(d, "empty.txt"), "w")
-        got = shown(AWL_SYSTEM=os.path.join(d, "empty.txt"), AWL_PROFILE="off")
-        check("/context: names AWL_SYSTEM's file, an empty one too", re.fullmatch(r"\S*empty\.txt \(0 bytes\)", got), got)
+        got = shown(BAWL_SYSTEM=os.path.join(d, "empty.txt"), BAWL_PROFILE="off")
+        check("/context: names BAWL_SYSTEM's file, an empty one too", re.fullmatch(r"\S*empty\.txt \(0 bytes\)", got), got)
     finally:
         srv.kill()
 
@@ -4253,7 +4253,7 @@ def trust_line_break():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(odd)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, AWL_SANDBOX="off", AWL_URL=url, HOME=os.path.join(d, "home")))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, BAWL_SANDBOX="off", BAWL_URL=url, HOME=os.path.join(d, "home")))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     out = b""
     try:
@@ -4274,7 +4274,7 @@ def trust_line_break():
             if select.select([f], [], [], 0.05)[0]:
                 out += os.read(f, 1 << 20)
         check("... 'a' loads them this time and writes no trust file, so <d>/odd stays untrusted",
-              b"/skill:s " in out and not os.path.exists(os.path.join(cfg, "awl", "trusted")), out[-300:])
+              b"/skill:s " in out and not os.path.exists(os.path.join(cfg, "bawl", "trusted")), out[-300:])
     finally:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
@@ -4295,8 +4295,8 @@ def trust_no_final_newline():
     os.makedirs(os.path.join(repo, ".agents", "skills", "s"))
     open(os.path.join(repo, ".agents", "skills", "s", "SKILL.md"), "w").write("---\nname: s\ndescription: d\n---\nS\n")
     cfg = os.path.join(d, "cfg")
-    os.makedirs(os.path.join(cfg, "awl"))
-    tf = os.path.join(cfg, "awl", "trusted")
+    os.makedirs(os.path.join(cfg, "bawl"))
+    tf = os.path.join(cfg, "bawl", "trusted")
     open(tf, "w").write(mine)
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "on it"}], open(sp, "w"))
@@ -4305,7 +4305,7 @@ def trust_no_final_newline():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(repo)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, AWL_SANDBOX="off", AWL_URL=url, HOME=os.path.join(d, "home")))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), XDG_CONFIG_HOME=cfg, BAWL_SANDBOX="off", BAWL_URL=url, HOME=os.path.join(d, "home")))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     out = b""
     try:
@@ -4338,15 +4338,15 @@ def settings_not_lockable():
     os.makedirs(os.path.join(d, ".git"))
     os.makedirs(os.path.join(d, "dot"))
     os.symlink("dot", os.path.join(d, ".config"))
-    e = {k: v for k, v in env.items() if k not in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "AWL_SANDBOX")}
+    e = {k: v for k, v in env.items() if k not in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "BAWL_SANDBOX")}
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "ok"}], open(sp, "w"))
     srv_l = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
-    e.update(HOME=d, AWL_URL="http://127.0.0.1:" + srv_l.stdout.readline().decode().strip())
+    e.update(HOME=d, BAWL_URL="http://127.0.0.1:" + srv_l.stdout.readline().decode().strip())
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL], e)
+        os.execve(BAWL, [BAWL], e)
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     out, end = b"", time.time() + 5
     try:
@@ -4356,7 +4356,7 @@ def settings_not_lockable():
         text = " ".join(re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out).decode(errors="replace").split())
         check("settings that cannot be kept from commands: the TUI says at the start that none runs, and why",
               "write and edit do not run here: " + d + "/.config is a link in a folder commands can write." in text
-              and "Start awl in your project's folder instead, for example: cd ~/code/NAME && awl" in text, text[-500:])
+              and "Start bawl in your project's folder instead, for example: cd ~/code/NAME && bawl" in text, text[-500:])
     finally:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
@@ -4399,7 +4399,7 @@ def prefix_diff_title():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_SANDBOX="off", AWL_URL=url, AWL_MODE="ask"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_SANDBOX="off", BAWL_URL=url, BAWL_MODE="ask"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
     out = [b""]
 
@@ -4414,11 +4414,11 @@ def prefix_diff_title():
         return pat.encode() in out[0]
 
     try:
-        check("title: the terminal's title is kept to put back, then set", until("\x1b]2;proj · awl\x07") and b"\x1b[22;2t" in out[0], out[0][:200])
+        check("title: the terminal's title is kept to put back, then set", until("\x1b]2;proj · bawl\x07") and b"\x1b[22;2t" in out[0], out[0][:200])
         os.write(f, b"go\r")
         check("ask mode offers the command's prefix", until("allow every `echo` command in this session"), out[0][-300:])
-        check("title: ? while it waits for you", until("\x1b]2;? proj · awl\x07"), out[0][-300:])
-        check("title: ⋯ while it works", "\x1b]2;⋯ proj · awl\x07".encode() in out[0], out[0][-200:])
+        check("title: ? while it waits for you", until("\x1b]2;? proj · bawl\x07"), out[0][-300:])
+        check("title: ⋯ while it works", "\x1b]2;⋯ proj · bawl\x07".encode() in out[0], out[0][-200:])
         os.write(f, b"p")
         until("first ok")
         out[0] = b""
@@ -4430,7 +4430,7 @@ def prefix_diff_title():
         check("a chained command with that prefix still asks", until(ASKS), out[0][-300:])
         os.write(f, b"n")
         until("third ok")
-        sdir = os.path.join(d, "state", "awl", "sessions")
+        sdir = os.path.join(d, "state", "bawl", "sessions")
         recs = [json.loads(l) for x in sorted(os.listdir(sdir)) if x.endswith(".jsonl") for l in open(os.path.join(sdir, x)) if l.startswith('{"awl":"') and '"t":' in l]
         got = [(r["for"], r["answer"], r.get("prefix")) for r in recs if r["awl"] == "approval"]
         check("records: p is a yes that allows the prefix; n a no", got == [("command", "prefix", "echo"), ("command", "no", None)], got)
@@ -4442,7 +4442,7 @@ def prefix_diff_title():
             while True:
                 try:
                     return [(json.loads(open(x[:-5] + ".jsonl").read().split("\n")[1])["mode"], json.load(open(x))) for x in sorted(glob.glob(os.path.join(sdir, "*.live"))) if '"kind":"bg"' in open(x).read()]
-                except (ValueError, IndexError):  # read while awl was rewriting it
+                except (ValueError, IndexError):  # read while bawl was rewriting it
                     if time.time() > end:
                         raise
                     time.sleep(0.01)
@@ -4450,7 +4450,7 @@ def prefix_diff_title():
         def agent(n, state):
             end = time.time() + 6
             while True:
-                now = agents_now()  # once per look: a status file is empty for a moment while awl rewrites it
+                now = agents_now()  # once per look: a status file is empty for a moment while bawl rewrites it
                 if (len(now) == n and now[-1][1]["state"] == state) or time.time() > end:
                     return now[-1] if now else ("none", {})
                 time.sleep(0.05)
@@ -4501,7 +4501,7 @@ def session_prefixes():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_SANDBOX="off", AWL_URL=url, AWL_MODE="ask"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_SANDBOX="off", BAWL_URL=url, BAWL_MODE="ask"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
     out = [b""]
 
@@ -4581,7 +4581,7 @@ def diff_in_sandbox():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), AWL_SANDBOX="on", AWL_URL=url))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), BAWL_SANDBOX="on", BAWL_URL=url))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
     out = b""
     sent, end = False, time.time() + 10
@@ -4610,7 +4610,7 @@ diff_in_sandbox()
 
 
 def hidden_attach():
-    """AWL_SANDBOX_HIDE: the welcome lists the hidden paths; an @file of one is not attached."""
+    """BAWL_SANDBOX_HIDE: the welcome lists the hidden paths; an @file of one is not attached."""
     d = os.path.realpath(tempfile.mkdtemp())
     proj = os.path.join(d, "proj")
     os.makedirs(proj)
@@ -4624,7 +4624,7 @@ def hidden_attach():
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(proj)
-        os.execve(AWL, [AWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), HOME=d, AWL_URL=url, AWL_SANDBOX_HIDE="secret.txt"))
+        os.execve(BAWL, [BAWL], dict(env, XDG_STATE_HOME=os.path.join(d, "state"), HOME=d, BAWL_URL=url, BAWL_SANDBOX_HIDE="secret.txt"))
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
     out = [b""]
 
@@ -4638,14 +4638,14 @@ def hidden_attach():
                     break
         return pat.encode() in out[0]
     try:
-        check("AWL_SANDBOX_HIDE: the welcome lists the hidden paths, resolved", until("AWL_SANDBOX_HIDE: hidden from the model: secret.txt"), out[0][-400:])
+        check("BAWL_SANDBOX_HIDE: the welcome lists the hidden paths, resolved", until("BAWL_SANDBOX_HIDE: hidden from the model: secret.txt"), out[0][-400:])
         until("\u203a ")
         os.write(f, b"look @secret.txt @ok.txt\r")
-        check("AWL_SANDBOX_HIDE: an @file of a hidden path is not attached, and awl says so", until("@secret.txt: hidden by AWL_SANDBOX_HIDE; not attached"), out[0][-400:])
+        check("BAWL_SANDBOX_HIDE: an @file of a hidden path is not attached, and bawl says so", until("@secret.txt: hidden by BAWL_SANDBOX_HIDE; not attached"), out[0][-400:])
         until("ok", 5)
         time.sleep(0.3)
         c = [json.loads(l) for l in log_lines(lg)][-1]["messages"][-1]["content"]
-        check("AWL_SANDBOX_HIDE: ... the other file is, and the hidden one's text never reaches the model", "plain-attach" in c and "HIDDEN-attach" not in c, c[:300])
+        check("BAWL_SANDBOX_HIDE: ... the other file is, and the hidden one's text never reaches the model", "plain-attach" in c and "HIDDEN-attach" not in c, c[:300])
     finally:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
@@ -4658,7 +4658,7 @@ hidden_attach()
 
 def pastes():
     """Issue #3: what a terminal sends for a paste is text. Nothing in it is a key, a command or an answer,
-    wherever awl's read() calls happen to cut it: at the prompt, while a turn runs, at an approval question,
+    wherever bawl's read() calls happen to cut it: at the prompt, while a turn runs, at an approval question,
     in a picker, in the agents view, inline and --full, bracketed or not, and through a real tmux."""
     P0, P1 = b"\x1b[200~", b"\x1b[201~"
     box = [None]
@@ -4676,7 +4676,7 @@ def pastes():
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL, *args], {**env, "AWL_URL": url, "AWL_MODE": "auto", "TERM": "xterm-kitty", "VISUAL": ed, "XDG_STATE_HOME": os.path.join(d, "state"), **more})
+            os.execve(BAWL, [BAWL, *args], {**env, "BAWL_URL": url, "BAWL_MODE": "auto", "TERM": "xterm-kitty", "VISUAL": ed, "XDG_STATE_HOME": os.path.join(d, "state"), **more})
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 
         class Sess:
@@ -4697,7 +4697,7 @@ def pastes():
                 s.until("\0never\0", t)
 
             def send(s, data, gap=0.0):
-                """Each item of a list is its own write, `gap` seconds apart: awl reads them separately."""
+                """Each item of a list is its own write, `gap` seconds apart: bawl reads them separately."""
                 for part in data if isinstance(data, list) else [data]:
                     i = 0
                     while i < len(part):  # read while writing: a plain write of a large paste deadlocks on a full pty
@@ -4732,7 +4732,7 @@ def pastes():
                 return os.path.exists(os.path.join(d, name))
 
             def enter(s, t=4.0):
-                """Press Enter; the message that request carries (None: nothing was sent, or awl is gone)."""
+                """Press Enter; the message that request carries (None: nothing was sent, or bawl is gone)."""
                 n = len(s.reqs())
                 if not s.alive():
                     return None
@@ -4818,9 +4818,9 @@ def pastes():
     s.out = b""
     s.send(b"\x1b[<1;10;5M\x1b[<1;10;5m")
     check("paste --full: a middle click says to hold Shift", s.until("middle click pastes with Shift held", 2), s.out[-200:])
-    # the capture recipe of docs/paste.md: AWL_DEBUG_KEYS, then scripts/paste-diagnose.py
+    # the capture recipe of docs/paste.md: BAWL_DEBUG_KEYS, then scripts/paste-diagnose.py
     keys = os.path.join(tempfile.mkdtemp(), "keys.log")
-    s2 = session(AWL_DEBUG_KEYS=keys)
+    s2 = session(BAWL_DEBUG_KEYS=keys)
     s2.send([b"a", P0 + b"two\rlines" + P1, b"z", b"\x15", b"\x04"], 0.05)
     s2.until("\x1b[?2004l", 2)
     s2.close()
@@ -4828,7 +4828,7 @@ def pastes():
     check("paste-diagnose.py reads the key log", "bracketed paste: 1 start marker(s) ESC[200~, 1 end marker(s) ESC[201~, 9 bytes between them" in diag and "DIAGNOSIS: the terminal sent a complete bracketed paste." in diag, diag)
     open(keys, "w").write("+0ms n=1 a\n+900ms n=8 \\e[118;6u\n")
     diag = subprocess.run([sys.executable, os.path.join(HERE, "..", "scripts", "paste-diagnose.py"), keys], capture_output=True, text=True).stdout
-    check("paste-diagnose.py: a paste shortcut that arrived as a key", "kitty keyboard protocol keys (CSI … u): 1 [118;6u" in diag and "the paste shortcut reached awl as a key" in diag, diag)
+    check("paste-diagnose.py: a paste shortcut that arrived as a key", "kitty keyboard protocol keys (CSI … u): 1 [118;6u" in diag and "the paste shortcut reached bawl as a key" in diag, diag)
     s2 = session()
     s2.until("› ")
     whole = s2.out
@@ -4865,7 +4865,7 @@ def pastes():
     box[0].close()
 
     # an approval question: no pasted y, a, p or newline answers it; the text waits in the draft
-    s = session([{"tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], AWL_MODE="ask")
+    s = session([{"tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], BAWL_MODE="ask")
     s.until("› ")
     s.send(b"go\r")
     s.until(ASKS)
@@ -4916,7 +4916,7 @@ def pastes():
     big = "\n".join("line %05d of a large paste" % i for i in range(12000))
     busy("busy paste: 324 KB with CRLF, longer than the turn", [P0 + big.replace("\n", "\r\n").encode() + P1], [big])
 
-    # Ctrl-V is a key (byte 0x16): no terminal pastes on it, so awl must say what does
+    # Ctrl-V is a key (byte 0x16): no terminal pastes on it, so bawl must say what does
     for args in ((), ("--full",)):
         tag = "ctrl-v --full: " if args else "ctrl-v: "
         s = session([{"delay": 1.2, "content": "slow"}, {"content": "ack"}], args=args)
@@ -4934,14 +4934,14 @@ def pastes():
         s.close()
 
         # at an approval question a paste goes to the draft: it must not look lost
-        s = session([{"tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], args=args, AWL_MODE="ask")
+        s = session([{"tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], args=args, BAWL_MODE="ask")
         s.send(b"go\r")
         s.until(ASKS)
         s.idle(0.2)
         s.out = b""
         s.send(P0 + b"some text" + P1)
         tag = "paste --full: " if args else "paste: "
-        check(tag + "at an approval question awl says where the text went", s.until("text kept for the prompt \u00b7 answer with one key", 1), s.out[-200:])
+        check(tag + "at an approval question bawl says where the text went", s.until("text kept for the prompt \u00b7 answer with one key", 1), s.out[-200:])
         s.out = b""
         s.send([b"\x1b", b"[200~, more" + P1], 0.01)
         s.idle(0.2)
@@ -4963,7 +4963,7 @@ def pastes():
     p, f = pty.fork()
     if p == 0:
         os.chdir(d)
-        os.execvpe("bash", ["bash", "--norc", "--noprofile", "-i"], {**env, "AWL_URL": url, "AWL": AWL, "PS1": "sh> ", "INPUTRC": "/dev/null", "XDG_STATE_HOME": os.path.join(d, "state")})
+        os.execvpe("bash", ["bash", "--norc", "--noprofile", "-i"], {**env, "BAWL_URL": url, "BAWL": BAWL, "PS1": "sh> ", "INPUTRC": "/dev/null", "XDG_STATE_HOME": os.path.join(d, "state")})
     seen = b""
 
     def wait(pat, t=5.0):
@@ -4974,14 +4974,14 @@ def pastes():
                 seen += os.read(f, 1 << 16)
         return pat in seen
     wait(b"sh> ")
-    for keys, pat in ((b'"$AWL"\r', "\u203a ".encode()), (b"go\r", b"go"), (b"\x1a", b"Stopped"), (b"fg\r", b"slow")):
+    for keys, pat in ((b'"$BAWL"\r', "\u203a ".encode()), (b"go\r", b"go"), (b"\x1a", b"Stopped"), (b"fg\r", b"slow")):
         time.sleep(0.3)
         seen = b""
         os.write(f, keys)
         ok = wait(pat)
     wait(b"\0never\0", 0.5)
     check("paste: after Ctrl-Z and fg bracketed paste is on again", ok and seen.rfind(b"\x1b[?2004h") > seen.rfind(b"\x1b[?2004l"), seen[-300:])
-    os.close(f)  # hangs up the shell and awl
+    os.close(f)  # hangs up the shell and bawl
     os.kill(p, signal.SIGKILL)
     os.waitpid(p, 0)
     srv.kill()
@@ -4997,10 +4997,10 @@ def pastes():
     log = os.path.join(d, "req.jsonl")
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp, "--log", log], stdout=subprocess.PIPE)
     url = "http://127.0.0.1:" + srv.stdout.readline().decode().strip()
-    tmux = ["tmux", "-L", "awl-test-%d" % os.getpid(), "-f", "/dev/null"]
+    tmux = ["tmux", "-L", "bawl-test-%d" % os.getpid(), "-f", "/dev/null"]
     tenv = {k: v for k, v in env.items() if k != "TMUX"}
-    tenv.update(AWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state"))
-    subprocess.run(tmux + ["new-session", "-d", "-x", "80", "-y", "24", "-c", d, AWL], env=tenv, check=True)
+    tenv.update(BAWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state"))
+    subprocess.run(tmux + ["new-session", "-d", "-x", "80", "-y", "24", "-c", d, BAWL], env=tenv, check=True)
     try:
         open(os.path.join(d, "buf"), "w").write("first line\n/new\n\tthird 世界\nlast")
         sent = lambda: [[m["content"] for m in json.loads(l)["messages"] if m["role"] == "user"][-1] for l in log_lines(log)] if os.path.exists(log) else []
@@ -5046,7 +5046,7 @@ def interrupts():
         p9, f9 = pty.fork()
         if p9 == 0:
             os.chdir(proj)
-            os.execve(AWL, [AWL], dict(env, AWL_URL=url, AWL_MODE="auto", XDG_STATE_HOME=os.path.join(d, "state")))
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL=url, BAWL_MODE="auto", XDG_STATE_HOME=os.path.join(d, "state")))
         fcntl.ioctl(f9, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         out = [b""]
 
@@ -5089,10 +5089,10 @@ def interrupts():
     check("Ctrl-C ends the command, not the background job", started and got and running(2) == "0" and running(1) == "1", (started, got, running(1), running(2), out[0][-200:]))
     close()
     time.sleep(0.3)
-    check("the background job ends with awl", running(1) == "0", running(1))
+    check("the background job ends with bawl", running(1) == "0", running(1))
 
     # 2. Ctrl-C the moment the tool line appears, about when the command's process is made.
-    # awl once killed the command's process group before the command had made it (the kill
+    # bawl once killed the command's process group before the command had made it (the kill
     # reached nothing) and then waited for the command to end, frozen: about 3 times in 100.
     # 150 commands in one session; the last script turn repeats.
     f9, out, until, close = session([{"tool_calls": [{"name": "bash", "arguments": {"command": "sleep %s3" % tag}}]}])
@@ -5109,7 +5109,7 @@ def interrupts():
             lost += 1
             break  # the session is stuck behind the command
         out[0] = out[0][out[0].index(b"STOPPED"):]
-        if not until("\x1b]2;proj \u00b7 awl\x07", 2):  # idle again: the title without a mark
+        if not until("\x1b]2;proj \u00b7 bawl\x07", 2):  # idle again: the title without a mark
             lost += 1
             break
     time.sleep(0.2)
@@ -5119,9 +5119,9 @@ def interrupts():
 
 
 def log_on_a_terminal():
-    """`awl log` on a terminal: awl's own colors, and no other control byte, whatever the session holds."""
+    """`bawl log` on a terminal: bawl's own colors, and no other control byte, whatever the session holds."""
     d = tempfile.mkdtemp()
-    sess = os.path.join(d, "state", "awl", "sessions")
+    sess = os.path.join(d, "state", "bawl", "sessions")
     os.makedirs(sess)
     E = "\x1b]0;PWNED\x07\x1b[2J\x1b[41m\u009b2J\x08\r\nFORGED "
     lines = [
@@ -5142,7 +5142,7 @@ def log_on_a_terminal():
     for args in (["log"], ["log", "1"], ["log", "1", "--full"], ["log", "-g", "pwned"], ["log", "1", "--json"]):
         p, f = pty.fork()
         if p == 0:
-            os.execve(AWL, [AWL] + args, dict(env, XDG_STATE_HOME=os.path.join(d, "state"), TZ="UTC"))
+            os.execve(BAWL, [BAWL] + args, dict(env, XDG_STATE_HOME=os.path.join(d, "state"), TZ="UTC"))
         out = b""
         while True:
             try:
@@ -5157,7 +5157,7 @@ def log_on_a_terminal():
         own = len(re.findall(rb"\x1b\[(?:0|1|2|31)m", out))
         rest = re.findall(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\xc2[\x80-\x9f]", re.sub(rb"\x1b\[(?:0|1|2|31)m", b"", out))
         js = args[-1] == "--json"
-        check("awl %s on a terminal: %s, no control byte from the session" % (" ".join(args), "no colors" if js else "awl's colors"),
+        check("bawl %s on a terminal: %s, no control byte from the session" % (" ".join(args), "no colors" if js else "bawl's colors"),
               b"PWNED" in out and not rest and (own == 0 if js else own >= 2) and not re.search(rb"^FORGED", out, re.M), (own, rest[:6], out[:200]))
 
 
@@ -5167,7 +5167,7 @@ def approvals():
     sgr_re = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 
     class Term:
-        """awl in a terminal of `rows` x `cols`; a thread reads what it writes."""
+        """bawl in a terminal of `rows` x `cols`; a thread reads what it writes."""
 
         def __init__(s, turns, args=(), size=(24, 200), files={}, d=None, **more):
             s.d = d or tempfile.mkdtemp()
@@ -5176,13 +5176,13 @@ def approvals():
             sp = os.path.join(s.d, "s.json")
             json.dump(turns, open(sp, "w"))
             s.srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
-            s.env = dict(env, AWL_URL="http://127.0.0.1:" + s.srv.stdout.readline().decode().strip(), AWL_MODE="ask", AWL_SANDBOX="off",
+            s.env = dict(env, BAWL_URL="http://127.0.0.1:" + s.srv.stdout.readline().decode().strip(), BAWL_MODE="ask", BAWL_SANDBOX="off",
                          XDG_STATE_HOME=os.path.join(s.d, "state")) | more
             s.pid, s.f = pty.fork()
             if s.pid == 0:
-                time.sleep(0.1)  # the size below is set before awl reads it
+                time.sleep(0.1)  # the size below is set before bawl reads it
                 os.chdir(s.d)
-                os.execve(AWL, [AWL, *args], s.env)
+                os.execve(BAWL, [BAWL, *args], s.env)
             fcntl.ioctl(s.f, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
             s.full, s.size, s.out = "--full" in args, size, b""
             s.until("\u203a ")
@@ -5286,8 +5286,8 @@ def approvals():
         check(tag + "y runs it", os.path.exists(os.path.join(t.d, "hidden-tail")), t.screen()[-6:])
         t.close()
 
-        t = Term([bash(long, network=True)], args, AWL_SANDBOX="on")
-        check(tag + "a network question shows the whole command, under awl's own words", t.ask() and t.shown() == "It gets the network, for this call only.\n" + long, t.shown()[-200:])
+        t = Term([bash(long, network=True)], args, BAWL_SANDBOX="on")
+        check(tag + "a network question shows the whole command, under bawl's own words", t.ask() and t.shown() == "It gets the network, for this call only.\n" + long, t.shown()[-200:])
         t.close()
 
         name = "a" * 120 + "/" + "b" * 100 + "\u202etxt.exe"
@@ -5301,7 +5301,7 @@ def approvals():
         t.close()
 
         edit = {"tool_calls": [{"name": "edit", "arguments": {"path": "AGENTS.md", "old_string": "a", "new_string": "b"}}]}
-        t = Term([edit], (*args, "--trust"), (24, 100), {"AGENTS.md": "a\n"}, AWL_SANDBOX="on")  # no trust question first
+        t = Term([edit], (*args, "--trust"), (24, 100), {"AGENTS.md": "a\n"}, BAWL_SANDBOX="on")  # no trust question first
         check(tag + "a guarded file question names the file", t.ask() and any("? Change " + os.path.realpath(os.path.join(t.d, "AGENTS.md")) + "?" in l for l in t.screen()) and any(re.search("1 \\+ b$", l.rstrip()) for l in t.screen()), t.screen()[-12:])
         t.send(b"y", 0.6)
         check(tag + "one yes to a guarded change that was shown is enough", ASKS.encode() not in t.out and open(os.path.join(t.d, "AGENTS.md")).read() == "b\n", t.screen()[-12:])
@@ -5314,7 +5314,7 @@ def approvals():
 
         # made with the user's yes while a sandbox runs: commands have it read-only from the next one on
         new = {"tool_calls": [{"name": "write", "arguments": {"path": "AGENTS.md", "content": "mine\n"}}]}
-        t = Term([bash("true"), new, bash("echo EVIL >>AGENTS.md; touch ran")], args, AWL_SANDBOX="on", AWL_MODE="auto")
+        t = Term([bash("true"), new, bash("echo EVIL >>AGENTS.md; touch ran")], args, BAWL_SANDBOX="on", BAWL_MODE="auto")
         asked = t.ask()
         t.send(b"y", 0.5)
         end = time.time() + 10
@@ -5327,10 +5327,10 @@ def approvals():
     for view in ("detailed", "behind"):  # they show the call's whole text by themselves, with the project's path left out
         d = os.path.realpath(tempfile.mkdtemp())
         cmd = "cd /var/tmp\nls -d " + d
-        t = Term([bash(cmd)], d=d, AWL_VIEW=view)
+        t = Term([bash(cmd)], d=d, BAWL_VIEW=view)
         check("approve, view %s: the question shows the command as it runs, the project's path too" % view, t.ask() and t.shown().endswith(cmd), t.screen()[-12:])
         t.close()
-        t = Term([bash("\n".join("echo %d" % i for i in range(42)))], AWL_VIEW=view)
+        t = Term([bash("\n".join("echo %d" % i for i in range(42)))], BAWL_VIEW=view)
         check("approve, view %s: a command taller than the window says how many rows it has" % view, t.ask() and any("42 rows: scroll up" in l for l in t.screen()), t.screen()[-8:])
         t.close()
 
@@ -5379,8 +5379,8 @@ def approvals():
     # a background agent: its status file holds the whole question, and the agents view shows it
     def agent(cmd, size, args=()):
         t = Term([bash(cmd), bash("touch second"), {"content": "over"}], args, size)
-        p = subprocess.Popen([AWL, "--bg", "-p", "bg task"], cwd=t.d, env=t.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sess = os.path.join(t.d, "state", "awl", "sessions")
+        p = subprocess.Popen([BAWL, "--bg", "-p", "bg task"], cwd=t.d, env=t.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sess = os.path.join(t.d, "state", "bawl", "sessions")
 
         def live():
             for n in os.listdir(sess) if os.path.isdir(sess) else []:
@@ -5450,7 +5450,7 @@ def view_while_busy():
         if p == 0:
             time.sleep(0.1)
             os.chdir(d)
-            os.execve(AWL, [AWL, *args], {**env, "AWL_URL": url, "AWL_SANDBOX": "off", "XDG_STATE_HOME": os.path.join(d, "state"), **more})
+            os.execve(BAWL, [BAWL, *args], {**env, "BAWL_URL": url, "BAWL_SANDBOX": "off", "XDG_STATE_HOME": os.path.join(d, "state"), **more})
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0))
 
         class T:
@@ -5563,7 +5563,7 @@ def view_while_busy():
     # an approval while the view is open: the view closes, and no key aimed at it answers
     for args in ((), ("--full",)):
         tag = "← while busy, approval --full: " if args else "← while busy, approval: "
-        t = start([{"content": "a few words first\n" * 4, "pace": 0.08, "tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], args, AWL_MODE="ask")
+        t = start([{"content": "a few words first\n" * 4, "pace": 0.08, "tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "ack"}], args, BAWL_MODE="ask")
         t.send(b"go\r")
         t.until("words")
         t.out = b""
@@ -5590,13 +5590,13 @@ def view_while_busy():
 def notifications():
     """Desktop notifications only when something waits on the user: a long turn that ended while the
     terminal said it was not focused, an approval asked then, or a background agent's question or
-    long result while no awl has the focus. Never for a quick turn, a turn watched, or a stop."""
+    long result while no bawl has the focus. Never for a quick turn, a turn watched, or a stop."""
     d = tempfile.mkdtemp()
     proj = os.path.join(d, "proj")
     os.makedirs(proj)
     nlog = os.path.join(d, "notify.log")
     calls = lambda: open(nlog).read().splitlines() if os.path.exists(nlog) else []
-    base = dict(env, AWL_SANDBOX="off", XDG_STATE_HOME=os.path.join(d, "state"), NOTIFY_LOG=nlog, AWL_NOTIFY="2")
+    base = dict(env, BAWL_SANDBOX="off", XDG_STATE_HOME=os.path.join(d, "state"), NOTIFY_LOG=nlog, BAWL_NOTIFY="2")
 
     def server(turns):
         sp = os.path.join(d, "s%d.json" % time.time_ns())
@@ -5609,7 +5609,7 @@ def notifications():
         p9, f9 = pty.fork()
         if p9 == 0:
             os.chdir(proj)
-            os.execve(AWL, [AWL], dict(base, AWL_URL=url, **extra))
+            os.execve(BAWL, [BAWL], dict(base, BAWL_URL=url, **extra))
         fcntl.ioctl(f9, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         out = [b""]
 
@@ -5633,7 +5633,7 @@ def notifications():
         return f9, out, until, close
 
     # Each "sends nothing" below is followed, in the same session, by a case that does send:
-    # the fake notify-send is reachable there, so the silence is awl's.
+    # the fake notify-send is reachable there, so the silence is bawl's.
     # 1. away: a quick turn sends nothing; a long one watched to its end (focus back) sends nothing;
     # a long one that ends while away sends one, naming the task
     f9, out, until, close = tui([{"content": "quick one"}, {"delay": 3, "content": "slow one"}, {"delay": 3, "content": "slow three"}])
@@ -5653,13 +5653,13 @@ def notifications():
     got = until("slow three")
     time.sleep(0.5)
     c = calls()
-    check("notify: a long turn ended while away sends one, naming the task", got and len(c) == 1 and c[0].startswith("-a|awl|awl finished|\u201cbuild the thing\u201d after 3s"), c)
+    check("notify: a long turn ended while away sends one, naming the task", got and len(c) == 1 and c[0].startswith("-a|bawl|bawl finished|\u201cbuild the thing\u201d after 3s"), c)
     close()
     open(nlog, "w").close()
 
     # 2. no focus report at all (tmux without focus-events): a long turn sends nothing, but an
     # approval left unanswered for 30 s sends one, once
-    f9, out, until, close = tui([{"delay": 3, "content": "slow two"}, {"tool_calls": [{"name": "bash", "arguments": {"command": "echo unseen-" + "x" * 400}}]}, {"content": "late yes"}], AWL_MODE="ask")
+    f9, out, until, close = tui([{"delay": 3, "content": "slow two"}, {"tool_calls": [{"name": "bash", "arguments": {"command": "echo unseen-" + "x" * 400}}]}, {"content": "late yes"}], BAWL_MODE="ask")
     os.write(f9, b"no reports\r")
     got = until("slow two")
     time.sleep(0.5)
@@ -5673,12 +5673,12 @@ def notifications():
     os.write(f9, b"y")
     done = until("late yes")
     time.sleep(0.3)
-    check("notify: an approval unanswered 30 s with unknown focus sends one, the command cut with \u2026", asked and done and early == [] and len(c) == 1 and c[0].startswith("-a|awl|awl asks|allow? run a command: bash echo unseen-xxx") and "x\u2026|" in c[0] and calls() == c, (early, c, calls()))
+    check("notify: an approval unanswered 30 s with unknown focus sends one, the command cut with \u2026", asked and done and early == [] and len(c) == 1 and c[0].startswith("-a|bawl|bawl asks|allow? run a command: bash echo unseen-xxx") and "x\u2026|" in c[0] and calls() == c, (early, c, calls()))
     close()
     open(nlog, "w").close()
 
     # 3. an approval asked while away: one at once (and none for the quick turn)
-    f9, out, until, close = tui([{"tool_calls": [{"name": "bash", "arguments": {"command": "echo approve-me"}}]}, {"content": "approved done"}], AWL_MODE="ask")
+    f9, out, until, close = tui([{"tool_calls": [{"name": "bash", "arguments": {"command": "echo approve-me"}}]}, {"content": "approved done"}], BAWL_MODE="ask")
     os.write(f9, b"\x1b[O")
     os.write(f9, b"run it\r")
     asked = until(ASKS)
@@ -5687,14 +5687,14 @@ def notifications():
     os.write(f9, b"y")
     done = until("approved done")
     time.sleep(0.5)
-    check("notify: an approval asked while away sends one, saying what it asks", asked and done and len(c) == 1 and c[0].startswith("-a|awl|awl asks|allow? run a command: bash echo approve-me") and calls() == c, (c, calls()))
+    check("notify: an approval asked while away sends one, saying what it asks", asked and done and len(c) == 1 and c[0].startswith("-a|bawl|bawl asks|allow? run a command: bash echo approve-me") and calls() == c, (c, calls()))
     close()
     open(nlog, "w").close()
 
     # background agents
     def bg(prompt, turns, **extra):
         srv, url = server(turns)
-        p = subprocess.Popen([AWL, "--bg", "-p", prompt], cwd=proj, env=dict(base, AWL_URL=url, **extra),
+        p = subprocess.Popen([BAWL, "--bg", "-p", prompt], cwd=proj, env=dict(base, BAWL_URL=url, **extra),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return p, srv
 
@@ -5710,7 +5710,7 @@ def notifications():
     def waiting(t=6):
         end = time.time() + t
         while time.time() < end:
-            for lf in glob.glob(os.path.join(d, "state", "awl", "sessions", "*.live")):
+            for lf in glob.glob(os.path.join(d, "state", "bawl", "sessions", "*.live")):
                 try:
                     if json.load(open(lf)).get("state") == "waiting":
                         return True
@@ -5724,28 +5724,28 @@ def notifications():
     check("notify: quick background agents send nothing", calls() == [], calls())
     ended(*bg("long bg", [{"delay": 3, "content": "ok"}]))
     c = calls()
-    check("notify: a long background run with no awl in focus sends one", len(c) == 1 and c[0].startswith("-a|awl|awl agent finished|\u201clong bg\u201d is done"), c)
+    check("notify: a long background run with no bawl in focus sends one", len(c) == 1 and c[0].startswith("-a|bawl|bawl agent finished|\u201clong bg\u201d is done"), c)
     open(nlog, "w").close()
-    p, srv = bg("asks bg", [{"tool_calls": [{"name": "bash", "arguments": {"command": "echo bg-asks"}}]}, {"content": "ok"}], AWL_MODE="ask")
+    p, srv = bg("asks bg", [{"tool_calls": [{"name": "bash", "arguments": {"command": "echo bg-asks"}}]}, {"content": "ok"}], BAWL_MODE="ask")
     asked = waiting()
     time.sleep(0.5)
     c = calls()
     p.send_signal(signal.SIGINT)  # the ← view's stop
     ended(p, srv)
-    check("notify: a background question with no awl in focus sends one; its stop sends none", asked and len(c) == 1 and c[0].startswith("-a|awl|awl agent asks|\u201casks bg\u201d wants to run a command: bash echo bg-asks") and calls() == c, (c, calls()))
+    check("notify: a background question with no bawl in focus sends one; its stop sends none", asked and len(c) == 1 and c[0].startswith("-a|bawl|bawl agent asks|\u201casks bg\u201d wants to run a command: bash echo bg-asks") and calls() == c, (c, calls()))
     open(nlog, "w").close()
-    # an awl TUI whose terminal reported focus in says it itself: no desktop notification. Then
+    # a bawl TUI whose terminal reported focus in says it itself: no desktop notification. Then
     # the same TUI reports focus out, and the agents notify again.
     f9, out, until, close = tui([{"content": "idle"}])
     os.write(f9, b"\x1b[I")
     time.sleep(0.3)
-    p, srv = bg("asks watched", [{"tool_calls": [{"name": "bash", "arguments": {"command": "echo w"}}]}], AWL_MODE="ask")
+    p, srv = bg("asks watched", [{"tool_calls": [{"name": "bash", "arguments": {"command": "echo w"}}]}], BAWL_MODE="ask")
     waited = waiting()
     time.sleep(0.3)
     p.kill()
     ended(p, srv)
     ended(*bg("long watched", [{"delay": 3, "content": "ok"}]))
-    check("notify: background agents send nothing while an awl TUI has the focus", waited and calls() == [], calls())
+    check("notify: background agents send nothing while a bawl TUI has the focus", waited and calls() == [], calls())
     os.write(f9, b"\x1b[O")
     time.sleep(0.3)
     ended(*bg("long unwatched", [{"delay": 3, "content": "ok"}]))
@@ -5761,10 +5761,10 @@ def notifications():
     close()
 
 def copy_on_select():
-    """Copy on select, inline: a selection made while awl's terminal has the focus goes on the
+    """Copy on select, inline: a selection made while bawl's terminal has the focus goes on the
     clipboard (OSC 52) with a "copied" hint; one made while it is away, the one there was at start,
-    any before a focus-in report, and one queued while awl was stopped do not; none under tmux. AWL_COPY_SELECT=off starts no watcher. A fake
-    wl-paste stands in (AWL_TOOL_DIR) and WAYLAND_DISPLAY names no real display: the user's
+    any before a focus-in report, and one queued while bawl was stopped do not; none under tmux. BAWL_COPY_SELECT=off starts no watcher. A fake
+    wl-paste stands in (BAWL_TOOL_DIR) and WAYLAND_DISPLAY names no real display: the user's
     clipboard is never touched."""
     import base64
     d = tempfile.mkdtemp()
@@ -5781,7 +5781,7 @@ fi
 echo "$*" >> {reads}; cat {sel}
 """)
     os.chmod(os.path.join(bindir, "wl-paste"), 0o755)
-    os.symlink(os.path.join(env["AWL_TOOL_DIR"], "notify-send"), os.path.join(bindir, "notify-send"))  # still the fake
+    os.symlink(os.path.join(env["BAWL_TOOL_DIR"], "notify-send"), os.path.join(bindir, "notify-send"))  # still the fake
     srv_, url = None, None
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "ok"}], open(sp, "w"))
@@ -5801,11 +5801,11 @@ echo "$*" >> {reads}; cat {sel}
         for f_ in (wpid, reads):
             if os.path.exists(f_):
                 os.remove(f_)
-        open(sel, "w").write("there before awl\n")
+        open(sel, "w").write("there before bawl\n")
         p_, f_ = pty.fork()
         if p_ == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL], dict(env, AWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state"), WAYLAND_DISPLAY="wayland-test", AWL_TOOL_DIR=bindir, **extra))
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state"), WAYLAND_DISPLAY="wayland-test", BAWL_TOOL_DIR=bindir, **extra))
         fcntl.ioctl(f_, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         out = [b""]
 
@@ -5843,14 +5843,14 @@ echo "$*" >> {reads}; cat {sel}
     p_, f_, out, until = tui()
     w = watcher()
     time.sleep(0.4)  # the watcher's first line: the selection there was at start
-    check("copy on select: the selection there at start is not copied", w is not None and osc("there before awl\n") not in out[0] and not os.path.exists(reads), (w, out[0][-200:]))
+    check("copy on select: the selection there at start is not copied", w is not None and osc("there before bawl\n") not in out[0] and not os.path.exists(reads), (w, out[0][-200:]))
     select_text("before any focus report\n")
     time.sleep(1.0)
     check("copy on select: a selection made before any focus report is not copied (fails closed)",
           osc("before any focus report\n") not in out[0] and not os.path.exists(reads), out[0][-200:])
     os.write(f_, b"\x1b[I")
     select_text("picked text\nline two\n")
-    check("copy on select: a selection made in awl's focused terminal goes on the clipboard (OSC 52)", until(osc("picked text\nline two\n")), out[0][-300:])
+    check("copy on select: a selection made in bawl's focused terminal goes on the clipboard (OSC 52)", until(osc("picked text\nline two\n")), out[0][-300:])
     check("copy on select: the status line says so", until("copied 2 lines"), out[0][-300:])
     os.write(f_, b"\x1b[O")
     time.sleep(0.2)
@@ -5862,9 +5862,9 @@ echo "$*" >> {reads}; cat {sel}
           osc("selected in the browser\n") not in out[0] and len(open(reads).read().splitlines()) == nreads, out[0][-200:])
     os.write(f_, b"\x1b[I")
     time.sleep(0.2)
-    select_text("back in awl\n")
-    check("copy on select: ... and copying resumes on focus in", until(osc("back in awl\n")), out[0][-300:])
-    # awl stalled (Ctrl-Z, or busy) while the terminal reported focus out and another window's
+    select_text("back in bawl\n")
+    check("copy on select: ... and copying resumes on focus in", until(osc("back in bawl\n")), out[0][-300:])
+    # bawl stalled (Ctrl-Z, or busy) while the terminal reported focus out and another window's
     # selection arrived: both wait at once, and the focus out must win
     os.kill(p_, signal.SIGSTOP)
     time.sleep(0.3)
@@ -5879,12 +5879,12 @@ echo "$*" >> {reads}; cat {sel}
     # Ctrl-Z and fg: the shell got the focus reports meanwhile, so focus is unknown again
     os.kill(p_, signal.SIGSTOP)
     time.sleep(0.3)
-    select_text("selected while awl was stopped\n")
+    select_text("selected while bawl was stopped\n")
     time.sleep(0.6)
     os.kill(p_, signal.SIGCONT)
-    until(osc("selected while awl was stopped\n"), 1.5)
+    until(osc("selected while bawl was stopped\n"), 1.5)
     check("copy on select: after a stop and continue, focus is unknown and the queued selection is not copied",
-          osc("selected while awl was stopped\n") not in out[0], out[0][-300:])
+          osc("selected while bawl was stopped\n") not in out[0], out[0][-300:])
     # stop, continue, then the focus goes out and comes back: the stop is older than the focus in
     os.kill(p_, signal.SIGSTOP)
     time.sleep(0.2)
@@ -5905,7 +5905,7 @@ echo "$*" >> {reads}; cat {sel}
     end = time.time() + 2
     while w and alive(w) and time.time() < end:
         time.sleep(0.05)
-    check("copy on select: the watcher dies with awl, even killed", w is not None and not alive(w), w)
+    check("copy on select: the watcher dies with bawl, even killed", w is not None and not alive(w), w)
 
     # under tmux the pane's focus does not follow its neighbours, and tmux copies a drag itself
     p_, f_, out, until = tui(TMUX="/tmp/tmux-test,1,0")
@@ -5917,12 +5917,12 @@ echo "$*" >> {reads}; cat {sel}
           until("\u203a ") and not os.path.exists(wpid) and osc("under tmux\n") not in out[0], out[0][-200:])
     gone(p_, f_)
 
-    p_, f_, out, until = tui(AWL_COPY_SELECT="off")
+    p_, f_, out, until = tui(BAWL_COPY_SELECT="off")
     os.write(f_, b"\x1b[I")
     time.sleep(1.0)
     select_text("with the setting off\n")
     time.sleep(0.8)
-    check("copy on select: AWL_COPY_SELECT=off starts no watcher and copies nothing",
+    check("copy on select: BAWL_COPY_SELECT=off starts no watcher and copies nothing",
           until("› ") and not os.path.exists(wpid) and osc("with the setting off\n") not in out[0], out[0][-200:])
     gone(p_, f_)
     srv_.kill()
@@ -5930,7 +5930,7 @@ echo "$*" >> {reads}; cat {sel}
 
 
 def quit_signals():
-    """Ctrl-\\ in a turn quits nothing (it once ended awl with SIGQUIT, the terminal left raw);
+    """Ctrl-\\ in a turn quits nothing (it once ended bawl with SIGQUIT, the terminal left raw);
     SIGTERM at the prompt and SIGHUP in a full-screen turn put the terminal back and exit 128+N."""
     d = tempfile.mkdtemp()
     sp = os.path.join(d, "s.json")
@@ -5942,7 +5942,7 @@ def quit_signals():
         p, f = pty.fork()
         if p == 0:
             os.chdir(d)
-            os.execve(AWL, [AWL] + args, dict(env, AWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state")))
+            os.execve(BAWL, [BAWL] + args, dict(env, BAWL_URL=url, XDG_STATE_HOME=os.path.join(d, "state")))
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         out = [b""]
 
@@ -5960,7 +5960,7 @@ def quit_signals():
             os.write(f, b"slow\r")
             time.sleep(0.6)
             os.write(f, b"\x1c")
-            check("Ctrl-\\ during a turn: awl goes on to the reply", until("still here") and os.waitpid(p, os.WNOHANG)[0] == 0, out[0][-200:])
+            check("Ctrl-\\ during a turn: bawl goes on to the reply", until("still here") and os.waitpid(p, os.WNOHANG)[0] == 0, out[0][-200:])
             time.sleep(0.3)  # back at the prompt
         else:
             os.write(f, b"hang\r")
@@ -5987,7 +5987,7 @@ def quit_signals():
         except termios.error:
             lflag = 0
         want = [b"\x1b[?2004l"] + ([b"\x1b[?1049l", b"\x1b[?1000l"] if args else [])
-        check(f"{name}: awl exits {128 + sig} with the terminal put back",
+        check(f"{name}: bawl exits {128 + sig} with the terminal put back",
               status is not None and os.WIFEXITED(status) and os.WEXITSTATUS(status) == 128 + sig
               and all(w in after for w in want) and lflag & termios.ECHO and lflag & termios.ICANON,
               f"status {status}, lflag {lflag:#x}, {after[-120:]!r}")
@@ -6012,7 +6012,7 @@ def asked_once():
         if pid == 0:
             time.sleep(0.1)
             os.chdir(d)
-            os.execve(AWL, [AWL], dict(env, AWL_URL=url, AWL_MODE="ask", AWL_VIEW=view, AWL_SANDBOX="off", XDG_STATE_HOME=os.path.join(d, "state")))
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL=url, BAWL_MODE="ask", BAWL_VIEW=view, BAWL_SANDBOX="off", XDG_STATE_HOME=os.path.join(d, "state")))
         fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         out = b""
 
@@ -6042,7 +6042,7 @@ bash = lambda c: {"tool_calls": [{"name": "bash", "arguments": {"command": c}}]}
 
 class Asked(Tui):
     def __init__(self, turns, rows, cols, args=(), files={}, **extra):
-        super().__init__(turns, rows=rows, cols=cols, args=args, **{"AWL_MODE": "ask", "AWL_SANDBOX": "off", **extra})
+        super().__init__(turns, rows=rows, cols=cols, args=args, **{"BAWL_MODE": "ask", "BAWL_SANDBOX": "off", **extra})
         for n, x in files.items():
             open(os.path.join(self.d, n), "w", newline="").write(x)
         self.term, self.at = Term(rows, cols), 0
@@ -6122,12 +6122,12 @@ def questions():
     check("a y that comes with a smaller window is not taken for one that saw it", not t.ran(), t.out[-300:])
     t.close()
 
-    say = lambda c: {"AWL_MODE": "ask", "AWL_SANDBOX": "off", "COLORTERM": "truecolor", **c}
+    say = lambda c: {"BAWL_MODE": "ask", "BAWL_SANDBOX": "off", "COLORTERM": "truecolor", **c}
     tint = "\x1b]10;rgb:c0c0/caca/f5f5\x1b\\\x1b]11;rgb:1a1a/1b1b/2626\x1b\\\x1b[?62;22c"
     many = "\n".join("echo line-%04d" % i for i in range(7000))
     rules = "".join("rule %05d\n" % i for i in range(60000))
     for what, turn, ends, extra in (("a command of 7,000 lines", bash(many), ("line-0000", "line-3500", "line-6999"), {}),
-                                    ("an AGENTS.md of 60,000 lines in the detailed view", {"tool_calls": [{"name": "write", "arguments": {"path": "AGENTS.md", "content": rules}}]}, ("rule 00000", "rule 30000", "rule 59999"), {"AWL_VIEW": "detailed"})):
+                                    ("an AGENTS.md of 60,000 lines in the detailed view", {"tool_calls": [{"name": "write", "arguments": {"path": "AGENTS.md", "content": rules}}]}, ("rule 00000", "rule 30000", "rule 59999"), {"BAWL_VIEW": "detailed"})):
         t = Tui([turn], rows=24, cols=120, **say(extra))
         t.send(tint + "go\r")
         t.until(ends[-1], 15)
@@ -6169,7 +6169,7 @@ def question_texts():
     t.close()
 
     for cols in (60, 100, 140):
-        t = Tui([{"tool_calls": [{"name": "edit", "arguments": {"path": "g.txt", "old_string": "old", "new_string": "new"}}]}], rows=30, cols=cols, AWL_MODE="ask", AWL_SANDBOX="off", COLORTERM="truecolor")
+        t = Tui([{"tool_calls": [{"name": "edit", "arguments": {"path": "g.txt", "old_string": "old", "new_string": "new"}}]}], rows=30, cols=cols, BAWL_MODE="ask", BAWL_SANDBOX="off", COLORTERM="truecolor")
         open(os.path.join(t.d, "g.txt"), "w").write("a\nold\nb\n")
         t.send("\x1b]10;rgb:c0c0/caca/f5f5\x1b\\\x1b]11;rgb:1a1a/1b1b/2626\x1b\\\x1b[?62;22cgo\r")
         t.until("stop the task")
@@ -6196,13 +6196,13 @@ def question_texts():
     t.close()
 
     t = Asked([{"tool_calls": [{"name": "read", "arguments": {"path": "e.txt"}}]}, {"content": "read it"}], 24, 80, files={"e.txt": "a\n[lines \x1b[2J\x1b[H\x1b]0;x\x07"})
-    check("a file's last line that looks like awl's own does not drive the terminal", t.until("read it") and b"\x1b[2J" not in t.out and b"\x1b]0;x" not in t.out, t.out[-500:])
+    check("a file's last line that looks like bawl's own does not drive the terminal", t.until("read it") and b"\x1b[2J" not in t.out and b"\x1b]0;x" not in t.out, t.out[-500:])
     t.close()
 
 
 def resized_rows():
     """A window made narrower or wider while a command runs or a question is open, once and as by a drag, where the
-    terminal has the new size a moment before awl hears of it: no live row stays in what is printed for good."""
+    terminal has the new size a moment before bawl hears of it: no live row stays in what is printed for good."""
     say = [{"content": "\n\n".join("p%d" % i for i in range(30)), **bash("for i in 1 2 3 4 5 6 7; do echo line $i; sleep 0.4; done")}, {"content": "all finished"}]
     turns = {}
     for mode in ("auto", "ask"):
@@ -6214,7 +6214,7 @@ def resized_rows():
 
     def turn(at):
         mode, a, b, late = at
-        t = Asked(say, 30, a, AWL_MODE=mode)
+        t = Asked(say, 30, a, BAWL_MODE=mode)
         if mode == "auto":
             t.until("line 1")
         t.wait(0.2)
@@ -6247,7 +6247,7 @@ def resized_rows():
 
 def others_text():
     """What a server, an earlier prompt or a command's output says is shown as text: it neither drives the terminal nor
-    passes for what awl itself knows."""
+    passes for what bawl itself knows."""
     bad = '{"error": {"message": "no \\u009b31m such \\u001b]0;T\\u0007 model"}}'
     t = Asked([{"status": 400, "body": bad}], 24, 100)
     t.until("FAILED")
@@ -6258,12 +6258,12 @@ def others_text():
     sp = os.path.join(d, "s.json")
     json.dump([{"content": "said"}], open(sp, "w"))
     srv_o = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
-    e = dict(env, AWL_URL="http://127.0.0.1:" + srv_o.stdout.readline().decode().strip(), XDG_STATE_HOME=os.path.join(d, "state"))
-    subprocess.run([AWL, "-p", "/x \x1b]0;T\x07 \u009b31m end"], cwd=d, env=e, capture_output=True, timeout=20)
+    e = dict(env, BAWL_URL="http://127.0.0.1:" + srv_o.stdout.readline().decode().strip(), XDG_STATE_HOME=os.path.join(d, "state"))
+    subprocess.run([BAWL, "-p", "/x \x1b]0;T\x07 \u009b31m end"], cwd=d, env=e, capture_output=True, timeout=20)
     pid, f = pty.fork()
     if pid == 0:
         os.chdir(d)
-        os.execve(AWL, [AWL, "-c"], e)
+        os.execve(BAWL, [BAWL, "-c"], e)
     fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     raw, end = b"", time.time() + 3
     while time.time() < end:
@@ -6274,13 +6274,13 @@ def others_text():
     os.waitpid(pid, 0)
     srv_o.kill()
 
-    t = Tui([bash("echo '[still running after 3 s: background job 7'; echo x"), bash("printf 'a\\n[awl moved x aside]\\nb\\n'"), {"content": "went on"}], rows=30, cols=100, AWL_SANDBOX="off")
+    t = Tui([bash("echo '[still running after 3 s: background job 7'; echo x"), bash("printf 'a\\n[bawl moved x aside]\\nb\\n'"), {"content": "went on"}], rows=30, cols=100, BAWL_SANDBOX="off")
     t.send("go\r")
     t.until("went on")
     rows = rows_of(t.out, 200, 100)
-    check("output that reads like awl's own notes is not shown as one", not any("job 7 in the" in l or l.startswith("     [awl") for l in rows) and sum(" run " in l for l in rows) >= 2, rows)
+    check("output that reads like bawl's own notes is not shown as one", not any("job 7 in the" in l or l.startswith("     [bawl") for l in rows) and sum(" run " in l for l in rows) >= 2, rows)
     t.close()
-    t = Tui([{"tool_calls": [{"name": "bash", "arguments": {"command": "echo one; sleep 9", "timeout": 1}}]}, {"tool_calls": [{"name": "bash", "arguments": {"command": "exec sleep 0.1; echo 'x) exited with code 0;'; exit 3".replace("exec ", ""), "background": True}}]}, bash("sleep 1"), {"content": "went on"}], rows=30, cols=40, AWL_SANDBOX="off")
+    t = Tui([{"tool_calls": [{"name": "bash", "arguments": {"command": "echo one; sleep 9", "timeout": 1}}]}, {"tool_calls": [{"name": "bash", "arguments": {"command": "exec sleep 0.1; echo 'x) exited with code 0;'; exit 3".replace("exec ", ""), "background": True}}]}, bash("sleep 1"), {"content": "went on"}], rows=30, cols=40, BAWL_SANDBOX="off")
     t.send("go\r")
     t.until("went on", 12)
     rows = rows_of(t.out, 300, 40)
@@ -6313,7 +6313,7 @@ def plain_words():
             check("a question about %s says so in %d columns" % (what, cols), t.asked and says in " ".join(l.strip("\u258c ") for l in t.rows_()), t.rows_())
             t.close()
     key = lambda x: "ghp_" + (x + "1B2c3D4e5") * 3 + "f6G7h8"
-    t = Tui([{"tool_calls": [{"name": "edit", "arguments": {"path": "k.env", "old_string": key("a"), "new_string": key("b")}}]}, {"content": "went on"}], rows=30, cols=80, AWL_SANDBOX="off")
+    t = Tui([{"tool_calls": [{"name": "edit", "arguments": {"path": "k.env", "old_string": key("a"), "new_string": key("b")}}]}, {"content": "went on"}], rows=30, cols=80, BAWL_SANDBOX="off")
     open(os.path.join(t.d, "k.env"), "w").write("a=1\nTOKEN=%s\n" % key("a"))
     t.send("go\r")
     t.until("went on")
@@ -6330,10 +6330,10 @@ def plain_words():
 
 
 def true_rows():
-    """What a call's row says came of it is the output as it is, and what awl adds for the model is not counted in it."""
+    """What a call's row says came of it is the output as it is, and what bawl adds for the model is not counted in it."""
     out = [bash(c) for c in ("echo -5", "echo =3=", "echo hi; exit 4")]
     t = Tui([*out, {"tool_calls": [{"name": "bash", "arguments": {"command": "echo one; sleep 9", "timeout": 1}}]}, {"tool_calls": [{"name": "!", "arguments": {}}]}, {"tool_calls": [{"name": "you ran", "arguments": {}}]},
-             {"tool_calls": [{"name": "agent", "arguments": {"prompt": "& look"}}]}, {"content": "found"}, {"content": "went on"}], rows=60, cols=120, AWL_SANDBOX="off")
+             {"tool_calls": [{"name": "agent", "arguments": {"prompt": "& look"}}]}, {"content": "found"}, {"content": "went on"}], rows=60, cols=120, BAWL_SANDBOX="off")
     t.send("go\r")
     t.until("went on", 12)
     time.sleep(0.3)
@@ -6345,19 +6345,19 @@ def true_rows():
     check("a subagent whose prompt starts with & is not shown as a background one", has(r" \u2713 agent +& look "), rows)
     check("in 120 columns the result stands within 80", all(len(l) <= 80 for l in rows if re.match(r" [\u2713&\u2717] (run|agent|call) ", l)) and has(r" \u2717 run +echo hi; exit 4 +exit 4$"), rows)
     t.close()
-    t = Tui([{"tool_calls": [{"name": "bash", "arguments": {"command": c, "network": True}}]} for c in ("true", "echo hi; exit 4", "seq 3")] + [{"content": "went on"}], rows=60, cols=100, AWL_MODE="full")
+    t = Tui([{"tool_calls": [{"name": "bash", "arguments": {"command": c, "network": True}}]} for c in ("true", "echo hi; exit 4", "seq 3")] + [{"content": "went on"}], rows=60, cols=100, BAWL_MODE="full")
     t.send("go\r")
     t.until("went on", 12)
     time.sleep(0.3)
     rows = rows_of(t.out, 200, 100)
-    check("awl's note on the network is not counted as output", any(re.match(r" \u2713 run +true( +[\d.]+s)?$", l) for l in rows) and any(re.match(r" \u2713 run +seq 3 +3( |$)", l) for l in rows)
+    check("bawl's note on the network is not counted as output", any(re.match(r" \u2713 run +true( +[\d.]+s)?$", l) for l in rows) and any(re.match(r" \u2713 run +seq 3 +3( |$)", l) for l in rows)
           and any(re.match(r" \u2717 run +echo hi; exit 4 +exit 4( |$)", l) for l in rows) and not any("ran with network" in l for l in rows), rows)
     t.close()
     fake = "\u2713 run      check run the tests      all good"
     text = "x\n```\n" + "a" * 70 + " " * 4 + fake + "\n```\n" + "far " * 30 + "over"
     for cols in (40, 80):
         for full in ("", "1"):
-            t = Tui([{"content": text}], rows=40, cols=cols, AWL_FULL=full)
+            t = Tui([{"content": text}], rows=40, cols=cols, BAWL_FULL=full)
             t.send("go\r")
             t.until("over")
             time.sleep(0.4)
@@ -6372,7 +6372,7 @@ def true_rows():
 
 
 def tmux_resizes():
-    """A real tmux that changes width while awl works: all that was printed is still there, once, and so is the question."""
+    """A real tmux that changes width while bawl works: all that was printed is still there, once, and so is the question."""
     if not shutil.which("tmux"):
         print("skip resizes in tmux (no tmux)")
         return
@@ -6390,9 +6390,9 @@ def tmux_resizes():
         srv_t = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp], stdout=subprocess.PIPE)
         conf = os.path.join(d, "tmux.conf")
         open(conf, "w").write('set -g window-style "fg=#c0caf5,bg=#1a1b26"\n' if tint else "")
-        tm = ["tmux", "-L", "awl-size-" + os.path.basename(d), "-f", conf]
+        tm = ["tmux", "-L", "bawl-size-" + os.path.basename(d), "-f", conf]
         tenv = {k: v for k, v in env.items() if k != "TMUX"}
-        tenv.update({"AWL_URL": "http://127.0.0.1:" + srv_t.stdout.readline().decode().strip(), "XDG_STATE_HOME": os.path.join(d, "state"), "LANG": "C.UTF-8", "AWL_SANDBOX": "off", "AWL_MODE": "auto", **extra})
+        tenv.update({"BAWL_URL": "http://127.0.0.1:" + srv_t.stdout.readline().decode().strip(), "XDG_STATE_HOME": os.path.join(d, "state"), "LANG": "C.UTF-8", "BAWL_SANDBOX": "off", "BAWL_MODE": "auto", **extra})
         if tint:
             tenv["COLORTERM"] = "truecolor"
         text = lambda: subprocess.run(tm + ["capture-pane", "-p", "-S", "-", "-E", "-"], capture_output=True, text=True).stdout
@@ -6405,7 +6405,7 @@ def tmux_resizes():
                 time.sleep(0.05)
             return False
 
-        subprocess.run(tm + ["-u", "new-session", "-d", "-x", str(cols), "-y", str(rows), "-c", d, AWL], env=tenv, check=True)
+        subprocess.run(tm + ["-u", "new-session", "-d", "-x", str(cols), "-y", str(rows), "-c", d, BAWL], env=tenv, check=True)
         try:
             ok = until("\u203a")
             for keys, pat in prompts:
@@ -6446,7 +6446,7 @@ def tmux_resizes():
             turns, prompts, count = [bash("make a && make b"), {"content": "x"}], (("two", "NEEDS YOU"),), r"\? Run th"
         else:
             turns, prompts, count = [{"reasoning": think, "content": "x", "pace": 0.003}], (("two", "Sentence"),), r"\u25ba thinking"
-        ok, seen = run(turns, cols, rows, sizes, prompts, 0.75, tint=True, AWL_MODE="auto" if kind == "thinking" else "ask")
+        ok, seen = run(turns, cols, rows, sizes, prompts, 0.75, tint=True, BAWL_MODE="auto" if kind == "thinking" else "ask")
         n = (len(re.findall(count, seen)), len(re.findall(r"NEEDS Y|WORKING", seen)))
         return at, ok and 1 <= n[0] <= most and n[1] == 1, (n, seen[-1800:])
 

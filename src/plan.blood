@@ -1,6 +1,6 @@
-/// awl.plan: AWL_PLAN=on: a bash call may carry `then`, the commands the
+/// bawl.plan: BAWL_PLAN=on: a bash call may carry `then`, the commands the
 /// model already knows it will run next, each with a guard on the result of the command before it
-/// (an exit code, default 0, and optionally a text the output must contain). awl runs them in
+/// (an exit code, default 0, and optionally a text the output must contain). bawl runs them in
 /// order after the call, through the same bash tool, and stops at the first step whose guard does
 /// not hold. After HarnessMinusMinus (arXiv 2610.32813): guarded decision reuse and callback
 /// substitution; terminal steps only, a linear chain, at most 8 steps.
@@ -10,12 +10,12 @@
 /// - `Step`, `Raw`, `Parsed.bad` and `Parsed.steps` own their data.
 /// - `Raw.json_parse` / `List.json_parse` take the plan State (the unknown-key refusal is written
 ///   to `s.bad`), the scanner and the text.
-namespace awl.plan
+namespace bawl.plan
 
 pub const bad_cap: u64 = 200
 
 pub struct State {
-    /// AWL_PLAN (awl.main).
+    /// BAWL_PLAN (bawl.main).
     pub on: bool = false
     /// The refusal for an unknown step key.
     pub bad: Vec<u8>
@@ -34,7 +34,7 @@ pub struct Step {
 
 pub enum Parsed { none, bad(Vec<u8>), steps(Vec<Step>) }
 
-/// The bash tool's `then` property, spliced into its schema when AWL_PLAN=on (awl.tools.schema).
+/// The bash tool's `then` property, spliced into its schema when BAWL_PLAN=on (bawl.tools.schema).
 pub const schema_then: str = r#","then":{"type":"array","description":"commands to run after this one without another reply from you, in order: each runs only if the command before it exited with exit (default 0) and, with contains, printed that text; the first that does not stops the rest and you decide from its result. Only commands whose every word you know now; steps cannot ask for the network. At most 8; their results come back with this one's.","items":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer","description":"seconds"},"exit":{"type":"integer"},"contains":{"type":"string"}},"required":["command"]}}"#
 
 /// One step as the model wrote it: an object of command, timeout, exit and contains (any other
@@ -56,59 +56,59 @@ pub struct List { pub items: Vec<Raw> }
 pub const header_max: u64 = 2000
 
 // `text` is what `sc` scans.
-pub fn Raw.json_parse(mut s: State, mut sc: awl.js.Scanner, text: [u8]) -> Raw fails { awl.err.Err } {
+pub fn Raw.json_parse(mut s: State, mut sc: bawl.js.Scanner, text: [u8]) -> Raw fails { bawl.err.Err } {
     let r = Raw.init()
     match sc.peek_next_token_type(text)? {
         .string => {
-            r.command = awl.jint.Str.json_parse(mut sc, text)?.v
+            r.command = bawl.jint.Str.json_parse(mut sc, text)?.v
             return r
         },
         .object_begin => { let _ = sc.next(text)? },
-        _ => fail awl.err.Err { e: .UnexpectedToken },
+        _ => fail bawl.err.Err { e: .UnexpectedToken },
     }
     let val: Vec<u8> = []
     // for `next_field`, a string is the key and `}` the end, else UnexpectedToken
-    while awl.js.next_field(mut sc, text, mut val)? {
+    while bawl.js.next_field(mut sc, text, mut val)? {
         let key: [u8] = val
-        let optional = awl.bytes.eql(key, "timeout") || awl.bytes.eql(key, "exit") || awl.bytes.eql(key, "contains")
+        let optional = bawl.bytes.eql(key, "timeout") || bawl.bytes.eql(key, "exit") || bawl.bytes.eql(key, "contains")
         if optional && sc.peek_next_token_type(text)? == .null_ { // an optional field sent as null
             let _ = sc.next(text)?
             continue
         }
-        if awl.bytes.eql(key, "command") {
-            r.command = awl.jint.Str.json_parse(mut sc, text)?.v
-        } else if awl.bytes.eql(key, "timeout") {
-            r.timeout = .Some(awl.jint.Int.json_parse(mut sc, text, std.u32.MAX.to_u64())?.v.to_u32())
-        } else if awl.bytes.eql(key, "exit") {
-            r.exit = .Some(awl.jint.Int.json_parse(mut sc, text, std.u32.MAX.to_u64())?.v.to_u32())
-        } else if awl.bytes.eql(key, "contains") {
-            r.contains = awl.jint.Str.json_parse(mut sc, text)?.v
+        if bawl.bytes.eql(key, "command") {
+            r.command = bawl.jint.Str.json_parse(mut sc, text)?.v
+        } else if bawl.bytes.eql(key, "timeout") {
+            r.timeout = .Some(bawl.jint.Int.json_parse(mut sc, text, std.u32.MAX.to_u64())?.v.to_u32())
+        } else if bawl.bytes.eql(key, "exit") {
+            r.exit = .Some(bawl.jint.Int.json_parse(mut sc, text, std.u32.MAX.to_u64())?.v.to_u32())
+        } else if bawl.bytes.eql(key, "contains") {
+            r.contains = bawl.jint.Str.json_parse(mut sc, text)?.v
             r.has_contains = true
         } else {
             unknown(mut s, key)
-            fail awl.err.Err { e: .UnknownField }
+            fail bawl.err.Err { e: .UnknownField }
         }
     }
     r
 }
 
 // A string value is parsed again as a list of Raw (its own scanner).
-pub fn List.json_parse(mut s: State, mut sc: awl.js.Scanner, text: [u8]) -> List fails { awl.err.Err } {
+pub fn List.json_parse(mut s: State, mut sc: bawl.js.Scanner, text: [u8]) -> List fails { bawl.err.Err } {
     if sc.peek_next_token_type(text)? == .string {
-        let inner = awl.jint.Str.json_parse(mut sc, text)?.v
-        let sc2 = awl.js.Scanner.init_complete_input()
+        let inner = bawl.jint.Str.json_parse(mut sc, text)?.v
+        let sc2 = bawl.js.Scanner.init_complete_input()
         let items = raws(mut s, mut sc2, inner)?
-        awl.js.end_of_document(mut sc2, inner)?
+        bawl.js.end_of_document(mut sc2, inner)?
         return List { items: move items }
     }
     List { items: raws(mut s, mut sc, text)? }
 }
 
 /// A JSON list of Raw.
-priv fn raws(mut s: State, mut sc: awl.js.Scanner, text: [u8]) -> Vec<Raw> fails { awl.err.Err } {
+priv fn raws(mut s: State, mut sc: bawl.js.Scanner, text: [u8]) -> Vec<Raw> fails { bawl.err.Err } {
     let v: Vec<Raw> = []
-    awl.js.array_begin(mut sc, text)?
-    while awl.js.array_next(mut sc, text)? {
+    bawl.js.array_begin(mut sc, text)?
+    while bawl.js.array_next(mut sc, text)? {
         let it = Raw.json_parse(mut s, mut sc, text)?
         v.push(move it)
     }
@@ -120,30 +120,30 @@ priv fn raws(mut s: State, mut sc: awl.js.Scanner, text: [u8]) -> Vec<Raw> fails
 priv fn unknown(mut s: State, key: [u8]) {
     let head = b"a step has the key \""
     let tail = b"\", which steps do not take: their keys are command, timeout, exit and contains"
-    let k = awl.text.cut(key, bad_cap - head.len() - tail.len())
+    let k = bawl.text.cut(key, bad_cap - head.len() - tail.len())
     let bad: Vec<u8> = []
-    awl.bytes.append(mut bad, head)
+    bawl.bytes.append(mut bad, head)
     for c in k { bad.push(if c < 0x20 || c >= 0x7f { '?' } else { c }) }
-    awl.bytes.append(mut bad, tail)
+    bawl.bytes.append(mut bad, tail)
     s.bad = move bad
 }
 
 /// The typed parse of `parse`: struct { command: ?Str = null, then: ?List = null },
 /// unknown fields ignored. The command is "" when it is absent or null: `parse` reads both so.
 priv struct Args { pub command: Vec<u8>, pub then: Option<List> }
-priv fn args_of(mut s: State, args: [u8]) -> Args fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn args_of(mut s: State, args: [u8]) -> Args fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let key: Vec<u8> = []
     let seen: u64 = 0
     let r = Args { command: [], then: .None }
-    awl.js.object_begin(mut sc, args)?
-    while awl.js.next_field(mut sc, args, mut key)? {
-        if awl.bytes.eql(key, "command") {
-            awl.js.once(mut seen, 0)?
-            if !awl.js.parse_null(mut sc, args)? { r.command = awl.jint.Str.json_parse(mut sc, args)?.v }
-        } else if awl.bytes.eql(key, "then") {
-            awl.js.once(mut seen, 1)?
-            if !awl.js.parse_null(mut sc, args)? {
+    bawl.js.object_begin(mut sc, args)?
+    while bawl.js.next_field(mut sc, args, mut key)? {
+        if bawl.bytes.eql(key, "command") {
+            bawl.js.once(mut seen, 0)?
+            if !bawl.js.parse_null(mut sc, args)? { r.command = bawl.jint.Str.json_parse(mut sc, args)?.v }
+        } else if bawl.bytes.eql(key, "then") {
+            bawl.js.once(mut seen, 1)?
+            if !bawl.js.parse_null(mut sc, args)? {
                 let l = List.json_parse(mut s, mut sc, args)?
                 r.then = .Some(move l)
             }
@@ -151,7 +151,7 @@ priv fn args_of(mut s: State, args: [u8]) -> Args fails { awl.err.Err } {
             sc.skip_value(args)?
         }
     }
-    awl.js.end_of_document(mut sc, args)?
+    bawl.js.end_of_document(mut sc, args)?
     r
 }
 
@@ -168,12 +168,12 @@ pub fn parse(mut s: State, args: [u8]) -> Parsed {
     let l = p.then ?? return .none // null: a model that sends every optional parameter
     if l.items.len() == 0 { return .none }
     if l.items.len() > max_steps { return .bad(std.bytes.of_str("then has more than 8 steps; put the rest in a later call")) }
-    let root = awl.bytes.trim(p.command, " \t\r\n")
+    let root = bawl.bytes.trim(p.command, " \t\r\n")
     let into: Vec<Step> = []
     for i in 0..l.items.len() {
-        let cmd = awl.bytes.trim(l.items[i].command, " \t\r\n")
+        let cmd = bawl.bytes.trim(l.items[i].command, " \t\r\n")
         if cmd.len() == 0 { return .bad(std.bytes.of_str("a step's command is empty")) }
-        if awl.bytes.eql(cmd, root) { return .bad(std.bytes.of_str("a step repeats the command itself")) }
+        if bawl.bytes.eql(cmd, root) { return .bad(std.bytes.of_str("a step repeats the command itself")) }
         into.push(Step {
             command: l.items[i].command.clone(),
             timeout: l.items[i].timeout,
@@ -187,14 +187,14 @@ pub fn parse(mut s: State, args: [u8]) -> Parsed {
 
 /// Why step `s` may not run after a command that ended as `ran` and printed `text`, added to `why`;
 /// false (nothing added) when it may.
-pub fn refused(s: Step, ran: awl.summary.Ran, text: [u8], mut why: awl.buf.Buf) -> bool {
+pub fn refused(s: Step, ran: bawl.summary.Ran, text: [u8], mut why: bawl.buf.Buf) -> bool {
     match ran {
         .exited(code) => {
             if code != s.exit {
                 why.print("the command before it exited {d}, not {d}", [.U(code.to_u64()), .U(s.exit.to_u64())])
             } else if s.has_contains {
-                if awl.bytes.index_of(text, s.contains).is_some() { return false }
-                why.print("the output before it does not contain \"{s}\"", [.S(awl.text.cut(s.contains, 200))])
+                if bawl.bytes.index_of(text, s.contains).is_some() { return false }
+                why.print("the output before it does not contain \"{s}\"", [.S(bawl.text.cut(s.contains, 200))])
             } else {
                 return false
             }
@@ -208,12 +208,12 @@ pub fn refused(s: Step, ran: awl.summary.Ran, text: [u8], mut why: awl.buf.Buf) 
 }
 
 /// `args` without its top-level `then` member(s), in `out`; false (and `out` untouched) when it has none.
-pub fn strip(args: [u8], mut out: awl.buf.Buf) -> bool {
+pub fn strip(args: [u8], mut out: bawl.buf.Buf) -> bool {
     let span = member(args, "then") ?? return false
-    let cur = awl.buf.Buf.init(args.len() + 1)
+    let cur = bawl.buf.Buf.init(args.len() + 1)
     cur.add(args)
     loop {
-        let next = awl.buf.Buf.init(cur.len() + 1)
+        let next = bawl.buf.Buf.init(cur.len() + 1)
         next.add(cur.items()[0..span[0]])
         next.add(cur.items()[span[1]..])
         cur = move next
@@ -280,7 +280,7 @@ pub fn member(s: [u8], key: [u8]) -> Option<[u64; 2]> {
             }
             let j = i + 1
             while j < s.len() && ws(s[j]) { j += 1 }
-            if j >= s.len() || s[j] != ':' || !awl.bytes.eql(s[st + 1..i], key) {
+            if j >= s.len() || s[j] != ':' || !bawl.bytes.eql(s[st + 1..i], key) {
                 i += 1
                 continue
             }

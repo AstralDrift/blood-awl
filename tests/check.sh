@@ -1,7 +1,7 @@
 #!/bin/sh
-# Budget gate. Usage: tests/check.sh [path/to/awl]
+# Budget gate. Usage: tests/check.sh [path/to/bawl]
 set -eu
-B=${1:-blood-out/awl}
+B=${1:-blood-out/bawl}
 fail() { echo "CHECK FAIL: $*"; exit 1; }
 ok() { echo "ok  $*"; }
 
@@ -16,7 +16,7 @@ ok "static"
 ! grep -aq 'GNU C Library' "$B" || fail "linked with glibc, not musl"
 ok "musl"
 
-# awl ends on a fault with one line and exit 134, no stack trace: unwind tables would be dead bytes.
+# bawl ends on a fault with one line and exit 134, no stack trace: unwind tables would be dead bytes.
 if command -v readelf >/dev/null; then
   ! readelf -lW "$B" | grep -q GNU_EH_FRAME || fail "unwind tables (PT_GNU_EH_FRAME) in a release binary"
   ok "no unwind tables"
@@ -25,8 +25,8 @@ else
   echo "skip unwind tables (no readelf)"
 fi
 
-# Too little address space for what awl reserves at start: the binary's own segments (read from the
-# file) and 512 KB. The limit is set and awl started by one process, with no shell between: awl needs so
+# Too little address space for what bawl reserves at start: the binary's own segments (read from the
+# file) and 512 KB. The limit is set and bawl started by one process, with no shell between: bawl needs so
 # little that a shell cannot start under the same limit.
 out=$(python3 - "$B" <<'PY'
 import resource, struct, subprocess, sys
@@ -48,8 +48,8 @@ print(t >> 10, 128 - p.returncode if p.returncode < 0 else p.returncode, p.stder
 PY
 )
 case $out in
-*" 134 awl: panic: mmap") ok "out of memory: one line and exit 134" ;;
-*) fail "out of memory: limit in KB, exit, stderr: $out (want 134, 'awl: panic: mmap')" ;;
+*" 134 bawl: panic: mmap") ok "out of memory: one line and exit 134" ;;
+*) fail "out of memory: limit in KB, exit, stderr: $out (want 134, 'bawl: panic: mmap')" ;;
 esac
 
 idle=$("$B" --idle-rss)

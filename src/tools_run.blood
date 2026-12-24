@@ -1,40 +1,40 @@
-/// awl.tools: run_tool, the argument parsing and dispatch of every tool.
+/// bawl.tools: run_tool, the argument parsing and dispatch of every tool.
 /// Types and State: the header of src/tools.blood.
 ///
 /// - `run_tool` holds what stands before and after every call (the clean-up is the statements
 ///   after `dispatch`), with one function per tool; every way out of a tool's function returns
 ///   to `run_tool`.
-/// - Each tool's arguments are a struct and a parse function written with awl.js; any failure is
+/// - Each tool's arguments are a struct and a parse function written with bawl.js; any failure is
 ///   reported as bad arguments.
 /// - The bash arm's clean-up (`ro_once`, `net_once`, `undo.shellAfter()` unless tracked) stands
 ///   where it runs: after spawn failed, and at the end. Between them nothing else can fail.
-/// - A command is passed on up to its first NUL (`awl.os.cstr`).
+/// - A command is passed on up to its first NUL (`bawl.os.cstr`).
 /// - `have_said_to` + `said_to`, `summary.ran`, `ui.backgrounded` ...: fields of `a`.
-namespace awl.tools
+namespace bawl.tools
 
 // ---- the arguments of each tool ----
 
 /// A string or null.
-priv fn arg_str(mut sc: awl.js.Scanner, s: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
-    let x = awl.jint.Str.json_parse(mut sc, s)?
+priv fn arg_str(mut sc: bawl.js.Scanner, s: [u8]) -> Option<Vec<u8>> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
+    let x = bawl.jint.Str.json_parse(mut sc, s)?
     return .Some(move x.v)
 }
 
 /// A number or null; `max` is the largest one taken
-priv fn arg_int(mut sc: awl.js.Scanner, s: [u8], max: u64) -> Option<u64> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
-    let x = awl.jint.Int.json_parse(mut sc, s, max)?
+priv fn arg_int(mut sc: bawl.js.Scanner, s: [u8], max: u64) -> Option<u64> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
+    let x = bawl.jint.Int.json_parse(mut sc, s, max)?
     return .Some(x.v)
 }
 
 /// A list of strings, or null
-priv fn arg_strs(mut sc: awl.js.Scanner, s: [u8]) -> Option<Vec<Vec<u8>>> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
+priv fn arg_strs(mut sc: bawl.js.Scanner, s: [u8]) -> Option<Vec<Vec<u8>>> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
     let v: Vec<Vec<u8>> = []
-    awl.js.array_begin(mut sc, s)?
-    while awl.js.array_next(mut sc, s)? {
-        let x = awl.jint.Str.json_parse(mut sc, s)?
+    bawl.js.array_begin(mut sc, s)?
+    while bawl.js.array_next(mut sc, s)? {
+        let x = bawl.jint.Str.json_parse(mut sc, s)?
         v.push(move x.v)
     }
     return .Some(move v)
@@ -45,26 +45,26 @@ priv struct ReadArgs {
     pub offset: Option<u64> = .None
     pub limit: Option<u64> = .None
 }
-priv fn parse_read(s: [u8]) -> ReadArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_read(s: [u8]) -> ReadArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = ReadArgs { path: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "path") {
-            awl.js.once(mut seen, 0)?
-            p.path = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "offset") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "path") {
+            bawl.js.once(mut seen, 0)?
+            p.path = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "offset") {
+            bawl.js.once(mut seen, 1)?
             p.offset = arg_int(mut sc, s, std.u64.MAX)?
-        } else if awl.bytes.eql(key, "limit") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "limit") {
+            bawl.js.once(mut seen, 2)?
             p.limit = arg_int(mut sc, s, std.u64.MAX)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -72,23 +72,23 @@ priv struct WriteArgs {
     pub path: Vec<u8>
     pub content: Vec<u8>
 }
-priv fn parse_write(s: [u8]) -> WriteArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_write(s: [u8]) -> WriteArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = WriteArgs { path: [], content: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "path") {
-            awl.js.once(mut seen, 0)?
-            p.path = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "content") {
-            awl.js.once(mut seen, 1)?
-            p.content = awl.jint.Str.json_parse(mut sc, s)?.v
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "path") {
+            bawl.js.once(mut seen, 0)?
+            p.path = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "content") {
+            bawl.js.once(mut seen, 1)?
+            p.content = bawl.jint.Str.json_parse(mut sc, s)?.v
         } else { sc.skip_value(s)? }
     }
-    if seen & 3 != 3 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 3 != 3 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -98,27 +98,27 @@ priv struct EditItem {
     pub old: Option<Vec<u8>> = .None
     pub new: Option<Vec<u8>> = .None
 }
-priv fn parse_edit_items(mut sc: awl.js.Scanner, s: [u8]) -> Option<Vec<EditItem>> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
+priv fn parse_edit_items(mut sc: bawl.js.Scanner, s: [u8]) -> Option<Vec<EditItem>> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
     let v: Vec<EditItem> = []
-    awl.js.array_begin(mut sc, s)?
-    while awl.js.array_next(mut sc, s)? {
+    bawl.js.array_begin(mut sc, s)?
+    while bawl.js.array_next(mut sc, s)? {
         let e = EditItem {}
         let key: Vec<u8> = []
         let seen: u64 = 0
-        awl.js.object_begin(mut sc, s)?
-        while awl.js.next_field(mut sc, s, mut key)? {
-            if awl.bytes.eql(key, "old_string") {
-                awl.js.once(mut seen, 0)?
+        bawl.js.object_begin(mut sc, s)?
+        while bawl.js.next_field(mut sc, s, mut key)? {
+            if bawl.bytes.eql(key, "old_string") {
+                bawl.js.once(mut seen, 0)?
                 e.old_string = arg_str(mut sc, s)?
-            } else if awl.bytes.eql(key, "new_string") {
-                awl.js.once(mut seen, 1)?
+            } else if bawl.bytes.eql(key, "new_string") {
+                bawl.js.once(mut seen, 1)?
                 e.new_string = arg_str(mut sc, s)?
-            } else if awl.bytes.eql(key, "old") {
-                awl.js.once(mut seen, 2)?
+            } else if bawl.bytes.eql(key, "old") {
+                bawl.js.once(mut seen, 2)?
                 e.old = arg_str(mut sc, s)?
-            } else if awl.bytes.eql(key, "new") {
-                awl.js.once(mut seen, 3)?
+            } else if bawl.bytes.eql(key, "new") {
+                bawl.js.once(mut seen, 3)?
                 e.new = arg_str(mut sc, s)?
             } else { sc.skip_value(s)? }
         }
@@ -136,59 +136,59 @@ priv struct EditArgs {
     pub replace_all: bool = false
     pub edits: Option<Vec<EditItem>> = .None
 }
-priv fn parse_edit(s: [u8]) -> EditArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_edit(s: [u8]) -> EditArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = EditArgs { path: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "path") {
-            awl.js.once(mut seen, 0)?
-            p.path = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "old_string") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "path") {
+            bawl.js.once(mut seen, 0)?
+            p.path = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "old_string") {
+            bawl.js.once(mut seen, 1)?
             p.old_string = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "new_string") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "new_string") {
+            bawl.js.once(mut seen, 2)?
             p.new_string = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "old") {
-            awl.js.once(mut seen, 3)?
+        } else if bawl.bytes.eql(key, "old") {
+            bawl.js.once(mut seen, 3)?
             p.old = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "new") {
-            awl.js.once(mut seen, 4)?
+        } else if bawl.bytes.eql(key, "new") {
+            bawl.js.once(mut seen, 4)?
             p.new = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "replace_all") {
-            awl.js.once(mut seen, 5)?
-            p.replace_all = awl.js.parse_bool(mut sc, s)?
-        } else if awl.bytes.eql(key, "edits") {
-            awl.js.once(mut seen, 6)?
+        } else if bawl.bytes.eql(key, "replace_all") {
+            bawl.js.once(mut seen, 5)?
+            p.replace_all = bawl.js.parse_bool(mut sc, s)?
+        } else if bawl.bytes.eql(key, "edits") {
+            bawl.js.once(mut seen, 6)?
             p.edits = parse_edit_items(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
-priv fn parse_todo_items(mut sc: awl.js.Scanner, s: [u8]) -> Vec<TodoItem> fails { awl.err.Err } {
+priv fn parse_todo_items(mut sc: bawl.js.Scanner, s: [u8]) -> Vec<TodoItem> fails { bawl.err.Err } {
     let v: Vec<TodoItem> = []
-    awl.js.array_begin(mut sc, s)?
-    while awl.js.array_next(mut sc, s)? {
+    bawl.js.array_begin(mut sc, s)?
+    while bawl.js.array_next(mut sc, s)? {
         let it = TodoItem { text: [], status: std.bytes.of_str("pending") }
         let key: Vec<u8> = []
         let seen: u64 = 0
-        awl.js.object_begin(mut sc, s)?
-        while awl.js.next_field(mut sc, s, mut key)? {
-            if awl.bytes.eql(key, "text") {
-                awl.js.once(mut seen, 0)?
-                it.text = awl.jint.Str.json_parse(mut sc, s)?.v
-            } else if awl.bytes.eql(key, "status") {
-                awl.js.once(mut seen, 1)?
-                it.status = awl.jint.Str.json_parse(mut sc, s)?.v
+        bawl.js.object_begin(mut sc, s)?
+        while bawl.js.next_field(mut sc, s, mut key)? {
+            if bawl.bytes.eql(key, "text") {
+                bawl.js.once(mut seen, 0)?
+                it.text = bawl.jint.Str.json_parse(mut sc, s)?.v
+            } else if bawl.bytes.eql(key, "status") {
+                bawl.js.once(mut seen, 1)?
+                it.status = bawl.jint.Str.json_parse(mut sc, s)?.v
             } else { sc.skip_value(s)? }
         }
-        if seen & 1 == 0 { fail awl.err.Err { e: .MissingField } }
+        if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } }
         v.push(move it)
     }
     v
@@ -197,20 +197,20 @@ priv fn parse_todo_items(mut sc: awl.js.Scanner, s: [u8]) -> Vec<TodoItem> fails
 priv struct TodoArgs {
     pub items: Vec<TodoItem>
 }
-priv fn parse_todo(s: [u8]) -> TodoArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_todo(s: [u8]) -> TodoArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = TodoArgs { items: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "items") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "items") {
+            bawl.js.once(mut seen, 0)?
             p.items = parse_todo_items(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -220,29 +220,29 @@ priv struct BashArgs {
     pub background: bool = false
     pub network: bool = false
 }
-priv fn parse_bash(s: [u8]) -> BashArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_bash(s: [u8]) -> BashArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = BashArgs { command: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "command") {
-            awl.js.once(mut seen, 0)?
-            p.command = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "timeout") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "command") {
+            bawl.js.once(mut seen, 0)?
+            p.command = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "timeout") {
+            bawl.js.once(mut seen, 1)?
             p.timeout = arg_int(mut sc, s, std.u32.MAX.to_u64())?
-        } else if awl.bytes.eql(key, "background") {
-            awl.js.once(mut seen, 2)?
-            p.background = awl.js.parse_bool(mut sc, s)?
-        } else if awl.bytes.eql(key, "network") {
-            awl.js.once(mut seen, 3)?
-            p.network = awl.js.parse_bool(mut sc, s)?
+        } else if bawl.bytes.eql(key, "background") {
+            bawl.js.once(mut seen, 2)?
+            p.background = bawl.js.parse_bool(mut sc, s)?
+        } else if bawl.bytes.eql(key, "network") {
+            bawl.js.once(mut seen, 3)?
+            p.network = bawl.js.parse_bool(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -252,28 +252,28 @@ priv struct AgentCallArgs {
     pub background: bool = false
     pub stop: Option<u64> = .None
 }
-priv fn parse_agent(s: [u8]) -> AgentCallArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_agent(s: [u8]) -> AgentCallArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = AgentCallArgs {}
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "prompt") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "prompt") {
+            bawl.js.once(mut seen, 0)?
             p.prompt = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "session") {
-            awl.js.once(mut seen, 1)?
+        } else if bawl.bytes.eql(key, "session") {
+            bawl.js.once(mut seen, 1)?
             p.session = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "background") {
-            awl.js.once(mut seen, 2)?
-            p.background = awl.js.parse_bool(mut sc, s)?
-        } else if awl.bytes.eql(key, "stop") {
-            awl.js.once(mut seen, 3)?
+        } else if bawl.bytes.eql(key, "background") {
+            bawl.js.once(mut seen, 2)?
+            p.background = bawl.js.parse_bool(mut sc, s)?
+        } else if bawl.bytes.eql(key, "stop") {
+            bawl.js.once(mut seen, 3)?
             p.stop = arg_int(mut sc, s, std.u64.MAX)?
         } else { sc.skip_value(s)? }
     }
-    awl.js.end_of_document(mut sc, s)?
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -282,26 +282,26 @@ priv struct AdvisorArgs {
     pub files: Option<Vec<Vec<u8>>> = .None
     pub session: Option<Vec<u8>> = .None
 }
-priv fn parse_advisor(s: [u8]) -> AdvisorArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_advisor(s: [u8]) -> AdvisorArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = AdvisorArgs { question: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "question") {
-            awl.js.once(mut seen, 0)?
-            p.question = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "files") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "question") {
+            bawl.js.once(mut seen, 0)?
+            p.question = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "files") {
+            bawl.js.once(mut seen, 1)?
             p.files = arg_strs(mut sc, s)?
-        } else if awl.bytes.eql(key, "session") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "session") {
+            bawl.js.once(mut seen, 2)?
             p.session = arg_str(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
@@ -310,71 +310,71 @@ priv struct AgyArgs {
     pub conversation: Option<Vec<u8>> = .None
     pub model: Option<Vec<u8>> = .None
 }
-priv fn parse_agy(s: [u8]) -> AgyArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_agy(s: [u8]) -> AgyArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = AgyArgs { prompt: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "prompt") {
-            awl.js.once(mut seen, 0)?
-            p.prompt = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "conversation") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "prompt") {
+            bawl.js.once(mut seen, 0)?
+            p.prompt = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "conversation") {
+            bawl.js.once(mut seen, 1)?
             p.conversation = arg_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "model") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "model") {
+            bawl.js.once(mut seen, 2)?
             p.model = arg_str(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
 priv struct QuotaArgs {
     pub window: Option<Vec<u8>> = .None
 }
-priv fn parse_quota(s: [u8]) -> QuotaArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_quota(s: [u8]) -> QuotaArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = QuotaArgs {}
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "window") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "window") {
+            bawl.js.once(mut seen, 0)?
             p.window = arg_str(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    awl.js.end_of_document(mut sc, s)?
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
 priv struct FetchArgs {
     pub url: Vec<u8>
 }
-priv fn parse_fetch(s: [u8]) -> FetchArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_fetch(s: [u8]) -> FetchArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let p = FetchArgs { url: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "url") {
-            awl.js.once(mut seen, 0)?
-            p.url = awl.jint.Str.json_parse(mut sc, s)?.v
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "url") {
+            bawl.js.once(mut seen, 0)?
+            p.url = bawl.jint.Str.json_parse(mut sc, s)?.v
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 != 1 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 != 1 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     p
 }
 
 // ---- the calls ----
 
-priv fn run_tool(mut a: awl.app.App, name: [u8], args_in: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn run_tool(mut a: bawl.app.App, name: [u8], args_in: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     a.tools.verdict = Verdict {}
     a.tools.guard_ok = false
     a.summary.ran = .not_run
@@ -388,37 +388,37 @@ priv fn run_tool(mut a: awl.app.App, name: [u8], args_in: [u8], mut out: awl.buf
     r?
 }
 
-priv fn dispatch(mut a: awl.app.App, name: [u8], args_in: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn dispatch(mut a: bawl.app.App, name: [u8], args_in: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     // an MCP tool's file_path is its own name
-    if awl.bytes.eql(name, "read") { return call_read(mut a, name, aliased(args_in), mut out)? }
-    if awl.bytes.eql(name, "write") { return call_write(mut a, name, aliased(args_in), mut out)? }
-    if awl.bytes.eql(name, "edit") { return call_edit(mut a, name, aliased(args_in), mut out)? }
-    if awl.bytes.eql(name, "todo") { return call_todo(mut a, name, args_in, mut out)? }
-    if awl.bytes.eql(name, "bash") { return call_bash(mut a, name, aliased(args_in), mut out)? }
-    if awl.bytes.eql(name, "agent") && !a.tools.subagent { return call_agent(mut a, name, args_in, mut out)? }
-    if awl.bytes.eql(name, "advisor") && advisor_on(a) { return call_advisor(mut a, name, args_in, mut out)? }
-    if awl.bytes.eql(name, "agy") && !a.tools.subagent && a.agy.path.len() > 0 { return call_agy(mut a, name, args_in, mut out)? }
-    if awl.bytes.eql(name, "quota") && quota_on(a) { return call_quota(mut a, name, args_in, mut out)? }
-    if awl.bytes.eql(name, "fetch") { return call_fetch(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "read") { return call_read(mut a, name, aliased(args_in), mut out)? }
+    if bawl.bytes.eql(name, "write") { return call_write(mut a, name, aliased(args_in), mut out)? }
+    if bawl.bytes.eql(name, "edit") { return call_edit(mut a, name, aliased(args_in), mut out)? }
+    if bawl.bytes.eql(name, "todo") { return call_todo(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "bash") { return call_bash(mut a, name, aliased(args_in), mut out)? }
+    if bawl.bytes.eql(name, "agent") && !a.tools.subagent { return call_agent(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "advisor") && advisor_on(a) { return call_advisor(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "agy") && !a.tools.subagent && a.agy.path.len() > 0 { return call_agy(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "quota") && quota_on(a) { return call_quota(mut a, name, args_in, mut out)? }
+    if bawl.bytes.eql(name, "fetch") { return call_fetch(mut a, name, args_in, mut out)? }
     let r = Result.init(false)
-    if awl.mcp.tool(a, name) is .Some(i) {
+    if bawl.mcp.tool(a, name) is .Some(i) {
         sum(mut a, mut r, name, "{s}", [.S(args_in)])
         if !mcp_approved(mut a, name, args_in, mut out)? { return r }
-        awl.sandbox.acting(mut a)
-        r.ok = awl.mcp.call(mut a, i, args_in, mut out)?
+        bawl.sandbox.acting(mut a)
+        r.ok = bawl.mcp.call(mut a, i, args_in, mut out)?
         return r
     }
     out.print("unknown tool: {s}", [.S(name)])
     a.tools.verdict.status = .Some(.unknown)
     // grep and find were tools until 2026-12; a model may still call them from an old session
-    if awl.bytes.eql(name, "grep") || awl.bytes.eql(name, "find") { out.add(". Search with bash instead: grep -rn, rg or find.") } else { out.add(tool_list(a, a.tools.subagent)) }
-    if awl.bytes.eql(name, "agy") && !a.tools.subagent { out.add(" agy is not set up here: the user installs Antigravity's agy CLI (or sets AWL_AGY) and starts awl again.") }
-    if awl.bytes.index_of(name, "__") is .Some(_) { out.print(" MCP tools are offered only when their server started; {s}.", [.S(if a.mcp.off_why.len() > 0 { a.mcp.off_why } else { awl.bytes.b("the user's /mcp shows why one did not") })]) }
+    if bawl.bytes.eql(name, "grep") || bawl.bytes.eql(name, "find") { out.add(". Search with bash instead: grep -rn, rg or find.") } else { out.add(tool_list(a, a.tools.subagent)) }
+    if bawl.bytes.eql(name, "agy") && !a.tools.subagent { out.add(" agy is not set up here: the user installs Antigravity's agy CLI (or sets BAWL_AGY) and starts bawl again.") }
+    if bawl.bytes.index_of(name, "__") is .Some(_) { out.print(" MCP tools are offered only when their server started; {s}.", [.S(if a.mcp.off_why.len() > 0 { a.mcp.off_why } else { bawl.bytes.b("the user's /mcp shows why one did not") })]) }
     sum(mut a, mut r, name, "?", [])
     r
 }
 
-priv fn call_read(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_read(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_read(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     sum(mut a, mut r, name, "{s}", [.S(p.path)])
@@ -427,11 +427,11 @@ priv fn call_read(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.B
     r
 }
 
-priv fn call_write(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_write(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_write(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     let more: u64 = if p.content.len() > 0 && p.content[p.content.len() - 1] != '\n' { 1 } else { 0 }
-    sum(mut a, mut r, name, "{s} ({d} lines)", [.S(p.path), .U(awl.bytes.count(p.content, "\n") + more)])
+    sum(mut a, mut r, name, "{s} ({d} lines)", [.S(p.path), .U(bawl.bytes.count(p.content, "\n") + more)])
     if outside(mut a, p.path, mut out) { return r }
     let have_was = false 
     let was = Map { bytes: [] }
@@ -442,20 +442,20 @@ priv fn call_write(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.
             was = x
         }
     }
-    if shows_before(a, p.path) { awl.ui.diff(mut a, p.path, if have_was { .Some(was.bytes) } else { .None }, p.content, true) }
+    if shows_before(a, p.path) { bawl.ui.diff(mut a, p.path, if have_was { .Some(was.bytes) } else { .None }, p.content, true) }
     if guarded(mut a, name, p.path, mut out)? { return r }
     if !gate(mut a, name, true, p.path, mut out)? { return r }
     save(mut a, p.path)
     r.ok = write(mut a, p.path, [p.content], mut out)
     if r.ok { a.tools.files_changed.note(p.path) }
-    if r.ok { awl.ui.diff(mut a, p.path, if have_was { .Some(was.bytes) } else { .None }, p.content, false) }
+    if r.ok { bawl.ui.diff(mut a, p.path, if have_was { .Some(was.bytes) } else { .None }, p.content, false) }
     if r.ok { out.print("wrote {d} bytes to {s}", [.U(p.content.len()), .S(p.path)]) }
     r
 }
 
 priv fn first_of(x: Option<Vec<u8>>, y: Option<Vec<u8>>) -> Option<Vec<u8>> { if x is .Some(v) { .Some(v.clone()) } else { y.clone() } }
 
-priv fn call_edit(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_edit(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_edit(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     if outside(mut a, p.path, mut out) {
@@ -501,24 +501,24 @@ priv fn call_edit(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.B
     r
 }
 
-priv fn call_todo(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_todo(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_todo(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     let done: u64 = 0
-    for it in p.items { if awl.bytes.eql(it.status, "done") || awl.bytes.eql(it.status, "skip") { done += 1 } }
+    for it in p.items { if bawl.bytes.eql(it.status, "done") || bawl.bytes.eql(it.status, "skip") { done += 1 } }
     sum(mut a, mut r, name, "{d}/{d} done", [.U(done), .U(p.items.len())])
     r.ok = todo(p.items, mut out)
     if r.ok { r.open_items = .Some(p.items.len() - done) }
     r
 }
 
-priv fn call_bash(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_bash(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_bash(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     a.ui.backgrounded = p.background
     if p.background { sum(mut a, mut r, name, "&{s}", [.S(p.command)]) } else { sum(mut a, mut r, name, "{s}", [.S(p.command)]) }
     if p.network && a.sandbox.no_net {
-        out.add("not run: AWL_NETWORK=off: commands cannot use the network in this session, and nobody can approve it. Do without it: use what is installed and in the project.")
+        out.add("not run: BAWL_NETWORK=off: commands cannot use the network in this session, and nobody can approve it. Do without it: use what is installed and in the project.")
         refuse(mut a, .env)
         return r
     }
@@ -526,7 +526,7 @@ priv fn call_bash(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.B
     if online {
         if p.background {
             out.add("not run: a command with network cannot run in the background; run it in the foreground")
-            refuse(mut a, .awl)
+            refuse(mut a, .bawl)
             return r
         }
         if !network_approved(mut a, name, p.command, mut out)? { return r }
@@ -537,70 +537,70 @@ priv fn call_bash(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.B
         if !yes? { return r }
     }
     if a.tools.subagent && !a.sandbox.on { // nothing would keep the project read-only, and nobody approves each command
-        out.add("not run: a subagent runs commands only in the OS sandbox, which is off (AWL_SANDBOX=off). Use read.")
+        out.add("not run: a subagent runs commands only in the OS sandbox, which is off (BAWL_SANDBOX=off). Use read.")
         refuse(mut a, .env)
         return r
     }
     if !sandbox_ready(mut a, mut out) { return r }
     // Plan mode: files are read-only for commands too (a sandbox of its own, the project
-    // mounted read-only). Without the sandbox (AWL_SANDBOX=off) nothing can enforce that.
+    // mounted read-only). Without the sandbox (BAWL_SANDBOX=off) nothing can enforce that.
     let ro = a.tools.mode == .plan && a.sandbox.on
     if ro && p.background {
         out.add("not run: in plan mode a command runs with the project read-only and cannot stay in the background; run it in the foreground")
         refuse(mut a, .mode)
         return r
     }
-    let cmd = awl.os.cstr(p.command)
+    let cmd = bawl.os.cstr(p.command)
     // /undo of the turn puts back what its commands changed (only the TUI has /undo)
     let track = !ro && !a.ui.oneshot
-    // AWL_CHANGES=on: list files this command created, changed or deleted. Skip plan-mode
+    // BAWL_CHANGES=on: list files this command created, changed or deleted. Skip plan-mode
     // commands and background jobs, as /undo does. Under -p, snapshot only when the setting is on.
     let note = a.undo.changes_on && !ro && !p.background
-    if track { awl.undo.shell_before(mut a) } else if note { awl.undo.note_snap(mut a) }
+    if track { bawl.undo.shell_before(mut a) } else if note { bawl.undo.note_snap(mut a) }
     let before: [u8; 40] = [0; 40]
-    let have_before = note && awl.undo.copy_last(a, mut before)
+    let have_before = note && bawl.undo.copy_last(a, mut before)
     if p.background {
         r.ok = start_job(mut a, cmd, mut out)
         return r
     }
-    let av = awl.sys.Args.of(["/bin/bash", "-c"])
+    let av = bawl.sys.Args.of(["/bin/bash", "-c"])
     av.add(cmd)
     a.tools.net_once = online
     a.tools.verdict.network = online // the host network, for this command, by the user's yes
     a.tools.ro_once = ro
     let base = out.len()
-    // AWL_DEADLINE: no longer than the time left before the run's steps stop (at least 1 s); a command
+    // BAWL_DEADLINE: no longer than the time left before the run's steps stop (at least 1 s); a command
     // still running then goes to the background as at its own timeout
     let asked = (p.timeout ?? 120) * 1000
-    let t_ms = if awl.agent.time_left_ms(a) is .Some(left) { std.num.min(asked, std.num.max(left, 1000)) } else { asked }
+    let t_ms = if bawl.agent.time_left_ms(a) is .Some(left) { std.num.min(asked, std.num.max(left, 1000)) } else { asked }
     let ran = try spawn(mut a, av, t_ms, mut out, .bash, true, .None)
     if ran.is_err() {
         a.tools.ro_once = false
         a.tools.net_once = false
-        if track { awl.undo.shell_after(mut a) } // Cancel: still record the tree
+        if track { bawl.undo.shell_after(mut a) } // Cancel: still record the tree
     }
     r.ok = ran?
     let late = a.summary.ran is .background(_) || a.summary.ran == .timed_out
-    if t_ms < asked && late { tell(mut a, mut out, "\n[awl: that timeout was the time this run has left (AWL_DEADLINE), less a reserve for its final report]", []) }
+    if t_ms < asked && late { tell(mut a, mut out, "\n[bawl: that timeout was the time this run has left (BAWL_DEADLINE), less a reserve for its final report]", []) }
     // git that changes AGENTS.md or skills (a reset, checkout, pull) stops on the guard
-    let git = !ro && awl.bytes.index_of(p.command, "git ") is .Some(_)
+    let git = !ro && bawl.bytes.index_of(p.command, "git ") is .Some(_)
     let stopped = sweep_guarded(mut a, mut out, true, git) || blocked_guarded(a, out.items()[base..])
     if stopped && git { guarded_hint(mut a, mut out, p.command) }
     if online { out.add(if a.tools.mode == .full { "\n[ran with network, allowed by full access mode]" } else { "\n[ran with network, approved by the user for this command only]" }) }
-    if track { awl.undo.shell_after(mut a) } else if have_before { awl.undo.note_snap(mut a) }
+    if track { bawl.undo.shell_after(mut a) } else if have_before { bawl.undo.note_snap(mut a) }
     if have_before {
         let after: [u8; 40] = [0; 40]
         a.tools.changes_at = .Some(out.len())
-        if awl.undo.copy_last(a, mut after) { awl.undo.append_changes(mut a, mut out, before, after, had_read) }
+        if bawl.undo.copy_last(a, mut after) { bawl.undo.append_changes(mut a, mut out, before, after, had_read) }
     }
     a.tools.ro_once = false
     a.tools.net_once = false
     r
 }
 
-priv fn call_agent(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_agent(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
-    let turn_t0 = awl.sys.now_ns()
+    let turn_t0 = bawl.sys.now_ns()
     let p = parse_agent(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     if p.stop is .Some(id) {
         sum(mut a, mut r, name, "stop {d}", [.U(id)])
@@ -624,16 +624,16 @@ priv fn call_agent(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.
         r.ok = keep_bg(mut a, mut s, prompt, mut out)
         return r
     }
-    if s.t0 < turn_t0 { a.tools.verdict.early_ms = .Some((turn_t0 - s.t0) / awl.sys.ns_per_ms) }
+    if s.t0 < turn_t0 { a.tools.verdict.early_ms = .Some((turn_t0 - s.t0) / bawl.sys.ns_per_ms) }
     r.ok = spawn_sub(mut a, mut s, mut out)?
     r
 }
 
 /// Wait for a subagent, then end_sub.
-priv fn spawn_sub(mut a: awl.app.App, mut s: Sub, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    let ran = try spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))
+priv fn spawn_sub(mut a: bawl.app.App, mut s: Sub, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
+    let ran = try spawn(mut a, bawl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))
     if ran.is_err() {
-        let none = awl.buf.Buf.init(0)
+        let none = bawl.buf.Buf.init(0)
         end_sub(mut a, mut s, mut none, false)
     }
     let ok = ran?
@@ -641,11 +641,11 @@ priv fn spawn_sub(mut a: awl.app.App, mut s: Sub, mut out: awl.buf.Buf) -> bool 
     ok
 }
 
-priv fn call_advisor(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_advisor(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_advisor(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     sum(mut a, mut r, name, "{s}", [.S(p.question)])
-    if awl.bytes.trim(p.question, " \t\r\n").len() == 0 {
+    if bawl.bytes.trim(p.question, " \t\r\n").len() == 0 {
         out.add("not run: the question is empty; put the goal, what you did and what you are unsure of in it")
         a.tools.verdict.status = .Some(.invalid)
         return r
@@ -656,7 +656,7 @@ priv fn call_advisor(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.bu
         return r
     }
     if a.tools.advisor.used >= a.tools.advisor.max {
-        out.print("not run: the advisor has answered {d} times for this prompt, the most it may (AWL_ADVISOR_MAX). Decide with what you have.", [.U(a.tools.advisor.max)])
+        out.print("not run: the advisor has answered {d} times for this prompt, the most it may (BAWL_ADVISOR_MAX). Decide with what you have.", [.U(a.tools.advisor.max)])
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
@@ -667,7 +667,7 @@ priv fn call_advisor(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.bu
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
-    let q = awl.buf.Buf.init(1 << 20)
+    let q = bawl.buf.Buf.init(1 << 20)
     advisor_prompt(mut a, p.question, p.files.clone() ?? Vec.new(), mut q)?
     a.tools.advisor.used += 1
     let s = start_sub(mut a, args, q.items(), sp, mut out, true, 1) ?? return r
@@ -676,85 +676,85 @@ priv fn call_advisor(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.bu
         r.ok = ok
         if !ok && s.err >= 0 { // the command failed: its stderr says why
             let eb: [u8; 4096] = [0; 4096]
-            let n = awl.os.L.pread(s.err, mut eb, 0)
+            let n = bawl.os.L.pread(s.err, mut eb, 0)
             if n > 0 {
-                out.add("\n[AWL_ADVISOR_CMD stderr]\n")
-                out.add(awl.bytes.trim_right(eb[0..n.to_u64()], "\n"))
+                out.add("\n[BAWL_ADVISOR_CMD stderr]\n")
+                out.add(bawl.bytes.trim_right(eb[0..n.to_u64()], "\n"))
             }
         }
         while out.len() > 0 && out.items()[out.len() - 1] == '\n' { out.truncate(out.len() - 1) } // a command's last newline
         out.print("\n[advisor: {d} of {d} calls left for this prompt]", [.U(a.tools.advisor.max - a.tools.advisor.used), .U(a.tools.advisor.max)])
     }
-    if s.err >= 0 { awl.sys.close(s.err) }
+    if s.err >= 0 { bawl.sys.close(s.err) }
     let _ = ran?
     r
 }
 
-priv fn call_agy(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_agy(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_agy(args) ?? return bad_args(mut a, mut out, name, args, mut r)
-    // The call's own model, else the session's (/agy model, AWL_AGY_MODEL); "" is agy's default.
-    let own = awl.bytes.trim(p.model.clone() ?? Vec.new(), " \t\r\n").to_vec()
-    let model = if own.len() > 0 { own.clone() } else { awl.agy.default_model(a).name }
+    // The call's own model, else the session's (/agy model, BAWL_AGY_MODEL); "" is agy's default.
+    let own = bawl.bytes.trim(p.model.clone() ?? Vec.new(), " \t\r\n").to_vec()
+    let model = if own.len() > 0 { own.clone() } else { bawl.agy.default_model(a).name }
     sum(mut a, mut r, name, "{s}{s}{s}", [.S(model), .S(if model.len() > 0 { ": " } else { "" }), .S(p.prompt)])
-    if awl.bytes.trim(p.prompt, " \t\r\n").len() == 0 || p.prompt.len() > awl.agy.max_prompt {
-        out.add(if p.prompt.len() > awl.agy.max_prompt { "not run: the prompt is over 100 KB; agy takes it as one argument. Shorten it, or write the details to a file in the project and name the file." } else { "not run: the prompt is empty; put the task and everything it needs in it" })
+    if bawl.bytes.trim(p.prompt, " \t\r\n").len() == 0 || p.prompt.len() > bawl.agy.max_prompt {
+        out.add(if p.prompt.len() > bawl.agy.max_prompt { "not run: the prompt is over 100 KB; agy takes it as one argument. Shorten it, or write the details to a file in the project and name the file." } else { "not run: the prompt is empty; put the task and everything it needs in it" })
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
     let conv = p.conversation.clone() ?? Vec.new()
-    if conv.len() > 0 && !awl.agy.valid_conversation(conv) {
+    if conv.len() > 0 && !bawl.agy.valid_conversation(conv) {
         out.add("not run: conversation must be the id an earlier agy result named (letters, digits, - _ . :)")
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
-    if own.len() > 0 && !awl.agy.valid_model(own) {
+    if own.len() > 0 && !bawl.agy.valid_model(own) {
         out.add("not run: model must be an agy model name (letters, digits, - _ . : /, not starting with -); `agy models` lists them. Leave it out for the session's default.")
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
     // The user's choice of model holds here, not only in the tool's description: the seat pays for it.
-    if own.len() > 0 && !awl.agy.may_run(a, own) {
+    if own.len() > 0 && !bawl.agy.may_run(a, own) {
         out.print("not run: the user did not set {s} for agy. A call may run on: ", [.S(own)])
-        awl.agy.add_allowed(a, mut out)
-        out.add(". Leave model out for the first; only the user can change this (/agy model, AWL_AGY_MODEL, AWL_AGY_MODELS).")
+        bawl.agy.add_allowed(a, mut out)
+        out.add(". Leave model out for the first; only the user can change this (/agy model, BAWL_AGY_MODEL, BAWL_AGY_MODELS).")
         refuse(mut a, .env)
         return r
     }
     // The approval shows the model the call runs on: it is what the seat is billed for.
-    let shown: Vec<u8> = if model.len() > 0 { awl.bytes.concat([model, ": ", p.prompt]) } else { p.prompt.clone() }
+    let shown: Vec<u8> = if model.len() > 0 { bawl.bytes.concat([model, ": ", p.prompt]) } else { p.prompt.clone() }
     if !gate(mut a, name, false, shown, mut out)? { return r }
     let c: Option<[u8]> = if conv.len() > 0 { .Some(conv) } else { .None }
     let m: Option<[u8]> = if own.len() > 0 { .Some(own) } else { .None }
-    let av = awl.agy.argv(a, p.prompt, c, m, a.tools.mode == .plan) ?? return bad_args(mut a, mut out, name, args, mut r)
+    let av = bawl.agy.argv(a, p.prompt, c, m, a.tools.mode == .plan) ?? return bad_args(mut a, mut out, name, args, mut r)
     r.ok = run_agy(mut a, av, model, mut out)?
     r
 }
 
-priv fn call_quota(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_quota(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     // Reads the user's own accounts with their own login and changes nothing: no approval. Its result
     // (the project's name and usage) goes to the model's server like any tool result.
     let r = Result.init(false)
     let p = parse_quota(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     let w_s = p.window.clone() ?? std.bytes.of_str("7d")
     sum(mut a, mut r, name, "{s}", [.S(w_s)])
-    let w = awl.quota.window_from_name(w_s) ?? {
+    let w = bawl.quota.window_from_name(w_s) ?? {
         out.add("not run: window is 24h, 7d or 30d")
         a.tools.verdict.status = .Some(.invalid)
         return r
     }
-    let ran = try awl.quota.panel(mut a, w, mut out)
+    let ran = try bawl.quota.panel(mut a, w, mut out)
     if ran.is_err() { out.add("[interrupted by user]") }
     r.ok = ran?
     r
 }
 
-priv fn call_fetch(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+priv fn call_fetch(mut a: bawl.app.App, name: [u8], args: [u8], mut out: bawl.buf.Buf) -> Result needs { bawl.os.Os } fails { bawl.err.Err } {
     let r = Result.init(false)
     let p = parse_fetch(args) ?? return bad_args(mut a, mut out, name, args, mut r)
     sum(mut a, mut r, name, "{s}", [.S(p.url)])
     if a.sandbox.no_net {
-        out.add("not run: AWL_NETWORK=off: nothing in this session can use the network, and nobody can approve it.")
+        out.add("not run: BAWL_NETWORK=off: nothing in this session can use the network, and nobody can approve it.")
         refuse(mut a, .env)
         return r
     }

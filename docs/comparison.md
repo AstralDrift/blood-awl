@@ -1,7 +1,10 @@
 # awl beside other harnesses
 
+These are results of [awl](https://github.com/AstralDrift/awl), the Zig program that Blood Awl began as. Blood Awl has not
+been measured this way yet.
+
 Two comparisons on one RTX 4090, and one of two awl prompts. awl solved no more tasks than the best
-of the others in either comparison. The README has the summary.
+of the others in either comparison. 
 
 ## Muse Glimmer 1.5 on one RTX 4090
 
@@ -75,7 +78,7 @@ One night, 2026-12-12 to 2026-12-13: the setup, every task, and what the traces 
   awl-lean, pi, opencode; round 2 ran awl-lean, pi, opencode, awl.
 - **Time** is the agent's run inside the task container. Installing the harness is not counted.
 
-The harness wrappers are in `arena/harbor/awl_agent.py` and the run script is `arena/tb.sh`.
+The harness wrappers are in `arena/harbor/bawl_agent.py` and the run script is `arena/tb.sh`.
 
 ## Totals
 
@@ -153,8 +156,8 @@ With the model served by Omarchy Local AI, from the repository root, once per ta
 
     TB_REASONING=medium TB_CTX=131072 TB_N=1 \
       TB_SET=temperature=1.0,top_p=1.0,top_k=0,min_p=0.0 \
-      arena/tb.sh awl $(arena/tb.sh --subset)
+      arena/tb.sh bawl $(arena/tb.sh --subset)
 
-Replace `awl` with `pi` or `opencode` for the others. `TB_PI_VERSION` and `TB_OC_VERSION` pin
+Replace `bawl` with `pi` or `opencode` for the others. `TB_PI_VERSION` and `TB_OC_VERSION` pin
 their versions. Defaults are 1.10.0 and 1.19.6. The night ran two rounds with
 `arena/overnight.sh` (`ROUNDS=2`). See [benchmarks.md](benchmarks.md) for the rest.

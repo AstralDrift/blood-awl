@@ -1,11 +1,11 @@
 #!/bin/bash
-# Dogfood: a harness works on the awl repo itself, through the arena proxy (OpenRouter by default).
-# Real backlog work doubles as a head-to-head: by default awl and pi each get the same task,
+# Dogfood: a harness works on the bawl repo itself, through the arena proxy (OpenRouter by default).
+# Real backlog work doubles as a head-to-head: by default bawl and pi each get the same task,
 # from the same commit, in separate clones.
 #
-#   arena/dogfood.sh NAME PROMPT_FILE [--h "awl pi"] [--base COMMIT] [--budget USD-per-harness]
+#   arena/dogfood.sh NAME PROMPT_FILE [--h "bawl pi"] [--base COMMIT] [--budget USD-per-harness]
 #
-# - Each harness works in a throwaway clone at /tmp/awl-dogfood/NAME-<harness> with no git remote,
+# - Each harness works in a throwaway clone at /tmp/bawl-dogfood/NAME-<harness> with no git remote,
 #   so nothing can be pushed. Changes stay uncommitted there for review.
 # - Every request is logged (tokens, cost) under arena/results/dogfood/NAME/<harness>/.
 # - The prompt should say what to change and which checks to run (./dev test / e2e / check).
@@ -13,7 +13,7 @@ set -eu
 NAME=$1
 PROMPT_FILE=$(readlink -f "$2")
 shift 2
-HARNESSES="awl pi"
+HARNESSES="bawl pi"
 BASE=HEAD
 BUDGET=0.25
 while [ $# -gt 0 ]; do
@@ -27,16 +27,16 @@ while [ $# -gt 0 ]; do
 done
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
-KEY=$HOME/.local/state/awl-arena/openrouter.key
+KEY=$HOME/.local/state/bawl-arena/openrouter.key
 MODEL=${DOGFOOD_MODEL:-deepseek/deepseek-v4.1-flash}
 PROVIDER=${DOGFOOD_PROVIDER:-coreweave,inference-net}
 BASE_SHA=$(git -C "$REPO" rev-parse "$BASE")
-(cd "$REPO" && ./dev build >/dev/null) # the awl doing the work = current main
+(cd "$REPO" && ./dev build >/dev/null) # the bawl doing the work = current main
 
 run() { # harness
-  local h=$1 wd=/tmp/awl-dogfood/$NAME-$1 out=$HERE/results/dogfood/$NAME/$1
+  local h=$1 wd=/tmp/bawl-dogfood/$NAME-$1 out=$HERE/results/dogfood/$NAME/$1
   [ -e "$wd" ] && { echo "dogfood: $wd exists; pick a new NAME or remove it"; return 2; }
-  mkdir -p /tmp/awl-dogfood "$out"
+  mkdir -p /tmp/bawl-dogfood "$out"
   git clone -q --no-hardlinks "$REPO" "$wd"
   git -C "$wd" checkout -q "$BASE_SHA"
   git -C "$wd" remote remove origin
@@ -60,9 +60,9 @@ run() { # harness
       [ -n "$last" ] && [ $((now - last)) -gt 300 ] && why="STALLED: no request for 300 s"
       if [ -n "$why" ]; then
         echo "dogfood: $h $why, stopping it" | tee -a "$out/summary.txt" >&2
-        pkill -INT -f "^$REPO/blood-out/awl --trust -p|^pi --provider omarchy-local" || true
+        pkill -INT -f "^$REPO/blood-out/bawl --trust -p|^pi --provider omarchy-local" || true
         sleep 5
-        pkill -KILL -f "^$REPO/blood-out/awl --trust -p|^pi --provider omarchy-local" || true
+        pkill -KILL -f "^$REPO/blood-out/bawl --trust -p|^pi --provider omarchy-local" || true
         break
       fi
       sleep 5
@@ -71,9 +71,9 @@ run() { # harness
   local guard=$! t0 rc
   t0=$(date +%s)
   set +e
-  if [ "$h" = awl ]; then
-    (cd "$wd" && XDG_STATE_HOME=$out/state AWL_URL=$url AWL_KEY=dogfood AWL_MODEL=$MODEL \
-      timeout 1800 "$REPO/blood-out/awl" --trust -p "$(cat "$PROMPT_FILE")" >"$out/answer.md" 2>"$out/log.txt" </dev/null)
+  if [ "$h" = bawl ]; then
+    (cd "$wd" && XDG_STATE_HOME=$out/state BAWL_URL=$url BAWL_KEY=dogfood BAWL_MODEL=$MODEL \
+      timeout 1800 "$REPO/blood-out/bawl" --trust -p "$(cat "$PROMPT_FILE")" >"$out/answer.md" 2>"$out/log.txt" </dev/null)
   else
     ARENA_CTX=262144 timeout 1800 "$HERE/adapters/$h.sh" "$wd" "$PROMPT_FILE" "$url" "$MODEL" >"$out/answer.md" 2>"$out/log.txt" </dev/null
   fi

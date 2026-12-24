@@ -1,23 +1,23 @@
-/// awl.image: images for the next user message: pasted from the clipboard (wl-paste, or xclip
+/// bawl.image: images for the next user message: pasted from the clipboard (wl-paste, or xclip
 /// under X11) or attached as @file, each held as a base64 data URL until the message is sent;
 /// and the images the model's `read` calls opened in a step.
 /// Tests in src/image_tests.blood.
-namespace awl.image
+namespace bawl.image
 
 /// Larger images are refused: a 4K screenshot is ~3 MB as PNG; servers cap a request at 20 MB or so.
 pub const max_bytes: u64 = 10485760
 pub const max_images: u64 = 8
 
-/// A data URL's bytes count as this many prompt bytes in awl's estimates (4 bytes ~ 1 token): about
+/// A data URL's bytes count as this many prompt bytes in bawl's estimates (4 bytes ~ 1 token): about
 /// 1500 tokens, what vision models charge for a screenshot. The base64 itself is never a token count.
 pub const est_bytes: u64 = 6000
 
-pub struct Pending { pub mime: str, pub url: awl.buf.Buf }
+pub struct Pending { pub mime: str, pub url: bawl.buf.Buf }
 
 priv const part_open: str = ",{\"type\":\"image_url\",\"image_url\":{\"url\":\""
 
 pub const unsure: str = " (if you see no image, the server dropped it: say so)"
-pub const no_vision: str = "this model cannot see images here (its server says so, or AWL_VISION=0)"
+pub const no_vision: str = "this model cannot see images here (its server says so, or BAWL_VISION=0)"
 pub const seen_prefix: str = "[Images from read: "
 /// How the message that carries only read's images starts.
 pub const seen_json: str = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Images from read: "
@@ -28,18 +28,18 @@ pub const max_request_bytes: u64 = 20971520
 pub struct State {
     /// At most max_images.
     pub pending: Vec<Pending>
-    /// AWL_VISION=0, or the server refused an image: `read` then attaches none.
+    /// BAWL_VISION=0, or the server refused an image: `read` then attaches none.
     pub vision: bool = true
     /// The server's model list says the model takes images. Else a server without vision may drop
     /// them without an error, so read's result hedges: `unsure`.
     pub listed: bool = false
     /// Images the model's `read` calls opened in this step, as image_url parts.
-    pub seen: awl.buf.Buf
-    pub seen_names: awl.buf.Buf
+    pub seen: bawl.buf.Buf
+    pub seen_names: bawl.buf.Buf
     pub n_seen: u64 = 0
 }
 pub fn new_state() -> State {
-    State { pending: [], seen: awl.buf.Buf.init(max_images * (max_bytes / 3 * 4 + 256)), seen_names: awl.buf.Buf.init(max_images * 4200) }
+    State { pending: [], seen: bawl.buf.Buf.init(max_images * (max_bytes / 3 * 4 + 256)), seen_names: bawl.buf.Buf.init(max_images * 4200) }
 }
 
 /// What `url_bytes` counts.
@@ -48,23 +48,23 @@ pub struct UrlBytes { pub bytes: u64 = 0, pub n: u64 = 0 }
 
 /// The type an image's first bytes say it is; .None if it is not one of the four that vision APIs take.
 pub fn mime_of(b: [u8]) -> Option<str> {
-    if awl.bytes.starts_with(b, b"\x89PNG\r\n\x1a\n") { return .Some("image/png") }
-    if awl.bytes.starts_with(b, b"\xff\xd8\xff") { return .Some("image/jpeg") }
-    if awl.bytes.starts_with(b, "GIF87a") || awl.bytes.starts_with(b, "GIF89a") { return .Some("image/gif") }
-    if b.len() >= 12 && awl.bytes.eql(b[0..4], "RIFF") && awl.bytes.eql(b[8..12], "WEBP") { return .Some("image/webp") }
+    if bawl.bytes.starts_with(b, b"\x89PNG\r\n\x1a\n") { return .Some("image/png") }
+    if bawl.bytes.starts_with(b, b"\xff\xd8\xff") { return .Some("image/jpeg") }
+    if bawl.bytes.starts_with(b, "GIF87a") || bawl.bytes.starts_with(b, "GIF89a") { return .Some("image/gif") }
+    if b.len() >= 12 && bawl.bytes.eql(b[0..4], "RIFF") && bawl.bytes.eql(b[8..12], "WEBP") { return .Some("image/webp") }
     return .None
 }
 
-pub fn count(a: awl.app.App) -> u64 { a.image.pending.len() }
+pub fn count(a: bawl.app.App) -> u64 { a.image.pending.len() }
 
 /// `bytes` in base64 onto the end of `out`, 48 KB at a time (a multiple of 3: no padding inside), so
 /// that no second copy of a whole image is made.
-priv fn add_base64(mut out: awl.buf.Buf, bytes: [u8]) {
+priv fn add_base64(mut out: bawl.buf.Buf, bytes: [u8]) {
     let i: u64 = 0
     while i < bytes.len() {
         let e = std.num.min(i + 49152, bytes.len())
-        let v: Vec<u8> = Vec.with_capacity(awl.bytes.base64_size(e - i))
-        awl.bytes.base64_encode(mut v, bytes[i..e])
+        let v: Vec<u8> = Vec.with_capacity(bawl.bytes.base64_size(e - i))
+        bawl.bytes.base64_encode(mut v, bytes[i..e])
         out.add(v)
         i = e
     }
@@ -72,11 +72,11 @@ priv fn add_base64(mut out: awl.buf.Buf, bytes: [u8]) {
 
 // Fails with NotImage, TooLarge, TooMany.
 /// Hold `bytes` for the next message; returns its number (from 1) for the `[image N]` marker.
-pub fn add(mut a: awl.app.App, bytes: [u8]) -> u64 fails { awl.err.Err } {
-    let mime = mime_of(bytes) ?? fail awl.err.Err { e: .NotImage }
-    if bytes.len() > max_bytes { fail awl.err.Err { e: .TooLarge } }
-    if a.image.pending.len() == max_images { fail awl.err.Err { e: .TooMany } }
-    let url = awl.buf.Buf.init(32 + awl.bytes.base64_size(bytes.len()))
+pub fn add(mut a: bawl.app.App, bytes: [u8]) -> u64 fails { bawl.err.Err } {
+    let mime = mime_of(bytes) ?? fail bawl.err.Err { e: .NotImage }
+    if bytes.len() > max_bytes { fail bawl.err.Err { e: .TooLarge } }
+    if a.image.pending.len() == max_images { fail bawl.err.Err { e: .TooMany } }
+    let url = bawl.buf.Buf.init(32 + bawl.bytes.base64_size(bytes.len()))
     url.print("data:{s};base64,", [.S(mime)])
     add_base64(mut url, bytes)
     a.image.pending.push(Pending { mime, url: move url })
@@ -84,13 +84,13 @@ pub fn add(mut a: awl.app.App, bytes: [u8]) -> u64 fails { awl.err.Err } {
 }
 
 /// Forget the held images (sent, or the draft was dropped).
-pub fn reset(mut a: awl.app.App) { a.image.pending = [] }
+pub fn reset(mut a: bawl.app.App) { a.image.pending = [] }
 
 // "[image N]" into `buf`; returns the length.
-pub fn marker(n: u64, mut buf: [u8]) -> u64 { awl.buf.buf_print(mut buf, "[image {d}]", [.U(n)]) ?? 0 }
+pub fn marker(n: u64, mut buf: [u8]) -> u64 { bawl.buf.buf_print(mut buf, "[image {d}]", [.U(n)]) ?? 0 }
 
 /// Bytes the image parts of `text`'s message will take: for sizing its buffer.
-pub fn parts_len(a: awl.app.App) -> u64 {
+pub fn parts_len(a: bawl.app.App) -> u64 {
     let n: u64 = 0
     for p in a.image.pending { n += p.url.len() + 64 }
     n
@@ -98,12 +98,12 @@ pub fn parts_len(a: awl.app.App) -> u64 {
 
 /// The held images whose marker is in `text`, as `,{"type":"image_url",...}` parts appended to `out`;
 /// then forgets them all. Returns how many were written.
-pub fn write_parts(mut a: awl.app.App, text: [u8], mut out: awl.buf.Buf) -> u64 {
+pub fn write_parts(mut a: bawl.app.App, text: [u8], mut out: bawl.buf.Buf) -> u64 {
     let k: u64 = 0
     for i in 0..a.image.pending.len() {
         let mb: [u8; 16] = [0; 16]
         let m = marker(i + 1, mut mb)
-        if awl.bytes.index_of(text, mb[0..m]) == .None { continue }
+        if bawl.bytes.index_of(text, mb[0..m]) == .None { continue }
         out.add(part_open)
         out.add(a.image.pending[i].url.items()) // base64 and a data: prefix: nothing to escape
         out.add("\"}}")
@@ -116,11 +116,11 @@ pub fn write_parts(mut a: awl.app.App, text: [u8], mut out: awl.buf.Buf) -> u64 
 // Fails with NotImage, TooLarge, TooMany, TooMuch.
 /// Hold image `bytes` (`name`: its file, a PDF page) for the user message after this step's results.
 /// TooMuch: the step's images would pass max_request_bytes, and the request could carry none of them.
-pub fn attach(mut a: awl.app.App, bytes: [u8], name: [u8]) fails { awl.err.Err } {
-    let mime = mime_of(bytes) ?? fail awl.err.Err { e: .NotImage }
-    if bytes.len() > max_bytes { fail awl.err.Err { e: .TooLarge } }
-    if a.image.n_seen == max_images { fail awl.err.Err { e: .TooMany } }
-    if a.image.seen.len() + awl.bytes.base64_size(bytes.len()) > max_request_bytes { fail awl.err.Err { e: .TooMuch } }
+pub fn attach(mut a: bawl.app.App, bytes: [u8], name: [u8]) fails { bawl.err.Err } {
+    let mime = mime_of(bytes) ?? fail bawl.err.Err { e: .NotImage }
+    if bytes.len() > max_bytes { fail bawl.err.Err { e: .TooLarge } }
+    if a.image.n_seen == max_images { fail bawl.err.Err { e: .TooMany } }
+    if a.image.seen.len() + bawl.bytes.base64_size(bytes.len()) > max_request_bytes { fail bawl.err.Err { e: .TooMuch } }
     a.image.seen.add(part_open)
     a.image.seen.print("data:{s};base64,", [.S(mime)])
     add_base64(mut a.image.seen, bytes)
@@ -130,36 +130,36 @@ pub fn attach(mut a: awl.app.App, bytes: [u8], name: [u8]) fails { awl.err.Err }
     a.image.n_seen += 1
 }
 
-pub fn seen_count(a: awl.app.App) -> u64 { a.image.n_seen }
+pub fn seen_count(a: bawl.app.App) -> u64 { a.image.n_seen }
 
 /// The user message that carries the held images (JSON, into `out`); then forgets them.
-pub fn take_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
+pub fn take_seen(mut a: bawl.app.App, mut out: bawl.buf.Buf) {
     out.add("{\"role\":\"user\",\"content\":[")
     write_seen(mut a, mut out)
     out.add("]}")
 }
 
 /// The held images as content parts (a text part naming them first), into `out`; then forgets them.
-pub fn write_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
+pub fn write_seen(mut a: bawl.app.App, mut out: bawl.buf.Buf) {
     out.add("{\"type\":\"text\",\"text\":")
-    let txt = awl.buf.Buf.init(a.image.seen_names.len() + 64)
+    let txt = bawl.buf.Buf.init(a.image.seen_names.len() + 64)
     seen_text(a, mut txt)
-    awl.buf.str_(mut out, txt.items())
+    bawl.buf.str_(mut out, txt.items())
     out.byte('}')
     out.add(a.image.seen.items())
     drop_seen(mut a)
 }
 
 /// The text of that message: which files the images are.
-pub fn seen_text(a: awl.app.App, mut out: awl.buf.Buf) {
+pub fn seen_text(a: bawl.app.App, mut out: bawl.buf.Buf) {
     out.add(seen_prefix)
     out.add(a.image.seen_names.items())
     out.byte(']')
 }
 
-pub fn seen_len(a: awl.app.App) -> u64 { a.image.seen.len() + a.image.seen_names.len() * 6 + 128 }
+pub fn seen_len(a: bawl.app.App) -> u64 { a.image.seen.len() + a.image.seen_names.len() * 6 + 128 }
 
-pub fn drop_seen(mut a: awl.app.App) {
+pub fn drop_seen(mut a: bawl.app.App) {
     a.image.seen.reset()
     a.image.seen_names.reset()
     a.image.n_seen = 0
@@ -167,11 +167,11 @@ pub fn drop_seen(mut a: awl.app.App) {
 
 /// `seen_msg` (a message with only read's images) and the user message `next` after it as one
 /// message, into `out`: next's text or parts first, then the images. False (nothing written) when
-/// seen_msg is not such a message or next is not a user message as awl writes them.
-pub fn merge(seen_msg: [u8], next: [u8], mut out: awl.buf.Buf) -> bool {
+/// seen_msg is not such a message or next is not a user message as bawl writes them.
+pub fn merge(seen_msg: [u8], next: [u8], mut out: bawl.buf.Buf) -> bool {
     let head: [u8] = "{\"role\":\"user\",\"content\":"
-    if !awl.bytes.starts_with(seen_msg, seen_json) || !awl.bytes.ends_with(seen_msg, "]}") { return false }
-    if !awl.bytes.starts_with(next, head) || !awl.bytes.ends_with(next, "}") { return false }
+    if !bawl.bytes.starts_with(seen_msg, seen_json) || !bawl.bytes.ends_with(seen_msg, "]}") { return false }
+    if !bawl.bytes.starts_with(next, head) || !bawl.bytes.ends_with(next, "}") { return false }
     let v = next[head.len()..next.len() - 1]
     if v.len() < 2 { return false }
     let text = v[0] == '"' && v[v.len() - 1] == '"'
@@ -191,21 +191,21 @@ pub fn merge(seen_msg: [u8], next: [u8], mut out: awl.buf.Buf) -> bool {
 
 /// The images part of a message merge() made, as a message of its own, into `out` (nothing for any
 /// other message).
-pub fn unmerge(m: [u8], mut out: awl.buf.Buf) {
+pub fn unmerge(m: [u8], mut out: bawl.buf.Buf) {
     let head: [u8] = "{\"role\":\"user\",\"content\":["
-    if !awl.bytes.starts_with(m, head) || awl.bytes.starts_with(m, seen_json) { return }
-    let at = awl.bytes.index_of(m, ",{\"type\":\"text\",\"text\":\"[Images from read: ") ?? return
+    if !bawl.bytes.starts_with(m, head) || bawl.bytes.starts_with(m, seen_json) { return }
+    let at = bawl.bytes.index_of(m, ",{\"type\":\"text\",\"text\":\"[Images from read: ") ?? return
     out.add(head)
     out.add(m[at + 1..])
 }
 
 /// Message `m` with each image part replaced by a text part saying `note` (plain text, no quotes or
 /// backslashes), appended to `out`. Returns how many it replaced.
-pub fn strip(m: [u8], note: [u8], mut out: awl.buf.Buf) -> u64 {
+pub fn strip(m: [u8], note: [u8], mut out: bawl.buf.Buf) -> u64 {
     let from: u64 = 0 // the rest is m[from..]
     let k: u64 = 0
-    while awl.bytes.index_of_pos(m, from, "{\"type\":\"image_url\"") is .Some(at) {
-        let close = awl.bytes.index_of_pos(m, at, "\"}}") ?? break
+    while bawl.bytes.index_of_pos(m, from, "{\"type\":\"image_url\"") is .Some(at) {
+        let close = bawl.bytes.index_of_pos(m, at, "\"}}") ?? break
         out.add(m[from..at])
         out.add("{\"type\":\"text\",\"text\":\"")
         out.add(note)
@@ -217,14 +217,14 @@ pub fn strip(m: [u8], note: [u8], mut out: awl.buf.Buf) -> u64 {
     k
 }
 
-/// The data URL bytes in one message's JSON (0 for most): what awl's byte-based estimates leave out.
+/// The data URL bytes in one message's JSON (0 for most): what bawl's byte-based estimates leave out.
 pub fn url_bytes(json: [u8]) -> UrlBytes {
     let r = UrlBytes {}
-    if !awl.bytes.starts_with(json, "{\"role\":\"user\",\"content\":[") { return r }
+    if !bawl.bytes.starts_with(json, "{\"role\":\"user\",\"content\":[") { return r }
     let i: u64 = 0
-    while awl.bytes.index_of_pos(json, i, "\"url\":\"data:") is .Some(at) {
+    while bawl.bytes.index_of_pos(json, i, "\"url\":\"data:") is .Some(at) {
         let s = at + 7
-        let e = awl.bytes.index_of_scalar_pos(json, s, '"') ?? break
+        let e = bawl.bytes.index_of_scalar_pos(json, s, '"') ?? break
         r.bytes += e - s
         r.n += 1
         i = e
@@ -235,18 +235,18 @@ pub fn url_bytes(json: [u8]) -> UrlBytes {
 // False: `why` says which.
 /// The image on the clipboard, read into `out` (Wayland: wl-paste; X11: xclip). False when there is
 /// none, or no tool to read it with; `why` then says which.
-pub fn clipboard(mut a: awl.app.App, mut out: awl.buf.Buf, mut why: Vec<u8>) -> bool needs { awl.os.Os } {
-    let wayland = awl.sys.getenv_in(a.sys.envp, "WAYLAND_DISPLAY") != .None
+pub fn clipboard(mut a: bawl.app.App, mut out: bawl.buf.Buf, mut why: Vec<u8>) -> bool needs { bawl.os.Os } {
+    let wayland = bawl.sys.getenv_in(a.sys.envp, "WAYLAND_DISPLAY") != .None
     let tool: str = if wayland { "wl-paste" } else { "xclip" }
     let pb: [u8; 4096] = [0; 4096]
-    // never PATH: a sandboxed command may write a project folder on it (awl.sys.system_tool)
-    let n = awl.sys.system_tool(a, tool, mut pb) ?? {
+    // never PATH: a sandboxed command may write a project folder on it (bawl.sys.system_tool)
+    let n = bawl.sys.system_tool(a, tool, mut pb) ?? {
         why = std.bytes.of_str(if wayland { "no wl-paste to read the clipboard (install wl-clipboard)" } else { "no xclip to read the clipboard (install xclip)" })
         return false
     }
     let exe = pb[0..n]
-    let types = awl.buf.Buf.init(65536)
-    let list = awl.sys.Args.new()
+    let types = bawl.buf.Buf.init(65536)
+    let list = bawl.sys.Args.new()
     list.add(exe)
     if wayland {
         list.add("--list-types")
@@ -268,7 +268,7 @@ pub fn clipboard(mut a: awl.app.App, mut out: awl.buf.Buf, mut why: Vec<u8>) -> 
         why = std.bytes.of_str("no image on the clipboard")
         return false
     }
-    let get_ = awl.sys.Args.new()
+    let get_ = bawl.sys.Args.new()
     get_.add(exe)
     if wayland {
         get_.add("--no-newline")
@@ -287,9 +287,9 @@ pub fn clipboard(mut a: awl.app.App, mut out: awl.buf.Buf, mut why: Vec<u8>) -> 
 }
 
 priv fn has_line(list: [u8], want: [u8]) -> bool {
-    let it = awl.bytes.tokenize_any("\r\n")
+    let it = bawl.bytes.tokenize_any("\r\n")
     while it.next(list) is .Some(l) {
-        if awl.bytes.eql(awl.bytes.trim(list[l.a..l.b], " \t"), want) { return true }
+        if bawl.bytes.eql(bawl.bytes.trim(list[l.a..l.b], " \t"), want) { return true }
     }
     false
 }
@@ -299,42 +299,42 @@ priv fn has_line(list: [u8], want: [u8]) -> bool {
 /// `in_fd`: its stdin (-1: /dev/null). `jail`: in the session sandbox (a PDF the model may have
 /// written goes through poppler there); else outside it (the user's own clipboard tool). `int`:
 /// Ctrl-C kills it (Cancel); the clipboard's 5 s leave Ctrl-C to the turn it would interrupt.
-pub fn capture(mut a: awl.app.App, argv: awl.sys.Args, in_fd: i32, jail: bool, int: bool, mut out: awl.buf.Buf, cap: u64, ms: u64) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    let p = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 { return false }
-    let pid = awl.os.L.fork()
+pub fn capture(mut a: bawl.app.App, argv: bawl.sys.Args, in_fd: i32, jail: bool, int: bool, mut out: bawl.buf.Buf, cap: u64, ms: u64) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
+    let p = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 { return false }
+    let pid = bawl.os.L.fork()
     if pid < 0 {
-        awl.sys.close(p.r)
-        awl.sys.close(p.w)
+        bawl.sys.close(p.r)
+        bawl.sys.close(p.w)
         return false
     }
     if pid == 0 {
-        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
-        let _ = awl.os.L.dup2(if in_fd >= 0 { in_fd } else { devnull }, 0)
-        let _ = awl.os.L.dup2(p.w, 1)
-        let _ = awl.os.L.dup2(devnull, 2)
-        awl.sys.unblock_all()
-        if jail { awl.sandbox.exec_in(a, argv, awl.sandbox.envp(a, a.sys.envp, 1024), "/", -1, false) }
-        let _ = awl.sys.execve(argv.get(0), argv, awl.sys.child_envp(a.sys.envp, 1024))
-        awl.os.L.exit_now(127)
+        let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
+        let _ = bawl.os.L.dup2(if in_fd >= 0 { in_fd } else { devnull }, 0)
+        let _ = bawl.os.L.dup2(p.w, 1)
+        let _ = bawl.os.L.dup2(devnull, 2)
+        bawl.sys.unblock_all()
+        if jail { bawl.sandbox.exec_in(a, argv, bawl.sandbox.envp(a, a.sys.envp, 1024), "/", -1, false) }
+        let _ = bawl.sys.execve(argv.get(0), argv, bawl.sys.child_envp(a.sys.envp, 1024))
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(p.w)
-    defer awl.sys.close(p.r)
-    let deadline = awl.sys.now_ns() + ms * awl.sys.ns_per_ms
+    bawl.sys.close(p.w)
+    defer bawl.sys.close(p.r)
+    let deadline = bawl.sys.now_ns() + ms * bawl.sys.ns_per_ms
     let ok = true
     let cancelled = false
     let chunk: Vec<u8> = Vec.filled(65536, 0)
     loop {
-        let now = awl.sys.now_ns()
+        let now = bawl.sys.now_ns()
         if now >= deadline {
             ok = false
             break
         }
-        let fds: [awl.os.PollFd; 2] = [
-            awl.os.PollFd.in_(p.r),
-            awl.os.PollFd.in_(if int { a.sys.sigfd } else { -1 }), // < 0: poll skips it
+        let fds: [bawl.os.PollFd; 2] = [
+            bawl.os.PollFd.in_(p.r),
+            bawl.os.PollFd.in_(if int { a.sys.sigfd } else { -1 }), // < 0: poll skips it
         ]
-        let r = try awl.sys.check32(awl.os.L.poll(mut fds, ((deadline - now) / awl.sys.ns_per_ms + 1).to_i32()))
+        let r = try bawl.sys.check32(bawl.os.L.poll(mut fds, ((deadline - now) / bawl.sys.ns_per_ms + 1).to_i32()))
         let n_ready = match r {
             .Ok(v) => v,
             .Err(x) => {
@@ -345,12 +345,12 @@ pub fn capture(mut a: awl.app.App, argv: awl.sys.Args, in_fd: i32, jail: bool, i
         }
         if n_ready == 0 { continue }
         if fds[1].revents != 0 {
-            awl.sys.drain_signals(mut a)
+            bawl.sys.drain_signals(mut a)
             ok = false
             cancelled = true
             break
         }
-        let n = awl.sys.read(p.r, mut chunk) ?? 0
+        let n = bawl.sys.read(p.r, mut chunk) ?? 0
         if n == 0 { break }
         if out.len() + n > cap {
             ok = false
@@ -358,10 +358,10 @@ pub fn capture(mut a: awl.app.App, argv: awl.sys.Args, in_fd: i32, jail: bool, i
         }
         out.add(chunk[0..n])
     }
-    if !ok { let _ = awl.os.L.kill(pid, awl.os.SIGKILL) }
-    // Not awl.sys.wait_pid: a wait that fails leaves the status 0 here, not -1.
+    if !ok { let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL) }
+    // Not bawl.sys.wait_pid: a wait that fails leaves the status 0 here, not -1.
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
-    if cancelled { fail awl.err.Err { e: .Cancel } }
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
+    if cancelled { fail bawl.err.Err { e: .Cancel } }
     ok && status == 0
 }

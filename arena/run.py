@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Arena runner: same model, same tasks, different harnesses.
 
-  arena/run.py t0                       # awl only, no GPU: budgets + e2e (seconds)
-  arena/run.py t1 [--h "awl pi" | --h all] [--repeat 1]   # default awl vs pi; all = + omp grok
+  arena/run.py t0                       # bawl only, no GPU: budgets + e2e (seconds)
+  arena/run.py t1 [--h "bawl pi" | --h all] [--repeat 1]   # default bawl vs pi; all = + omp grok
   arena/run.py t2 [--h ...] [--repeat 2] [--timeout 300] [--tasks a,b]
   arena/run.py t3 [...]                 # real coding/build tasks, 600 s timeout
   arena/run.py t4 [...]                 # long-horizon tasks (server, big log, migration, wrong fix, rules)
@@ -11,13 +11,13 @@
   arena/run.py t3 --upstream openrouter [--model deepseek/deepseek-v4.1-flash] [--provider P] [--budget 1.50]
   arena/run.py t4 --switch-after K --switch-to MODEL [--switch-upstream URL] [--switch-reasoning keep|drop]
 
---deadline M gives awl AWL_DEADLINE = the timeout less M seconds (M=10: 290 s of a 300 s timeout), so it is
+--deadline M gives bawl BAWL_DEADLINE = the timeout less M seconds (M=10: 290 s of a 300 s timeout), so it is
 told the time it has and writes its final report before the runner kills it. Off by default: an A/B of a
 deadline runs the same tier with and without it.
 
---upstream openrouter reads the key from ~/.local/state/awl-arena/openrouter.key (or
+--upstream openrouter reads the key from ~/.local/state/bawl-arena/openrouter.key (or
 OPENROUTER_API_KEY). --budget (USD, default 1.50 there) stops starting new runs once the
-proxy-recorded OpenRouter cost reaches it. Task workdirs live in /tmp/awl-arena/<ts>/, outside the
+proxy-recorded OpenRouter cost reaches it. Task workdirs live in /tmp/bawl-arena/<ts>/, outside the
 repo and home, so no harness picks up an unrelated AGENTS.md.
 
 A task is tasks/<name>/{prompt.txt, setup/, check.sh, solve.sh} plus an optional setup.sh
@@ -42,8 +42,8 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SANDBOX = "/tmp/awl-arena"
-OR_KEY = os.path.expanduser("~/.local/state/awl-arena/openrouter.key")
+SANDBOX = "/tmp/bawl-arena"
+OR_KEY = os.path.expanduser("~/.local/state/bawl-arena/openrouter.key")
 OR_MODEL = "deepseek/deepseek-v4.1-flash"
 REPO = os.path.dirname(ROOT)
 PAGE = os.sysconf("SC_PAGE_SIZE")
@@ -89,8 +89,8 @@ def check_openrouter_model(model):
 
 
 def version(h):
-    awl = [os.path.join(REPO, "blood-out/awl"), "--version"]
-    cmd = awl if h.startswith("awl") else [h, "--version"]
+    bawl = [os.path.join(REPO, "blood-out/bawl"), "--version"]
+    cmd = bawl if h.startswith("bawl") else [h, "--version"]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         return (out.stdout or out.stderr).strip().splitlines()[0][:80]
@@ -183,7 +183,7 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0):
     prompt = os.path.join(ROOT, "tasks", task, "prompt.txt")
     log = open(os.path.join(outdir, "logs", rid + ".log"), "w")
     t0 = time.time()
-    # Host harnesses (pi, opencode, omp, grok, awl) share the host network. Map GitHub and Hugging Face
+    # Host harnesses (pi, opencode, omp, grok, bawl) share the host network. Map GitHub and Hugging Face
     # to 127.0.0.1 for this process only. setup.sh and check.sh stay outside that map. The model proxy
     # stays on 127.0.0.1. A request to the raw IP is not stopped by a hosts-file map.
     p = subprocess.Popen([os.path.join(ROOT, "harbor", "host-egress.sh"),
@@ -281,10 +281,10 @@ def switch_cols(reqs, t0, harness):
         "cache_miss_before": misses(before), "cache_miss_after": misses(after),
         "refused_before": 0, "refused_after": 0, "next_after_refuse": [],
     }
-    if not str(harness).startswith("awl"):
+    if not str(harness).startswith("bawl"):
         return out
-    # awl adapter: XDG_STATE_HOME=$STATE/awl with STATE=~/.local/state/awl-arena
-    sdir = os.path.expanduser("~/.local/state/awl-arena/awl/awl/sessions")
+    # bawl adapter: XDG_STATE_HOME=$STATE/bawl with STATE=~/.local/state/bawl-arena
+    sdir = os.path.expanduser("~/.local/state/bawl-arena/bawl/bawl/sessions")
     newest, mt = None, t0 - 1
     if os.path.isdir(sdir):
         for name in os.listdir(sdir):
@@ -324,18 +324,18 @@ def main():
     if tier == "t0":
         rc = subprocess.run("./dev check && ./dev e2e", shell=True, cwd=REPO).returncode
         sys.exit(rc)
-    # Default: awl vs pi, the closest rival (cheapest comparison). --h all for a full baseline per new tier.
-    harnesses = arg("--h", "awl pi").split()
+    # Default: bawl vs pi, the closest rival (cheapest comparison). --h all for a full baseline per new tier.
+    harnesses = arg("--h", "bawl pi").split()
     if harnesses == ["all"]:
-        harnesses = "awl pi omp grok".split()
+        harnesses = "bawl pi omp grok".split()
     repeat = int(arg("--repeat", "1" if tier == "t1" else "2"))
     timeout = int(arg("--timeout", {"t5": "1200", "t6": "900", "t3": "600", "t4": "600"}.get(tier, "300")))
     tasks = arg("--tasks", "").split(",") if "--tasks" in sys.argv else tier_tasks(tier)
     upstream = arg("--upstream", "http://127.0.0.1:12434")
     env0 = tool_env()
-    deadline = arg("--deadline", "")  # margin in seconds: awl's AWL_DEADLINE is the timeout less it
+    deadline = arg("--deadline", "")  # margin in seconds: bawl's BAWL_DEADLINE is the timeout less it
     if deadline:
-        env0["AWL_DEADLINE"] = str(max(timeout - int(deadline), 1))
+        env0["BAWL_DEADLINE"] = str(max(timeout - int(deadline), 1))
     pargs = []
     provider = arg("--provider", "")
     if upstream == "openrouter":
@@ -367,12 +367,12 @@ def main():
             pargs += ["--switch-upstream", arg("--switch-upstream", "")]
         if arg("--switch-key-file", ""):
             pargs += ["--switch-key-file", arg("--switch-key-file", "")]
-        sr = arg("--switch-reasoning", os.environ.get("AWL_SWITCH_REASONING", "keep"))
+        sr = arg("--switch-reasoning", os.environ.get("BAWL_SWITCH_REASONING", "keep"))
         if sr not in ("keep", "drop"):
             sys.exit("ARENA: --switch-reasoning must be keep or drop")
         pargs += ["--switch-reasoning", sr]
         if sr == "drop":
-            env0["AWL_SWITCH_REASONING"] = "drop"
+            env0["BAWL_SWITCH_REASONING"] = "drop"
 
     ts = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}-{int(time.time() * 1000) % 1000:03d}"
     outdir = os.path.join(ROOT, "results", ts)
@@ -387,11 +387,11 @@ def main():
     results = os.path.join(ROOT, "results", ts + ".jsonl")
     meta = {"meta": True, "tier": tier, "model": model, "ts": ts, "upstream": upstream, "provider": provider,
             "ctx": int(env0["ARENA_CTX"]), "budget": budget, "keep_reasoning": "--keep-reasoning" in sys.argv,
-            "reasoning": reasoning, "set": sets, "deadline": env0.get("AWL_DEADLINE", ""), "recipe": arg("--recipe", ""),
-            "awl_reasoning": os.environ.get("AWL_REASONING", ""), "total": repeat * len(tasks) * len(harnesses), "versions": {h: version(h) for h in harnesses},
+            "reasoning": reasoning, "set": sets, "deadline": env0.get("BAWL_DEADLINE", ""), "recipe": arg("--recipe", ""),
+            "bawl_reasoning": os.environ.get("BAWL_REASONING", ""), "total": repeat * len(tasks) * len(harnesses), "versions": {h: version(h) for h in harnesses},
             "switch_after": arg("--switch-after", ""), "switch_to": arg("--switch-to", ""),
             "switch_upstream": arg("--switch-upstream", ""),
-            "switch_reasoning": arg("--switch-reasoning", os.environ.get("AWL_SWITCH_REASONING", "keep")) if "--switch-to" in sys.argv else ""}
+            "switch_reasoning": arg("--switch-reasoning", os.environ.get("BAWL_SWITCH_REASONING", "keep")) if "--switch-to" in sys.argv else ""}
     with open(results, "w") as f:
         f.write(json.dumps(meta) + "\n")
     print(f"arena {tier}: {len(tasks)} tasks x {len(harnesses)} harnesses x {repeat} on {model}")

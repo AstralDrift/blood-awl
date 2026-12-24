@@ -1,8 +1,8 @@
-/// awl.tui: the line editor. The struct, `Layout` and State are in src/tui.blood (read its header).
+/// bawl.tui: the line editor. The struct, `Layout` and State are in src/tui.blood (read its header).
 /// The editor is `a.tui.ed`; a method that needs the App is a free function `ed_xxx(mut a, ..)`, one
 /// that touches only the Editor stays a method (`a.tui.ed.insert(s)`: a `mut` method on a field
 /// persists). Tests: src/tui_editor_tests.blood, src/tui_editor_golden_tests.blood.
-namespace awl.tui
+namespace bawl.tui
 
 /// What one turn of `ed_read`'s loop came to: go on, or `read` returns this.
 priv enum Step { go, end(Option<Vec<u8>>) }
@@ -11,51 +11,51 @@ priv enum Step { go, end(Option<Vec<u8>>) }
 pub fn Editor.room(mut ed: Editor, n: u64) {
     if ed.text.len() >= n { return }
     let want = std.num.max(std.num.max(n, ed.text.len() * 2), 4096)
-    awl.bytes.bytes_at_least(mut ed.text, std.num.max(n, std.num.min(want, input_cap)))
+    bawl.bytes.bytes_at_least(mut ed.text, std.num.max(n, std.num.min(want, input_cap)))
 }
 
-/// awl.ui.rows_now caches (so `mut a`).
-priv fn ed_up_now(mut a: awl.app.App) -> u64 needs { awl.os.Os } {
-    let w = awl.sys.term_cols().to_u64()
+/// bawl.ui.rows_now caches (so `mut a`).
+priv fn ed_up_now(mut a: bawl.app.App) -> u64 needs { bawl.os.Os } {
+    let w = bawl.sys.term_cols().to_u64()
     if w >= a.tui.ed.drawn_w || a.tui.ed.row > a.tui.ed.above.len() { return a.tui.ed.row }
-    let n: u64 = if awl.ui.rows_now(mut a, w + 1, w) > 1 { a.tui.ed.at_col / std.num.max(w, 1) } else { 0 }
+    let n: u64 = if bawl.ui.rows_now(mut a, w + 1, w) > 1 { a.tui.ed.at_col / std.num.max(w, 1) } else { 0 }
     for i in 0..a.tui.ed.row {
         let c = a.tui.ed.above[i].to_u64()
-        n += awl.ui.rows_now(mut a, c, w)
+        n += bawl.ui.rows_now(mut a, c, w)
     }
-    std.num.min(n, awl.sys.term_rows().to_u64().saturating_sub(1))
+    std.num.min(n, bawl.sys.term_rows().to_u64().saturating_sub(1))
 }
 
 /// The next input byte; None: the terminal is gone, or background work woke the prompt.
-priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
+priv fn ed_byte(mut a: bawl.app.App) -> Option<u8> needs { bawl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n {
         // A Ctrl-C pressed just as a turn ended arrives as SIGINT: treat it as the key.
         if a.screen.on { // full screen: redraw when the window changes size
-            let size: [u16; 2] = [awl.sys.term_rows(), awl.sys.term_cols()]
+            let size: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
             loop {
-                let ready = awl.http.wait(mut a, awl.sys.stdin, 250) ?? return .Some(3)
+                let ready = bawl.http.wait(mut a, bawl.sys.stdin, 250) ?? return .Some(3)
                 if ready { break }
                 if ed_woken(mut a) { return .None }
-                awl.selcopy.expire(mut a)
-                a.sys.event_fd = awl.selcopy.poll_fd(a)
-                let now: [u16; 2] = [awl.sys.term_rows(), awl.sys.term_cols()]
+                bawl.selcopy.expire(mut a)
+                a.sys.event_fd = bawl.selcopy.poll_fd(a)
+                let now: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
                 let redraw = now[0] != size[0] || now[1] != size[1]
                 size = now
-                if !a.tui.modal && watching(mut a) && awl.sys.now_ns().saturating_sub(a.tui.last_poll) > awl.sys.ns_per_s { redraw = poll_agents(mut a) || redraw }
+                if !a.tui.modal && watching(mut a) && bawl.sys.now_ns().saturating_sub(a.tui.last_poll) > bawl.sys.ns_per_s { redraw = poll_agents(mut a) || redraw }
                 if redraw { full_draw(mut a) }
             }
         } else {
             loop {
                 let ms = ed_wait_ms(mut a)
-                let ready = awl.http.wait(mut a, awl.sys.stdin, ms) ?? return .Some(3)
+                let ready = bawl.http.wait(mut a, bawl.sys.stdin, ms) ?? return .Some(3)
                 if ready { break }
                 if a.tui.have_play {
                     owl_tick(mut a)
                     continue
                 }
                 if ed_woken(mut a) { return .None }
-                awl.selcopy.expire(mut a) // a selection still being read after 5 s is dropped
-                a.sys.event_fd = awl.selcopy.poll_fd(a)
+                bawl.selcopy.expire(mut a) // a selection still being read after 5 s is dropped
+                a.sys.event_fd = bawl.selcopy.poll_fd(a)
                 if a.tui.modal { continue }
                 // a background agent finished or needs an answer: a note above the prompt
                 ed_aside(mut a)
@@ -63,9 +63,9 @@ priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
                 ed_render(mut a)
             }
         }
-        if owl_due(a) != .None && !a.tui.modal && awl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns > a.tui.play.was { owl_tick(mut a) }
+        if owl_due(a) != .None && !a.tui.modal && bawl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns > a.tui.play.was { owl_tick(mut a) }
         let b = std.mem.take(mut a.tui.ed.in_)
-        awl.bytes.bytes_at_least(mut b, in_cap)
+        bawl.bytes.bytes_at_least(mut b, in_cap)
         let n = read_keys(mut a, mut b[0..in_cap]) ?? 0
         if n > 0 { keylog(mut a, b[0..n]) }
         a.tui.ed.in_ = move b
@@ -78,31 +78,31 @@ priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
 }
 
 /// How long ed_byte waits for a key before it looks at the rest.
-priv fn ed_wait_ms(mut a: awl.app.App) -> i32 needs { awl.os.Os } {
+priv fn ed_wait_ms(mut a: bawl.app.App) -> i32 needs { bawl.os.Os } {
     if owl_due(a) is .Some(ms) { return ms }
     if ed_wakeable(a) { return 500 }
-    if !a.tui.modal && (watching(mut a) || awl.sys.now_ns() < a.ui.sel_until) { return 1000 }
-    if awl.selcopy.busy(a) { return 1000 }
+    if !a.tui.modal && (watching(mut a) || bawl.sys.now_ns() < a.ui.sel_until) { return 1000 }
+    if bawl.selcopy.busy(a) { return 1000 }
     -1
 }
 
 /// At an empty prompt with background jobs or agents running, the wait wakes to look for one that finished.
-priv fn ed_wakeable(a: awl.app.App) -> bool {
-    a.tui.ed.len == 0 && !a.tui.modal && !a.tui.ed.pasting && awl.tools.jobs_running(a) > 0
+priv fn ed_wakeable(a: bawl.app.App) -> bool {
+    a.tui.ed.len == 0 && !a.tui.modal && !a.tui.ed.pasting && bawl.tools.jobs_running(a) > 0
 }
 
 /// One finished: its notice is in wake_note, and read() returns so the model hears it at once
 /// (a draft being typed keeps it for the next prompt instead, as agent.user does).
-priv fn ed_woken(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+priv fn ed_woken(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     if !ed_wakeable(a) { return false }
-    let o = std.mem.replace(mut a.tui.wake_note, awl.buf.Buf.init(0))
-    awl.tools.reap_jobs(mut a, mut o, false)
+    let o = std.mem.replace(mut a.tui.wake_note, bawl.buf.Buf.init(0))
+    bawl.tools.reap_jobs(mut a, mut o, false)
     a.tui.wake_note = move o
     a.tui.wake_note.len() > 0
 }
 
 /// See in_burst: more input is right behind the byte just read.
-priv fn ed_burst(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+priv fn ed_burst(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n && in_burst("", burst_ms) {
         let _ = ed_byte(mut a) ?? return false
         a.tui.ed.in_i -= 1
@@ -111,9 +111,9 @@ priv fn ed_burst(mut a: awl.app.App) -> bool needs { awl.os.Os } {
 }
 
 /// Next byte if one is already buffered or arrives within 30 ms (to split ESC from Alt-x).
-priv fn ed_peek_soon(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
+priv fn ed_peek_soon(mut a: bawl.app.App) -> Option<u8> needs { bawl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n {
-        let ready = awl.http.wait(mut a, awl.sys.stdin, 30) ?? false
+        let ready = bawl.http.wait(mut a, bawl.sys.stdin, 30) ?? false
         if !ready { return .None }
     }
     ed_byte(mut a)
@@ -122,7 +122,7 @@ priv fn ed_peek_soon(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
 /// One prompt: the line typed (owned; "" when background work woke
 /// the prompt). None: quit.
 // With ed_begin and ed_step
-priv fn ed_read(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn ed_read(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     ed_begin(mut a)
     loop {
         match ed_step(mut a) {
@@ -133,16 +133,16 @@ priv fn ed_read(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// What `read` does before its loop.
-priv fn ed_begin(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_begin(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.len = a.tui.ed.preset
     a.tui.ed.cur = a.tui.ed.preset
     a.tui.ed.preset = 0
     a.tui.ed.row = 0
     a.tui.ed.hpos = .None
     a.tui.ed.foot = true
-    awl.ui.theme_tick(mut a)
+    bawl.ui.theme_tick(mut a)
     a.tui.branch = git_branch(a)
-    if awl.sys.getenv_in(a.sys.envp, "AWL_STATUS") is .Some(v) {
+    if bawl.sys.getenv_in(a.sys.envp, "BAWL_STATUS") is .Some(v) {
         a.tui.status_items = v.to_vec()
         a.tui.has_status_items = true
     }
@@ -152,7 +152,7 @@ priv fn ed_begin(mut a: awl.app.App) needs { awl.os.Os } {
     if a.tui.have_play {
         let low = a.tui.play.low
         if play_up(mut a, low) != .None {
-            a.tui.play.t0 = awl.sys.now_ns()
+            a.tui.play.t0 = bawl.sys.now_ns()
             a.ui.scene = .TuiOwlEnd
         } else {
             a.tui.have_play = false
@@ -161,7 +161,7 @@ priv fn ed_begin(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// One turn of the loop in `read`.
-priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
+priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
     let c = ed_byte(mut a) ?? {
         if a.tui.wake_note.len() == 0 { return .end(.None) }
         ed_leave(mut a)
@@ -188,9 +188,9 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
             a.tui.ed.cur = a.tui.ed.len
             ed_leave(mut a)
             let t = a.tui.ed.typed().to_vec()
-            if awl.bytes.trim(t, " \n").len() > 0 {
+            if bawl.bytes.trim(t, " \n").len() > 0 {
                 hist_push(mut a.tui.ed.hist, t)
-                awl.session.append_history(a, t)
+                bawl.session.append_history(a, t)
             }
             return .end(.Some(move t))
         },
@@ -206,7 +206,7 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
                 a.tui.ed.ctrl_c = true
                 a.tui.ed.cur = 0
                 ed_leave(mut a)
-                awl.ui.note(mut a, "Ctrl-C again to quit", [])
+                bawl.ui.note(mut a, "Ctrl-C again to quit", [])
                 a.tui.ed.row = 0
             }
         },
@@ -240,10 +240,10 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
         7 => { ed_external_editor(mut a) }, // Ctrl-G
         20 => { // Ctrl-T: show or hide the model's checklist
             ed_aside(mut a)
-            if awl.ui.toggle_plan(mut a) {
-                if !awl.ui.show_plan(mut a) { awl.ui.note(mut a, "tasks shown while the model works (none yet)", []) }
+            if bawl.ui.toggle_plan(mut a) {
+                if !bawl.ui.show_plan(mut a) { bawl.ui.note(mut a, "tasks shown while the model works (none yet)", []) }
             } else {
-                awl.ui.note(mut a, "tasks hidden · Ctrl-T shows them", [])
+                bawl.ui.note(mut a, "tasks hidden · Ctrl-T shows them", [])
             }
         },
         22 => { // Ctrl-V: an image on the clipboard; text pastes with the terminal's own keys
@@ -254,12 +254,12 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
                 ed_aside(mut a)
             }
         },
-        16 => { // Ctrl-P: next favorite model (AWL_MODELS) or the model picker
+        16 => { // Ctrl-P: next favorite model (BAWL_MODELS) or the model picker
             ed_aside(mut a)
             cycle_model(mut a)
         },
         '\t' => { if ed_burst(mut a) { a.tui.ed.insert("\t") } else { ed_complete(mut a) } },
-        15 => { awl.ui.cycle_view(mut a) }, // Ctrl-O: how much of the work shows, now and in later turns (the status line names it)
+        15 => { bawl.ui.cycle_view(mut a) }, // Ctrl-O: how much of the work shows, now and in later turns (the status line names it)
         12 => { // Ctrl-L
             out(mut a, "\x1b[H\x1b[2J")
             a.tui.ed.up = false
@@ -278,7 +278,7 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
             if c >= 32 {
                 a.tui.ed.insert([c])
                 // take the rest of a UTF-8 sequence in one go
-                let n = awl.utf8.seq_len_or(c, 1)
+                let n = bawl.utf8.seq_len_or(c, 1)
                 for _ in 1..n {
                     let x = ed_byte(mut a) ?? 0
                     a.tui.ed.insert([x])
@@ -290,7 +290,7 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
     return .go
 }
 
-priv fn ed_escape(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_escape(mut a: bawl.app.App) needs { bawl.os.Os } {
     let c = ed_peek_soon(mut a) ?? {
         ed_lone_esc(mut a)
         return
@@ -304,38 +304,38 @@ priv fn ed_escape(mut a: awl.app.App) needs { awl.os.Os } {
     let n = read_seq(mut a, mut seq)
     let s = seq[0..n]
     if scroll_key(mut a, s) { return }
-    if awl.bytes.eql(s, "200~") {
+    if bawl.bytes.eql(s, "200~") {
         a.tui.ed.pasting = true
         a.tui.ed.dropped = 0
-    } else if awl.bytes.eql(s, "D") {
+    } else if bawl.bytes.eql(s, "D") {
         if a.tui.ed.len == 0 { ed_dashboard(mut a) } else { a.tui.ed.cur = a.tui.ed.prev(a.tui.ed.cur) }
-    } else if awl.bytes.eql(s, "C") {
+    } else if bawl.bytes.eql(s, "C") {
         a.tui.ed.cur = a.tui.ed.next(a.tui.ed.cur)
-    } else if awl.bytes.eql(s, "H") || awl.bytes.eql(s, "1~") {
+    } else if bawl.bytes.eql(s, "H") || bawl.bytes.eql(s, "1~") {
         a.tui.ed.cur = a.tui.ed.line_start()
-    } else if awl.bytes.eql(s, "F") || awl.bytes.eql(s, "4~") {
+    } else if bawl.bytes.eql(s, "F") || bawl.bytes.eql(s, "4~") {
         a.tui.ed.cur = a.tui.ed.line_end()
-    } else if awl.bytes.eql(s, "3~") {
+    } else if bawl.bytes.eql(s, "3~") {
         a.tui.ed.delete()
-    } else if awl.bytes.eql(s, "I") {
-        awl.agents.set_focused(mut a, true)
-    } else if awl.bytes.eql(s, "O") {
-        awl.agents.set_focused(mut a, false)
-    } else if awl.bytes.eql(s, "Z") {
+    } else if bawl.bytes.eql(s, "I") {
+        bawl.agents.set_focused(mut a, true)
+    } else if bawl.bytes.eql(s, "O") {
+        bawl.agents.set_focused(mut a, false)
+    } else if bawl.bytes.eql(s, "Z") {
         ed_aside(mut a)
         cycle_mode(mut a)
-    } else if awl.bytes.eql(s, "A") {
+    } else if bawl.bytes.eql(s, "A") {
         a.tui.ed.history(-1)
-    } else if awl.bytes.eql(s, "B") {
+    } else if bawl.bytes.eql(s, "B") {
         a.tui.ed.history(1)
     }
 }
 
 /// Esc at an empty prompt arms rewind (the status line says so); a second Esc opens it.
-priv fn ed_lone_esc(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_lone_esc(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.tui.ed.len > 0 { return }
-    let now = awl.sys.now_ns()
-    if a.tui.esc_armed != 0 && now.saturating_sub(a.tui.esc_armed) < 2 * awl.sys.ns_per_s {
+    let now = bawl.sys.now_ns()
+    if a.tui.esc_armed != 0 && now.saturating_sub(a.tui.esc_armed) < 2 * bawl.sys.ns_per_s {
         a.tui.esc_armed = 0
         ed_rewind(mut a)
         return
@@ -346,21 +346,21 @@ priv fn ed_lone_esc(mut a: awl.app.App) needs { awl.os.Os } {
 /// Esc Esc or /rewind: go back to before an earlier prompt of this conversation. The
 /// conversation as it was is kept as its own session; files changed since can be put
 /// back; the prompt returns to the input line, to edit and send again.
-priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_rewind(mut a: bawl.app.App) needs { bawl.os.Os } {
     let um: [u64; 512] = [0; 512]
-    let um_n = awl.agent.user_messages(a.agent, mut um)
+    let um_n = bawl.agent.user_messages(a.agent, mut um)
     if um_n == 0 {
-        awl.ui.note(mut a, "nothing to rewind yet", [])
+        bawl.ui.note(mut a, "nothing to rewind yet", [])
         return
     }
-    let text = awl.buf.Buf.init(1 << 20)
+    let text = bawl.buf.Buf.init(1 << 20)
     let ends: Vec<u64> = []
     let bb: Vec<u8> = Vec.filled(4 << 20, 0)
     for k in 0..um_n {
-        let tn = awl.agents.user_text(awl.agent.message(a.agent, um[um_n - 1 - k]), mut bb)
+        let tn = bawl.agents.user_text(bawl.agent.message(a.agent, um[um_n - 1 - k]), mut bb)
         let t = prompt_text(bb[0..tn])
-        let line = awl.bytes.trim(t[0..awl.bytes.index_of_scalar(t, '\n') ?? t.len()], " ")
-        text.print("{s}{s}", [.S(awl.fit.row(line, awl.sys.term_cols().to_u64().saturating_sub(20))), .S(if k == 0 { "  (last)" } else { "" })])
+        let line = bawl.bytes.trim(t[0..bawl.bytes.index_of_scalar(t, '\n') ?? t.len()], " ")
+        text.print("{s}{s}", [.S(bawl.fit.row(line, bawl.sys.term_cols().to_u64().saturating_sub(20))), .S(if k == 0 { "  (last)" } else { "" })])
         ends.push(text.len())
     }
     let names: Vec<Vec<u8>> = []
@@ -372,98 +372,98 @@ priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
     ed_aside(mut a)
     let k = pick(mut a, "rewind to before this prompt", names, "", PickOpts.init()) ?? return
     let i = um[um_n - 1 - k]
-    let turn = awl.agent.turn_from(a, i)
+    let turn = bawl.agent.turn_from(a, i)
     let put_back = false
-    if turn > 0 && awl.undo.newest(a) >= turn {
+    if turn > 0 && bawl.undo.newest(a) >= turn {
         let opts: Vec<Vec<u8>> = [
             std.bytes.of_str("conversation and files: put back the files changed since"),
             std.bytes.of_str("conversation only: files stay as they are now"),
         ]
         put_back = (pick(mut a, "rewind", opts, "", PickOpts.init()) ?? return) == 0
     }
-    let pn = awl.agents.user_text(awl.agent.message(a.agent, i), mut bb)
+    let pn = bawl.agents.user_text(bawl.agent.message(a.agent, i), mut bb)
     let ptext: Vec<u8> = prompt_text(bb[0..pn]).to_vec()
     // the conversation as it was stays, as its own session
     let old = a.session.path.clone()
     let tb: [u8; 160] = [0; 160]
     let sb: [u8; 16384] = [0; 16384]
-    let sp = awl.agents.title_of(a.redact.on, old, mut tb, mut sb)
+    let sp = bawl.agents.title_of(a.redact.on, old, mut tb, mut sb)
     let title: Vec<u8> = tb[sp.a..sp.b].to_vec()
-    if !awl.bytes.ends_with(title, "(before rewind)") {
+    if !bawl.bytes.ends_with(title, "(before rewind)") {
         let nb: [u8; 200] = [0; 200]
-        let n = awl.buf.buf_print(mut nb, "{s} (before rewind)", [.S(cut_cols(title, 150))]) ?? 0 // (0: it did not fit; never empty otherwise)
-        let _ = awl.agents.put_sidecar(old, ".title", if n > 0 { nb[0..n] } else { title[0..] })
+        let n = bawl.buf.buf_print(mut nb, "{s} (before rewind)", [.S(cut_cols(title, 150))]) ?? 0 // (0: it did not fit; never empty otherwise)
+        let _ = bawl.agents.put_sidecar(old, ".title", if n > 0 { nb[0..n] } else { title[0..] })
     }
-    awl.agent.restart_session_at(mut a, i)
-    awl.agent.rewind(mut a, i)
-    awl.ui.clear_plan(mut a)
+    bawl.agent.restart_session_at(mut a, i)
+    bawl.agent.rewind(mut a, i)
+    bawl.ui.clear_plan(mut a)
     if put_back {
-        let o = awl.buf.Buf.init(64 << 10)
-        let n = awl.tools.undo_from(mut a, turn, mut o)
-        awl.ui.note(mut a, "{s}put back {d} file{s}", [.S(o.items()), .U(n), .S(if n == 1 { "" } else { "s" })])
+        let o = bawl.buf.Buf.init(64 << 10)
+        let n = bawl.tools.undo_from(mut a, turn, mut o)
+        bawl.ui.note(mut a, "{s}put back {d} file{s}", [.S(o.items()), .U(n), .S(if n == 1 { "" } else { "s" })])
     } else if turn > 0 {
         a.agent.pending_note.add("[The user rewound the conversation to here. Files you changed after this point were kept as they are now; read before you edit.]")
     }
-    awl.ui.note(mut a, "rewound · the conversation before it is kept in ← as “{s} (before rewind)”", [.S(awl.fit.row(title, 40))])
-    a.tui.ed.set_text(awl.bytes.first(ptext, input_cap))
+    bawl.ui.note(mut a, "rewound · the conversation before it is kept in ← as “{s} (before rewind)”", [.S(bawl.fit.row(title, 40))])
+    a.tui.ed.set_text(bawl.bytes.first(ptext, input_cap))
     a.tui.ed.row = 0
     if a.screen.on { full_draw(mut a) }
 }
 
 /// Ctrl-G: write the prompt in $VISUAL / $EDITOR (vi if neither is set).
-priv fn ed_external_editor(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_external_editor(mut a: bawl.app.App) needs { bawl.os.Os } {
     // Where commands cannot reach it (a background job could swap a file in /tmp for a
     // link while the editor is open), created fresh and never through a link.
     let pb: [u8; 600] = [0; 600]
-    let path_n = awl.sandbox.scratch(a, mut pb, "prompt.md") ?? return
+    let path_n = bawl.sandbox.scratch(a, mut pb, "prompt.md") ?? return
     let path: Vec<u8> = pb[0..path_n].to_vec()
-    let pz = awl.sys.zs(path)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, pz, 0)
-    let f = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0o600) ?? {
-        awl.ui.note(mut a, "cannot write {s}", [.S(path)])
+    let pz = bawl.sys.zs(path)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, pz, 0)
+    let f = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0o600) ?? {
+        bawl.ui.note(mut a, "cannot write {s}", [.S(path)])
         return
     }
-    let _ = try awl.sys.write_all(f, a.tui.ed.typed())
-    awl.sys.close(f)
+    let _ = try bawl.sys.write_all(f, a.tui.ed.typed())
+    bawl.sys.close(f)
     ed_run_editor(mut a, path)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, pz, 0)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, pz, 0)
 }
 
 /// The rest of `externalEditor`: hand the terminal to the editor, take its file back.
-priv fn ed_run_editor(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
+priv fn ed_run_editor(mut a: bawl.app.App, path: [u8]) needs { bawl.os.Os } {
     ed_aside(mut a)
     // the editor gets the terminal as we found it
     out(mut a, "\x1b[?2004l\x1b[?1004l")
     if a.screen.on { out(mut a, mouse_off) }
-    if a.tui.have_orig { let _ = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCSETSW, mut a.tui.orig) }
+    if a.tui.have_orig { let _ = bawl.os.L.ioctl_termios(bawl.sys.stdin, bawl.os.TCSETSW, mut a.tui.orig) }
     let st: i32 = 0
-    let argv = awl.sys.Args.of(["/bin/sh", "-c", "exec $${VISUAL:-$${EDITOR:-vi}} \"$1\"", "sh"])
+    let argv = bawl.sys.Args.of(["/bin/sh", "-c", "exec $${VISUAL:-$${EDITOR:-vi}} \"$1\"", "sh"])
     argv.add(path)
-    let envp = awl.sys.child_envp(a.sys.envp, 1024)
-    let pid = awl.os.L.fork()
+    let envp = bawl.sys.child_envp(a.sys.envp, 1024)
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve("/bin/sh", argv, envp)
-        awl.os.L.exit_now(127)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve("/bin/sh", argv, envp)
+        bawl.os.L.exit_now(127)
     }
-    if pid > 0 { let _ = awl.os.L.wait4(pid, mut st, 0, 0) }
+    if pid > 0 { let _ = bawl.os.L.wait4(pid, mut st, 0, 0) }
     set_mode(mut a, false)
     out(mut a, "\x1b[?1004h")
     if a.screen.on { out(mut a, "\x1b[?1049h${mouse_on}") } // the editor may have left the alternate screen
     let code = (st.to_u32() >> 8) & 0xff
     if pid < 0 || code != 0 {
-        awl.ui.note(mut a, "the editor exited with {d}; the prompt is unchanged", [.U(code.to_u64())])
+        bawl.ui.note(mut a, "the editor exited with {d}; the prompt is unchanged", [.U(code.to_u64())])
     } else {
-        let g = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return
+        let g = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? return
         let n: u64 = 0
         while n < input_cap {
             let to = std.num.min(n + 65536, input_cap)
             a.tui.ed.room(to)
-            let r = awl.sys.read(g, mut a.tui.ed.text[n..to]) ?? break
+            let r = bawl.sys.read(g, mut a.tui.ed.text[n..to]) ?? break
             if r == 0 { break }
             n += r
         }
-        awl.sys.close(g)
+        bawl.sys.close(g)
         while n > 0 && (a.tui.ed.text[n - 1] == '\n' || a.tui.ed.text[n - 1] == ' ') { n -= 1 }
         a.tui.ed.len = n
         a.tui.ed.cur = n
@@ -473,41 +473,41 @@ priv fn ed_run_editor(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
 }
 
 /// ← at an empty prompt (or /agents): the agents & sessions view.
-priv fn ed_dashboard(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_dashboard(mut a: bawl.app.App) needs { bawl.os.Os } {
     ed_aside(mut a)
-    if !a.screen.on { awl.ui.gap(mut a) }
+    if !a.screen.on { bawl.ui.gap(mut a) }
     a.tui.modal = true
-    let act = awl.dash.run(mut a, dash_key)
+    let act = bawl.dash.run(mut a, dash_key)
     a.tui.modal = false
     ed_after_dash(mut a, move act)
 }
 
 /// What `dashboard` and `resumeDash` do once the view is closed.
-priv fn ed_after_dash(mut a: awl.app.App, move act: awl.dash.Action) needs { awl.os.Os } {
+priv fn ed_after_dash(mut a: bawl.app.App, move act: bawl.dash.Action) needs { bawl.os.Os } {
     match act {
         .close => {},
         .open(p) => { open_session(mut a, p) },
     }
-    a.tui.watch_until = awl.sys.now_ns() + 15 * awl.sys.ns_per_s // an agent may have been started
+    a.tui.watch_until = bawl.sys.now_ns() + 15 * bawl.sys.ns_per_s // an agent may have been started
     let _ = poll_agents_as(mut a, true)
     a.tui.ed.row = 0
     if a.screen.on { full_draw(mut a) }
 }
 
 /// The view opened during a turn is still up after it: keys now come the usual way.
-priv fn ed_resume_dash(mut a: awl.app.App) needs { awl.os.Os } {
-    let act = awl.dash.loop_(mut a, dash_key)
-    awl.dash.close(mut a)
+priv fn ed_resume_dash(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let act = bawl.dash.loop_(mut a, dash_key)
+    bawl.dash.close(mut a)
     a.tui.dash_busy = false
     a.tui.modal = false
-    awl.ui.hold(mut a, false)
+    bawl.ui.hold(mut a, false)
     ed_after_dash(mut a, move act)
 }
 
-priv fn ed_paste_end(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_paste_end(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.pasting = false
     if a.tui.ed.dropped > 0 {
-        awl.ui.note(mut a, "input limit reached: {d} KB of the paste were not added (limit {d} MB)", [.U((a.tui.ed.dropped + 1023) / 1024), .U(input_cap >> 20)])
+        bawl.ui.note(mut a, "input limit reached: {d} KB of the paste were not added (limit {d} MB)", [.U((a.tui.ed.dropped + 1023) / 1024), .U(input_cap >> 20)])
         a.tui.ed.dropped = 0
     }
 }
@@ -519,8 +519,8 @@ pub fn Editor.insert(mut ed: Editor, s: [u8]) {
         return
     }
     ed.room(ed.len + s.len())
-    awl.bytes.copy_within(mut ed.text, ed.cur + s.len(), ed.cur, ed.len - ed.cur)
-    awl.bytes.copy(mut ed.text[ed.cur..ed.cur + s.len()], s)
+    bawl.bytes.copy_within(mut ed.text, ed.cur + s.len(), ed.cur, ed.len - ed.cur)
+    bawl.bytes.copy(mut ed.text[ed.cur..ed.cur + s.len()], s)
     ed.len += s.len()
     ed.cur += s.len()
 }
@@ -531,13 +531,13 @@ pub fn Editor.typed(ed: Editor) -> [u8] { ed.text[0..ed.len] }
 /// `s` (at most input_cap bytes) is the text, the cursor at its end.
 pub fn Editor.set_text(mut ed: Editor, s: [u8]) {
     ed.room(s.len())
-    awl.bytes.copy(mut ed.text[0..s.len()], s)
+    bawl.bytes.copy(mut ed.text[0..s.len()], s)
     ed.len = s.len()
     ed.cur = s.len()
 }
 
 pub fn Editor.cut(mut ed: Editor, from: u64, to: u64) {
-    awl.bytes.copy_within(mut ed.text, from, to, ed.len - to)
+    bawl.bytes.copy_within(mut ed.text, from, to, ed.len - to)
     ed.len -= to - from
     ed.cur = from
 }
@@ -564,15 +564,15 @@ pub fn Editor.next(ed: Editor, i: u64) -> u64 {
 }
 
 pub fn Editor.line_start(ed: Editor) -> u64 {
-    if awl.bytes.last_index_of_scalar(ed.text[0..ed.cur], '\n') is .Some(i) { i + 1 } else { 0 }
+    if bawl.bytes.last_index_of_scalar(ed.text[0..ed.cur], '\n') is .Some(i) { i + 1 } else { 0 }
 }
 
 pub fn Editor.line_end(ed: Editor) -> u64 {
-    awl.bytes.index_of_scalar_pos(ed.text[0..ed.len], ed.cur, '\n') ?? ed.len
+    bawl.bytes.index_of_scalar_pos(ed.text[0..ed.len], ed.cur, '\n') ?? ed.len
 }
 
 /// Tab after `@part`: complete a file or directory name; list the choices when several.
-priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_complete(mut a: bawl.app.App) needs { bawl.os.Os } {
     let s = a.tui.ed.cur
     while s > 0 && a.tui.ed.text[s - 1] != ' ' && a.tui.ed.text[s - 1] != '\n' { s -= 1 }
     let word: Vec<u8> = a.tui.ed.text[s..a.tui.ed.cur].to_vec()
@@ -585,11 +585,11 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
         return
     }
     let p = word[1..]
-    let slash = awl.bytes.last_index_of_scalar(p, '/')
+    let slash = bawl.bytes.last_index_of_scalar(p, '/')
     let base_at: u64 = if slash is .Some(i) { i + 1 } else { 0 }
     let dir = p[0..base_at]
     let base = p[base_at..]
-    let dfd = awl.sys.open(if dir.len() > 0 { dir } else { awl.bytes.b(".") }, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? {
+    let dfd = bawl.sys.open(if dir.len() > 0 { dir } else { bawl.bytes.b(".") }, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? {
         if !ed_file_picker(mut a, s, p) { out(mut a, "\x07") }
         return
     }
@@ -600,26 +600,26 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
     let common: u64 = 0 // always starts the first match, so names[0..common]
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let name = awl.os.dirent_name(b, at)
-            if !awl.bytes.starts_with(name, base) || awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
+            off += bawl.os.dirent_reclen(b, at)
+            let name = bawl.os.dirent_name(b, at)
+            if !bawl.bytes.starts_with(name, base) || bawl.bytes.eql(name, ".") || bawl.bytes.eql(name, "..") { continue }
             if name[0] == '.' && (base.len() == 0 || base[0] != '.') { continue }
             if nn + name.len() + 1 > 4096 || count == 256 { continue }
-            awl.bytes.copy(mut names[nn..nn + name.len()], name)
+            bawl.bytes.copy(mut names[nn..nn + name.len()], name)
             nn += name.len()
-            names[nn] = if awl.os.dirent_type(b, at) == awl.os.DT_DIR { '/' } else { ' ' }
+            names[nn] = if bawl.os.dirent_type(b, at) == bawl.os.DT_DIR { '/' } else { ' ' }
             nn += 1
             common = if count == 0 { name.len() } else { common_len(names[0..common], name) }
             ends[count] = nn.to_u16()
             count += 1
         }
     }
-    awl.sys.close(dfd)
+    bawl.sys.close(dfd)
     if count == 0 {
         if !ed_file_picker(mut a, s, p) { out(mut a, "\x07") }
         return
@@ -635,10 +635,10 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
     }
     // several choices and nothing to add: pick from the project's files
     if ed_file_picker(mut a, s, p) { return }
-    if a.tui.ed.row > 0 { out(mut a, awl.buf.format("\x1b[{d}A", [.U(a.tui.ed.row)])) }
+    if a.tui.ed.row > 0 { out(mut a, bawl.buf.format("\x1b[{d}A", [.U(a.tui.ed.row)])) }
     out(mut a, "\r\x1b[J")
     a.tui.ed.row = 0
-    let list = awl.buf.Buf.init(nn * 2 + 64)
+    let list = bawl.buf.Buf.init(nn * 2 + 64)
     let from: u64 = 0
     for k in 0..count {
         let end = ends[k].to_u64()
@@ -651,23 +651,23 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
         list.add("  ")
         from = end
     }
-    awl.ui.note(mut a, "{s}", [.S(list.items())])
+    bawl.ui.note(mut a, "{s}", [.S(list.items())])
 }
 
 /// The project's files (fd), filtered by what follows the @; the choice replaces
 /// the word at `s`. False when fd is missing (the caller lists the folder instead).
-priv fn ed_file_picker(mut a: awl.app.App, s: u64, typed: [u8]) -> bool needs { awl.os.Os } {
-    let o = awl.buf.Buf.init(1 << 20)
-    if !awl.tools.list_files(mut a, mut o) { return false }
+priv fn ed_file_picker(mut a: bawl.app.App, s: u64, typed: [u8]) -> bool needs { bawl.os.Os } {
+    let o = bawl.buf.Buf.init(1 << 20)
+    if !bawl.tools.list_files(mut a, mut o) { return false }
     let al: Vec<Vec<u8>> = []
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(o.items()) is .Some(r) {
         let l = o.items()[r.a..r.b]
-        if l.len() == 0 || l[0] == '[' || awl.bytes.eql(l, "no files found") { continue }
+        if l.len() == 0 || l[0] == '[' || bawl.bytes.eql(l, "no files found") { continue }
         if al.len() == max_items { break }
-        al.push(if awl.bytes.starts_with(l, "./") { l[2..].to_vec() } else { l.to_vec() })
+        al.push(if bawl.bytes.starts_with(l, "./") { l[2..].to_vec() } else { l.to_vec() })
     }
-    let q: Vec<u8> = awl.bytes.first(typed, 128).to_vec()
+    let q: Vec<u8> = bawl.bytes.first(typed, 128).to_vec()
     ed_aside(mut a)
     let opts = PickOpts.init()
     opts.paths = true
@@ -681,24 +681,24 @@ priv fn ed_file_picker(mut a: awl.app.App, s: u64, typed: [u8]) -> bool needs { 
 }
 
 /// Tab after "/x" at the start: complete a command, or pick one.
-priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } {
+priv fn ed_complete_command(mut a: bawl.app.App, word: [u8]) needs { bawl.os.Os } {
     // the built-in commands, then prompt commands with their descriptions
-    let pl = awl.buf.Buf.init(1 << 16)
-    let root: Vec<u8> = awl.agent.project_root(a.session.start_cwd).to_vec()
-    awl.prompts.list(a, root, mut pl)
+    let pl = bawl.buf.Buf.init(1 << 16)
+    let root: Vec<u8> = bawl.agent.project_root(a.session.start_cwd).to_vec()
+    bawl.prompts.list(a, root, mut pl)
     let most = commands.len() + 128
     let names: Vec<Vec<u8>> = []
-    let lb = awl.buf.Buf.init(1 << 16)
+    let lb = bawl.buf.Buf.init(1 << 16)
     let ends: Vec<u64> = []
     for i in 0..commands.len() {
         names.push(std.bytes.of_str(cmd_name(i)))
         lb.print("{s:<12} {s}", [.S(cmd_name(i)), .S(cmd_desc(i))])
         ends.push(lb.len())
     }
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(pl.items()) is .Some(r) {
         let l = pl.items()[r.a..r.b]
-        let tab = awl.bytes.index_of_scalar(l, '\t') ?? continue
+        let tab = bawl.bytes.index_of_scalar(l, '\t') ?? continue
         if names.len() == most { break }
         names.push(l[0..tab].to_vec())
         lb.print("{s:<12} {s}", [.S(l[0..tab]), .S(l[tab + 1..])])
@@ -713,14 +713,14 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
     let only: u64 = 0
     let count: u64 = 0
     for i in 0..names.len() {
-        if awl.bytes.starts_with(names[i], word) {
+        if bawl.bytes.starts_with(names[i], word) {
             only = i
             count += 1
         }
     }
     let at = only
     if count != 1 {
-        let q: Vec<u8> = awl.bytes.first(word, 64).to_vec()
+        let q: Vec<u8> = bawl.bytes.first(word, 64).to_vec()
         ed_aside(mut a)
         let opts = PickOpts.init()
         opts.match_ = names.clone()
@@ -731,7 +731,7 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
     a.tui.ed.insert(names[at])
     let takes_arg = true // prompt commands take arguments
     for i in 0..commands.len() {
-        if awl.bytes.eql(cmd_name(i), names[at]) {
+        if bawl.bytes.eql(cmd_name(i), names[at]) {
             takes_arg = cmd_arg(i).len() > 0
             break
         }
@@ -746,16 +746,16 @@ priv fn common_len(x: [u8], y: [u8]) -> u64 {
 }
 
 /// Ctrl-R: the newest history entry containing what was typed; again for older ones.
-priv fn ed_search(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_search(mut a: bawl.app.App) needs { bawl.os.Os } {
     if !a.tui.ed.search_older() { out(mut a, "\x07") } // no older match
 }
 
 /// The part of `search` that needs only the editor; false: no older match.
 pub fn Editor.search_older(mut ed: Editor) -> bool {
     if ed.search_n == .None {
-        let q: Vec<u8> = awl.bytes.trim(ed.text[0..ed.len], " \n").to_vec()
+        let q: Vec<u8> = bawl.bytes.trim(ed.text[0..ed.len], " \n").to_vec()
         let k = std.num.min(q.len(), 256)
-        awl.bytes.copy(mut ed.search_q[0..k], q[0..k])
+        bawl.bytes.copy(mut ed.search_q[0..k], q[0..k])
         ed.search_n = .Some(k)
         ed.search_pos = ed.hist.len()
     }
@@ -763,10 +763,10 @@ pub fn Editor.search_older(mut ed: Editor) -> bool {
     let end = ed.search_pos // entries are "text\0"; walk back from `end`
     while end > 0 {
         let stop = end - 1 // the 0 ending this entry
-        let start: u64 = if awl.bytes.last_index_of_scalar(ed.hist.items()[0..stop], 0) is .Some(i) { i + 1 } else { 0 }
+        let start: u64 = if bawl.bytes.last_index_of_scalar(ed.hist.items()[0..stop], 0) is .Some(i) { i + 1 } else { 0 }
         end = start
         let e = ed.hist.items()[start..stop]
-        if awl.bytes.index_of(e, ed.search_q[0..qn]) != .None && !awl.bytes.eql(e, ed.text[0..ed.len]) {
+        if bawl.bytes.index_of(e, ed.search_q[0..qn]) != .None && !bawl.bytes.eql(e, ed.text[0..ed.len]) {
             ed.show_entry(start, stop)
             ed.search_pos = start
             return true
@@ -779,7 +779,7 @@ pub fn Editor.search_older(mut ed: Editor) -> bool {
 pub fn Editor.show_entry(mut ed: Editor, from: u64, to: u64) {
     let n = to - from
     ed.room(n)
-    awl.bytes.copy(mut ed.text[0..n], ed.hist.items()[from..to])
+    bawl.bytes.copy(mut ed.text[0..n], ed.hist.items()[from..to])
     ed.len = n
     ed.cur = n
     ed.hpos = .Some(from)
@@ -793,10 +793,10 @@ pub fn Editor.history(mut ed: Editor, dir: i8) {
     if dir < 0 {
         if pos == 0 { return }
         let end = pos - 1 // the 0 terminating the previous entry
-        pos = if awl.bytes.last_index_of_scalar(ed.hist.items()[0..end], 0) is .Some(i) { i + 1 } else { 0 }
+        pos = if bawl.bytes.last_index_of_scalar(ed.hist.items()[0..end], 0) is .Some(i) { i + 1 } else { 0 }
     } else {
         if ed.hpos == .None { return }
-        let end = (awl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len) + 1
+        let end = (bawl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len) + 1
         if end >= h_len {
             ed.hpos = .None
             ed.len = 0
@@ -805,54 +805,54 @@ pub fn Editor.history(mut ed: Editor, dir: i8) {
         }
         pos = end
     }
-    let stop = awl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len
+    let stop = bawl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len
     ed.show_entry(pos, stop)
 }
 
 /// Take the prompt off the screen so something can print in its place; the next
 /// render draws it again below.
-priv fn ed_aside(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_aside(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.screen.on { return } // the picker places itself; notes go to the conversation
-    awl.ui.scene_end(mut a)
+    bawl.ui.scene_end(mut a)
     if a.tui.ed.up {
-        let b = awl.buf.Buf.init(256)
-        awl.ui.clear_up(mut b, ed_up_now(mut a))
+        let b = bawl.buf.Buf.init(256)
+        bawl.ui.clear_up(mut b, ed_up_now(mut a))
         out(mut a, b.items())
     } else {
-        awl.ui.take_down(mut a)
+        bawl.ui.take_down(mut a)
     }
     a.tui.ed.row = 0
     a.tui.ed.up = false
 }
 
-priv fn ed_leave(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_leave(mut a: bawl.app.App) needs { bawl.os.Os } {
     let t: Vec<u8> = a.tui.ed.typed().to_vec()
-    let some = awl.bytes.trim(t, " \n").len() > 0
+    let some = bawl.bytes.trim(t, " \n").len() > 0
     if a.screen.on { // the message joins the conversation; the input box empties
         a.tui.ed.foot = false
-        if some { awl.ui.user_echo(mut a, t) }
-        awl.ui.draw_now(mut a)
+        if some { bawl.ui.user_echo(mut a, t) }
+        bawl.ui.draw_now(mut a)
         return
     }
     ed_aside(mut a)
-    if some { awl.ui.user_echo(mut a, t) }
+    if some { bawl.ui.user_echo(mut a, t) }
 }
 
 /// Redraw the prompt in place and park the cursor. Input taller than the screen
 /// shows a window around the cursor (a cursor-up past the top would spill copies
 /// into the scrollback); Ctrl-G opens all of it in $EDITOR, and sending it prints it.
-priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn ed_render(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.screen.on {
-        if !a.tui.ed.up { awl.ui.gap(mut a) }
+        if !a.tui.ed.up { bawl.ui.gap(mut a) }
         a.tui.ed.up = true
         full_draw(mut a)
         return
     }
-    let w = awl.sys.term_cols().to_u64()
+    let w = bawl.sys.term_cols().to_u64()
     let foot = a.tui.ed.foot && status_on(a)
     let foot_n: u64 = if foot { 1 } else { 0 }
-    let max_rows = std.num.max(awl.sys.term_rows().to_u64().saturating_sub(3 + foot_n), 3)
-    let b = awl.buf.Buf.init(a.tui.ed.len * 2 + 4096)
+    let max_rows = std.num.max(bawl.sys.term_rows().to_u64().saturating_sub(3 + foot_n), 3)
+    let b = bawl.buf.Buf.init(a.tui.ed.len * 2 + 4096)
     let all = ed_layout(a, w, 0, 0, mut b, false)
     let lo: u64 = 0
     let hi = all.rows
@@ -864,28 +864,28 @@ priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
     let drawn = hi - lo + top + foot_n
     if a.tui.have_play {
         let low = std.num.max(a.tui.play.low, drawn)
-        if a.tui.play.t0 != 0 && play_up(mut a, low) == .None { awl.ui.scene_end(mut a) } else { a.tui.play.low = low }
+        if a.tui.play.t0 != 0 && play_up(mut a, low) == .None { bawl.ui.scene_end(mut a) } else { a.tui.play.low = low }
     }
-    let room = awl.sys.term_rows().to_u64().saturating_sub(drawn + 1)
+    let room = bawl.sys.term_rows().to_u64().saturating_sub(drawn + 1)
     if a.tui.ed.up {
-        awl.ui.clear_up(mut b, ed_up_now(mut a))
+        bawl.ui.clear_up(mut b, ed_up_now(mut a))
     } else {
         a.tui.ed.pad = std.num.max(if a.ui.above != .blank { 1u64 } else { 0u64 }, a.ui.floor.saturating_sub(drawn))
-        awl.ui.take_down_in(mut a, mut b)
+        bawl.ui.take_down_in(mut a, mut b)
     }
     let blanks = std.num.min(a.tui.ed.pad, room)
     let text_at = b.len()
     for _ in 0..blanks { b.add("\r\n") }
-    if lo > 0 { b.print("{s}  ↑ {d} more lines · Ctrl-G shows all{s}\r\n", [.S(awl.ui.muted(a)), .U(lo), .S(awl.ui.plain(a))]) }
+    if lo > 0 { b.print("{s}  ↑ {d} more lines · Ctrl-G shows all{s}\r\n", [.S(bawl.ui.muted(a)), .U(lo), .S(bawl.ui.plain(a))]) }
     let r = ed_layout(a, w, lo, hi, mut b, true)
     let last = hi - 1 - lo + top // screen row (from the prompt top) where output ended
     let cur = r.cur_row - lo + top + blanks
     last += blanks
-    let rows = awl.bytes.split_seq("\r\n")
+    let rows = bawl.bytes.split_seq("\r\n")
     for k in 0..std.num.min(cur, a.tui.ed.above.len()) {
         let part = b.items()[text_at..]
-        let row = rows.next(part) ?? awl.bytes.Span { a: 0, b: 0 }
-        a.tui.ed.above[k] = std.num.min(awl.ui.cells_of(part[row.a..row.b]), 9999).to_u16()
+        let row = rows.next(part) ?? bawl.bytes.Span { a: 0, b: 0 }
+        a.tui.ed.above[k] = std.num.min(bawl.ui.cells_of(part[row.a..row.b]), 9999).to_u16()
     }
     a.tui.ed.drawn_w = w
     a.tui.ed.at_col = r.cur_col
@@ -900,15 +900,15 @@ priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
     a.tui.ed.row = cur
     a.tui.ed.up = true
     a.ui.floor = last + 1
-    awl.sys.give(awl.sys.stdout, b.items())
+    bawl.sys.give(bawl.sys.stdout, b.items())
 }
 
 priv fn word_cols(s: [u8], max: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < s.len() && n < max && s[i] != ' ' && s[i] != '\n' && s[i] != '\t' {
-        let k = std.num.min(awl.utf8.seq_len_or(s[i], 1), s.len() - i)
-        let cw = awl.width.cells(s[i..i + k])
+        let k = std.num.min(bawl.utf8.seq_len_or(s[i], 1), s.len() - i)
+        let cw = bawl.width.cells(s[i..i + k])
         if cw == 2 { return std.num.max(n, cw) }
         n += cw
         i += k
@@ -918,16 +918,16 @@ priv fn word_cols(s: [u8], max: u64) -> u64 {
 
 /// Walk the text as the terminal will wrap it. Rows in [lo, hi) are written to `b`
 /// (hi == 0 writes nothing). Returns the row count and the cursor position. `draw` false:
-/// nothing is written. Reads a.tui.ed and the colours of awl.ui.
-priv fn ed_layout(a: awl.app.App, w: u64, lo: u64, hi: u64, mut b: awl.buf.Buf, draw: bool) -> Layout {
+/// nothing is written. Reads a.tui.ed and the colours of bawl.ui.
+priv fn ed_layout(a: bawl.app.App, w: u64, lo: u64, hi: u64, mut b: bawl.buf.Buf, draw: bool) -> Layout {
     let len = a.tui.ed.len
     let row: u64 = 0
     let col = indent.len()
     let res = Layout { rows: 1, cur_row: 0, cur_col: indent.len() }
     if draw && layout_shows(0, lo, hi) {
-        b.add(awl.ui.accent(a))
+        b.add(bawl.ui.accent(a))
         b.add(prompt)
-        b.add(awl.ui.plain(a))
+        b.add(bawl.ui.plain(a))
     }
     let i: u64 = 0
     while i <= len {
@@ -947,8 +947,8 @@ priv fn ed_layout(a: awl.app.App, w: u64, lo: u64, hi: u64, mut b: awl.buf.Buf, 
             i += 1
             continue
         }
-        let n = std.num.min(awl.utf8.seq_len_or(c, 1), len - i)
-        let cw: u64 = if c == '\t' { 1 } else { awl.width.cells(a.tui.ed.text[i..i + n]) }
+        let n = std.num.min(bawl.utf8.seq_len_or(c, 1), len - i)
+        let cw: u64 = if c == '\t' { 1 } else { bawl.width.cells(a.tui.ed.text[i..i + n]) }
         let from = if i > 0 && c != ' ' && a.tui.ed.text[i - 1] == ' ' { word_cols(a.tui.ed.text[i..len], w) } else { cw }
         if c == ' ' && col + 1 >= w {
             i += 1

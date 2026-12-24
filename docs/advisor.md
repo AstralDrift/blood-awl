@@ -1,13 +1,13 @@
 # The advisor: a small model asks a stronger one
 
-Run awl on a small or local model and give it a stronger model to ask. When the model judges that
+Run bawl on a small or local model and give it a stronger model to ask. When the model judges that
 a task needs a second opinion, it calls the `advisor` tool with a question and the files that
 matter. The stronger model answers, and the small model carries on with the answer.
 
-    export AWL_ADVISOR=gemini-3.5-pro                                        # the advisor's model
-    export AWL_ADVISOR_URL=https://generativelanguage.googleapis.com/v1beta/openai   # its server
-    export AWL_ADVISOR_KEY_CMD='pass show gemini-api-key'                    # its key
-    awl                                            # the local model does the work
+    export BAWL_ADVISOR=gemini-3.5-pro                                        # the advisor's model
+    export BAWL_ADVISOR_URL=https://generativelanguage.googleapis.com/v1beta/openai   # its server
+    export BAWL_ADVISOR_KEY_CMD='pass show gemini-api-key'                    # its key
+    bawl                                            # the local model does the work
 
 ## When the model asks
 
@@ -31,7 +31,7 @@ None of the conversation. It gets a short brief ("you are advising another codin
 question the model wrote, and each file the model named in `files` (up to 8), as `read` would
 show it. The same path rules and credential redaction apply.
 
-By default the advisor is a child awl, as the `agent` tool uses: read-only (plan mode), no network
+By default the advisor is a child bawl, as the `agent` tool uses: read-only (plan mode), no network
 for its commands, a session of its own. It can read more of the project if it needs to. A
 follow-up question can continue that session (`session` in the call), as an agent call can.
 
@@ -39,34 +39,34 @@ follow-up question can continue that session (`session` in the call), as an agen
 
 | Variable | Meaning |
 |---|---|
-| `AWL_ADVISOR` | the advisor's model; setting it offers the tool |
-| `AWL_ADVISOR_URL` | the advisor's server, in `AWL_URL`'s form. Default: awl's own server |
-| `AWL_ADVISOR_KEY`, `AWL_ADVISOR_KEY_CMD` | the advisor's key, or a command that prints one |
-| `AWL_ADVISOR_CMD` | any headless command instead of a child awl: the prompt arrives on its stdin, and its stdout (and stderr) is the answer |
-| `AWL_ADVISOR_MAX` | calls per prompt, default 3; after that the tool says no and the model decides alone |
+| `BAWL_ADVISOR` | the advisor's model; setting it offers the tool |
+| `BAWL_ADVISOR_URL` | the advisor's server, in `BAWL_URL`'s form. Default: bawl's own server |
+| `BAWL_ADVISOR_KEY`, `BAWL_ADVISOR_KEY_CMD` | the advisor's key, or a command that prints one |
+| `BAWL_ADVISOR_CMD` | any headless command instead of a child bawl: the prompt arrives on its stdin, and its stdout (and stderr) is the answer |
+| `BAWL_ADVISOR_MAX` | calls per prompt, default 3; after that the tool says no and the model decides alone |
 
-When `AWL_ADVISOR_URL` names another server, awl's own `AWL_KEY`, `AWL_KEY_CMD` and
-`AWL_CTX` are not passed to the advisor: a key goes only to the server it was given for.
-`--effort` applies to awl's model, not the advisor's.
+When `BAWL_ADVISOR_URL` names another server, bawl's own `BAWL_KEY`, `BAWL_KEY_CMD` and
+`BAWL_CTX` are not passed to the advisor: a key goes only to the server it was given for.
+`--effort` applies to bawl's model, not the advisor's.
 
 ## A headless command
 
-    export AWL_ADVISOR_CMD='gemini -p'               # or: agy -p --model gemini-3.8-pro-high, claude -p
-    export AWL_ADVISOR_CMD='claude -p --model opus'
+    export BAWL_ADVISOR_CMD='gemini -p'               # or: agy -p --model gemini-3.8-pro-high, claude -p
+    export BAWL_ADVISOR_CMD='claude -p --model opus'
 
 The command is yours, so it runs as you would run it: through `/bin/sh -c`, outside the sandbox,
-with your environment minus awl's `AWL_*` settings. The model's text reaches it only on stdin and
+with your environment minus bawl's `BAWL_*` settings. The model's text reaches it only on stdin and
 never becomes part of the command line. Only stdout is the answer. Its stderr (a CLI's notices,
 such as a login that expires soon) is shown only when the command fails. It is stopped after 30
-minutes, on Esc, and when awl exits.
+minutes, on Esc, and when bawl exits.
 
 ## In the TUI
 
 `/advisor` shows the advisor and the calls left for this prompt. `/advisor MODEL` changes the
 model for the session, and `/advisor off` and `/advisor on` refuse or allow calls. The tool is
-in the request only if awl started with an advisor set, so turning it on needs a restart.
+in the request only if bawl started with an advisor set, so turning it on needs a restart.
 
 ## Cost
 
-A child-awl advisor's tokens count as this run's: on the status line, in `/usage` and in
-`--output-format json`. A command's tokens are not counted, because awl cannot see them.
+A child-bawl advisor's tokens count as this run's: on the status line, in `/usage` and in
+`--output-format json`. A command's tokens are not counted, because bawl cannot see them.

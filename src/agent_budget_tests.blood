@@ -1,34 +1,34 @@
 /// Tests of src/agent_budget.blood, the clock-side functions among them.
-namespace awl.agent
+namespace bawl.agent
 
-test "AWL_PRICE: three plain decimals, nothing else" {
+test "BAWL_PRICE: three plain decimals, nothing else" {
     assert parse_price("0.5, 0,2") == .Some([0.5, 0.0, 2.0])
     for s in ["", "1", "1,2", "1,2,3,4", "1,-2,3", "nan,1,1", "1,,3", "$1,2,3"] { assert parse_price(s).is_none() }
-    assert parse_price(awl.bytes.concat([awl.golden.rep("9", 400), ",1,1"])).is_none()
+    assert parse_price(bawl.bytes.concat([bawl.golden.rep("9", 400), ",1,1"])).is_none()
 }
 
 test "budget line: time and context, short" {
-    let a = awl.app.App.new()
-    let s = awl.sys.ns_per_s
-    let o = awl.buf.Buf.init(4096)
+    let a = bawl.app.App.new()
+    let s = bawl.sys.ns_per_s
+    let o = bawl.buf.Buf.init(4096)
     a.agent.ctx_tokens = 48210
     a.agent.ctx_limit = 180224
     budget(a.agent, mut o, 192 * s)
-    assert awl.bytes.eql(o.items(), "\n[time 3m12s, context 48k of 180k]")
+    assert bawl.bytes.eql(o.items(), "\n[time 3m12s, context 48k of 180k]")
     o.reset()
     a.agent.ctx_tokens = 1100
     a.agent.ctx_limit = 1500
     budget(a.agent, mut o, 7 * s + 5)
-    assert awl.bytes.eql(o.items(), "\n[time 7s, context 1100 of 1500]")
+    assert bawl.bytes.eql(o.items(), "\n[time 7s, context 1100 of 1500]")
     o.reset()
     a.agent.ctx_limit = 0
     budget(a.agent, mut o, 3725 * s)
-    assert awl.bytes.eql(o.items(), "\n[time 1h02m]")
+    assert bawl.bytes.eql(o.items(), "\n[time 1h02m]")
     o.reset()
     o.add("1→hello\n")
     budget(a.agent, mut o, 0)
-    assert awl.bytes.eql(o.items(), "1→hello\n[time 0s]")
-    // AWL_DEADLINE: the limit beside the time, whole minutes or hours shown short
+    assert bawl.bytes.eql(o.items(), "1→hello\n[time 0s]")
+    // BAWL_DEADLINE: the limit beside the time, whole minutes or hours shown short
     a.agent.end_at = 1
     a.agent.ctx_limit = 180224
     let totals: [u64; 5] = [900, 7200, 90, 45, 3700]
@@ -37,22 +37,22 @@ test "budget line: time and context, short" {
         o.reset()
         a.agent.dl_total = totals[i]
         budget(a.agent, mut o, 192 * s)
-        assert awl.bytes.eql(o.items(), awl.buf.format("\n[time 3m12s of {s}, context 1100 of 180k]", [.S(wants[i])]))
+        assert bawl.bytes.eql(o.items(), bawl.buf.format("\n[time 3m12s of {s}, context 1100 of 180k]", [.S(wants[i])]))
     }
 }
 
-/// One case: AWL_BUDGET_TOKENS, AWL_METER=full, AWL_PRICE, what the line has.
-priv fn metered(mut a: awl.app.App, run_budget: u64, full: bool, price: Option<[f64; 3]>, want: [u8]) {
-    let o = awl.buf.Buf.init(4096)
+/// One case: BAWL_BUDGET_TOKENS, BAWL_METER=full, BAWL_PRICE, what the line has.
+priv fn metered(mut a: bawl.app.App, run_budget: u64, full: bool, price: Option<[f64; 3]>, want: [u8]) {
+    let o = bawl.buf.Buf.init(4096)
     a.agent.run_budget = run_budget
     a.agent.meter_full = full
     a.agent.price = price
-    budget(a.agent, mut o, 192 * awl.sys.ns_per_s)
-    assert awl.bytes.eql(o.items(), awl.buf.format("\n[time 3m12s, context 48k of 180k{s}]", [.S(want)]))
+    budget(a.agent, mut o, 192 * bawl.sys.ns_per_s)
+    assert bawl.bytes.eql(o.items(), bawl.buf.format("\n[time 3m12s, context 48k of 180k{s}]", [.S(want)]))
 }
 
-test "budget line: the run's tokens with AWL_BUDGET_TOKENS or AWL_METER=full, its cost with AWL_PRICE" {
-    let a = awl.app.App.new()
+test "budget line: the run's tokens with BAWL_BUDGET_TOKENS or BAWL_METER=full, its cost with BAWL_PRICE" {
+    let a = bawl.app.App.new()
     a.agent.ctx_tokens = 48210
     a.agent.ctx_limit = 180224
     a.agent.run_use0 = Usage { input: 500, requests: 1 } // an earlier run's: not in this one's meter
@@ -68,8 +68,8 @@ test "budget line: the run's tokens with AWL_BUDGET_TOKENS or AWL_METER=full, it
 }
 
 test "token budget: caps leave the final report's request, a result is cut to fit, one wrap-up note" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
         a.agent.deadline_wrap = 80
         a.agent.run_budget = 100000
@@ -93,12 +93,12 @@ test "token budget: caps leave the final report's request, a result is cut to fi
         a.agent.seen_bytes = 2000
         assert prompt_est(a.agent, 30000) == 15001
 
-        let o = awl.buf.Buf.init(1 << 20)
-        o.add(awl.golden.rep("\"", 40000))
+        let o = bawl.buf.Buf.init(1 << 20)
+        o.add(bawl.golden.rep("\"", 40000))
         cut_result(a, mut o, 1)
-        assert awl.bytes.ends_with(o.items(), "\"\n[awl: the rest of this result is left out: the run's token budget (AWL_BUDGET_TOKENS) has room only for the final report.]")
+        assert bawl.bytes.ends_with(o.items(), "\"\n[bawl: the rest of this result is left out: the run's token budget (BAWL_BUDGET_TOKENS) has room only for the final report.]")
         // what is left of it (escaped: two bytes each) and the report's note fit beside 1024 tokens of report
-        let kept = awl.bytes.count(o.items(), "\"")
+        let kept = bawl.bytes.count(o.items(), "\"")
         assert prompt_est(a.agent, report_bytes(a) + kept * 2 + 400) + report_out <= budget_left(a.agent) + 2 && kept > 10000
         // wherever the cut lands, also just after a line: no blank line before the note
         for n in 0..4 {
@@ -106,7 +106,7 @@ test "token budget: caps leave the final report's request, a result is cut to fi
             for _ in 0..n { o.byte('x') }
             for _ in 0..60000 { o.add("ab\n") }
             cut_result(a, mut o, 1)
-            let at = awl.bytes.index_of(o.items(), "\n[awl: the rest") ?? 0
+            let at = bawl.bytes.index_of(o.items(), "\n[bawl: the rest") ?? 0
             assert at > 0 && o.items()[at - 1] != '\n'
         }
         a.agent.seen_tokens = 0
@@ -116,12 +116,12 @@ test "token budget: caps leave the final report's request, a result is cut to fi
         o.add("ok")
         cut_result(a, mut o, 1)
         wrap_budget(mut a, mut o) // plenty left
-        assert awl.bytes.eql(o.items(), "ok")
+        assert bawl.bytes.eql(o.items(), "ok")
         a.agent.run_budget = 1000000
         a.agent.token_use = Usage { input: 810000 }
         wrap_budget(mut a, mut o)
-        assert awl.bytes.starts_with(o.items(), "ok\n[awl: 190k tokens, room for about ")
-        assert awl.bytes.ends_with(o.items(), " more replies at this context size, are left before this run's token budget stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]")
+        assert bawl.bytes.starts_with(o.items(), "ok\n[bawl: 190k tokens, room for about ")
+        assert bawl.bytes.ends_with(o.items(), " more replies at this context size, are left before this run's token budget stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]")
         let n = o.len()
         wrap_budget(mut a, mut o) // once
         assert o.len() == n
@@ -129,9 +129,9 @@ test "token budget: caps leave the final report's request, a result is cut to fi
 }
 
 test "deadline: the stop point leaves a tenth for the report, at most 60 s; the note at the wrap percent" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let s = awl.sys.ns_per_s
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let s = bawl.sys.ns_per_s
         a.agent.deadline_at = 0
         a.agent.deadline_wrap = 80
         a.agent.deadline_s = 900
@@ -141,7 +141,7 @@ test "deadline: the stop point leaves a tenth for the report, at most 60 s; the 
         assert a.agent.wrap_at == 1720 * s
         assert a.agent.dl_total == 900 && a.agent.dl_from == 1000 * s
         a.agent.deadline_s = 30
-        a.agent.deadline_from = 990 * s // -p: counted from awl's start, once
+        a.agent.deadline_from = 990 * s // -p: counted from bawl's start, once
         start_deadline(mut a, 1000 * s)
         assert a.agent.end_at == 1020 * s
         assert a.agent.stop_at == 1017 * s
@@ -151,8 +151,8 @@ test "deadline: the stop point leaves a tenth for the report, at most 60 s; the 
         start_deadline(mut a, 1000 * s)
         assert a.agent.stop_at == 0
         assert time_left_ms(a) == .None
-        a.agent.deadline_at = 2147483647 // an end far off: a deadline with no wrap note (AWL_DEADLINE_WRAP=0)
-        start_deadline(mut a, awl.sys.now_ns())
+        a.agent.deadline_at = 2147483647 // an end far off: a deadline with no wrap note (BAWL_DEADLINE_WRAP=0)
+        start_deadline(mut a, bawl.sys.now_ns())
         assert a.agent.stop_at != 0 && a.agent.wrap_at == 0 && (time_left_ms(a) ?? 0) > 0
         // an end already past: still a deadline
         a.agent.deadline_at = 5
@@ -162,24 +162,24 @@ test "deadline: the stop point leaves a tenth for the report, at most 60 s; the 
 }
 
 test "deadline: the time left is rounded up to a millisecond, the wall-clock stop point down to a second" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         assert time_left_ms(a) == .None && stop_wall(a) == .None && !past_stop(a)
         a.agent.stop_at = 1 // long past: no time, but a deadline
         assert time_left_ms(a) == .Some(0) && past_stop(a)
-        a.agent.stop_at = awl.sys.now_ns() + 100 * awl.sys.ns_per_s
+        a.agent.stop_at = bawl.sys.now_ns() + 100 * bawl.sys.ns_per_s
         assert !past_stop(a)
         let ms = time_left_ms(a) ?? 0
         assert ms > 90000 && ms <= 100000
-        let before = awl.sys.wall_ms().to_u64()
+        let before = bawl.sys.wall_ms().to_u64()
         let w = stop_wall(a) ?? 0
-        assert w >= (before + 90000) / 1000 && w <= (awl.sys.wall_ms().to_u64() + 100000) / 1000
+        assert w >= (before + 90000) / 1000 && w <= (bawl.sys.wall_ms().to_u64() + 100000) / 1000
     }
 }
 
 test "token budget: a subagent's share, one reply left, changed files count in the report" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
         assert sub_share(a, 1) == 0
         a.agent.run_budget = 100000
@@ -193,9 +193,9 @@ test "token budget: a subagent's share, one reply left, changed files count in t
         assert sub_share(a, 1) == 1 // nothing left: a budget all the same
         assert budget_used(a) == 99000 && budget_left(a.agent) == 1000
         a.agent.token_use = Usage { input: 90000 }
-        let o = awl.buf.Buf.init(4096)
+        let o = bawl.buf.Buf.init(4096)
         wrap_budget(mut a, mut o)
-        assert awl.bytes.starts_with(o.items(), "\n[awl: 10k tokens, room for about 1 more reply at this context size, are left before this run's token budget stops")
+        assert bawl.bytes.starts_with(o.items(), "\n[bawl: 10k tokens, room for about 1 more reply at this context size, are left before this run's token budget stops")
     }
 }
 
@@ -205,15 +205,15 @@ test "short counts: thousands, millions rounded down, times" {
     let wants = ["0", "9999", "10k", "999k", "1M", "1.2M", "3M", "18446744073709.5M"]
     for i in 0..8 {
         let n = short(ns[i], mut b)
-        assert awl.bytes.eql(b[0..n], wants[i])
+        assert bawl.bytes.eql(b[0..n], wants[i])
     }
     let secs: [u64; 6] = [59, 60, 3599, 3600, 3660, 36000]
     let plain = ["59s", "1m00s", "59m59s", "1h00m", "1h01m", "10h00m"]
     let whole = ["59s", "1m", "59m59s", "1h", "1h01m", "10h"]
     for i in 0..6 {
         let n = dur(mut b, secs[i], false)
-        assert awl.bytes.eql(b[0..n], plain[i])
+        assert bawl.bytes.eql(b[0..n], plain[i])
         n = dur(mut b, secs[i], true)
-        assert awl.bytes.eql(b[0..n], whole[i])
+        assert bawl.bytes.eql(b[0..n], whole[i])
     }
 }

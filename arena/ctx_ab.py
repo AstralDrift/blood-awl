@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Context-strategy A/B table: one row per harness (awl = compact, awl-fresh, awl-async).
+"""Context-strategy A/B table: one row per harness (bawl = compact, bawl-fresh, bawl-async).
 
   arena/ctx_ab.py results/A.jsonl [results/B.jsonl ...] [--tasks a,b | --exclude a,b] [--engine CONTAINER] [--runs]
 
@@ -14,7 +14,7 @@ Cached tokens: the proxy's cached_tokens when the upstream reports them (cloud).
 Omarchy gateway does not, so they come from the engine's own log (`docker logs --timestamps`: each
 "Prefill batch ... #new-token: N, #cached-token: M" line belongs to the newest request that started
 before it). That is only right while nothing else uses the engine: a mismatch between the engine's
-total and the proxy's prompt tokens of more than 5% is printed as a warning (expected when awl stopped a
+total and the proxy's prompt tokens of more than 5% is printed as a warning (expected when bawl stopped a
 reply mid-stream or killed a background summary: the proxy logs 0 tokens for those, the engine did the
 work). --runs prints every run.
 """
@@ -27,9 +27,9 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SESSIONS = os.path.expanduser("~/.local/state/awl-arena/awl/awl/sessions")
+SESSIONS = os.path.expanduser("~/.local/state/bawl-arena/bawl/bawl/sessions")
 # After isolation, each arena run keeps sessions under its ARENA_HOME, not the real home.
-RUN_SESSIONS = "/tmp/awl-arena/*/*.home/.local/state/awl-arena/awl/awl/sessions"
+RUN_SESSIONS = "/tmp/bawl-arena/*/*.home/.local/state/bawl-arena/bawl/bawl/sessions"
 PREFILL = re.compile(r"^(\S+) .*Prefill batch.*#new-token: (\d+), #cached-token: (\d+)")
 RESET = re.compile(r"compacted: |fresh context: |summary swapped in")
 BG = {"started": "writing a summary in the background", "used": "summary swapped in", "failed": "the background summary (?:failed|is not done)"}
@@ -66,7 +66,7 @@ def prefills(container, since, until):
 
 
 def session_of(wd, t_start, t_end):
-    """This run's awl session file: its meta line names the workdir and it was written during the run."""
+    """This run's bawl session file: its meta line names the workdir and it was written during the run."""
     files = glob.glob(os.path.join(SESSIONS, "*.jsonl")) + glob.glob(os.path.join(RUN_SESSIONS, "*.jsonl"))
     for f in files:
         m = os.path.getmtime(f)
@@ -126,7 +126,7 @@ def main():
             text = open(log, errors="replace").read() if os.path.exists(log) else ""
             r["resets"] = len(RESET.findall(text))
             r["bg"] = "/".join(str(len(re.findall(v, text))) for v in BG.values())  # async: background summaries started/used/failed
-            wd = os.path.join("/tmp/awl-arena", meta.get("ts", ""), rid)  # run.py: SANDBOX/<ts>/<rid>
+            wd = os.path.join("/tmp/bawl-arena", meta.get("ts", ""), rid)  # run.py: SANDBOX/<ts>/<rid>
             r["retrievals"] = retrievals(session_of(wd, reqs[0]["t0"], reqs[-1]["t0"] + reqs[-1]["model_s"])) if reqs else 0
             runs.append(r)
     if "--runs" in sys.argv:

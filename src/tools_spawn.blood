@@ -1,19 +1,19 @@
-/// awl.tools: spawn (run a command, keep the head and tail of its output), the tail
+/// bawl.tools: spawn (run a command, keep the head and tail of its output), the tail
 /// ring, shape. Types and State: src/tools.blood.
 ///
 /// - `spawn` is the state around a run (sub_now, the sandbox's foreground word), `spawn_run` its
 ///   body. The wait loop runs hooks (tick, keys, events), so it holds no view into `a`.
 /// - What the child execs (argv, envp, the working directory) is made before the fork.
 /// - `shape` takes the ring out of the State, `shape_tail` works on it.
-namespace awl.tools
+namespace bawl.tools
 
 /// One byte into `a.tools.tail_ring`.
-priv fn ring_put(mut a: awl.app.App, byte: u8, mut tn: u64, mut dropped: u64, cap: u64) {
+priv fn ring_put(mut a: bawl.app.App, byte: u8, mut tn: u64, mut dropped: u64, cap: u64) {
     if tn >= cap { dropped += 1 }
     a.tools.tail_ring[tn % cap] = byte
     tn += 1
 }
-priv fn ring_line(mut a: awl.app.App, n: u64, mut tn: u64, mut dropped: u64, cap: u64) {
+priv fn ring_line(mut a: bawl.app.App, n: u64, mut tn: u64, mut dropped: u64, cap: u64) {
     for i in 0..n {
         let x = a.tools.tail_line[i]
         ring_put(mut a, x, mut tn, mut dropped, cap)
@@ -24,19 +24,19 @@ priv fn ring_line(mut a: awl.app.App, n: u64, mut tn: u64, mut dropped: u64, cap
 /// last part of its output into `out`. Timeout or Ctrl-C kills the whole group (`.Cancel`).
 /// `model`: the model's command (sandboxed); else the user's own. `sub`: a subagent start_sub
 /// forked, whose answer is only read and waited for.
-priv fn spawn(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut out: awl.buf.Buf, kind: Kind, model: bool, sub: Option<Sub>) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn spawn(mut a: bawl.app.App, argv: bawl.sys.Args, timeout_ms: u64, mut out: bawl.buf.Buf, kind: Kind, model: bool, sub: Option<Sub>) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     // sub_now, foreground and running.on are put back here, on every return.
-    a.tools.spawn_t0 = awl.sys.now_ns()
+    a.tools.spawn_t0 = bawl.sys.now_ns()
     let who = SubWait {}
     if sub is .Some(x) {
         who = SubWait { have: true, pid: x.pid, fd: x.fd, t0: x.t0 }
         a.tools.sub_now = x.clone()
     }
     a.tools.have_sub_now = who.have
-    if kind == .agy { awl.sandbox.acting(mut a) } else if model && !a.tools.ro_once { awl.sandbox.begin(mut a) }
-    awl.sandbox.foreground(a, model)
+    if kind == .agy { bawl.sandbox.acting(mut a) } else if model && !a.tools.ro_once { bawl.sandbox.begin(mut a) }
+    bawl.sandbox.foreground(a, model)
     let r = try spawn_run(mut a, argv, timeout_ms, mut out, kind, model, who)
-    awl.sandbox.foreground(a, false)
+    bawl.sandbox.foreground(a, false)
     a.tools.have_sub_now = false
     a.tools.sub_now = Sub.init()
     r?
@@ -46,51 +46,51 @@ priv fn spawn(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut out: 
 priv struct SubWait { have: bool = false, pid: i32 = 0, fd: i32 = -1, t0: u64 = 0 }
 
 /// The body of spawn.
-priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut out: awl.buf.Buf, kind: Kind, model: bool, sub: SubWait) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    let p = awl.os.Pipe.none()
+priv fn spawn_run(mut a: bawl.app.App, argv: bawl.sys.Args, timeout_ms: u64, mut out: bawl.buf.Buf, kind: Kind, model: bool, sub: SubWait) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
+    let p = bawl.os.Pipe.none()
     // A model command may outlive its timeout as a background job; inside the sandbox the model needs the inner pid to stop it.
     let adoptable = model && kind == .bash && !a.tools.net_once && !a.tools.ro_once
-    let pp = awl.os.Pipe.none()
-    // A subagent was forked by start_sub; here awl only reads its answer and waits.
+    let pp = bawl.os.Pipe.none()
+    // A subagent was forked by start_sub; here bawl only reads its answer and waits.
     let pid = sub.pid
     if sub.have {
         p.r = sub.fd
     } else {
-        if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 { return err_msg(mut a, mut out, "spawn", "pipe", .Sys) }
-        if adoptable && a.sandbox.on { let _ = awl.os.L.pipe2(mut pp, awl.os.O_CLOEXEC | awl.os.O_NONBLOCK) }
+        if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 { return err_msg(mut a, mut out, "spawn", "pipe", .Sys) }
+        if adoptable && a.sandbox.on { let _ = bawl.os.L.pipe2(mut pp, bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK) }
         // (this desktop already has ~220 vars)
-        let e = if model { awl.sandbox.envp(a, a.sys.envp, 1024) } else { awl.sys.child_envp(a.sys.envp, 1024) }
+        let e = if model { bawl.sandbox.envp(a, a.sys.envp, 1024) } else { bawl.sys.child_envp(a.sys.envp, 1024) }
         let cwd = workdir()
-        pid = awl.os.L.fork()
-        if awl.os.e32(pid) != 0 {
-            awl.sys.close(p.r)
-            awl.sys.close(p.w)
+        pid = bawl.os.L.fork()
+        if bawl.os.e32(pid) != 0 {
+            bawl.sys.close(p.r)
+            bawl.sys.close(p.w)
             return err_msg(mut a, mut out, "spawn", "fork", .Sys)
         }
         if pid == 0 {
-            let _ = awl.os.L.setsid() // own session and process group: no terminal, one kill stops it all
-            let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDONLY, 0)
-            let _ = awl.os.L.dup2(devnull, 0)
-            let _ = awl.os.L.dup2(p.w, 1)
-            let _ = awl.os.L.dup2(if kind == .agy && a.tools.agy_err_fd >= 0 { a.tools.agy_err_fd } else { p.w }, 2) // agy: stdout is its JSON result
-            awl.sys.unblock_all()
+            let _ = bawl.os.L.setsid() // own session and process group: no terminal, one kill stops it all
+            let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDONLY, 0)
+            let _ = bawl.os.L.dup2(devnull, 0)
+            let _ = bawl.os.L.dup2(p.w, 1)
+            let _ = bawl.os.L.dup2(if kind == .agy && a.tools.agy_err_fd >= 0 { a.tools.agy_err_fd } else { p.w }, 2) // agy: stdout is its JSON result
+            bawl.sys.unblock_all()
             if model {
                 let net = a.tools.net_once || (a.sandbox.net && !(a.tools.ro_once && a.tools.net_by_user))
                 let ro = a.tools.ro_once
-                if a.sandbox.on && (a.tools.net_once || ro) { awl.sandbox.exec_once(mut a, argv, e, cwd, net, ro) }
-                if a.sandbox.on { awl.sandbox.exec_in(a, argv, e, cwd, pp.w, false) }
+                if a.sandbox.on && (a.tools.net_once || ro) { bawl.sandbox.exec_once(mut a, argv, e, cwd, net, ro) }
+                if a.sandbox.on { bawl.sandbox.exec_in(a, argv, e, cwd, pp.w, false) }
             }
-            let _ = awl.sys.execve(argv.get(0), argv, e)
-            awl.os.L.exit_now(127)
+            let _ = bawl.sys.execve(argv.get(0), argv, e)
+            bawl.os.L.exit_now(127)
         }
     }
-    if p.w >= 0 { awl.sys.close(p.w) }
-    defer awl.sys.close(p.r)
-    if pp.w >= 0 { awl.sys.close(pp.w) }
-    defer { if pp.r >= 0 { awl.sys.close(pp.r) } }
+    if p.w >= 0 { bawl.sys.close(p.w) }
+    defer bawl.sys.close(p.r)
+    if pp.w >= 0 { bawl.sys.close(pp.w) }
+    defer { if pp.r >= 0 { bawl.sys.close(pp.r) } }
 
-    awl.bytes.bytes_at_least(mut a.tools.tail_ring, out_cap / 2)
-    awl.bytes.bytes_at_least(mut a.tools.tail_line, tail_line_cap)
+    bawl.bytes.bytes_at_least(mut a.tools.tail_ring, out_cap / 2)
+    bawl.bytes.bytes_at_least(mut a.tools.tail_line, tail_line_cap)
     let head_cap: u64 = if kind == .bash { 8 * 1024 } else if kind == .agy { out.cap - out.len() } else { out_cap / 2 }
     let tail_cap: u64 = if kind == .bash { 12 * 1024 } else { out_cap / 2 }
     let base = out.len()
@@ -101,8 +101,8 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
         let tries: u64 = 0
         while log_fd < 0 && tries < 8 { // a planted name (a link into $HOME) is skipped, never followed
             a.tools.log_seq += 1
-            log_path = awl.buf.format("/tmp/awl-{d}-{d}.log", [.I(awl.os.L.getpid().to_i64()), .U(a.tools.log_seq)])
-            log_fd = awl.sys.open(log_path, log_flags, 384) ?? -1
+            log_path = bawl.buf.format("/tmp/bawl-{d}-{d}.log", [.I(bawl.os.L.getpid().to_i64()), .U(a.tools.log_seq)])
+            log_fd = bawl.sys.open(log_path, log_flags, 384) ?? -1
             tries += 1
         }
         if log_fd < 0 { log_path = [] }
@@ -111,14 +111,14 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     let total: u64 = 0
     let dropped: u64 = 0
     let tn: u64 = 0 // bytes written into tail ring (monotonic)
-    let deadline = if sub.have { sub.t0.wrapping_add(sub_ms * awl.sys.ns_per_ms) } else { awl.sys.now_ns() + timeout_ms * awl.sys.ns_per_ms }
+    let deadline = if sub.have { sub.t0.wrapping_add(sub_ms * bawl.sys.ns_per_ms) } else { bawl.sys.now_ns() + timeout_ms * bawl.sys.ns_per_ms }
     let timed_out = false
     let cancelled = false
     let chunk: [u8; 16384] = [0; 16384]
     // pidfd: notice when the command itself exits, even if a background job still holds the pipe.
-    let pfd = awl.os.L.pidfd_open(pid, 0)
+    let pfd = bawl.os.L.pidfd_open(pid, 0)
     if pfd < 0 { pfd = -1 }
-    defer { if pfd >= 0 { awl.sys.close(pfd) } }
+    defer { if pfd >= 0 { bawl.sys.close(pfd) } }
     let exited = false
     let exit_t: u64 = 0
     let held = false // exited, yet something it started still holds the pipe (`cmd &`)
@@ -127,29 +127,29 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     let line0 = base // where the head's current line starts
     let in_tail = false // bash: the head is full; every later byte goes on in the tail
     let pend_n: u64 = 0 // bash: the tail's current line, held back until its \n so a \r can drop its frame
-    let ev_off = false // copy on select waits for the keys (see awl.http.wait_for)
+    let ev_off = false // copy on select waits for the keys (see bawl.http.wait_for)
     if kind == .bash { a.tools.running.start() }
     loop {
-        let now = awl.sys.now_ns()
+        let now = bawl.sys.now_ns()
         if now >= deadline {
             timed_out = true
             break
         }
-        let wait_ms = std.num.min((deadline - now) / awl.sys.ns_per_ms + 1, 2147483647).to_i32()
-        if a.sys.tick != .None { wait_ms = std.num.min(wait_ms, awl.sys.tick_ms.to_i32()) }
+        let wait_ms = std.num.min((deadline - now) / bawl.sys.ns_per_ms + 1, 2147483647).to_i32()
+        if a.sys.tick != .None { wait_ms = std.num.min(wait_ms, bawl.sys.tick_ms.to_i32()) }
         if exited { wait_ms = 100 } // after exit, drain what is already buffered, then stop
-        if exited && kind == .bash && now - exit_t > awl.sys.ns_per_s { // still writing a second after the exit
+        if exited && kind == .bash && now - exit_t > bawl.sys.ns_per_s { // still writing a second after the exit
             held = true
             break
         }
-        let fds: [awl.os.PollFd; 5] = [
-            awl.os.PollFd.in_(p.r),
-            awl.os.PollFd.in_(a.sys.sigfd),
-            awl.os.PollFd.in_(if exited { -1 } else { pfd }),
-            awl.os.PollFd.in_(if a.sys.tick != .None { a.sys.key_fd } else { -1 }), // a key: echo it now
-            if ev_off { awl.os.PollFd { fd: -1, events: 0, revents: 0 } } else { awl.sys.event_poll(a) }, // copy on select
+        let fds: [bawl.os.PollFd; 5] = [
+            bawl.os.PollFd.in_(p.r),
+            bawl.os.PollFd.in_(a.sys.sigfd),
+            bawl.os.PollFd.in_(if exited { -1 } else { pfd }),
+            bawl.os.PollFd.in_(if a.sys.tick != .None { a.sys.key_fd } else { -1 }), // a key: echo it now
+            if ev_off { bawl.os.PollFd { fd: -1, events: 0, revents: 0 } } else { bawl.sys.event_poll(a) }, // copy on select
         ]
-        let polled = try awl.sys.check32(awl.os.L.poll(mut fds, wait_ms))
+        let polled = try bawl.sys.check32(bawl.os.L.poll(mut fds, wait_ms))
         let n_ready: i32 = 0
         match polled {
             .Ok(k) => { n_ready = k },
@@ -159,7 +159,7 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
             },
         }
         if fds[1].revents != 0 {
-            awl.sys.drain_signals(mut a)
+            bawl.sys.drain_signals(mut a)
             cancelled = true
             break
         }
@@ -168,25 +168,25 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
                 held = kind == .bash
                 break
             }
-            awl.sys.maybe_tick(mut a)
+            bawl.sys.maybe_tick(mut a)
             continue
         }
-        if fds[3].revents != 0 { awl.sys.key_tick(mut a) } else { awl.sys.maybe_tick(mut a) } // keys (and focus reports) first
-        if fds[4].revents != 0 && !awl.sys.run_event(mut a) { ev_off = true }
+        if fds[3].revents != 0 { bawl.sys.key_tick(mut a) } else { bawl.sys.maybe_tick(mut a) } // keys (and focus reports) first
+        if fds[4].revents != 0 && !bawl.sys.run_event(mut a) { ev_off = true }
         if fds[2].revents != 0 && !exited {
             exited = true
             exit_t = now
         }
         if fds[0].revents == 0 { continue }
-        let n = awl.sys.read(p.r, mut chunk) ?? 0
+        let n = bawl.sys.read(p.r, mut chunk) ?? 0
         if n == 0 { break }
-        awl.agents.beat(mut a)
+        bawl.agents.beat(mut a)
         total += n
-        nl += awl.bytes.count(chunk[0..n], "\n")
+        nl += bawl.bytes.count(chunk[0..n], "\n")
         if log_fd >= 0 && log_total < log_cap { // a runaway command must not fill a RAM-backed /tmp
-            let _ = try awl.sys.write_all(log_fd, chunk[0..n])
+            let _ = try bawl.sys.write_all(log_fd, chunk[0..n])
             log_total += n
-            if log_total >= log_cap { let _ = try awl.sys.write_all(log_fd, log_capped) }
+            if log_total >= log_cap { let _ = try bawl.sys.write_all(log_fd, log_capped) }
         }
         if kind == .bash && a.sys.tick != .None { a.tools.running.feed(a.redact.on, chunk[0..n], now) }
         let at: u64 = 0
@@ -252,24 +252,24 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     if kill_it && !reaped {
         // The group, and the process itself: a Ctrl-C that was already pending when the child
         // was forked gets here before the child has made its own session, and a kill of a
-        // group that does not exist yet reaches nothing (awl then waited, frozen, for the
+        // group that does not exist yet reaches nothing (bawl then waited, frozen, for the
         // command to end by itself).
-        let _ = awl.os.L.kill(0 - pid, awl.os.SIGKILL)
-        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+        let _ = bawl.os.L.kill(0 - pid, bawl.os.SIGKILL)
+        let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL)
     }
-    if !adopted && !reaped { while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {} }
-    if kill_it { let _ = awl.os.L.kill(0 - pid, awl.os.SIGKILL) } // whatever joined the group in between
+    if !adopted && !reaped { while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {} }
+    if kill_it { let _ = bawl.os.L.kill(0 - pid, bawl.os.SIGKILL) } // whatever joined the group in between
     let kept = held && hold_output(mut a, pid, p.r, log_fd, log_total, log_path, argv)
-    if log_fd >= 0 { awl.sys.close(log_fd) }
+    if log_fd >= 0 { bawl.sys.close(log_fd) }
     if kind == .bash && log_fd >= 0 {
         shape(mut a, mut out, base, tn, tail_cap, dropped, total, nl, log_path)
     } else if tn > 0 {
         let tail_n = kept_tail(mut a, tn, tail_cap)
         let i: u64 = 0
         if dropped > 0 { // a key cut in two by the omission matches no shape: both halves go with it
-            let h = awl.redact.edge(a.redact.on, out.items()[base..])
+            let h = bawl.redact.edge(a.redact.on, out.items()[base..])
             out.set_len(out.len() - h)
-            i = awl.redact.lead(a.redact.on, a.tools.tail_ring[0..tail_n])
+            i = bawl.redact.lead(a.redact.on, a.tools.tail_ring[0..tail_n])
             dropped += h + i
         }
         if dropped > 0 {
@@ -294,21 +294,21 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
         a.tools.verdict.status = .Some(.timeout) // timed out, and goes on as a job
         return true
     }
-    if log_fd >= 0 && dropped == 0 && !kept { let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(log_path), 0) }
+    if log_fd >= 0 && dropped == 0 && !kept { let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(log_path), 0) }
     if cancelled {
         if kind == .bash { a.summary.ran = .interrupted }
         out.add("\n[interrupted by user]")
-        fail awl.err.Err { e: .Cancel }
+        fail bawl.err.Err { e: .Cancel }
     }
     if timed_out {
-        a.tools.last_exit = awl.agy.timed_out
+        a.tools.last_exit = bawl.agy.timed_out
         if kind == .bash { a.summary.ran = .timed_out }
         out.print("\n[timed out after {d} s; process group killed]", [.U(timeout_ms / 1000)])
         return false
     }
     let code = exit_code(status)
     a.tools.last_exit = code
-    if kind == .agy { return code == 0 } // awl.agy.report says what happened
+    if kind == .agy { return code == 0 } // bawl.agy.report says what happened
     if kind == .bash { a.summary.ran = .exited(code) }
     if kind == .find && code == 0 && out.len() == base {
         out.add("no files found")
@@ -327,7 +327,7 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     if code != 0 && dropped == 0 && kind != .agent { missing_hints(a, mut out, base) }
     if kept {
         let seq = a.tools.job_seq
-        tell(mut a, mut out, "\n[a process it started in the background still has this output open: what it writes goes on in {s} (background job {d}). awl stops the original process group on exit. If the task requires a persistent service, use a service manager or a separate session with all streams redirected, then verify it from another command]", [.S(log_path), .U(seq)])
+        tell(mut a, mut out, "\n[a process it started in the background still has this output open: what it writes goes on in {s} (background job {d}). bawl stops the original process group on exit. If the task requires a persistent service, use a service manager or a separate session with all streams redirected, then verify it from another command]", [.S(log_path), .U(seq)])
     } else if kind == .bash && code == 0 && out.len() == base {
         out.add("(no output)")
     }
@@ -337,14 +337,14 @@ priv const tail_line_cap: u64 = 12 * 1024
 
 /// The last bytes of `tn` that went through ring_put, oldest first: `a.tools.tail_ring[0..n]`;
 /// returns `n`.
-priv fn kept_tail(mut a: awl.app.App, tn: u64, cap: u64) -> u64 {
+priv fn kept_tail(mut a: bawl.app.App, tn: u64, cap: u64) -> u64 {
     let n = std.num.min(tn, cap)
-    if tn > cap { awl.bytes.rotate(mut a.tools.tail_ring[0..n], tn % cap) }
+    if tn > cap { bawl.bytes.rotate(mut a.tools.tail_ring[0..n], tn % cap) }
     n
 }
 
 /// bash: put the tail after the head in `out`, as the model sees it.
-priv fn shape(mut a: awl.app.App, mut out: awl.buf.Buf, base: u64, tn: u64, tail_cap: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
+priv fn shape(mut a: bawl.app.App, mut out: bawl.buf.Buf, base: u64, tn: u64, tail_cap: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
     let to = kept_tail(mut a, tn, tail_cap)
     let on = a.redact.on
     let ring = std.mem.replace(mut a.tools.tail_ring, Vec.new())
@@ -352,7 +352,7 @@ priv fn shape(mut a: awl.app.App, mut out: awl.buf.Buf, base: u64, tn: u64, tail
     a.tools.tail_ring = move ring
 }
 /// shape with the tail in `ring[0..to0]`.
-priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, base: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
+priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: bawl.buf.Buf, base: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
     let from: u64 = 0
     let to = to0
     if dropped == 0 { // head and tail meet: nothing was cut
@@ -364,18 +364,18 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     let keep: u64 = 0
     {
         let head = out.items()[base..]
-        if awl.bytes.last_index_of_scalar(head, '\n') is .Some(i) {
+        if bawl.bytes.last_index_of_scalar(head, '\n') is .Some(i) {
             keep = i + 1
         } else { // inside one long line:
             let k = utf8_floor(head)
-            keep = k - awl.redact.edge(on, head[0..k]) // a key cut in two goes with the cut
+            keep = k - bawl.redact.edge(on, head[0..k]) // a key cut in two goes with the cut
         }
     }
     out.set_len(base + keep)
-    let head_nl = awl.bytes.count(out.items()[base..], "\n")
+    let head_nl = bawl.bytes.count(out.items()[base..], "\n")
     collapse_from(mut out, base)
     let mid_line = true
-    if awl.bytes.index_of_scalar(ring[0..to], '\n') is .Some(i) {
+    if bawl.bytes.index_of_scalar(ring[0..to], '\n') is .Some(i) {
         if i + 1 < to {
             from = i + 1
             mid_line = false
@@ -383,17 +383,17 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     }
     if mid_line {
         while from < to && ring[from] & 0xc0 == 0x80 { from += 1 } // a character's middle
-        from += awl.redact.lead(on, ring[from..to]) // a key cut in two by the omission matches no shape: its tail half goes too
+        from += bawl.redact.lead(on, ring[from..to]) // a key cut in two by the omission matches no shape: its tail half goes too
     }
     to = from + collapse_cr(mut ring[from..to])
     let lines = nl + (if ends_nl { 0 } else { 1 })
     if on {
-        if awl.redact.find(ring[from..to], awl.bytes.concat(["PRIVATE ", "KEY-----"])) is .Some(e) { // the rest of a private key whose start was cut
-            let b = awl.redact.find(ring[from..to], "-----BEGIN ") ?? (to - from)
-            if b > e { from = if awl.bytes.index_of_scalar_pos(ring[from..to], e, '\n') is .Some(x) { from + x + 1 } else { to } }
+        if bawl.redact.find(ring[from..to], bawl.bytes.concat(["PRIVATE ", "KEY-----"])) is .Some(e) { // the rest of a private key whose start was cut
+            let b = bawl.redact.find(ring[from..to], "-----BEGIN ") ?? (to - from)
+            if b > e { from = if bawl.bytes.index_of_scalar_pos(ring[from..to], e, '\n') is .Some(x) { from + x + 1 } else { to } }
         }
     }
-    let shown = (awl.bytes.count(ring[from..to], "\n") + (if to > from && !ends_nl { 1 } else { 0 })).saturating_sub(if mid_line { 1 } else { 0 })
+    let shown = (bawl.bytes.count(ring[from..to], "\n") + (if to > from && !ends_nl { 1 } else { 0 })).saturating_sub(if mid_line { 1 } else { 0 })
     let x = head_nl + 1
     let y = std.num.max(x, lines.saturating_sub(shown))
     if x == y { out.print("\n[… part of line {d} of {d} omitted", [.U(x), .U(lines)]) } else { out.print("\n[… lines {d}-{d} of {d} omitted", [.U(x), .U(y), .U(lines)]) }
@@ -405,7 +405,7 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     out.print(". Read them with sed -n '{d},{d}p' {s}, or search it with grep -n PATTERN {s}; they were not searched, so look there before you conclude something is missing …]\n", [.U(x), .U(y), .S(log_path), .S(log_path)])
     out.add(ring[from..to])
 }
-priv fn collapse_from(mut out: awl.buf.Buf, base: u64) {
+priv fn collapse_from(mut out: bawl.buf.Buf, base: u64) {
     let all = out.items_mut()
     let k = collapse_cr(mut all[base..])
     out.set_len(base + k)

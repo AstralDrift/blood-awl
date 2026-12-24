@@ -1,22 +1,22 @@
-/// awl.agent: the loop: user -> model -> tools -> model ... until a reply has no tool calls. The
+/// bawl.agent: the loop: user -> model -> tools -> model ... until a reply has no tool calls. The
 /// conversation is kept as pre-serialized JSON, so a request is three writes to the socket (head,
 /// messages, tail) with no rebuild.
 ///
 /// Types, constants and `State` live in THIS file, with the prompt files, init, the model, the start
-/// record, git head, AGENTS.md and resume. The rest of `namespace awl.agent` is in src/agent_usage,
+/// record, git head, AGENTS.md and resume. The rest of `namespace bawl.agent` is in src/agent_usage,
 /// agent_conv, agent_budget, agent_run, agent_request and agent_compact.
 ///
 /// PARAMETER STYLE. Functions that write several modules' state, wait, print or record take
-/// `mut a: awl.app.App`. Helpers that touch ONLY this module's state take `s: State` / `mut s: State`
+/// `mut a: bawl.app.App`. Helpers that touch ONLY this module's state take `s: State` / `mut s: State`
 /// and are called `est_bytes(a.agent, n)`, `count_images(mut a.agent, json)`. Pure helpers take neither.
 ///
 /// The loop's own buffers live in State: a caller takes one out around a `mut a` call and puts it
 /// back. Because `head`, `msgs` and `turn` are out while a request streams, `message`,
 /// `user_messages`, `system_bytes`, `last_exchange` and `last_text` must answer empty instead of
 /// indexing past the buffer.
-namespace awl.agent
+namespace bawl.agent
 
-/// AWL_MAX_STEPS: model calls per prompt. The default is a guard against a run that never ends, not a budget.
+/// BAWL_MAX_STEPS: model calls per prompt. The default is a guard against a run that never ends, not a budget.
 pub const default_max_steps: u64 = 10000
 priv const max_reqs: u64 = 256
 priv const max_turns: u64 = 64
@@ -35,7 +35,7 @@ priv const report_out: u64 = 1024
 priv const step_results: u64 = 4096
 /// a step is not asked for with a smaller cap
 priv const min_reply: u64 = 1024
-/// The longest Retry-After awl waits out; a longer one (a daily quota) fails the request at once.
+/// The longest Retry-After bawl waits out; a longer one (a daily quota) fails the request at once.
 priv const max_wait_ms: u64 = 600000
 priv const low_water: u64 = 12 << 20
 priv const said_max: u64 = 16 << 10
@@ -43,25 +43,25 @@ priv const repeats_n_slots: u64 = 64
 priv const said_ends_max: u64 = 64
 
 // The texts below are pinned: a test holds each one's length and hash.
-priv const base_prompt: str = "You are awl, a coding agent in a terminal. You complete tasks in the working directory by calling tools. Be concise: keep your reasoning short and act. For transformations and optimizations, test a boundary case and compare the output that must be preserved directly with the original in the same command."
+priv const base_prompt: str = "You are bawl, a coding agent in a terminal. You complete tasks in the working directory by calling tools. Be concise: keep your reasoning short and act. For transformations and optimizations, test a boundary case and compare the output that must be preserved directly with the original in the same command."
 priv const tool_prefix: str = "{\"role\":\"tool\",\"tool_call_id\":"
 priv const image_gone: str = "[image elided to save context; read its file again to see it]"
 priv const elided: str = "[old tool output elided to save context; rerun the tool if you need it]"
 priv const elided_at: str = "[old tool output elided to save context; it is in {s} lines {d}-{d}: read it there (offset={d}, limit={d}) instead of rerunning the tool]"
-priv const overflow_note: str = "\n[awl stopped your reply here: at most 16 tool calls run per reply, so the calls after this one were not run. Make fewer calls, and check each result before repeating a similar command.]"
-priv const wrap_note: str = "\n[awl: {d} steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"
+priv const overflow_note: str = "\n[bawl stopped your reply here: at most 16 tool calls run per reply, so the calls after this one were not run. Make fewer calls, and check each result before repeating a similar command.]"
+priv const wrap_note: str = "\n[bawl: {d} steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"
 priv const wrap_tail: str = " stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]"
 priv const deadline_wrap_note: str = " are left before this run's deadline stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]"
-priv const deadline_skip: str = "[not run: the run's deadline is near (AWL_DEADLINE), so no more tools run. Write your final report next.]"
+priv const deadline_skip: str = "[not run: the run's deadline is near (BAWL_DEADLINE), so no more tools run. Write your final report next.]"
 priv const final_note: str = " and no more tools will run. Files changed with write/edit in this session:\n"
 priv const final_note_end: str = "Write a short final report based only on the tool results above: what is done, what was verified and how, what is unfinished. Do not write code or file contents: nothing you write now is applied.]"
-priv const think_note: str = "[awl: your thinking ran past its budget and was stopped there. Your reasoning so far is above: act on it now with the next tool call. Plan the rest as you go, in small steps.]"
-priv const repeat_think_note: str = "[awl: your thinking kept repeating the same passage, so it was stopped after the first copy. Your reasoning up to there is above: do not go over it again. Act on it now with the next tool call, or give your answer.]"
-priv const repeat_think_gone_note: str = "[awl: your thinking kept repeating the same passage, so it was stopped. Act now with the next tool call, or give your answer.]"
-priv const repeat_note: str = "[awl: your last reply kept repeating the same text, so it was stopped after the first copy. Do not repeat it: go on with the next step, or give your final answer.]"
-priv const repeat_args_note: str = "[awl: the arguments of a tool call in your last reply kept repeating the same text, so the reply was stopped. No calls from that reply ran. Make the call again without the repetition; to fill a file with repeated data, use a short command.]"
+priv const think_note: str = "[bawl: your thinking ran past its budget and was stopped there. Your reasoning so far is above: act on it now with the next tool call. Plan the rest as you go, in small steps.]"
+priv const repeat_think_note: str = "[bawl: your thinking kept repeating the same passage, so it was stopped after the first copy. Your reasoning up to there is above: do not go over it again. Act on it now with the next tool call, or give your answer.]"
+priv const repeat_think_gone_note: str = "[bawl: your thinking kept repeating the same passage, so it was stopped. Act now with the next tool call, or give your answer.]"
+priv const repeat_note: str = "[bawl: your last reply kept repeating the same text, so it was stopped after the first copy. Do not repeat it: go on with the next step, or give your final answer.]"
+priv const repeat_args_note: str = "[bawl: the arguments of a tool call in your last reply kept repeating the same text, so the reply was stopped. No calls from that reply ran. Make the call again without the repetition; to fill a file with repeated data, use a short command.]"
 priv const cut_note: str = "[Your last reply hit the output token limit before it finished. Think more briefly: make the next tool call now, or give your answer.]"
-priv const text_call_note: str = "[awl: your last reply ended with a tool call written as text, so it did not run and nothing changed. If you meant to call a tool, make the call through the tools interface. If that text was only an example and your work is done, give your final answer again and end it with a line of prose, not with the example.]"
+priv const text_call_note: str = "[bawl: your last reply ended with a tool call written as text, so it did not run and nothing changed. If you meant to call a tool, make the call through the tools interface. If that text was only an example and your work is done, give your final answer again and end it with a line of prose, not with the example.]"
 priv const cut_call_note: str = "[not run: your reply hit the output token limit while writing this tool call, so its arguments were incomplete. Make the call again with less text in one call (write a long file in several smaller steps).]"
 priv const image_refused: str = "[image not sent: the model server does not take images]"
 priv const said_open: str = "<user-message>\n"
@@ -71,7 +71,7 @@ priv const reset_note: str = "[Context reset: the context window filled up, so t
 
 // ---- types ----
 
-/// Tokens this awl process has used, over every model request (steps, compaction summaries, final
+/// Tokens this bawl process has used, over every model request (steps, compaction summaries, final
 /// reports, retries that streamed something). The server's usage counts when it sends them; a reply
 /// without one counts at bytes / 4, and its tokens go into `estimated` too.
 @derive(Copy, Eq)
@@ -154,7 +154,7 @@ pub struct ImgTry {
     pub no_vision: bool = false
 }
 
-/// What happens when the context fills up (AWL_CTX_MODE).
+/// What happens when the context fills up (BAWL_CTX_MODE).
 @derive(Copy, Eq)
 pub enum CtxMode { compact, fresh }
 pub fn CtxMode.tag_name(m: CtxMode) -> str { match m { .compact => "compact", .fresh => "fresh" } }
@@ -162,12 +162,12 @@ pub fn CtxMode.tag_name(m: CtxMode) -> str { match m { .compact => "compact", .f
 /// The user's messages, newest first: the newest whole, the earlier ones in `left` bytes together.
 // Methods: src/agent_compact.blood
 pub struct Said {
-    pub b: awl.buf.Buf
+    pub b: bawl.buf.Buf
     pub ends: [u64; 64] = [0; 64]
     pub n: u64 = 0
     pub left: u64 = 0
 }
-pub fn Said.init(left: u64) -> Said { Said { b: awl.buf.Buf.init(1 << 28), left } }
+pub fn Said.init(left: u64) -> Said { Said { b: bawl.buf.Buf.init(1 << 28), left } }
 
 /// How one tool call went, for its `tool` record: when it started, how long it took (the wait for
 /// an approval included), how it ended and who decided that.
@@ -176,18 +176,18 @@ pub fn Said.init(left: u64) -> Said { Said { b: awl.buf.Buf.init(1 << 28), left 
 pub struct ToolEv {
     pub t: i64
     pub ms: u64 = 0
-    pub status: awl.tools.Status = .ok
-    pub by: awl.tools.By = .none
+    pub status: bawl.tools.Status = .ok
+    pub by: bawl.tools.By = .none
     pub exit: Option<u32> = .None
     pub job: Option<u64> = .None
     pub network: bool = false
     pub early: Option<u64> = .None
-    /// an AWL_PLAN step of the call before it: its number, from 1
+    /// an BAWL_PLAN step of the call before it: its number, from 1
     pub then: Option<u64> = .None
 }
 pub fn ToolEv.init(t: i64) -> ToolEv { ToolEv { t } }
 
-/// AWL_PLAN: the steps of a bash call's `then` that ran. A local of run_steps.
+/// BAWL_PLAN: the steps of a bash call's `then` that ran. A local of run_steps.
 // Methods: src/agent_run.blood
 pub struct Thens {
     pub n: u64 = 0
@@ -195,19 +195,19 @@ pub struct Thens {
     pub whole: bool = false
     /// Pushed, so `evs.len() == n`.
     pub evs: Vec<ToolEv>
-    pub ran: Vec<awl.summary.Ran>
+    pub ran: Vec<bawl.summary.Ran>
     /// each step's output in the result text
     pub at: Vec<[u64; 2]>
     /// each step's arguments: a span of `a.agent.thens_args_buf`
-    pub args: Vec<awl.bytes.Span>
+    pub args: Vec<bawl.bytes.Span>
 }
 pub fn Thens.init() -> Thens { Thens { evs: [], ran: [], at: [], args: [] } }
 
 // ---- state ----
 
 pub struct State {
-    pub cfg: awl.llm.Cfg
-    /// --effort: reasoning_effort, before AWL_REASONING.
+    pub cfg: bawl.llm.Cfg
+    /// --effort: reasoning_effort, before BAWL_REASONING.
     pub has_effort: bool = false
     pub effort: Vec<u8>
     /// Tokens over the whole run, as the server counted them (--output-format json's "usage").
@@ -215,22 +215,22 @@ pub struct State {
     pub tokens_out: u64 = 0
     pub max_steps: u64 = 10000
     /// {"model":…,"tools":[…],"messages":[{system}
-    pub head: awl.buf.Buf
+    pub head: bawl.buf.Buf
     /// ,{msg},{msg}…
-    pub msgs: awl.buf.Buf
-    pub turn: awl.llm.Turn
-    pub out: awl.buf.Buf
-    /// A bash call with AWL_PLAN steps: its result and theirs, each under a header.
-    pub res_plan: awl.buf.Buf
+    pub msgs: bawl.buf.Buf
+    pub turn: bawl.llm.Turn
+    pub out: bawl.buf.Buf
+    /// A bash call with BAWL_PLAN steps: its result and theirs, each under a header.
+    pub res_plan: bawl.buf.Buf
     pub ctx_tokens: u64 = 0
     /// from the server; 0 = unknown
     pub ctx_limit: u64 = 0
     pub token_use: Usage
-    /// A ring of max_reqs written at n_reqs % max_reqs (awl.bytes.put_at).
+    /// A ring of max_reqs written at n_reqs % max_reqs (bawl.bytes.put_at).
     pub hist_req: Vec<Req>
     /// every request counted; the last min(n_reqs, max_reqs) are in hist_req
     pub n_reqs: u64 = 0
-    /// A ring of max_turns written at n_turns % max_turns (awl.bytes.put_at).
+    /// A ring of max_turns written at n_turns % max_turns (bawl.bytes.put_at).
     pub hist_turn: Vec<TurnUse>
     pub n_turns: u64 = 0
     pub n_msgs: u64 = 0
@@ -239,15 +239,15 @@ pub struct State {
     /// Start offset of each message in `msgs` (at its leading comma).
     pub offs: Vec<u64>
     /// Where each message is in the session file and its view.
-    pub recs: Vec<awl.session.Rec>
-    /// The per-model profile in use (AWL_PROFILE): its match, "file", "off"; EMPTY is "none"
+    pub recs: Vec<bawl.session.Rec>
+    /// The per-model profile in use (BAWL_PROFILE): its match, "file", "off"; EMPTY is "none"
     /// (profile_name).
     pub profile: Vec<u8>
     /// false: the built-in base_prompt is the base; prompt_base is unused then.
     pub have_prompt_base: bool = false
     pub prompt_base: PromptFile
     pub prompt_more: PromptFile
-    /// AWL_SWITCH_REASONING=drop.
+    /// BAWL_SWITCH_REASONING=drop.
     pub switch_drop: bool = false
     /// the project's own AGENTS.md (or GEMINI.md) was loaded: the welcome says so
     pub project_agents_md: bool = false
@@ -257,7 +257,7 @@ pub struct State {
     /// elide()'s and strip_images' offsets, kept only if they go ahead.
     pub new_offs: Vec<u64>
     /// Said to the model with the next user message (e.g. what /undo restored).
-    pub pending_note: awl.buf.Buf
+    pub pending_note: bawl.buf.Buf
     /// the latest /mode change, said once ("" = none)
     pub mode_note: Vec<u8>
     /// Wait for background jobs and agents when the model's reply ends (-p, --bg, --sub).
@@ -265,12 +265,12 @@ pub struct State {
     /// Pushed up to starts_max, valid for i < n_starts.
     pub starts: Vec<Start>
     pub n_starts: u64 = 0
-    /// AWL_DEADLINE (--deadline): seconds each run may take (0: none), or `deadline_at`, an end in Unix seconds.
+    /// BAWL_DEADLINE (--deadline): seconds each run may take (0: none), or `deadline_at`, an end in Unix seconds.
     pub deadline_s: u64 = 0
     pub deadline_at: i64 = 0
     pub deadline_from: u64 = 0
     pub deadline_wrap: u64 = 80
-    /// The run under way's deadline (awl.sys.now_ns; 0: none), the point where its steps stop, the
+    /// The run under way's deadline (bawl.sys.now_ns; 0: none), the point where its steps stop, the
     /// wrap-up note's time, and its length in seconds.
     pub end_at: u64 = 0
     pub stop_at: u64 = 0
@@ -279,25 +279,25 @@ pub struct State {
     pub dl_from: u64 = 0
     /// A request's retries gave up because the next wait would pass the deadline's stop point.
     pub retry_past_deadline: bool = false
-    /// AWL_BUDGET_TOKENS (--budget-tokens); the run under way's; token_use at its start; held for subagents.
+    /// BAWL_BUDGET_TOKENS (--budget-tokens); the run under way's; token_use at its start; held for subagents.
     pub budget_tokens: u64 = 0
     pub run_budget: u64 = 0
     pub run_use0: Usage
     pub granted: u64 = 0
     pub budget_wrapped: bool = false
-    /// AWL_METER=full; AWL_PRICE.
+    /// BAWL_METER=full; BAWL_PRICE.
     pub meter_full: bool = false
     pub price: Option<[f64; 3]> = .None
     /// Tokens per byte of the last request the server counted, for prompt_est.
     pub seen_tokens: u64 = 0
     pub seen_bytes: u64 = 1
     /// Messages the user typed while the agent worked; taken before each later step.
-    pub steer: awl.hooks.Steer = .None
+    pub steer: bawl.hooks.Steer = .None
     /// The last run, for the summary line and notifications.
     pub run_secs: f64 = 0.0
     pub mcp_added: bool = false
     /// The arguments of the `then` steps; reset per call.
-    pub thens_args_buf: awl.buf.Buf
+    pub thens_args_buf: bawl.buf.Buf
     pub repeats_call_h: [u64; 64] = [0; 64]
     pub repeats_out_h: [u64; 64] = [0; 64]
     pub repeats_count: [u8; 64] = [0; 64]
@@ -310,7 +310,7 @@ pub struct State {
     pub cancel_pending: bool = false
     /// An image request went through this session (since the last /model).
     pub images_ok: bool = false
-    /// AWL_VISION: /model goes back to it
+    /// BAWL_VISION: /model goes back to it
     pub vision_env: bool = true
     /// Whether the server's model list says the model takes images; .None: it does not say.
     pub listed_vision: Option<bool> = .None
@@ -319,29 +319,29 @@ pub struct State {
     /// What a request outside the step loop is for ("summary", "report"); "" for a step.
     pub req_purpose: Vec<u8>
     pub ctx_mode: CtxMode = .fresh
-    /// AWL_ELIDE=on
+    /// BAWL_ELIDE=on
     pub elide_on: bool = false
-    /// AWL_RESET_AT: percent of the window (main: 50 to 95)
+    /// BAWL_RESET_AT: percent of the window (main: 50 to 95)
     pub reset_at: u64 = 85
-    pub changed_now: awl.tools.PathSet
+    pub changed_now: bawl.tools.PathSet
     /// What the last reset's note (message 1) holds of messages no longer in the conversation.
     pub note_said: Said
-    pub note_todo: awl.buf.Buf
-    /// AWL_THINKING=off: every request asks the chat template for no thinking.
+    pub note_todo: bawl.buf.Buf
+    /// BAWL_THINKING=off: every request asks the chat template for no thinking.
     pub thinking: bool = true
-    /// AWL_KEEP_REASONING (default on = every turn = std.u64.MAX; 0 = none; N = the newest N turns).
+    /// BAWL_KEEP_REASONING (default on = every turn = std.u64.MAX; 0 = none; N = the newest N turns).
     pub keep_reasoning: u64 = 18446744073709551615
 }
 
 pub fn new_state() -> State {
     State {
-        cfg: awl.llm.Cfg.init(awl.http.Url { host: [], name: [], base: [] })
+        cfg: bawl.llm.Cfg.init(bawl.http.Url { host: [], name: [], base: [] })
         effort: []
-        head: awl.buf.Buf.init(1 << 20)
-        msgs: awl.buf.Buf.init(1 << 30)
-        turn: awl.llm.Turn.init()
-        out: awl.buf.Buf.init(awl.tools.out_cap + 4096)
-        res_plan: awl.buf.Buf.init((awl.tools.out_cap + 4096 + awl.plan.header_max + 512) * (awl.plan.max_steps + 1) + 8192)
+        head: bawl.buf.Buf.init(1 << 20)
+        msgs: bawl.buf.Buf.init(1 << 30)
+        turn: bawl.llm.Turn.init()
+        out: bawl.buf.Buf.init(bawl.tools.out_cap + 4096)
+        res_plan: bawl.buf.Buf.init((bawl.tools.out_cap + 4096 + bawl.plan.header_max + 512) * (bawl.plan.max_steps + 1) + 8192)
         token_use: Usage {}
         hist_req: []
         hist_turn: []
@@ -352,21 +352,21 @@ pub fn new_state() -> State {
         prompt_more: PromptFile.init()
         new_offs: []
         // room for a background agent's answer
-        pending_note: awl.buf.Buf.init((64 << 10) + awl.tools.out_cap)
+        pending_note: bawl.buf.Buf.init((64 << 10) + bawl.tools.out_cap)
         mode_note: []
         starts: []
         run_use0: Usage {}
-        thens_args_buf: awl.buf.Buf.init(64 << 20)
+        thens_args_buf: bawl.buf.Buf.init(64 << 20)
         req_purpose: []
-        changed_now: awl.tools.PathSet.init()
+        changed_now: bawl.tools.PathSet.init()
         note_said: Said.init(0)
-        note_todo: awl.buf.Buf.init(1 << 20)
+        note_todo: bawl.buf.Buf.init(1 << 20)
     }
 }
 
 /// The profile in use: "none" until init or a profile sets it.
 pub fn profile_name(s: State) -> [u8] {
-    if s.profile.len() == 0 { return awl.bytes.b("none") }
+    if s.profile.len() == 0 { return bawl.bytes.b("none") }
     s.profile
 }
 
@@ -381,43 +381,43 @@ pub fn prompt_base_text(s: State) -> Vec<u8> {
 
 /// The text of the last reply (a subagent's answer when its run is done): empty when that reply had
 /// none, not the text of an earlier reply, as ui.reply keeps. Empty while `turn` is taken out.
-pub fn last_text(s: State) -> [u8] { awl.bytes.trim(s.turn.content.items(), " \t\r\n") }
+pub fn last_text(s: State) -> [u8] { bawl.bytes.trim(s.turn.content.items(), " \t\r\n") }
 
 /// `f` formatted; .None when it is over `cap` bytes.
-priv fn fits(cap: u64, f: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
-    let t = awl.buf.format(f, args)
+priv fn fits(cap: u64, f: [u8], args: [bawl.buf.Arg]) -> Option<Vec<u8>> {
+    let t = bawl.buf.format(f, args)
     if t.len() > cap { return .None }
     return .Some(t)
 }
 
 /// An environment setting, owned: a view of `a.sys.envp` is not a value two branches can share.
-priv fn setting(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
-    if awl.sys.getenv_in(a.sys.envp, name) is .Some(v) { return .Some(v.to_vec()) }
+priv fn setting(a: bawl.app.App, name: [u8]) -> Option<Vec<u8>> {
+    if bawl.sys.getenv_in(a.sys.envp, name) is .Some(v) { return .Some(v.to_vec()) }
     return .None
 }
 
-/// Read the prompt files. The result is why awl must stop (.None: go on): a SYSTEM file that is
+/// Read the prompt files. The result is why bawl must stop (.None: go on): a SYSTEM file that is
 /// named, or there, but cannot be used must not become a run on another prompt. An empty one is a
 /// prompt: no base prompt is sent. A file to add is left out with a note instead.
-pub fn load_prompt(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn load_prompt(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let why: Vec<u8> = []
-    let sv = setting(a, "AWL_SYSTEM")
+    let sv = setting(a, "BAWL_SYSTEM")
     let sys_set = sv.is_some()
     let sp: Vec<u8> = sv ?? user_prompt(mut a, "SYSTEM.md") // set but empty: the built-in prompt, whatever files there are
     if sp.len() > 0 {
-        let f = read_prompt(if sys_set { "AWL_SYSTEM: " } else { "" }, sp, mut why) ?? { return .Some(move why) }
+        let f = read_prompt(if sys_set { "BAWL_SYSTEM: " } else { "" }, sp, mut why) ?? { return .Some(move why) }
         a.agent.prompt_base = move f
         a.agent.have_prompt_base = true
     }
-    let pv = setting(a, "AWL_PROFILE")
+    let pv = setting(a, "BAWL_PROFILE")
     let pro_set = pv.is_some()
-    if pv is .Some(v) { if v.len() == 0 || awl.bytes.eql(v, "auto") || awl.bytes.eql(v, "off") { return .None } }
+    if pv is .Some(v) { if v.len() == 0 || bawl.bytes.eql(v, "auto") || bawl.bytes.eql(v, "off") { return .None } }
     let pp: Vec<u8> = pv ?? user_prompt(mut a, "APPEND_SYSTEM.md")
     if pp.len() > 0 {
-        let r = read_prompt(if pro_set { "AWL_PROFILE: " } else { "" }, pp, mut why)
+        let r = read_prompt(if pro_set { "BAWL_PROFILE: " } else { "" }, pp, mut why)
         match r {
             .Some(f) => { a.agent.prompt_more = move f },
-            .None => { awl.ui.note(mut a, "{s}; {s}", [.S(why), .S(if pro_set { "no profile" } else { "not added" })]) },
+            .None => { bawl.ui.note(mut a, "{s}; {s}", [.S(why), .S(if pro_set { "no profile" } else { "not added" })]) },
         }
     }
     return .None
@@ -425,9 +425,9 @@ pub fn load_prompt(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 
 /// The file at `path`, whole; .None, and `why` (after `label`), when it cannot be read or is over prompt_max.
 // prompt_why: 4300 bytes
-priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptFile> needs { awl.os.Os } {
+priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptFile> needs { bawl.os.Os } {
     let b: Vec<u8> = Vec.filled(prompt_max + 1, 0) // one more, to see a file that is over
-    let n = awl.sys.read_file(path, mut b) ?? {
+    let n = bawl.sys.read_file(path, mut b) ?? {
         why = fits(4300, "{s}cannot read {s}", [.S(label), .S(path)]) ?? b"cannot read the prompt file".to_vec()
         return .None
     }
@@ -436,169 +436,169 @@ priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptF
     return .None
 }
 
-/// The user's own prompt file `name` in awl's config folder, "" when there is none or it is not used:
+/// The user's own prompt file `name` in bawl's config folder, "" when there is none or it is not used:
 /// one the model's commands could have written is not the user's word (docs/safety.md).
-priv fn user_prompt(mut a: awl.app.App, name: [u8]) -> Vec<u8> needs { awl.os.Os } {
+priv fn user_prompt(mut a: bawl.app.App, name: [u8]) -> Vec<u8> needs { bawl.os.Os } {
     let pb: [u8; 4200] = [0; 4200]
-    let n = awl.sys.config_path(a, mut pb, awl.buf.format("awl/{s}", [.S(name)]))
+    let n = bawl.sys.config_path(a, mut pb, bawl.buf.format("bawl/{s}", [.S(name)]))
     let p = pb[0..n]
-    if awl.sandbox.kind_of(p) == 0 { return Vec.new() } // (a link that leads nowhere is there: it is said, not skipped)
-    let why: Vec<u8> = if awl.sandbox.user_hidden(a, p) { b"AWL_SANDBOX_HIDE hides it".to_vec() } else { awl.mcp.replaceable(a, p) ?? { return p.to_vec() } }
-    awl.ui.note(mut a, "{s} not used: {s}", [.S(p), .S(why)])
+    if bawl.sandbox.kind_of(p) == 0 { return Vec.new() } // (a link that leads nowhere is there: it is said, not skipped)
+    let why: Vec<u8> = if bawl.sandbox.user_hidden(a, p) { b"BAWL_SANDBOX_HIDE hides it".to_vec() } else { bawl.mcp.replaceable(a, p) ?? { return p.to_vec() } }
+    bawl.ui.note(mut a, "{s} not used: {s}", [.S(p), .S(why)])
     Vec.new()
 }
 
 /// /context: the prompt in use, by name.
-pub fn prompt_report(s: State, mut o: awl.buf.Buf) {
+pub fn prompt_report(s: State, mut o: bawl.buf.Buf) {
     o.add("\nsystem prompt: ")
     if s.prompt_base.path.len() == 0 { o.add("built-in") } else { o.print("{s} ({d} bytes)", [.S(s.prompt_base.path), .U(s.prompt_base.text.len())]) }
     if s.prompt_more.path.len() > 0 { o.print(" + {s} ({d} bytes)", [.S(s.prompt_more.path), .U(s.prompt_more.text.len())]) }
 }
 
 /// `f` printed into init's `tb` (4608 bytes) and escaped into `head`; nothing when it does not fit.
-priv fn head_print(mut head: awl.buf.Buf, f: [u8], args: [awl.buf.Arg]) {
-    if fits(4608, f, args) is .Some(t) { awl.buf.escape(mut head, t) }
+priv fn head_print(mut head: bawl.buf.Buf, f: [u8], args: [bawl.buf.Arg]) {
+    if fits(4608, f, args) is .Some(t) { bawl.buf.escape(mut head, t) }
 }
 
-pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
+pub fn init(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
     a.agent.head.add("{\"model\":")
-    awl.buf.str_(mut a.agent.head, a.agent.cfg.model)
+    bawl.buf.str_(mut a.agent.head, a.agent.cfg.model)
     a.agent.head.add(",\"stream\":true,\"stream_options\":{\"include_usage\":true}")
     // Reasoning level. Default medium, as pi sends: Local AI's Qwen defaults to xhigh,
-    // which wrote about twice the tokens per turn for the same work. AWL_REASONING=off
+    // which wrote about twice the tokens per turn for the same work. BAWL_REASONING=off
     // sends nothing; a server that rejects the field gets the request again without it.
-    a.redact.on = !awl.bytes.eql(setting(a, "AWL_REDACT") ?? Vec.new(), "off")
-    let mode = setting(a, "AWL_CTX_MODE") ?? b"fresh".to_vec()
-    a.agent.ctx_mode = if awl.bytes.eql(mode, "compact") { .compact } else { .fresh }
+    a.redact.on = !bawl.bytes.eql(setting(a, "BAWL_REDACT") ?? Vec.new(), "off")
+    let mode = setting(a, "BAWL_CTX_MODE") ?? b"fresh".to_vec()
+    a.agent.ctx_mode = if bawl.bytes.eql(mode, "compact") { .compact } else { .fresh }
     a.session.view_on = a.agent.ctx_mode != .compact // compact never points the model at the session
     // No elision by default: only the reset frees context, so the server's cached prefix lasts until then
-    // (arena 2026-12-16: same passes, -69% uncached prefill, -41% model time). AWL_ELIDE=on trims old outputs.
-    // AWL_RESET_AT (main reads it): the reset point in percent of the window, 50 to 95.
-    a.agent.elide_on = awl.bytes.eql(setting(a, "AWL_ELIDE") ?? Vec.new(), "on")
-    // AWL_VISION=0 (or off): read attaches no images, and says so, for a model that cannot see them
-    let vis = setting(a, "AWL_VISION") ?? Vec.new()
-    a.agent.vision_env = !(awl.bytes.eql(vis, "0") || awl.bytes.eql(vis, "off"))
+    // (arena 2026-12-16: same passes, -69% uncached prefill, -41% model time). BAWL_ELIDE=on trims old outputs.
+    // BAWL_RESET_AT (main reads it): the reset point in percent of the window, 50 to 95.
+    a.agent.elide_on = bawl.bytes.eql(setting(a, "BAWL_ELIDE") ?? Vec.new(), "on")
+    // BAWL_VISION=0 (or off): read attaches no images, and says so, for a model that cannot see them
+    let vis = setting(a, "BAWL_VISION") ?? Vec.new()
+    a.agent.vision_env = !(bawl.bytes.eql(vis, "0") || bawl.bytes.eql(vis, "off"))
     let listed = a.agent.listed_vision
     listed_vision(mut a, listed)
-    let re: Vec<u8> = if a.agent.has_effort { a.agent.effort.clone() } else { setting(a, "AWL_REASONING") ?? b"medium".to_vec() }
-    if awl.bytes.index_of_any(re, "\"\\") != .None { // a JSON string as written: effort_at() finds its end
-        awl.ui.note(mut a, "effort {s} not sent: it has a quote or backslash", [.S(re)])
-    } else if re.len() > 0 && !awl.bytes.eql(re, "off") {
+    let re: Vec<u8> = if a.agent.has_effort { a.agent.effort.clone() } else { setting(a, "BAWL_REASONING") ?? b"medium".to_vec() }
+    if bawl.bytes.index_of_any(re, "\"\\") != .None { // a JSON string as written: effort_at() finds its end
+        bawl.ui.note(mut a, "effort {s} not sent: it has a quote or backslash", [.S(re)])
+    } else if re.len() > 0 && !bawl.bytes.eql(re, "off") {
         a.agent.head.add(",\"reasoning_effort\":")
-        awl.buf.str_(mut a.agent.head, re)
+        bawl.buf.str_(mut a.agent.head, re)
     }
-    // Output cap per reply (AWL_MAX_TOKENS, 0 = none). Generous on purpose: heavy
+    // Output cap per reply (BAWL_MAX_TOKENS, 0 = none). Generous on purpose: heavy
     // thinkers (Nanbeige4.3 ran past pi's 16384 on one reply) must not be cut off, and the
     // model card suggests up to 65536 for agent loops. The cap is only a backstop against a
     // runaway reasoning loop (a Qwen reply once ran 69K tokens and ate a task's time limit).
     let u32_max = std.u32.MAX.to_u64()
-    a.agent.cap_max = (awl.bytes.parse_uint(setting(a, "AWL_MAX_TOKENS") ?? b"65536".to_vec(), 10, u32_max) ?? 65536).to_u32()
+    a.agent.cap_max = (bawl.bytes.parse_uint(setting(a, "BAWL_MAX_TOKENS") ?? b"65536".to_vec(), 10, u32_max) ?? 65536).to_u32()
     if a.agent.cap_max == 0 && a.agent.budget_tokens > 0 { a.agent.cap_max = 65536 } // a token budget holds only when each reply has a cap
     let cap = a.agent.cap_max.to_u64()
     if cap > 0 { a.agent.head.print(",\"max_tokens\":{d: >10}", [.U(cap)]) } // fixed width: set_cap() rewrites it in place
-    // AWL_THINK_BUDGET=N: SGLang's per-request thinking cap (server started with --enable-strict-thinking forces
+    // BAWL_THINK_BUDGET=N: SGLang's per-request thinking cap (server started with --enable-strict-thinking forces
     // </think> after N reasoning tokens). Off by default: other servers may not accept custom_params.
-    if setting(a, "AWL_THINK_BUDGET") is .Some(v) {
-        let r = try awl.bytes.parse_uint(v, 10, u32_max)
+    if setting(a, "BAWL_THINK_BUDGET") is .Some(v) {
+        let r = try bawl.bytes.parse_uint(v, 10, u32_max)
         if r is .Ok(n) { a.agent.head.print(",\"custom_params\":{{\"thinking_budget\":{d}}}", [.U(n)]) }
     }
-    // AWL_PROFILE: auto (the built-in table in awl.prompts, by model id), off, or a file whose text is
+    // BAWL_PROFILE: auto (the built-in table in bawl.prompts, by model id), off, or a file whose text is
     // the system-prompt suffix (for evolve.py and A/Bs without a rebuild; load_prompt read it).
-    let pv = setting(a, "AWL_PROFILE") ?? b"auto".to_vec()
+    let pv = setting(a, "BAWL_PROFILE") ?? b"auto".to_vec()
     let suffix: Vec<u8> = []
-    let table = awl.prompts.profiles()
+    let table = bawl.prompts.profiles()
     let picked: Option<u64> = .None
-    if awl.bytes.eql(pv, "off") {
+    if bawl.bytes.eql(pv, "off") {
         a.agent.profile = b"off".to_vec()
-    } else if awl.bytes.eql(pv, "auto") || pv.len() == 0 {
-        picked = awl.prompts.pick(table, a.agent.cfg.model)
+    } else if bawl.bytes.eql(pv, "auto") || pv.len() == 0 {
+        picked = bawl.prompts.pick(table, a.agent.cfg.model)
         if picked is .Some(k) {
             suffix = table[k].suffix.clone()
             a.agent.profile = table[k].match_.clone()
         }
     } else if a.agent.prompt_more.path.len() > 0 { a.agent.profile = b"file".to_vec() }
     a.agent.head.add(",\"tools\":[")
-    let head = std.mem.replace(mut a.agent.head, awl.buf.Buf.init(0))
+    let head = std.mem.replace(mut a.agent.head, bawl.buf.Buf.init(0))
     let tools_at = head.len()
-    awl.tools.schema(a, mut head)
+    bawl.tools.schema(a, mut head)
     if picked is .Some(k) {
-        for i in 0..table[k].tools.len() { let _ = awl.prompts.override_tool(mut head, tools_at, table[k].tools[i].name, table[k].tools[i].description) }
+        for i in 0..table[k].tools.len() { let _ = bawl.prompts.override_tool(mut head, tools_at, table[k].tools[i].name, table[k].tools[i].description) }
     }
     head.add("],\"messages\":[{\"role\":\"system\",\"content\":\"")
-    awl.buf.escape(mut head, prompt_base_text(a.agent))
+    bawl.buf.escape(mut head, prompt_base_text(a.agent))
     let more = a.agent.prompt_more.text.clone()
     for i in 0..2 {
-        let sfx = awl.bytes.trim(if i == 0 { suffix } else { more }, " \n\r\t")
+        let sfx = bawl.bytes.trim(if i == 0 { suffix } else { more }, " \n\r\t")
         if sfx.len() == 0 { continue }
-        awl.buf.escape(mut head, "\n")
-        awl.buf.escape(mut head, sfx)
+        bawl.buf.escape(mut head, "\n")
+        bawl.buf.escape(mut head, sfx)
     }
-    let day = awl.bytes.epoch_ymd(awl.sys.wall_sec().to_u64())
+    let day = bawl.bytes.epoch_ymd(bawl.sys.wall_sec().to_u64())
     head_print(mut head, "\nWorking directory: {s}\nModel: {s}\nDate: {d}-{d:0>2}-{d:0>2}", [.S(cwd), .S(a.agent.cfg.model), .U(day.year), .U(day.month), .U(day.day)])
     let ob: [u8; 4096] = [0; 4096]
     let nb: [u8; 160] = [0; 160]
     if os_name(mut ob, mut nb) is .Some(n) {
-        head_print(mut head, "\nSystem: {s}{s}", [.S(nb[0..n]), .S(if awl.sys.exists("/.dockerenv") || awl.sys.exists("/run/.containerenv") { ", in a container" } else { "" })])
+        head_print(mut head, "\nSystem: {s}{s}", [.S(nb[0..n]), .S(if bawl.sys.exists("/.dockerenv") || bawl.sys.exists("/run/.containerenv") { ", in a container" } else { "" })])
     }
     if a.sandbox.on {
-        let d = awl.sandbox.describe(a, 1024)
+        let d = bawl.sandbox.describe(a, 1024)
         head_print(mut head, "\nCommands run in a sandbox: {s}.", [.S(d["sandbox: ".len()..])])
     } else if !a.sandbox.missing { // missing bwrap: every command is refused, so no network fact
-        awl.buf.escape(mut head, if a.sandbox.no_net { "\nCommands run without a sandbox; the network is reachable, but a command with network: true is refused (AWL_NETWORK=off)." } else { "\nCommands run without a sandbox; network on." })
+        bawl.buf.escape(mut head, if a.sandbox.no_net { "\nCommands run without a sandbox; the network is reachable, but a command with network: true is refused (BAWL_NETWORK=off)." } else { "\nCommands run without a sandbox; network on." })
     }
-    // AWL_ADVISOR: one line, only then, so the request without an advisor is unchanged. The tool's
+    // BAWL_ADVISOR: one line, only then, so the request without an advisor is unchanged. The tool's
     // description alone did not get a local Qwen to ask (0 of 1 unprompted runs on a security task).
-    if awl.tools.advisor_on(a) { awl.buf.escape(mut head, awl.bytes.concat(["\n", awl.tools.advisor_hint])) }
+    if bawl.tools.advisor_on(a) { bawl.buf.escape(mut head, bawl.bytes.concat(["\n", bawl.tools.advisor_hint])) }
     a.agent.head = move head
     add_agents_md(mut a, cwd)
     let user_dir: Vec<u8> = if setting(a, "HOME") is .Some(h) { fits(1024, "{s}/.agents/skills", [.S(h)]) ?? Vec.new() } else { Vec.new() }
     let proj_dir: Vec<u8> = fits(1024, "{s}/.agents/skills", [.S(project_root(cwd))]) ?? Vec.new()
     // A repository's own skills only when its folder is trusted (main decides): they are
     // text a stranger wrote, put in front of the model.
-    let home_only = awl.bytes.eql(user_dir, proj_dir) || !a.skills.project_trusted
-    if !awl.build_options.no_skills { // an arena A/B variant (scripts/build-blood.sh --no-skills)
-        let h2 = std.mem.replace(mut a.agent.head, awl.buf.Buf.init(0))
-        if home_only { let _ = awl.skills.add(mut a, mut h2, [user_dir]) } else { let _ = awl.skills.add(mut a, mut h2, [proj_dir, user_dir]) }
+    let home_only = bawl.bytes.eql(user_dir, proj_dir) || !a.skills.project_trusted
+    if !bawl.build_options.no_skills { // an arena A/B variant (scripts/build-blood.sh --no-skills)
+        let h2 = std.mem.replace(mut a.agent.head, bawl.buf.Buf.init(0))
+        if home_only { let _ = bawl.skills.add(mut a, mut h2, [user_dir]) } else { let _ = bawl.skills.add(mut a, mut h2, [proj_dir, user_dir]) }
         a.agent.head = move h2
     }
     a.agent.head.add("\"}")
 }
 
 /// The OS as /etc/os-release names it (PRETTY_NAME, else NAME), so the model reaches for the right package
-/// manager and paths wherever awl runs, into `dst`; its length. `fb`: the file's bytes. .None when there is
+/// manager and paths wherever bawl runs, into `dst`; its length. `fb`: the file's bytes. .None when there is
 /// no such file.
-priv fn os_name(mut fb: [u8], mut dst: [u8]) -> Option<u64> needs { awl.os.Os } {
-    let k = awl.sys.read_file("/etc/os-release", mut fb) ?? return .None
+priv fn os_name(mut fb: [u8], mut dst: [u8]) -> Option<u64> needs { bawl.os.Os } {
+    let k = bawl.sys.read_file("/etc/os-release", mut fb) ?? return .None
     let t = fb[0..k]
     let have = false
     let name: Vec<u8> = []
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(t) is .Some(r) {
         let l = t[r.a..r.b]
-        let v = if awl.bytes.starts_with(l, "PRETTY_NAME=") { l[12..] } else if !have && awl.bytes.starts_with(l, "NAME=") { l[5..] } else { continue }
-        name = awl.bytes.trim(v, "\"' \r").to_vec()
+        let v = if bawl.bytes.starts_with(l, "PRETTY_NAME=") { l[12..] } else if !have && bawl.bytes.starts_with(l, "NAME=") { l[5..] } else { continue }
+        name = bawl.bytes.trim(v, "\"' \r").to_vec()
         have = true
         if l[0] == 'P' { break }
     }
     if !have || name.len() == 0 || name.len() > dst.len() { return .None }
-    awl.bytes.copy(mut dst[0..name.len()], name)
+    bawl.bytes.copy(mut dst[0..name.len()], name)
     return .Some(name.len())
 }
 
 /// Switch models for the next request (the conversation is kept).
-pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
+pub fn set_model(mut a: bawl.app.App, name: [u8]) needs { bawl.os.Os } {
     // The system prompt's "Model:" fact names the old model: find it before cfg.model changes.
-    let from = awl.buf.Buf.init(1 << 16) // a start-up model name has no length cap
-    awl.buf.escape(mut from, "\nModel: ")
-    awl.buf.escape(mut from, a.agent.cfg.model)
-    awl.buf.escape(mut from, "\n")
+    let from = bawl.buf.Buf.init(1 << 16) // a start-up model name has no length cap
+    bawl.buf.escape(mut from, "\nModel: ")
+    bawl.buf.escape(mut from, a.agent.cfg.model)
+    bawl.buf.escape(mut from, "\n")
     let from_n = std.num.min(a.agent.cfg.model.len(), 256)
     let from_name = a.agent.cfg.model[0..from_n].to_vec()
     let k = std.num.min(name.len(), model_max)
     let model = name[0..k].to_vec()
-    let changed = !awl.bytes.eql(a.agent.cfg.model, model)
+    let changed = !bawl.bytes.eql(a.agent.cfg.model, model)
     a.agent.cfg.model = model.clone()
-    listed_vision(mut a, .None) // another model may see: try again (AWL_VISION=0 still holds)
+    listed_vision(mut a, .None) // another model may see: try again (BAWL_VISION=0 still holds)
     a.agent.no_think_effort = false // another model's template may take the pair
     a.agent.images_ok = false
     if changed {
@@ -606,52 +606,52 @@ pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
         if a.agent.switch_drop { drop_switch_reasoning(mut a.agent) }
     }
     let cwd = a.session.start_cwd.clone()
-    let rest = awl.bytes.index_of(a.agent.head.items(), ",\"stream\":") ?? {
-        awl.session.set_meta(mut a, model, cwd)
+    let rest = bawl.bytes.index_of(a.agent.head.items(), ",\"stream\":") ?? {
+        bawl.session.set_meta(mut a, model, cwd)
         return
     }
     let tail = a.agent.head.items()[rest..].to_vec()
     a.agent.head.reset()
     a.agent.head.add("{\"model\":")
-    awl.buf.str_(mut a.agent.head, model)
-    if awl.bytes.index_of(tail, from.items()) is .Some(i) {
+    bawl.buf.str_(mut a.agent.head, model)
+    if bawl.bytes.index_of(tail, from.items()) is .Some(i) {
         a.agent.head.add(tail[0..i])
-        awl.buf.escape(mut a.agent.head, "\nModel: ")
-        awl.buf.escape(mut a.agent.head, model)
-        awl.buf.escape(mut a.agent.head, "\n")
+        bawl.buf.escape(mut a.agent.head, "\nModel: ")
+        bawl.buf.escape(mut a.agent.head, model)
+        bawl.buf.escape(mut a.agent.head, "\n")
         a.agent.head.add(tail[i + from.len()..])
     } else { a.agent.head.add(tail) }
-    awl.session.set_meta(mut a, model, cwd)
+    bawl.session.set_meta(mut a, model, cwd)
 }
 
-/// Session `model` record: `from`, `to`, and `step` (model replies so far), so `awl log` and
+/// Session `model` record: `from`, `to`, and `step` (model replies so far), so `bawl log` and
 /// mining can split a run at the switch. A test that opened no session writes nothing.
-priv fn switch_record(mut a: awl.app.App, from: [u8], to: [u8]) needs { awl.os.Os } {
-    if !awl.session.event(mut a, "model", awl.sys.wall_ms()) { return }
+priv fn switch_record(mut a: bawl.app.App, from: [u8], to: [u8]) needs { bawl.os.Os } {
+    if !bawl.session.event(mut a, "model", bawl.sys.wall_ms()) { return }
     a.session.rec.add(",\"from\":")
-    awl.buf.str_(mut a.session.rec, from)
+    bawl.buf.str_(mut a.session.rec, from)
     a.session.rec.add(",\"to\":")
-    awl.buf.str_(mut a.session.rec, to)
+    bawl.buf.str_(mut a.session.rec, to)
     a.session.rec.print(",\"step\":{d}", [.U(a.summary.steps)])
-    awl.session.event_end(mut a)
+    bawl.session.event_end(mut a)
 }
 
-/// This process's `start` record in the session file: what ran (awl's version and commit), against
+/// This process's `start` record in the session file: what ran (bawl's version and commit), against
 /// what (the endpoint without its key, the model), under which rules (mode, sandbox, network), and
 /// where the project stood (git branch and commit). Written when a session file is created,
 /// resumed or rewound (`how`), so each process that wrote to the file is named in it.
-/// Hook target (awl.hooks.SessionStart.AgentSessionStart).
-pub fn session_start(mut a: awl.app.App, how: [u8]) needs { awl.os.Os } {
-    if !awl.session.event(mut a, "start", awl.sys.wall_ms()) { return }
-    let commit = std.bytes.of_str(awl.build_options.commit)
+/// Hook target (bawl.hooks.SessionStart.AgentSessionStart).
+pub fn session_start(mut a: bawl.app.App, how: [u8]) needs { bawl.os.Os } {
+    if !bawl.session.event(mut a, "start", bawl.sys.wall_ms()) { return }
+    let commit = std.bytes.of_str(bawl.build_options.commit)
     let ui = if !a.ui.oneshot { "tui" } else if a.agents.kind == .bg { "bg" } else if a.tools.subagent { "sub" } else { "print" }
-    a.session.rec.print(",\"how\":\"{s}\",\"version\":\"{s}\",\"commit\":\"{s}\",\"pid\":{d},\"ui\":\"{s}\",\"endpoint\":", [.S(how), .S(awl.build_options.version), .S(commit[0..std.num.min(7u64, commit.len())]), .I(awl.os.L.getpid().to_i64()), .S(ui)])
+    a.session.rec.print(",\"how\":\"{s}\",\"version\":\"{s}\",\"commit\":\"{s}\",\"pid\":{d},\"ui\":\"{s}\",\"endpoint\":", [.S(how), .S(bawl.build_options.version), .S(commit[0..std.num.min(7u64, commit.len())]), .I(bawl.os.L.getpid().to_i64()), .S(ui)])
     // Scheme and host only: a proxy URL's path or query can carry a token.
-    awl.buf.str_(mut a.session.rec, fits(300, "{s}://{s}", [.S(if a.agent.cfg.url.tls { "https" } else { "http" }), .S(a.agent.cfg.url.host)]) ?? a.agent.cfg.url.host.clone())
+    bawl.buf.str_(mut a.session.rec, fits(300, "{s}://{s}", [.S(if a.agent.cfg.url.tls { "https" } else { "http" }), .S(a.agent.cfg.url.host)]) ?? a.agent.cfg.url.host.clone())
     a.session.rec.add(",\"model\":")
-    awl.buf.str_(mut a.session.rec, a.agent.cfg.model)
+    bawl.buf.str_(mut a.session.rec, a.agent.cfg.model)
     a.session.rec.add(",\"profile\":")
-    awl.buf.str_(mut a.session.rec, profile_name(a.agent))
+    bawl.buf.str_(mut a.session.rec, profile_name(a.agent))
     a.session.rec.print(",\"mode\":\"{s}\",\"sandbox\":\"{s}\",\"network\":\"{s}\",\"context\":\"{s}\",\"window\":{d},\"system_bytes\":{d}", [
         .S(a.tools.mode.tag_name()),
         .S(if a.sandbox.missing { "missing" } else if a.sandbox.on { "on" } else { "off" }),
@@ -665,11 +665,11 @@ pub fn session_start(mut a: awl.app.App, how: [u8]) needs { awl.os.Os } {
     let cb: [u8; 64] = [0; 64]
     if git_head(project_root(a.session.start_cwd), mut bb, mut cb) is .Some(g) {
         a.session.rec.add(",\"git_branch\":")
-        awl.buf.str_(mut a.session.rec, bb[0..g.branch])
+        bawl.buf.str_(mut a.session.rec, bb[0..g.branch])
         a.session.rec.add(",\"git_commit\":")
-        awl.buf.str_(mut a.session.rec, cb[0..g.commit])
+        bawl.buf.str_(mut a.session.rec, cb[0..g.commit])
     }
-    awl.session.event_end(mut a)
+    bawl.session.event_end(mut a)
 }
 
 /// The path a .git or commondir file names: as it is when absolute, else under `base`; .None over `cap` bytes.
@@ -681,40 +681,40 @@ priv fn named_dir(cap: u64, base: [u8], d: [u8]) -> Option<Vec<u8>> {
 /// The branch and commit (first 7 digits) checked out in the repository at `root`, read from its
 /// git directory (no git process), into `branch_b` and `commit_b`. A detached HEAD has branch "".
 /// .None outside a repository.
-pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<GitHead> needs { awl.os.Os } {
+pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<GitHead> needs { bawl.os.Os } {
     let fb: [u8; 512] = [0; 512]
     // the git directory: <root>/.git, or what a worktree's or submodule's .git file names
     let gd: Vec<u8> = fits(4200, "{s}/.git", [.S(root)]) ?? return .None
     let g = try read_git(gd, mut fb)
     if g is .Ok(k) {
-        if !awl.bytes.starts_with(fb[0..k], "gitdir: ") { return .None }
-        gd = named_dir(4200, root, awl.bytes.trim(fb[8..k], " \r\n")) ?? return .None
+        if !bawl.bytes.starts_with(fb[0..k], "gitdir: ") { return .None }
+        gd = named_dir(4200, root, bawl.bytes.trim(fb[8..k], " \r\n")) ?? return .None
     }
     let hn = read_git(fits(4300, "{s}/HEAD", [.S(gd)]) ?? return .None, mut fb) ?? return .None
-    let head_t = awl.bytes.trim(fb[0..hn], " \r\n").to_vec()
+    let head_t = bawl.bytes.trim(fb[0..hn], " \r\n").to_vec()
     let pre: [u8] = "ref: "
-    if !awl.bytes.starts_with(head_t, pre) { // detached: HEAD is the commit
+    if !bawl.bytes.starts_with(head_t, pre) { // detached: HEAD is the commit
         let n = std.num.min(std.num.min(head_t.len(), 7), commit_b.len())
-        awl.bytes.copy(mut commit_b[0..n], head_t[0..n])
+        bawl.bytes.copy(mut commit_b[0..n], head_t[0..n])
         return .Some(GitHead { branch: 0, commit: n })
     }
     let ref_ = head_t[pre.len()..pre.len() + std.num.min(head_t.len() - pre.len(), 256)].to_vec()
     let heads: [u8] = "refs/heads/"
-    let name = if awl.bytes.starts_with(ref_, heads) { ref_[heads.len()..] } else { ref_[0..] }
+    let name = if bawl.bytes.starts_with(ref_, heads) { ref_[heads.len()..] } else { ref_[0..] }
     let bn = std.num.min(name.len(), branch_b.len())
-    awl.bytes.copy(mut branch_b[0..bn], name[0..bn])
+    bawl.bytes.copy(mut branch_b[0..bn], name[0..bn])
     // refs live in the common directory (a worktree's git dir names it), loose or packed
     let common: Vec<u8> = gd.clone()
     let c = try read_git(fits(4300, "{s}/commondir", [.S(gd)]) ?? return .None, mut fb)
-    if c is .Ok(k) { common = named_dir(4300, gd, awl.bytes.trim(fb[0..k], " \r\n")) ?? gd.clone() }
+    if c is .Ok(k) { common = named_dir(4300, gd, bawl.bytes.trim(fb[0..k], " \r\n")) ?? gd.clone() }
     let n: u64 = 0
     for i in 0..2 {
         let p = fits(4300, "{s}/{s}", [.S(if i == 0 { gd } else { common }), .S(ref_)]) ?? continue
         let t = try read_git(p, mut fb)
         if t is .Ok(k) {
-            let sha = awl.bytes.trim(fb[0..k], " \r\n")
+            let sha = bawl.bytes.trim(fb[0..k], " \r\n")
             n = std.num.min(std.num.min(sha.len(), 7), commit_b.len())
-            awl.bytes.copy(mut commit_b[0..n], sha[0..n])
+            bawl.bytes.copy(mut commit_b[0..n], sha[0..n])
             break
         }
     }
@@ -722,12 +722,12 @@ pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<Gi
         let refs: Vec<u8> = Vec.filled(8 << 20, 0)
         let k = read_git(fits(4300, "{s}/packed-refs", [.S(common)]) ?? Vec.new(), mut refs) ?? 0
         let t = refs[0..k]
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(t) is .Some(r) {
             let l = t[r.a..r.b]
-            if l.len() > 41 && awl.bytes.eql(l[41..], ref_) {
+            if l.len() > 41 && bawl.bytes.eql(l[41..], ref_) {
                 n = std.num.min(7, commit_b.len())
-                awl.bytes.copy(mut commit_b[0..n], l[0..n])
+                bawl.bytes.copy(mut commit_b[0..n], l[0..n])
                 break
             }
         }
@@ -735,46 +735,46 @@ pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<Gi
     return .Some(GitHead { branch: bn, commit: n })
 }
 
-/// awl.sys.read_file for a file under .git, which a project's commands can replace: a named pipe there
+/// bawl.sys.read_file for a file under .git, which a project's commands can replace: a named pipe there
 /// reads as empty instead of blocking the open forever. The length.
-priv fn read_git(p: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    let f = awl.sys.open(p, awl.os.O_CLOEXEC | awl.os.O_NONBLOCK, 0)?
-    defer awl.sys.close(f)
+priv fn read_git(p: [u8], mut buf: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
+    let f = bawl.sys.open(p, bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK, 0)?
+    defer bawl.sys.close(f)
     let n: u64 = 0
     while n < buf.len() {
-        let k = awl.sys.read(f, mut buf[n..])?
+        let k = bawl.sys.read(f, mut buf[n..])?
         if k == 0 { break }
         n += k
     }
     n
 }
 
-pub fn compact_now(mut a: awl.app.App) -> bool needs { awl.os.Os } { compact(mut a, true) }
+pub fn compact_now(mut a: bawl.app.App) -> bool needs { bawl.os.Os } { compact(mut a, true) }
 
-pub fn system_bytes(a: awl.app.App) -> u64 { a.agent.head.len() }
+pub fn system_bytes(a: bawl.app.App) -> u64 { a.agent.head.len() }
 
 /// The git root containing `cwd`, or `cwd` itself outside a repository.
-pub fn project_root(cwd: [u8]) -> [u8] needs { awl.os.Os } {
+pub fn project_root(cwd: [u8]) -> [u8] needs { bawl.os.Os } {
     let n = cwd.len()
     loop {
-        if awl.sys.exists(fits(4200, "{s}/.git", [.S(cwd[0..n])]) ?? { return cwd }) { return cwd[0..n] }
-        let i = awl.bytes.last_index_of_scalar(cwd[0..n], '/') ?? { return cwd }
+        if bawl.sys.exists(fits(4200, "{s}/.git", [.S(cwd[0..n])]) ?? { return cwd }) { return cwd[0..n] }
+        let i = bawl.bytes.last_index_of_scalar(cwd[0..n], '/') ?? { return cwd }
         if i == 0 { return cwd }
         n = i
     }
 }
 
 /// AGENTS.md files, outermost first so the nearest comes last and wins conflicts:
-/// the user's own file ($XDG_CONFIG_HOME/awl/AGENTS.md, else ~/.config/awl/AGENTS.md),
+/// the user's own file ($XDG_CONFIG_HOME/bawl/AGENTS.md, else ~/.config/bawl/AGENTS.md),
 /// then the git root down to the cwd (outside a repository, the cwd only); a folder without
 /// one gives its GEMINI.md (Gemini CLI's and agy's name) instead. Nothing
 /// above the repository: a parent folder's rules belong to other projects or tools.
-/// AWL_AGENTS=off loads none. At most 24 KB in total.
-priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
-    if awl.bytes.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return }
+/// BAWL_AGENTS=off loads none. At most 24 KB in total.
+priv fn add_agents_md(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
+    if bawl.bytes.eql(setting(a, "BAWL_AGENTS") ?? Vec.new(), "off") { return }
     let used: u64 = 0
     let cb: [u8; 4200] = [0; 4200]
-    let cn = awl.sys.config_path(a, mut cb, "awl")
+    let cn = bawl.sys.config_path(a, mut cb, "bawl")
     if cn > 0 { add_agents_file(mut a, cb[0..cn], mut used) }
     let user_bytes = used
     // The project's files are text whoever wrote the repository put in front of the model: they
@@ -786,7 +786,7 @@ priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
         while ends.len() < 64 {
             ends.push(d)
             if d <= root_len { break }
-            let i = awl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
+            let i = bawl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
             d = if i == 0 { 1 } else { i }
         }
         let k = ends.len()
@@ -799,10 +799,10 @@ priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
 }
 
 /// How many project AGENTS.md (or GEMINI.md) files add_agents_md would load: one for each folder
-/// from `root` (project_root) down to `cwd` that has one, a hidden one (AWL_SANDBOX_HIDE) not
+/// from `root` (project_root) down to `cwd` that has one, a hidden one (BAWL_SANDBOX_HIDE) not
 /// counted. main asks about them as it does about the project's skills.
-pub fn project_agents_files(a: awl.app.App, root: [u8], cwd: [u8]) -> u64 needs { awl.os.Os } {
-    if awl.bytes.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return 0 } // none loads: nothing to ask about
+pub fn project_agents_files(a: bawl.app.App, root: [u8], cwd: [u8]) -> u64 needs { bawl.os.Os } {
+    if bawl.bytes.eql(setting(a, "BAWL_AGENTS") ?? Vec.new(), "off") { return 0 } // none loads: nothing to ask about
     let n: u64 = 0
     let d = cwd.len()
     let k: u64 = 0
@@ -810,85 +810,85 @@ pub fn project_agents_files(a: awl.app.App, root: [u8], cwd: [u8]) -> u64 needs 
         let sep = if d > 0 && cwd[d - 1] == '/' { "" } else { "/" }
         for name in ["AGENTS.md", "GEMINI.md"] {
             let p = fits(4200, "{s}{s}{s}", [.S(cwd[0..d]), .S(sep), .S(name)]) ?? break
-            if !awl.sandbox.user_hidden(a, p) && awl.sys.exists(p) {
+            if !bawl.sandbox.user_hidden(a, p) && bawl.sys.exists(p) {
                 n += 1
                 break
             }
         }
         if d <= root.len() { break }
-        let i = awl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
+        let i = bawl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
         d = if i == 0 { 1 } else { i }
         k += 1
     }
     n
 }
 
-priv fn add_agents_file(mut a: awl.app.App, dir: [u8], mut used: u64) needs { awl.os.Os } {
+priv fn add_agents_file(mut a: bawl.app.App, dir: [u8], mut used: u64) needs { bawl.os.Os } {
     let fb: Vec<u8> = Vec.filled(32768, 0)
     let sep = if dir.len() > 0 && dir[dir.len() - 1] == '/' { "" } else { "/" }
     // A folder without AGENTS.md may have Gemini CLI's / agy's GEMINI.md instead.
     let name = "AGENTS.md"
-    // AWL_SANDBOX_HIDE: a hidden one is not read, as if it were not there (nor is GEMINI.md then)
+    // BAWL_SANDBOX_HIDE: a hidden one is not read, as if it were not there (nor is GEMINI.md then)
     let p = fits(4200, "{s}{s}AGENTS.md", [.S(dir), .S(sep)]) ?? return
     let got: Option<u64> = .None
-    if !awl.sandbox.user_hidden(a, p) {
-        let r = try awl.sys.read_file(p, mut fb)
+    if !bawl.sandbox.user_hidden(a, p) {
+        let r = try bawl.sys.read_file(p, mut fb)
         if r is .Ok(k) { got = .Some(k) }
     }
     if got == .None {
         name = "GEMINI.md"
         let g = fits(4200, "{s}{s}GEMINI.md", [.S(dir), .S(sep)]) ?? return
-        if awl.sandbox.user_hidden(a, g) { return }
-        got = .Some(awl.sys.read_file(g, mut fb) ?? return)
+        if bawl.sandbox.user_hidden(a, g) { return }
+        got = .Some(bawl.sys.read_file(g, mut fb) ?? return)
     }
     let t = fb[0..got ?? 0]
     if used + t.len() > 24 * 1024 {
-        awl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s}{s}{s} skipped (over the 24 KB AGENTS.md budget)\n", [.S(dir), .S(sep), .S(name)]) ?? Vec.new())
+        bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s}{s}{s} skipped (over the 24 KB AGENTS.md budget)\n", [.S(dir), .S(sep), .S(name)]) ?? Vec.new())
         return
     }
     used += t.len()
-    awl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s} from {s}\n", [.S(name), .S(dir)]) ?? b"\n\n# AGENTS.md\n".to_vec())
-    awl.buf.escape(mut a.agent.head, t)
+    bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s} from {s}\n", [.S(name), .S(dir)]) ?? b"\n\n# AGENTS.md\n".to_vec())
+    bawl.buf.escape(mut a.agent.head, t)
 }
 
 /// What a failed request says on the retry line.
-priv fn failure(a: awl.app.App, e: awl.err.E) -> Vec<u8> {
+priv fn failure(a: bawl.app.App, e: bawl.err.E) -> Vec<u8> {
     match e {
-        .Status | .Server => awl.fit.row(awl.llm.said(a), 100),
+        .Status | .Server => bawl.fit.row(bawl.llm.said(a), 100),
         .Connect => fits(320, "cannot connect to {s}", [.S(a.agent.cfg.url.host)]) ?? b"cannot connect".to_vec(),
         .Closed => b"the server closed the connection".to_vec(),
         .Timeout => b"no data from the server".to_vec(),
-        _ => std.bytes.of_str(awl.err.name(e)),
+        _ => std.bytes.of_str(bawl.err.name(e)),
     }
 }
 
 /// `on`: a.redact.on.
-priv fn decode(on: bool, mut b: awl.buf.Buf, json: [u8]) {
+priv fn decode(on: bool, mut b: bawl.buf.Buf, json: [u8]) {
     b.truncate(0)
     let k = b.extend(json.len())
-    let n = awl.agents.unquote(json, mut b.tail_mut(k))
+    let n = bawl.agents.unquote(json, mut b.tail_mut(k))
     b.truncate(n)
-    awl.redact.scan_buf(mut b, on)
+    bawl.redact.scan_buf(mut b, on)
 }
 
 /// The last prompt and reply, decoded. `on`: a.redact.on.
-pub fn last_exchange(s: State, on: bool, mut prompt: awl.buf.Buf, mut reply: awl.buf.Buf) {
+pub fn last_exchange(s: State, on: bool, mut prompt: bawl.buf.Buf, mut reply: bawl.buf.Buf) {
     let said: [u8] = "{\"role\":\"assistant\",\"content\":\""
     let i = std.num.min(s.n_msgs, max_index)
     while i > 0 {
         i -= 1
         let m = message(s, i)
-        if reply.len() == 0 && awl.bytes.starts_with(m, said) { decode(on, mut reply, m[said.len()..]) }
-        if awl.agents.prompt_body(m) is .Some(p) {
+        if reply.len() == 0 && bawl.bytes.starts_with(m, said) { decode(on, mut reply, m[said.len()..]) }
+        if bawl.agents.prompt_body(m) is .Some(p) {
             decode(on, mut prompt, p)
             return
         }
     }
 }
 
-pub fn resume_(mut a: awl.app.App, path: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    let n = awl.session.load(mut a, path, add)?
-    if a.session.cut { awl.ui.note(mut a, "the session file is over 1 GB: only its first 1 GB was read", []) }
+pub fn resume_(mut a: bawl.app.App, path: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
+    let n = bawl.session.load(mut a, path, add)?
+    if a.session.cut { bawl.ui.note(mut a, "the session file is over 1 GB: only its first 1 GB was read", []) }
     a.agent.resumed = true
     drop_old_reasoning(mut a.agent)
     if a.agent.switch_drop { drop_reasoning_before_last_switch(mut a.agent, path) }

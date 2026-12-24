@@ -1,23 +1,23 @@
-/// Tests of awl.http: parsing, pinned ("golden") outputs that only an intended change of
+/// Tests of bawl.http: parsing, pinned ("golden") outputs that only an intended change of
 /// behaviour may change, and the wait loop, `connect` and `send` over real sockets.
-namespace awl.http
+namespace bawl.http
 
 test "parseUrl" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let u = parse_url(mut a, "http://127.0.0.1:12434/v1")?
     assert u.port == 12434
     assert u.ip == [127, 0, 0, 1]
-    assert awl.bytes.eql(u.host, "127.0.0.1:12434")
-    assert awl.bytes.eql(u.base, "/v1")
-    assert awl.bytes.eql(parse_url(mut a, "http://127.0.0.1:9")?.base, "/v1")
-    assert awl.bytes.eql(parse_url(mut a, "http://localhost:9/run/7/v1/")?.base, "/run/7/v1")
-    assert awl.bytes.eql(parse_url(mut a, "http://localhost:9/run/7")?.base, "/run/7/v1")
-    assert awl.bytes.eql(parse_url(mut a, "https://generativelanguage.googleapis.com/v1beta/openai/")?.base, "/v1beta/openai")
-    assert awl.bytes.eql(parse_url(mut a, "https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi")?.base, "/v1/projects/p/locations/global/endpoints/openapi")
+    assert bawl.bytes.eql(u.host, "127.0.0.1:12434")
+    assert bawl.bytes.eql(u.base, "/v1")
+    assert bawl.bytes.eql(parse_url(mut a, "http://127.0.0.1:9")?.base, "/v1")
+    assert bawl.bytes.eql(parse_url(mut a, "http://localhost:9/run/7/v1/")?.base, "/run/7/v1")
+    assert bawl.bytes.eql(parse_url(mut a, "http://localhost:9/run/7")?.base, "/run/7/v1")
+    assert bawl.bytes.eql(parse_url(mut a, "https://generativelanguage.googleapis.com/v1beta/openai/")?.base, "/v1beta/openai")
+    assert bawl.bytes.eql(parse_url(mut a, "https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi")?.base, "/v1/projects/p/locations/global/endpoints/openapi")
     let h = parse_url(mut a, "https://openrouter.ai/api/v1")?
     assert h.tls && h.named && h.port == 443
-    assert awl.bytes.eql(h.name, "openrouter.ai")
-    assert awl.bytes.eql(h.base, "/api/v1")
+    assert bawl.bytes.eql(h.name, "openrouter.ai")
+    assert bawl.bytes.eql(h.base, "/api/v1")
     let hp = parse_url(mut a, "https://localhost:8443")?
     assert hp.tls && !hp.named && hp.port == 8443 && hp.ip[0] == 127
     assert url_error(mut a, "ftp://x") == .BadUrl
@@ -25,23 +25,23 @@ test "parseUrl" {
     assert url_error(mut a, "http://:80") == .BadUrl
 }
 /// The error parse_url ends in (.Sys: none).
-priv fn url_error(mut a: awl.app.App, s: [u8]) -> awl.err.E {
+priv fn url_error(mut a: bawl.app.App, s: [u8]) -> bawl.err.E {
     let r = try parse_url(mut a, s)
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
 
 /// SEQPACKET: each write is one packet and each read returns one, so the split is exact.
-priv fn pair() -> awl.os.Pipe needs { awl.os.Os } fails { awl.err.Err } {
-    let fds = awl.os.Pipe.none()
-    if awl.os.L.socketpair(awl.os.AF_UNIX, awl.os.SOCK_SEQPACKET, 0, mut fds) != 0 { fail awl.err.Err { e: .Connect } }
+priv fn pair() -> bawl.os.Pipe needs { bawl.os.Os } fails { bawl.err.Err } {
+    let fds = bawl.os.Pipe.none()
+    if bawl.os.L.socketpair(bawl.os.AF_UNIX, bawl.os.SOCK_SEQPACKET, 0, mut fds) != 0 { fail bawl.err.Err { e: .Connect } }
     fds
 }
 
 /// The status and body lines of `wire` when it arrives as these pieces, one read each.
-priv fn lines_of(mut a: awl.app.App, pieces: [[u8]], mut out: awl.buf.Buf) -> u16 needs { awl.os.Os } fails { awl.err.Err } {
+priv fn lines_of(mut a: bawl.app.App, pieces: [[u8]], mut out: bawl.buf.Buf) -> u16 needs { bawl.os.Os } fails { bawl.err.Err } {
     let fds = pair()?
-    for p in pieces { awl.sys.write_all(fds.w, p)? }
-    awl.sys.close(fds.w)
+    for p in pieces { bawl.sys.write_all(fds.w, p)? }
+    bawl.sys.close(fds.w)
     let r = Response.init(fds.r)
     defer r.deinit()
     r.read_head(mut a)?
@@ -54,33 +54,33 @@ priv fn lines_of(mut a: awl.app.App, pieces: [[u8]], mut out: awl.buf.Buf) -> u1
 }
 
 test "a response reads the same wherever the network splits it" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let sse: [u8] = "data: {\"a\":1}\r\n\r\n: comment\n\ndata: [DONE]\n\ntail"
         let want: [u8] = "data: {\"a\":1}\n\n: comment\n\ndata: [DONE]\n\ntail\n"
         let wires: Vec<Vec<u8>> = []
         // chunks that end mid-line and mid-CRLF, a chunk extension, a one-byte chunk
-        wires.push(awl.bytes.concat([
+        wires.push(bawl.bytes.concat([
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
             "7\r\ndata: {\r\n", "8;x=y\r\n\"a\":1}\r\n\r\n", "1\r\n\n\r\n", "9\r\n: comment\r\n", "12\r\n\n\ndata: [DONE]\n\nta\r\n", "2\r\nil\r\n", "0\r\n\r\n",
         ]))
-        wires.push(awl.bytes.concat([awl.buf.format("HTTP/1.1 200 OK\r\nContent-Length: {d}\r\n\r\n", [.U(sse.len())]), sse]))
-        wires.push(awl.bytes.concat(["HTTP/1.0 200 OK\r\n\r\n", sse])) // no length: the body ends when the server closes
-        let got = awl.buf.Buf.init(4096)
+        wires.push(bawl.bytes.concat([bawl.buf.format("HTTP/1.1 200 OK\r\nContent-Length: {d}\r\n\r\n", [.U(sse.len())]), sse]))
+        wires.push(bawl.bytes.concat(["HTTP/1.0 200 OK\r\n\r\n", sse])) // no length: the body ends when the server closes
+        let got = bawl.buf.Buf.init(4096)
         for wire in wires {
             assert lines_of(mut a, [wire], mut got)? == 200
-            assert awl.bytes.eql(got.items(), want)
+            assert bawl.bytes.eql(got.items(), want)
             for k in 1..wire.len() {
                 assert lines_of(mut a, [wire[0..k], wire[k..]], mut got)? == 200
-                assert awl.bytes.eql(got.items(), want)
+                assert bawl.bytes.eql(got.items(), want)
             }
         }
     }
 }
 
 test "Retry-After and retry-after-ms: the wait a refused request asks for" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let heads: Vec<Vec<u8>> = []
         let mss: Vec<Option<u64>> = []
         heads.push(b"Retry-After: 30\r\n".to_vec()); mss.push(.Some(30000))
@@ -94,10 +94,10 @@ test "Retry-After and retry-after-ms: the wait a refused request asks for" {
         heads.push(b"Retry-After: 99999999999999999999999\r\n".to_vec()); mss.push(.Some(1u64 << 40))
         heads.push([]); mss.push(.None)
         for i in 0..heads.len() {
-            let wire = awl.buf.format("HTTP/1.1 429 Too Many Requests\r\n{s}Content-Length: 0\r\n\r\n", [.S(heads[i])])
+            let wire = bawl.buf.format("HTTP/1.1 429 Too Many Requests\r\n{s}Content-Length: 0\r\n\r\n", [.S(heads[i])])
             let fds = pair()?
-            awl.sys.write_all(fds.w, wire)?
-            awl.sys.close(fds.w)
+            bawl.sys.write_all(fds.w, wire)?
+            bawl.sys.close(fds.w)
             let r = Response.init(fds.r)
             defer r.deinit()
             r.read_head(mut a)?
@@ -110,9 +110,9 @@ test "Retry-After and retry-after-ms: the wait a refused request asks for" {
 // ---- generated input and real sockets -------------------------------------------------------------
 
 /// `n` pieces of `frags`, back to back.
-priv fn glue(mut g: awl.golden.Lcg, n: u64, frags: [Vec<u8>]) -> Vec<u8> {
+priv fn glue(mut g: bawl.golden.Lcg, n: u64, frags: [Vec<u8>]) -> Vec<u8> {
     let o: Vec<u8> = []
-    for _ in 0..n { awl.bytes.append(mut o, frags[g.rnd() % frags.len()]) }
+    for _ in 0..n { bawl.bytes.append(mut o, frags[g.rnd() % frags.len()]) }
     o
 }
 priv fn list(xs: [[u8]]) -> Vec<Vec<u8>> {
@@ -120,81 +120,81 @@ priv fn list(xs: [[u8]]) -> Vec<Vec<u8>> {
     for x in xs { o.push(x.to_vec()) }
     o
 }
-priv fn bit(v: bool) -> awl.buf.Arg { .U(if v { 1 } else { 0 }) }
+priv fn bit(v: bool) -> bawl.buf.Arg { .U(if v { 1 } else { 0 }) }
 
-priv fn drive(mut w: Vec<u8>, mut r: Response, mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn drive(mut w: Vec<u8>, mut r: Response, mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.err.Err } {
     r.read_head(mut a)?
     while r.next_line(mut a)? is .Some(l) {
-        awl.bytes.append(mut w, l)
+        bawl.bytes.append(mut w, l)
         w.push('|')
     }
 }
 /// One response: cut into pieces of random lengths, one read each; what the reader made of it.
-priv fn response(mut a: awl.app.App, mut g: awl.golden.Lcg, mut w: Vec<u8>, wire: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn response(mut a: bawl.app.App, mut g: bawl.golden.Lcg, mut w: Vec<u8>, wire: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let fds = pair()?
     let at: u64 = 0
     let most: u64 = if g.rnd() % 2 == 0 { 40 } else { 6000 }
     while at < wire.len() {
         let k = std.num.min(1 + g.rnd() % most + wire.len() / 100, wire.len() - at)
-        awl.sys.write_all(fds.w, wire[at..at + k])?
+        bawl.sys.write_all(fds.w, wire[at..at + k])?
         at += k
     }
-    awl.sys.close(fds.w)
+    bawl.sys.close(fds.w)
     let r = Response.init(fds.r)
     defer r.deinit()
     let got = try drive(mut w, mut r, mut a)
     match got {
-        .Ok(_) => awl.bytes.append(mut w, "end"),
-        .Err(x) => awl.bytes.append(mut w, awl.err.name(x.e)),
+        .Ok(_) => bawl.bytes.append(mut w, "end"),
+        .Err(x) => bawl.bytes.append(mut w, bawl.err.name(x.e)),
     }
     let left: u64 = if r.left is .Some(l) { l.wrapping_add(1) } else { 0 }
     let retry: u64 = if r.retry_ms is .Some(m) { m + 1 } else { 0 }
-    awl.bytes.append(mut w, awl.buf.format(" {d} {d}{d}{d}{d}{d} {d} {d} {s}\n", [.U(r.status.to_u64()), bit(r.chunked), bit(r.done), bit(r.html), bit(r.close), bit(r.reusable(a)), .U(left), .U(retry), .S(r.location)]))
+    bawl.bytes.append(mut w, bawl.buf.format(" {d} {d}{d}{d}{d}{d} {d} {d} {s}\n", [.U(r.status.to_u64()), bit(r.chunked), bit(r.done), bit(r.html), bit(r.close), bit(r.reusable(a)), .U(left), .U(retry), .S(r.location)]))
 }
 /// The bytes `send` puts on the wire, then the error's name if there was one.
-priv fn sent(mut a: awl.app.App, mut w: Vec<u8>, url: [u8], method: [u8], path: [u8], key: Option<[u8]>, body: [[u8]], keep: bool, api_head: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn sent(mut a: bawl.app.App, mut w: Vec<u8>, url: [u8], method: [u8], path: [u8], key: Option<[u8]>, body: [[u8]], keep: bool, api_head: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let fds = pair()?
     let u = parse_url(mut a, url)?
     a.http.api_head = api_head.to_vec()
     let got = try send(mut a, fds.w, u, method, path, key, body, keep)
     a.http.api_head = []
-    awl.sys.close(fds.w)
+    bawl.sys.close(fds.w)
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let n = awl.sys.read(fds.r, mut b)?
+        let n = bawl.sys.read(fds.r, mut b)?
         if n == 0 { break }
-        awl.bytes.append(mut w, b[0..n])
+        bawl.bytes.append(mut w, b[0..n])
     }
-    awl.sys.close(fds.r)
-    if got is .Err(x) { awl.bytes.append(mut w, awl.err.name(x.e)) }
+    bawl.sys.close(fds.r)
+    if got is .Err(x) { bawl.bytes.append(mut w, bawl.err.name(x.e)) }
     w.push('\n')
 }
 
-priv fn diff_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
-    let a = awl.app.App.new()
+priv fn diff_out() -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
+    let a = bawl.app.App.new()
     let w: Vec<u8> = []
-    let g = awl.golden.Lcg { x: 23 }
+    let g = bawl.golden.Lcg { x: 23 }
     let urls = list([
         "http://", "https://", "https://", "ftp://", "/", "/v1", "/openai", "/openapi/", "/run/7", "//", ":", ":80", ":8443", ":70000", ":+9",
         "localhost", "10.1.2.3", "1.2.3", "api.example.com", "a-b", "bad_host", "http:",
     ])
-    urls.push(awl.bytes.concat(["/", awl.golden.rep("p", 600)]))
+    urls.push(bawl.bytes.concat(["/", bawl.golden.rep("p", 600)]))
     for _ in 0..8000 {
         let n = 1 + g.rnd() % 6
         let got = try parse_url(mut a, glue(mut g, n, urls))
         match got {
             .Ok(u) => {
-                awl.bytes.append(mut w, awl.buf.format("{d}.{d}.{d}.{d}\n", [.U(u.ip[0].to_u64()), .U(u.ip[1].to_u64()), .U(u.ip[2].to_u64()), .U(u.ip[3].to_u64())]))
-                awl.bytes.append(mut w, awl.buf.format("{d} {s} {s} {s} {d}{d}\n", [.U(u.port.to_u64()), .S(u.host), .S(u.name), .S(u.base), bit(u.tls), bit(u.named)]))
+                bawl.bytes.append(mut w, bawl.buf.format("{d}.{d}.{d}.{d}\n", [.U(u.ip[0].to_u64()), .U(u.ip[1].to_u64()), .U(u.ip[2].to_u64()), .U(u.ip[3].to_u64())]))
+                bawl.bytes.append(mut w, bawl.buf.format("{d} {s} {s} {s} {d}{d}\n", [.U(u.port.to_u64()), .S(u.host), .S(u.name), .S(u.base), bit(u.tls), bit(u.named)]))
             },
-            .Err(x) => awl.bytes.append(mut w, awl.buf.format("{s}\n", [.S(awl.err.name(x.e))])),
+            .Err(x) => bawl.bytes.append(mut w, bawl.buf.format("{s}\n", [.S(bawl.err.name(x.e))])),
         }
     }
     let waits = list(["1", "30", "0", ".", ".5", "-", "999999999", "2", " ", "7", "e"])
     for k in 0..3000 {
         let n = g.rnd() % 6
         let v = glue(mut g, n, waits)
-        if Response.wait_ms(v, if k % 2 == 0 { 1000 } else { 1 }) is .Some(ms) { awl.bytes.append(mut w, awl.buf.format("{d}\n", [.U(ms)])) } else { awl.bytes.append(mut w, "-\n") }
+        if Response.wait_ms(v, if k % 2 == 0 { 1000 } else { 1 }) is .Some(ms) { bawl.bytes.append(mut w, bawl.buf.format("{d}\n", [.U(ms)])) } else { bawl.bytes.append(mut w, "-\n") }
     }
     let heads = list([
         "Content-Length: 5\r\n", "content-length:  12 \r\n", "Content-Length: x\r\n", "Transfer-Encoding: gzip, Chunked\r\n",
@@ -202,19 +202,19 @@ priv fn diff_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
         "content-type: text/plain\r\n", "Retry-After: 3\r\n", "Retry-After: 1.25\r\n", "Retry-After: Wed, 21 Oct\r\n",
         "retry-after-ms: 250\r\n", "retry-after-ms: no\r\n", "Location: \thttp://x/y \r\n", "no colon here\r\n",
     ])
-    heads.push(awl.bytes.concat(["X: ", awl.golden.rep("y", 900), "\r\n"]))
-    heads.push(awl.bytes.concat(["Location: ", awl.golden.rep("z", 2049), "\r\n"]))
+    heads.push(bawl.bytes.concat(["X: ", bawl.golden.rep("y", 900), "\r\n"]))
+    heads.push(bawl.bytes.concat(["Location: ", bawl.golden.rep("z", 2049), "\r\n"]))
     let firsts = list(["HTTP/1.1 200 OK\r\n", "HTTP/1.0 404 Not Found\r\n", "HTTP/1.1 503\n", "HTTP/1.1 2x0 OK\r\n", "HTTP/2 200 fine\r\n", "HTTP/1.1 20\r\n"])
     let bodies = list(["5\r\nab\ncd\r\n", "1;x=y\r\n\n\r\n", " a \r\n0123456789\r\n", "3\r\n\r\n\n\r\n", "0\r\n\r\n", "0\r\nTrailer: 1\r\n\r\n", "data: x\n", "\r\n", "zz\r\n", "q"])
-    bodies.push(awl.bytes.concat(["384\r\n", awl.golden.rep("w", 900), "\r\n"]))
+    bodies.push(bawl.bytes.concat(["384\r\n", bawl.golden.rep("w", 900), "\r\n"]))
     for _ in 0..6000 {
         let wire: Vec<u8> = firsts[if g.rnd() % 4 == 0 { g.rnd() % firsts.len() } else { 0 }].clone()
         let nh = g.rnd() % 5 * (if g.rnd() % 50 == 0 { 8u64 } else { 1u64 })
-        awl.bytes.append(mut wire, glue(mut g, nh, heads))
-        awl.bytes.append(mut wire, "\r\n")
+        bawl.bytes.append(mut wire, glue(mut g, nh, heads))
+        bawl.bytes.append(mut wire, "\r\n")
         let _ = g.rnd() // one draw for the one empty line too
         let nb = g.rnd() % 7 * (if g.rnd() % 50 == 0 { 8u64 } else { 1u64 })
-        awl.bytes.append(mut wire, glue(mut g, nb, bodies))
+        bawl.bytes.append(mut wire, glue(mut g, nb, bodies))
         if g.rnd() % 3 == 0 {
             let at = g.rnd() % wire.len()
             wire[at] = g.rb()
@@ -224,118 +224,118 @@ priv fn diff_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
     }
     let seg: [[u8]] = ["{\"a\":", "", "1}"]
     let none: [[u8]] = []
-    let long_name = awl.golden.rep("n", 295)
-    sent(mut a, mut w, "http://127.0.0.1:12434/v1", "POST", "/chat/completions", .Some(awl.golden.rep("k", 2000)), seg, true, "")?
+    let long_name = bawl.golden.rep("n", 295)
+    sent(mut a, mut w, "http://127.0.0.1:12434/v1", "POST", "/chat/completions", .Some(bawl.golden.rep("k", 2000)), seg, true, "")?
     sent(mut a, mut w, "http://h", "POST", "/chat/completions", .None, seg, false, "")?
     sent(mut a, mut w, "http://h:80/x", "GET", "/models", .None, none, true, "")?
     sent(mut a, mut w, "http://h:443/openai", "GET", "/models", .Some(""), none, false, "X-Goog-User-Project: p\r\nX-B: 2\r\n")?
-    sent(mut a, mut w, awl.bytes.concat(["http://", long_name, ":65535"]), "GET", "/models", .None, none, false, "")?
-    sent(mut a, mut w, awl.bytes.concat(["http://", long_name[1..], ":065535"]), "GET", "/models", .None, none, false, "")?
-    sent(mut a, mut w, "http://h:8080", "GET", awl.bytes.concat(["/", awl.golden.rep("m", 860)]), .None, none, false, "")?
-    sent(mut a, mut w, "http://h:8080", "GET", awl.bytes.concat(["/", awl.golden.rep("m", 850)]), .None, none, false, "")?
-    sent(mut a, mut w, "http://h:8080", "GET", awl.bytes.concat(["/", awl.golden.rep("m", 1000)]), .None, none, false, "")?
+    sent(mut a, mut w, bawl.bytes.concat(["http://", long_name, ":65535"]), "GET", "/models", .None, none, false, "")?
+    sent(mut a, mut w, bawl.bytes.concat(["http://", long_name[1..], ":065535"]), "GET", "/models", .None, none, false, "")?
+    sent(mut a, mut w, "http://h:8080", "GET", bawl.bytes.concat(["/", bawl.golden.rep("m", 860)]), .None, none, false, "")?
+    sent(mut a, mut w, "http://h:8080", "GET", bawl.bytes.concat(["/", bawl.golden.rep("m", 850)]), .None, none, false, "")?
+    sent(mut a, mut w, "http://h:8080", "GET", bawl.bytes.concat(["/", bawl.golden.rep("m", 1000)]), .None, none, false, "")?
     w
 }
 
 test "golden: URLs, waits, broken responses and the request head" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let w = diff_out()?
-        assert w.len() == 1274412
-        assert awl.golden.fnv1a(w) == 12243557798217346795
+        assert w.len() == 1274420
+        assert bawl.golden.fnv1a(w) == 11605089694255175567
     }
 }
 
 /// The error a wait ends in (.Sys: none).
-priv fn wait_error(mut a: awl.app.App, fd: i32, ms: i32) -> awl.err.E needs { awl.os.Os } {
+priv fn wait_error(mut a: bawl.app.App, fd: i32, ms: i32) -> bawl.err.E needs { bawl.os.Os } {
     let r = try wait(mut a, fd, ms)
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
 
 test "wait: ready, timed out no earlier than asked, ticks, keys, events, a resize, Ctrl-C" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
-        defer { awl.sys.close(p.r); awl.sys.close(p.w) }
-        let t0 = awl.sys.now_ns()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let p = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        defer { bawl.sys.close(p.r); bawl.sys.close(p.w) }
+        let t0 = bawl.sys.now_ns()
         assert !wait(mut a, p.r, 30)?
-        assert awl.sys.now_ns() - t0 >= 30 * awl.sys.ns_per_ms
+        assert bawl.sys.now_ns() - t0 >= 30 * bawl.sys.ns_per_ms
         assert !wait(mut a, p.r, 0)?
-        assert wait_for(mut a, p.w, awl.os.POLLOUT, -1)?
+        assert wait_for(mut a, p.w, bawl.os.POLLOUT, -1)?
         // a tick hook wakes the wait in slices of tick_ms
         a.sys.tick = .Count
         assert !wait(mut a, p.r, 450)?
         assert a.hooks.count == 2 || a.hooks.count == 3
         // a key: the hook runs at once; the terminal gone (HUP) is asked no more
-        let k = awl.sys.pipe(awl.os.O_CLOEXEC)?
+        let k = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
         a.sys.key_fd = k.r
-        awl.sys.close(k.w)
+        bawl.sys.close(k.w)
         a.hooks.count = 0
         assert !wait(mut a, p.r, 50)?
         assert a.hooks.count == 1
-        awl.sys.close(k.r)
+        bawl.sys.close(k.r)
         a.sys.key_fd = -1
         a.sys.tick = .None
         // the event hook; then held-back output that is due
-        let e = awl.sys.pipe(awl.os.O_CLOEXEC)?
-        awl.sys.write_all(e.w, "x")?
+        let e = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        bawl.sys.write_all(e.w, "x")?
         a.sys.event = .Count
         a.sys.event_fd = e.r
         a.hooks.count = 0
-        awl.sys.write_all(p.w, "y")?
+        bawl.sys.write_all(p.w, "y")?
         assert wait(mut a, p.r, 1000)?
         assert a.hooks.count == 1
         a.sys.event = .None
-        awl.sys.close(e.r); awl.sys.close(e.w)
+        bawl.sys.close(e.r); bawl.sys.close(e.w)
         a.sys.settle = .Count
         a.sys.settle_at = 1
         assert wait(mut a, p.r, 1000)?
         assert a.hooks.count == 2
         a.sys.settle_at = 0
         // Ctrl-C comes before a readable fd, and is taken off the signal fd
-        awl.sys.setup_signals(mut a)
-        awl.sys.watch_resize(mut a, .Count)
-        let _ = awl.os.L.kill(awl.os.L.getpid(), awl.os.SIGWINCH)
+        bawl.sys.setup_signals(mut a)
+        bawl.sys.watch_resize(mut a, .Count)
+        let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGWINCH)
         assert wait(mut a, p.r, 1000)?
         assert a.hooks.count == 3
-        let _ = awl.os.L.kill(awl.os.L.getpid(), awl.os.SIGINT)
+        let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGINT)
         assert wait_error(mut a, p.r, 1000) == .Cancel
         assert wait(mut a, p.r, 1000)?
-        awl.sys.close(a.sys.sigfd)
-        awl.sys.close(a.sys.winch_fd)
-        awl.sys.unblock_all()
+        bawl.sys.close(a.sys.sigfd)
+        bawl.sys.close(a.sys.winch_fd)
+        bawl.sys.unblock_all()
     }
 }
 
 test "connect, send and a kept connection; a closed port and a silent server" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let ls = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0))?
-        assert awl.os.L.bind_in(ls, awl.os.SockAddrIn.v4([127, 0, 0, 1], 0), awl.os.SOCKADDR_IN_LEN) == 0
-        let me = awl.os.SockAddrIn.v4([0; 4], 0)
-        let len = awl.os.SOCKADDR_IN_LEN
-        assert awl.os.L.getsockname_in(ls, mut me, mut len) == 0
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let ls = bawl.sys.check32(bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0))?
+        assert bawl.os.L.bind_in(ls, bawl.os.SockAddrIn.v4([127, 0, 0, 1], 0), bawl.os.SOCKADDR_IN_LEN) == 0
+        let me = bawl.os.SockAddrIn.v4([0; 4], 0)
+        let len = bawl.os.SOCKADDR_IN_LEN
+        assert bawl.os.L.getsockname_in(ls, mut me, mut len) == 0
         let port = ((me.port_be & 255) << 8) | (me.port_be >> 8)
-        let u = parse_url(mut a, awl.buf.format("http://127.0.0.1:{d}", [.U(port.to_u64())]))?
+        let u = parse_url(mut a, bawl.buf.format("http://127.0.0.1:{d}", [.U(port.to_u64())]))?
         resolve(mut u)?
         // bound but not listening: refused
         let no = try connect(mut a, u)
-        assert no == .Err(awl.err.Err { e: .Connect })
-        assert awl.os.L.listen(ls, 1) == 0
+        assert no == .Err(bawl.err.Err { e: .Connect })
+        assert bawl.os.L.listen(ls, 1) == 0
         let fd = connect(mut a, u)?
-        assert awl.os.L.fcntl(fd, awl.os.F_GETFL, 0) & awl.os.O_NONBLOCK == 0
+        assert bawl.os.L.fcntl(fd, bawl.os.F_GETFL, 0) & bawl.os.O_NONBLOCK == 0
         let on: i32 = 0
         let on_len: u32 = 4
-        assert awl.os.L.getsockopt_int(fd, awl.os.IPPROTO_TCP, awl.os.TCP_NODELAY, mut on, mut on_len) == 0 && on != 0
-        let c = awl.sys.check32(awl.os.L.accept4(ls, 0, 0, awl.os.SOCK_CLOEXEC))?
+        assert bawl.os.L.getsockopt_int(fd, bawl.os.IPPROTO_TCP, bawl.os.TCP_NODELAY, mut on, mut on_len) == 0 && on != 0
+        let c = bawl.sys.check32(bawl.os.L.accept4(ls, 0, 0, bawl.os.SOCK_CLOEXEC))?
         send(mut a, fd, u, "POST", "/x", .None, ["ab", "c"], true)?
         let req: [u8; 1024] = [0; 1024]
-        let got = awl.sys.read(c, mut req)?
-        while !awl.bytes.ends_with(req[0..got], "\r\n\r\nabc") { got += awl.sys.read(c, mut req[got..])? }
-        assert awl.bytes.starts_with(req[0..got], "POST /v1/x HTTP/1.1\r\n")
-        awl.sys.write_all(c, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxyz")?
+        let got = bawl.sys.read(c, mut req)?
+        while !bawl.bytes.ends_with(req[0..got], "\r\n\r\nabc") { got += bawl.sys.read(c, mut req[got..])? }
+        assert bawl.bytes.starts_with(req[0..got], "POST /v1/x HTTP/1.1\r\n")
+        bawl.sys.write_all(c, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxyz")?
         let r = Response.init(fd)
         r.read_head(mut a)?
-        assert awl.bytes.eql(r.body(mut a)? ?? awl.bytes.b(""), "xyz")
+        assert bawl.bytes.eql(r.body(mut a)? ?? bawl.bytes.b(""), "xyz")
         assert r.body(mut a)? is .None
         assert r.reusable(a)
         r.fd = -1 // kept
@@ -345,23 +345,23 @@ test "connect, send and a kept connection; a closed port and a silent server" {
         a.http.idle_ms = 20
         let quiet = try r2.read_head(mut a)
         assert quiet is .Err(x) && x.e == .Timeout
-        awl.sys.close(c)
+        bawl.sys.close(c)
         a.http.idle_ms = -1
         let gone = try r2.read_head(mut a)
         assert gone is .Err(x2) && x2.e == .Closed
         r2.deinit()
-        assert awl.os.L.fcntl(fd, awl.os.F_GETFL, 0) == -1 // deinit closed it
-        awl.sys.close(ls)
+        assert bawl.os.L.fcntl(fd, bawl.os.F_GETFL, 0) == -1 // deinit closed it
+        bawl.sys.close(ls)
     }
 }
 
 test "resolve: an address passes, an unknown name is .Resolve" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let u = Url.init()
         resolve(mut u)?
         assert u.ip == [127, 0, 0, 1]
         u.named = true
-        u.name = awl.golden.rep("a", 254) // refused before any name server is asked
+        u.name = bawl.golden.rep("a", 254) // refused before any name server is asked
         let r = try resolve(mut u)
         assert r is .Err(x) && x.e == .Resolve
     }

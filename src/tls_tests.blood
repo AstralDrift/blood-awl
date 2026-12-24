@@ -1,141 +1,141 @@
-/// Tests of awl.tls: the PEM reader, and real handshakes through awl.http against `openssl s_server`.
-namespace awl.tls
+/// Tests of bawl.tls: the PEM reader, and real handshakes through bawl.http against `openssl s_server`.
+namespace bawl.tls
 
 test "tls: the system bundle loads when present" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        a.sys.envp = awl.sys.os_environ()
-        if !awl.sys.exists(bundle_paths[0]) && awl.sys.getenv(a, "AWL_CA_FILE") is .None { return }
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = bawl.sys.os_environ()
+        if !bawl.sys.exists(bundle_paths[0]) && bawl.sys.getenv(a, "BAWL_CA_FILE") is .None { return }
         load_bundle(mut a)?
         assert a.tls.bundle_loaded
-        let pem = awl.testing.read_file(awl.sys.getenv(a, "AWL_CA_FILE") ?? awl.bytes.b(bundle_paths[0]))
+        let pem = bawl.testing.read_file(bawl.sys.getenv(a, "BAWL_CA_FILE") ?? bawl.bytes.b(bundle_paths[0]))
         let text: [u8] = pem
         let store = tls.TrustStore.new()
         let kept: Vec<Vec<u8>> = []
-        while awl.bytes.index_of(text, BEGIN) is .Some(b) {
-            let _ = add_cert(mut store, mut kept, der_of(text[b..]), awl.sys.wall_sec())
+        while bawl.bytes.index_of(text, BEGIN) is .Some(b) {
+            let _ = add_cert(mut store, mut kept, der_of(text[b..]), bawl.sys.wall_sec())
             text = text[b + BEGIN.len()..]
         }
         assert kept.len() > 0 && a.tls.roots is .Some(_)
     }
 }
 /// Would a server with the self-signed certificate `der` for localhost be believed?
-priv fn trusts(store: tls.TrustStore, der: [u8]) -> bool needs { awl.os.Os } {
-    let name = tls.ServerName.parse("localhost") ?? awl.bytes.never()
-    let now = std.time.Timestamp { ns: awl.sys.wall_sec() * 1000000000 }
+priv fn trusts(store: tls.TrustStore, der: [u8]) -> bool needs { bawl.os.Os } {
+    let name = tls.ServerName.parse("localhost") ?? bawl.bytes.never()
+    let now = std.time.Timestamp { ns: bawl.sys.wall_sec() * 1000000000 }
     let r = try tls.verify_server_chain(store, der, [std.bytes.Span { off: 0, len: der.len().to_u32() }], name, now)
     r.is_ok()
 }
 priv fn der_of(pem: [u8]) -> Vec<u8> {
-    let from = awl.bytes.index_of(pem, BEGIN) ?? awl.bytes.never()
-    decode(pem[from + BEGIN.len()..awl.bytes.index_of(pem, END) ?? 0]) ?? awl.bytes.never()
+    let from = bawl.bytes.index_of(pem, BEGIN) ?? bawl.bytes.never()
+    decode(pem[from + BEGIN.len()..bawl.bytes.index_of(pem, END) ?? 0]) ?? bawl.bytes.never()
 }
-priv fn holds(a: awl.app.App, pem: [u8]) -> bool needs { awl.os.Os } {
+priv fn holds(a: bawl.app.App, pem: [u8]) -> bool needs { bawl.os.Os } {
     if a.tls.roots is .Some(t) { trusts(t, der_of(pem)) } else { false }
 }
 
 
-priv fn sh(cmd: [u8]) -> i32 needs { awl.os.Os } {
-    let env = awl.sys.os_environ()
-    let argv = awl.sys.Args.of(["sh", "-c"]); argv.add(cmd)
-    let envp = awl.sys.envp_args(env)
-    let pid = awl.os.L.fork()
+priv fn sh(cmd: [u8]) -> i32 needs { bawl.os.Os } {
+    let env = bawl.sys.os_environ()
+    let argv = bawl.sys.Args.of(["sh", "-c"]); argv.add(cmd)
+    let envp = bawl.sys.envp_args(env)
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve("/bin/sh", argv, envp)
-        awl.os.L.exit_now(127)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve("/bin/sh", argv, envp)
+        bawl.os.L.exit_now(127)
     }
     pid
 }
-priv fn have_openssl() -> bool needs { awl.os.Os } { awl.sys.exists("/usr/bin/openssl") || awl.sys.exists("/bin/openssl") }
+priv fn have_openssl() -> bool needs { bawl.os.Os } { bawl.sys.exists("/usr/bin/openssl") || bawl.sys.exists("/bin/openssl") }
 
 /// A self-signed certificate as tests/e2e.sh makes it: DIR/NAMEc.pem and its key DIR/NAMEk.pem.
-priv fn make_cert(dir: [u8], name: [u8], cn: [u8], san: [u8]) -> bool needs { awl.os.Os } {
+priv fn make_cert(dir: [u8], name: [u8], cn: [u8], san: [u8]) -> bool needs { bawl.os.Os } {
     let req = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout \"{s}/{s}k.pem\" -out \"{s}/{s}c.pem\" -subj /CN={s} -addext subjectAltName={s} -days 2 >/dev/null 2>&1"
-    awl.os.WEXITSTATUS(awl.sys.wait_pid(sh(awl.buf.format(req, [.S(dir), .S(name), .S(dir), .S(name), .S(cn), .S(san)])))) == 0
+    bawl.os.WEXITSTATUS(bawl.sys.wait_pid(sh(bawl.buf.format(req, [.S(dir), .S(name), .S(dir), .S(name), .S(cn), .S(san)])))) == 0
 }
 
 /// A listening socket on a free loopback port.
-priv fn listener(mut port: u16) -> i32 needs { awl.os.Os } fails { awl.err.Err } {
-    let ls = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0))?
-    let _ = awl.sys.check32(awl.os.L.bind_in(ls, awl.os.SockAddrIn.v4([127, 0, 0, 1], 0), awl.os.SOCKADDR_IN_LEN))?
-    let _ = awl.sys.check32(awl.os.L.listen(ls, 4))?
-    let me = awl.os.SockAddrIn.v4([0; 4], 0)
-    let len = awl.os.SOCKADDR_IN_LEN
-    let _ = awl.os.L.getsockname_in(ls, mut me, mut len)
+priv fn listener(mut port: u16) -> i32 needs { bawl.os.Os } fails { bawl.err.Err } {
+    let ls = bawl.sys.check32(bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0))?
+    let _ = bawl.sys.check32(bawl.os.L.bind_in(ls, bawl.os.SockAddrIn.v4([127, 0, 0, 1], 0), bawl.os.SOCKADDR_IN_LEN))?
+    let _ = bawl.sys.check32(bawl.os.L.listen(ls, 4))?
+    let me = bawl.os.SockAddrIn.v4([0; 4], 0)
+    let len = bawl.os.SOCKADDR_IN_LEN
+    let _ = bawl.os.L.getsockname_in(ls, mut me, mut len)
     port = ((me.port_be & 255) << 8) | (me.port_be >> 8)
     ls
 }
 
 /// `openssl s_server` with certificate `name`, run in `dir`, ready for connections.
 priv struct Server { pid: i32, port: u16, held: i32 }
-priv fn serve(dir: [u8], name: [u8], how: [u8]) -> Server needs { awl.os.Os } fails { awl.err.Err } {
-    let held = awl.testing.hold_port()
+priv fn serve(dir: [u8], name: [u8], how: [u8]) -> Server needs { bawl.os.Os } fails { bawl.err.Err } {
+    let held = bawl.testing.hold_port()
     let port = held.port
-    let pid = sh(awl.buf.format("cd \"{s}\" && exec openssl s_server -accept 127.0.0.1:{d} -cert {s}c.pem -key {s}k.pem -quiet {s} </dev/null >/dev/null 2>&1", [.S(dir), .U(port.to_u64()), .S(name), .S(name), .S(how)]))
+    let pid = sh(bawl.buf.format("cd \"{s}\" && exec openssl s_server -accept 127.0.0.1:{d} -cert {s}c.pem -key {s}k.pem -quiet {s} </dev/null >/dev/null 2>&1", [.S(dir), .U(port.to_u64()), .S(name), .S(name), .S(how)]))
     for _ in 0..200 {
-        let fd = awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
-        let ok = awl.os.L.connect_in(fd, awl.os.SockAddrIn.v4([127, 0, 0, 1], port), awl.os.SOCKADDR_IN_LEN) == 0
-        awl.sys.close(fd)
+        let fd = bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0)
+        let ok = bawl.os.L.connect_in(fd, bawl.os.SockAddrIn.v4([127, 0, 0, 1], port), bawl.os.SOCKADDR_IN_LEN) == 0
+        bawl.sys.close(fd)
         if ok { break }
-        awl.sys.sleep_ns(20 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(20 * bawl.sys.ns_per_ms)
     }
     Server { pid, port, held: held.fd }
 }
-priv fn stop(s: Server) needs { awl.os.Os } {
-    let _ = awl.os.L.kill(s.pid, awl.os.SIGKILL)
-    let _ = awl.sys.wait_pid(s.pid)
-    awl.sys.close(s.held)
+priv fn stop(s: Server) needs { bawl.os.Os } {
+    let _ = bawl.os.L.kill(s.pid, bawl.os.SIGKILL)
+    let _ = bawl.sys.wait_pid(s.pid)
+    bawl.sys.close(s.held)
 }
 
 /// An App that trusts DIR/NAMEc.pem alone.
-priv fn trusting(dir: [u8], name: [u8]) -> awl.app.App {
-    let a = awl.app.App.new()
-    a.sys.envp = [awl.buf.format("AWL_CA_FILE={s}/{s}c.pem", [.S(dir), .S(name)])]
+priv fn trusting(dir: [u8], name: [u8]) -> bawl.app.App {
+    let a = bawl.app.App.new()
+    a.sys.envp = [bawl.buf.format("BAWL_CA_FILE={s}/{s}c.pem", [.S(dir), .S(name)])]
     a.http.idle_ms = 10000
     a
 }
 /// Connect to https://HOST:PORT; "" or what the user is told: the error, or for .Tls its detail.
-priv fn attempt(mut a: awl.app.App, host: [u8], port: u16) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
-    let u = awl.http.parse_url(mut a, awl.buf.format("https://{s}:{d}", [.S(host), .U(port.to_u64())]))?
-    let r = try awl.http.connect(mut a, u)
+priv fn attempt(mut a: bawl.app.App, host: [u8], port: u16) -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
+    let u = bawl.http.parse_url(mut a, bawl.buf.format("https://{s}:{d}", [.S(host), .U(port.to_u64())]))?
+    let r = try bawl.http.connect(mut a, u)
     match r {
         .Ok(fd) => {
-            awl.sys.close(fd)
+            bawl.sys.close(fd)
             []
         },
-        .Err(x) => if x.e == .Tls { a.tls.detail.clone() } else { std.bytes.of_str(awl.err.name(x.e)) },
+        .Err(x) => if x.e == .Tls { a.tls.detail.clone() } else { std.bytes.of_str(bawl.err.name(x.e)) },
     }
 }
 
-test "https: a page through awl.http, and the names a refused server gets" {
-    provide { awl.os.Os } {
+test "https: a page through bawl.http, and the names a refused server gets" {
+    provide { bawl.os.Os } {
         if !have_openssl() { return }
-        let dir = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(dir)
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
         assert make_cert(dir, "a", "localhost", "DNS:localhost")
         assert make_cert(dir, "x", "elsewhere", "DNS:localhost") // an issuer the server's certificate does not name
         assert make_cert(dir, "b", "localhost", "DNS:localhost") // the right name, another key
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "v1")), 0o755)
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(dir, "v1")), 0o755)
         let page: Vec<u8> = []
-        for i in 0..6000 { awl.bytes.append(mut page, awl.buf.format("line {d}\n", [.U(i)])) } // several records
-        awl.testing.write_file(awl.testing.join(dir, "v1/page"), page)
+        for i in 0..6000 { bawl.bytes.append(mut page, bawl.buf.format("line {d}\n", [.U(i)])) } // several records
+        bawl.testing.write_file(bawl.testing.join(dir, "v1/page"), page)
         let srv = serve(dir, "a", "-WWW")?
         defer stop(srv)
 
         let a = trusting(dir, "a")
-        let u = awl.http.parse_url(mut a, awl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
+        let u = bawl.http.parse_url(mut a, bawl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
         for turn in 1..3 { // twice: the second handshake replaces the first one's session
-            let fd = awl.http.connect(mut a, u)?
+            let fd = bawl.http.connect(mut a, u)?
             assert a.tls.epoch == turn
-            awl.http.send(mut a, fd, u, "GET", "/page", .None, [], false)?
-            let r = awl.http.Response.init(fd)
+            bawl.http.send(mut a, fd, u, "GET", "/page", .None, [], false)?
+            let r = bawl.http.Response.init(fd)
             r.tls = true
             r.read_head(mut a)?
             assert r.status == 200
             let got: Vec<u8> = []
-            while r.body(mut a)? is .Some(b) { awl.bytes.append(mut got, b) }
-            assert got.len() == page.len() && awl.bytes.eql(got, page)
+            while r.body(mut a)? is .Some(b) { bawl.bytes.append(mut got, b) }
+            assert got.len() == page.len() && bawl.bytes.eql(got, page)
             assert !r.reusable(a) // no length: the body ended with the connection
             assert pending(a) == 0
             r.deinit()
@@ -143,15 +143,15 @@ test "https: a page through awl.http, and the names a refused server gets" {
 
         // refused, by name
         let unknown = trusting(dir, "x")
-        assert awl.bytes.eql(attempt(mut unknown, "localhost", srv.port)?, "TlsCertificateNotVerified")
+        assert bawl.bytes.eql(attempt(mut unknown, "localhost", srv.port)?, "TlsCertificateNotVerified")
         assert unknown.tls.sess is .None
         let other_key = trusting(dir, "b")
-        assert awl.bytes.eql(attempt(mut other_key, "localhost", srv.port)?, "CertificateSignatureInvalid")
-        assert awl.bytes.eql(attempt(mut a, "127.0.0.1", srv.port)?, "CertificateHostMismatch")
+        assert bawl.bytes.eql(attempt(mut other_key, "localhost", srv.port)?, "CertificateSignatureInvalid")
+        assert bawl.bytes.eql(attempt(mut a, "127.0.0.1", srv.port)?, "CertificateHostMismatch")
         // the check of e2e.sh: the system bundle must not trust the self-signed server
-        if awl.sys.exists(bundle_paths[0]) {
-            let sys_roots = awl.app.App.new()
-            assert awl.bytes.eql(attempt(mut sys_roots, "localhost", srv.port)?, "TlsCertificateNotVerified")
+        if bawl.sys.exists(bundle_paths[0]) {
+            let sys_roots = bawl.app.App.new()
+            assert bawl.bytes.eql(attempt(mut sys_roots, "localhost", srv.port)?, "TlsCertificateNotVerified")
         }
         // and the good one is still accepted by the App that was refused last
         assert attempt(mut a, "localhost", srv.port)?.len() == 0
@@ -159,29 +159,29 @@ test "https: a page through awl.http, and the names a refused server gets" {
 }
 
 test "https: long writes, reads, a timeout that leaves the session usable; a TLS 1.2 server" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         if !have_openssl() { return }
-        let dir = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(dir)
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
         assert make_cert(dir, "a", "localhost", "DNS:localhost")
         let srv = serve(dir, "a", "-rev")? // answers every line reversed
         defer stop(srv)
         let a = trusting(dir, "a")
-        let u = awl.http.parse_url(mut a, awl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
-        let fd = awl.http.connect(mut a, u)?
+        let u = bawl.http.parse_url(mut a, bawl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
+        let fd = bawl.http.connect(mut a, u)?
         a.http.idle_ms = 50
         let small: [u8; 7] = [0; 7]
         let quiet = try read(mut a, mut small)
-        assert quiet == .Err(awl.err.Err { e: .Timeout })
+        assert quiet == .Err(bawl.err.Err { e: .Timeout })
         a.http.idle_ms = 10000
         let lines: Vec<u8> = []
         let want: Vec<u8> = []
         for i in 0..1000 {
-            let l = awl.buf.format("{d:0>5} abcdefghijklmnopqrstuvwxyz0123456789", [.U(i)])
-            awl.bytes.append(mut lines, l)
+            let l = bawl.buf.format("{d:0>5} abcdefghijklmnopqrstuvwxyz0123456789", [.U(i)])
+            bawl.bytes.append(mut lines, l)
             lines.push('\n')
-            awl.bytes.reverse(mut l)
-            awl.bytes.append(mut want, l)
+            bawl.bytes.reverse(mut l)
+            bawl.bytes.append(mut want, l)
             want.push('\n')
         }
         write_all(mut a, lines)? // 43 KB: two full records go out here, the rest with the flush
@@ -192,34 +192,34 @@ test "https: long writes, reads, a timeout that leaves the session usable; a TLS
         while got.len() < want.len() {
             let n = read(mut a, mut small)?
             assert n > 0
-            awl.bytes.append(mut got, small[0..n])
+            bawl.bytes.append(mut got, small[0..n])
         }
-        assert awl.bytes.eql(got, want)
+        assert bawl.bytes.eql(got, want)
         assert pending(a) == 0
         // the server gone: the end of the stream (or a reset), never a hang; then nothing can be sent
         stop(srv)
         let end = try read(mut a, mut small)
         assert end == .Ok(0) || end is .Err(_)
-        awl.sys.close(fd)
+        bawl.sys.close(fd)
 
         let old = serve(dir, "a", "-www -tls1_2")?
         defer stop(old)
-        assert awl.bytes.eql(attempt(mut a, "localhost", old.port)?, "TlsAlert")
+        assert bawl.bytes.eql(attempt(mut a, "localhost", old.port)?, "TlsAlert")
     }
 }
 
 /// What connect says to a server that reads the ClientHello, answers `reply` and hangs up.
-priv fn answered(mut a: awl.app.App, reply: [u8]) -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
+priv fn answered(mut a: bawl.app.App, reply: [u8]) -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
     let port: u16 = 0
     let ls = listener(mut port)?
-    let pid = awl.os.L.fork()
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let c = awl.os.L.accept4(ls, 0, 0, 0)
+        let c = bawl.os.L.accept4(ls, 0, 0, 0)
         let b: [u8; 4096] = [0; 4096]
-        let _ = awl.os.L.read(c, mut b)
-        let _ = awl.os.L.write(c, reply)
-        let _ = awl.os.L.close(c)
-        awl.os.L.exit_now(0)
+        let _ = bawl.os.L.read(c, mut b)
+        let _ = bawl.os.L.write(c, reply)
+        let _ = bawl.os.L.close(c)
+        bawl.os.L.exit_now(0)
     }
     let why = attempt(mut a, "localhost", port)?
     stop(Server { pid, port, held: ls })
@@ -227,40 +227,40 @@ priv fn answered(mut a: awl.app.App, reply: [u8]) -> Vec<u8> needs { awl.os.Os }
 }
 
 test "tls: servers that are none, a silent one, and Ctrl-C during the handshake" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         // a store that trusts nothing: these servers never get as far as a certificate
         a.tls.roots = .Some(tls.TrustStore.new())
         a.tls.bundle_loaded = true
         a.http.idle_ms = 10000
-        assert awl.bytes.eql(answered(mut a, "")?, "TlsConnectionTruncated")
-        assert awl.bytes.eql(answered(mut a, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")?, "TlsRecordOverflow")
-        assert awl.bytes.eql(answered(mut a, b"\x16\x03\x03\x00\x40abcd")?, "TlsConnectionTruncated")
-        assert awl.bytes.eql(answered(mut a, b"\x15\x03\x03\x00\x02\x02\x46")?, "TlsAlert")
+        assert bawl.bytes.eql(answered(mut a, "")?, "TlsConnectionTruncated")
+        assert bawl.bytes.eql(answered(mut a, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")?, "TlsRecordOverflow")
+        assert bawl.bytes.eql(answered(mut a, b"\x16\x03\x03\x00\x40abcd")?, "TlsConnectionTruncated")
+        assert bawl.bytes.eql(answered(mut a, b"\x15\x03\x03\x00\x02\x02\x46")?, "TlsAlert")
 
         let port: u16 = 0
         let ls = listener(mut port)? // connects, and never says a word
         a.http.idle_ms = 30
-        assert awl.bytes.eql(attempt(mut a, "localhost", port)?, "ReadFailed")
+        assert bawl.bytes.eql(attempt(mut a, "localhost", port)?, "ReadFailed")
         assert a.tls.timed_out && !a.tls.cancelled
         a.http.idle_ms = 10000
-        awl.sys.setup_signals(mut a)
-        let me = awl.os.L.getpid()
-        let pid = awl.os.L.fork()
+        bawl.sys.setup_signals(mut a)
+        let me = bawl.os.L.getpid()
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            awl.sys.sleep_ns(100 * awl.sys.ns_per_ms)
-            let _ = awl.os.L.kill(me, awl.os.SIGINT)
-            awl.os.L.exit_now(0)
+            bawl.sys.sleep_ns(100 * bawl.sys.ns_per_ms)
+            let _ = bawl.os.L.kill(me, bawl.os.SIGINT)
+            bawl.os.L.exit_now(0)
         }
         a.tls.detail = []
-        assert awl.bytes.eql(attempt(mut a, "localhost", port)?, "Cancel")
+        assert bawl.bytes.eql(attempt(mut a, "localhost", port)?, "Cancel")
         assert a.tls.cancelled && !a.tls.timed_out
         assert a.tls.detail.len() == 0
-        let _ = awl.sys.wait_pid(pid)
-        awl.sys.close(a.sys.sigfd)
+        let _ = bawl.sys.wait_pid(pid)
+        bawl.sys.close(a.sys.sigfd)
         a.sys.sigfd = -1
-        awl.sys.unblock_all()
-        awl.sys.close(ls)
+        bawl.sys.unblock_all()
+        bawl.sys.close(ls)
         // no session: nothing is read or written
         let b: [u8; 4] = [0; 4]
         let r = try read(mut a, mut b)
@@ -271,69 +271,69 @@ test "tls: servers that are none, a silent one, and Ctrl-C during the handshake"
 }
 
 /// What load_bundle makes of `pem`: "" with the roots in `a`, or the detail connect shows.
-priv fn bundle(mut a: awl.app.App, dir: [u8], pem: [u8]) -> Vec<u8> needs { awl.os.Os } {
-    a = awl.app.App.new()
-    let p = awl.testing.join(dir, "bundle.pem")
-    awl.testing.write_file(p, pem)
-    a.sys.envp = [awl.buf.format("AWL_CA_FILE={s}", [.S(p)])]
+priv fn bundle(mut a: bawl.app.App, dir: [u8], pem: [u8]) -> Vec<u8> needs { bawl.os.Os } {
+    a = bawl.app.App.new()
+    let p = bawl.testing.join(dir, "bundle.pem")
+    bawl.testing.write_file(p, pem)
+    a.sys.envp = [bawl.buf.format("BAWL_CA_FILE={s}", [.S(p)])]
     if (try connect(mut a, -1, "localhost")).is_err() && !a.tls.bundle_loaded { a.tls.detail.clone() } else { [] }
 }
 
 test "tls: what a bundle may hold" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         // no bundle: the file is missing
-        a.sys.envp = [b"AWL_CA_FILE=/nonexistent/x".to_vec()]
+        a.sys.envp = [b"BAWL_CA_FILE=/nonexistent/x".to_vec()]
         let r = try connect(mut a, -1, "localhost")
         assert r.is_err()
-        assert awl.bytes.eql(a.tls.detail, "no CA bundle found (set AWL_CA_FILE)")
+        assert bawl.bytes.eql(a.tls.detail, "no CA bundle found (set BAWL_CA_FILE)")
         if !have_openssl() { return }
-        let dir = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(dir)
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
         assert make_cert(dir, "a", "localhost", "DNS:localhost")
         assert make_cert(dir, "b", "localhost", "DNS:localhost")
         assert make_cert(dir, "x", "elsewhere", "DNS:localhost")
-        let ca = awl.testing.read_file(awl.testing.join(dir, "ac.pem"))
-        let cb = awl.testing.read_file(awl.testing.join(dir, "bc.pem"))
-        let cx = awl.testing.read_file(awl.testing.join(dir, "xc.pem"))
-        let none: [u8] = "no CA bundle found (set AWL_CA_FILE)"
+        let ca = bawl.testing.read_file(bawl.testing.join(dir, "ac.pem"))
+        let cb = bawl.testing.read_file(bawl.testing.join(dir, "bc.pem"))
+        let cx = bawl.testing.read_file(bawl.testing.join(dir, "xc.pem"))
+        let none: [u8] = "no CA bundle found (set BAWL_CA_FILE)"
         let bad: [u8] = "the CA bundle could not be read"
-        assert awl.bytes.eql(bundle(mut a, dir, ""), none)
-        assert awl.bytes.eql(bundle(mut a, dir, ca[0..100]), none) // no END line
-        assert bundle(mut a, dir, awl.bytes.concat(["# text\n", ca, "\nmore", cx, ca[0..100]])).len() == 0
+        assert bawl.bytes.eql(bundle(mut a, dir, ""), none)
+        assert bawl.bytes.eql(bundle(mut a, dir, ca[0..100]), none) // no END line
+        assert bundle(mut a, dir, bawl.bytes.concat(["# text\n", ca, "\nmore", cx, ca[0..100]])).len() == 0
         assert holds(a, ca) && holds(a, cx) && !holds(a, cb)
-        assert bundle(mut a, dir, awl.bytes.concat([ca, cb])).len() == 0
+        assert bundle(mut a, dir, bawl.bytes.concat([ca, cb])).len() == 0
         assert holds(a, ca) && !holds(a, cb) // of two with one name the first stays
         let junk: [u8] = "-----BEGIN CERTIFICATE-----\nMAAA\n-----END CERTIFICATE-----\n"
-        assert awl.bytes.eql(bundle(mut a, dir, junk), none)
-        assert bundle(mut a, dir, awl.bytes.concat([junk, ca])).len() == 0
+        assert bawl.bytes.eql(bundle(mut a, dir, junk), none)
+        assert bundle(mut a, dir, bawl.bytes.concat([junk, ca])).len() == 0
         assert holds(a, ca) && !holds(a, cx)
-        assert awl.bytes.eql(bundle(mut a, dir, awl.bytes.concat([ca, "-----BEGIN CERTIFICATE-----\nAA*A\n-----END CERTIFICATE-----\n"])), bad)
+        assert bawl.bytes.eql(bundle(mut a, dir, bawl.bytes.concat([ca, "-----BEGIN CERTIFICATE-----\nAA*A\n-----END CERTIFICATE-----\n"])), bad)
         // an expired one counts and is dropped
         let der = der_of(ca)
         let store = tls.TrustStore.new()
         let subjects: Vec<Vec<u8>> = []
-        assert add_cert(mut store, mut subjects, der, awl.sys.wall_sec() + 3 * 86400)
+        assert add_cert(mut store, mut subjects, der, bawl.sys.wall_sec() + 3 * 86400)
         assert subjects.len() == 0 && !trusts(store, der)
         assert !add_cert(mut store, mut subjects, der[0..der.len() - 1], 0)
-        assert add_cert(mut store, mut subjects, der, awl.sys.wall_sec())
+        assert add_cert(mut store, mut subjects, der, bawl.sys.wall_sec())
         assert subjects.len() == 1 && trusts(store, der)
     }
 }
 
 test "golden: base64 with blanks and broken padding is read or refused" {
     let w: Vec<u8> = []
-    let g = awl.golden.Lcg { x: 31 }
+    let g = bawl.golden.Lcg { x: 31 }
     let alpha: [u8] = "AQgwBCz019+/=== \n\t\r-*"
     for _ in 0..20000 {
         let n = g.rnd() % 14
         let s: Vec<u8> = []
         for _ in 0..n { s.push(alpha[g.rnd() % (if g.rnd() % 3 == 0 { alpha.len() } else { 13 })]) }
         if decode(s) is .Some(d) {
-            for c in d { awl.bytes.append(mut w, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
+            for c in d { bawl.bytes.append(mut w, bawl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
             w.push('\n')
-        } else { awl.bytes.append(mut w, "-\n") }
+        } else { bawl.bytes.append(mut w, "-\n") }
     }
     assert w.len() == 51207
-    assert awl.golden.fnv1a(w) == 9362072063863220295
+    assert bawl.golden.fnv1a(w) == 9362072063863220295
 }

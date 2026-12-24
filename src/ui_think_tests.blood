@@ -1,13 +1,13 @@
-/// Tests of awl.ui (src/ui_think.blood). What `full` prints is pinned ("golden") in
+/// Tests of bawl.ui (src/ui_think.blood). What `full` prints is pinned ("golden") in
 /// src/ui_md_tests.blood: a change to it must be explained by an intended change of behaviour.
-namespace awl.ui
+namespace bawl.ui
 
 test "printThought: a run of 0xC2 bytes stays inside its buffer; wide characters take two columns" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         render_begin(mut a)
-        print_thought(mut a, awl.golden.rep(b"\xc2", 300))
-        assert awl.bytes.count(render_end(mut a), b"\xc2") == 299
+        print_thought(mut a, bawl.golden.rep(b"\xc2", 300))
+        assert bawl.bytes.count(render_end(mut a), b"\xc2") == 299
         a.ui.think_c2 = false
         a.ui.out_col = 0
         render_begin(mut a)
@@ -24,91 +24,91 @@ priv fn last_said(g: Gist) -> Vec<u8> {
 
 test "Gist: whole sentences in turn, held, markers and controls dropped" {
     let g = Gist.init()
-    let s: u64 = awl.sys.ns_per_s
+    let s: u64 = bawl.sys.ns_per_s
     g.feed("# Plan for the fix\nFirst, e.g. the header, is \x1b[31mread. ")
     assert g.step(10 * s) // the heading was passed over: a newer sentence was whole
-    assert awl.bytes.eql(last_said(g), "First, e.g. the header, is [31mread.")
+    assert bawl.bytes.eql(last_said(g), "First, e.g. the header, is [31mread.")
     g.feed("Then the **length** is checked")
     assert !g.step(20 * s) // not whole yet
     g.feed("! And")
     assert !g.step(11 * s) // whole, but the last one still has its time
     assert g.step(12 * s)
-    assert awl.bytes.eql(last_said(g), "Then the length is checked!")
+    assert bawl.bytes.eql(last_said(g), "Then the length is checked!")
     g.feed(b" \xc2\x9bmore\n}\n  - 1.\n")
     assert g.step(20 * s)
-    assert awl.bytes.eql(last_said(g), "And more") // a lone bracket or number is no sentence
-    g.feed(awl.golden.rep("word ", 100)) // no end: cut after a word
+    assert bawl.bytes.eql(last_said(g), "And more") // a lone bracket or number is no sentence
+    g.feed(bawl.golden.rep("word ", 100)) // no end: cut after a word
     assert g.step(30 * s)
-    assert last_said(g).len() <= 240 && awl.bytes.ends_with(last_said(g), "word")
+    assert last_said(g).len() <= 240 && bawl.bytes.ends_with(last_said(g), "word")
     g.start()
-    g.feed(awl.bytes.concat([awl.golden.rep("漢", 100), "。次"]))
+    g.feed(bawl.bytes.concat([bawl.golden.rep("漢", 100), "。次"]))
     assert g.step(40 * s)
-    assert awl.utf8.validate_slice(last_said(g)) && awl.bytes.ends_with(last_said(g), "。")
+    assert bawl.utf8.validate_slice(last_said(g)) && bawl.bytes.ends_with(last_said(g), "。")
 }
 
 test "thoughtRows: two rows a sentence at most, never wider than asked, under the first one's column" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.think_rows = .Some(4)
         a.ui.thinking = true
-        let b = awl.buf.Buf.init(1 << 16)
+        let b = bawl.buf.Buf.init(1 << 16)
         thought_rows(mut a, mut b, 60)
-        assert awl.bytes.eql(b.items(), " ► thinking \n")
-        let xs: Vec<Vec<u8>> = [b"one is short and fits. ".to_vec(), awl.bytes.concat([awl.golden.rep("two ", 45), ". "]), b"three is short and fits. ".to_vec()]
+        assert bawl.bytes.eql(b.items(), " ► thinking \n")
+        let xs: Vec<Vec<u8>> = [b"one is short and fits. ".to_vec(), bawl.bytes.concat([bawl.golden.rep("two ", 45), ". "]), b"three is short and fits. ".to_vec()]
         let want: [u64; 3] = [1, 3, 4]
         for i in 0..3 {
             a.ui.gist.feed(xs[i])
             a.ui.gist.at = 0
             b.truncate(0)
             thought_rows(mut a, mut b, 60)
-            assert awl.bytes.count(b.items(), "\n") == want[i]
-            let it = awl.bytes.split_scalar('\n')
+            assert bawl.bytes.count(b.items(), "\n") == want[i]
+            let it = bawl.bytes.split_scalar('\n')
             while it.next(b.items()) is .Some(r) { assert cells_of(b.items()[r.a..r.b]) <= 60 }
         }
-        assert awl.bytes.starts_with(b.items(), " ► thinking one is short and fits.\n            two two") && awl.bytes.index_of(b.items(), "…").is_some()
+        assert bawl.bytes.starts_with(b.items(), " ► thinking one is short and fits.\n            two two") && bawl.bytes.index_of(b.items(), "…").is_some()
         for x in ["four is a short sentence too. ", "five is a short sentence too. "] {
             a.ui.gist.feed(x)
             a.ui.gist.at = 0
             b.truncate(0)
             thought_rows(mut a, mut b, 60)
         }
-        assert awl.bytes.starts_with(b.items(), " ► thinking three is")
+        assert bawl.bytes.starts_with(b.items(), " ► thinking three is")
     }
 }
 
 test "Gist: the ring of shown sentences is read back past its size; bytes with no place to cut are left out" {
     let g = Gist.init()
     for i in 0..70 {
-        g.feed(awl.buf.format("this is sentence number {d}. ", [.U(i + 10)]))
+        g.feed(bawl.buf.format("this is sentence number {d}. ", [.U(i + 10)]))
         assert g.step(gist_step_ns * (i + 1))
     }
     assert g.said_n == 70 && g.said.len() == gist_said_cap && !g.step(std.u64.MAX)
-    assert awl.bytes.eql(last_said(g), "this is sentence number 79.")
+    assert bawl.bytes.eql(last_said(g), "this is sentence number 79.")
     let l = g.shown(6)
-    assert awl.bytes.eql(l.b[0..l.n], "this is sentence number 16.")
+    assert bawl.bytes.eql(l.b[0..l.n], "this is sentence number 16.")
     g.start()
     assert g.newest().len() == 0
-    g.feed(awl.golden.rep(b"\x80", 300))
+    g.feed(bawl.golden.rep(b"\x80", 300))
     assert g.part.n == 240
     g.feed("\n")
     assert g.part.n == 0 && g.next.n == 240
 }
 
 test "show_thoughts: none, and more than are kept" {
-    provide { awl.os.Os } { // the expected bytes of show_thoughts
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } { // the expected bytes of show_thoughts
+        let a = bawl.app.App.new()
         a.ui.color = true
         render_begin(mut a)
         show_thoughts(mut a)
-        assert awl.bytes.eql(render_end(mut a), "   \x1b[0;2mno thoughts this turn\x1b[0m\n")
-        a = awl.app.App.new()
+        assert bawl.bytes.eql(render_end(mut a), "   \x1b[0;2mno thoughts this turn\x1b[0m\n")
+        a = bawl.app.App.new()
         a.ui.color = true
-        a.ui.thoughts = awl.buf.Buf.init(4096)
-        a.ui.thoughts.add(awl.golden.rep("a thought\n\n", 400))
+        a.ui.thoughts = bawl.buf.Buf.init(4096)
+        a.ui.thoughts.add(bawl.golden.rep("a thought\n\n", 400))
         render_begin(mut a)
         show_thoughts(mut a)
         let got = render_end(mut a)
-        assert awl.bytes.starts_with(got, " \x1b[0;2m·\x1b[0;2m thought  \x1b[0;2m1 of 1\x1b[0m\n     \x1b[0ma thought")
-        assert awl.bytes.ends_with(got, "     \x1b[0ma th\x1b[0m\n\n   \x1b[0;2m… cut: only the first 0 MB of a turn's thoughts are kept\x1b[0m\n   \x1b[0;2mend of the thoughts\x1b[0m\n")
+        assert bawl.bytes.starts_with(got, " \x1b[0;2m·\x1b[0;2m thought  \x1b[0;2m1 of 1\x1b[0m\n     \x1b[0ma thought")
+        assert bawl.bytes.ends_with(got, "     \x1b[0ma th\x1b[0m\n\n   \x1b[0;2m… cut: only the first 0 MB of a turn's thoughts are kept\x1b[0m\n   \x1b[0;2mend of the thoughts\x1b[0m\n")
     }
 }

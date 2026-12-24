@@ -8,14 +8,14 @@ cd "$(dirname "$0")/.."
 rc=0
 fail() { echo "LINT FAIL: $*"; rc=1; }
 ok() { echo "ok  $*"; }
-# AWL_LINT_TEST leaves tests out (1: tests/lint_test.sh; rules: the other self-tests too). On CI that is for
+# BAWL_LINT_TEST leaves tests out (1: tests/lint_test.sh; rules: the other self-tests too). On CI that is for
 # lint_test.sh alone, which marks the .git of its scratch copy.
-if [ "${CI:-}" = true ] && [ -n "${AWL_LINT_TEST:-}" ] && [ ! -e "$(git rev-parse --git-dir)/lint-test-copy" ]; then
-  fail "AWL_LINT_TEST is set on CI: it leaves tests out"
+if [ "${CI:-}" = true ] && [ -n "${BAWL_LINT_TEST:-}" ] && [ ! -e "$(git rev-parse --git-dir)/lint-test-copy" ]; then
+  fail "BAWL_LINT_TEST is set on CI: it leaves tests out"
 fi
 # selftest SCRIPT WHAT: the test of a check below
 selftest() {
-  if [ "${AWL_LINT_TEST:-}" = rules ]; then echo "skip $1 (AWL_LINT_TEST=rules)"
+  if [ "${BAWL_LINT_TEST:-}" = rules ]; then echo "skip $1 (BAWL_LINT_TEST=rules)"
   elif bash "$1" >/dev/null 2>&1; then ok "$2"
   else fail "$1 does not pass: run it"; fi
 }
@@ -42,7 +42,7 @@ else fail "blood lint has warnings"; fi
 if python3 tests/bloodbugs.py $(find src -name '*.blood' ! -name buildinfo.blood); then ok "none of the forms Blood is known to compile wrong"
 else fail "a form Blood is known to compile wrong (tests/bloodbugs.py)"; fi
 
-# awl was written in Zig before (up to commit b41f3d0). Nothing here is explained by code nobody can open:
+# bawl was written in Zig before (up to commit b41f3d0). Nothing here is explained by code nobody can open:
 # agents copy such comments. A user's Zig project and arena/tasks are another matter.
 z=0
 if git ls-files | grep -v '^arena/tasks/' | grep -E '(^|/)build\.zig|\.(zig|zon)$'; then fail "Zig sources are back"; z=1; fi
@@ -51,27 +51,27 @@ if grep -nE '//.*([a-z_]+\.zig:[0-9]|\bZig('"'"'s)? (has|does|code|program|relea
 fi
 [ $z = 1 ] || ok "no trace of the Zig program"
 
-# One way to get random bytes: awl.sys.random, which ends awl when there are none. A call whose result was
+# One way to get random bytes: bawl.sys.random, which ends bawl when there are none. A call whose result was
 # dropped made a TLS key of zeros.
-if grep -n 'getrandom(' src/*.blood | grep -v '^src/\(sys\|os\|os_tests\)\.blood:\|^src/xtls_'; then fail "getrandom outside src/sys.blood: call awl.sys.random"
-else ok "random bytes come from awl.sys.random only"; fi
+if grep -n 'getrandom(' src/*.blood | grep -v '^src/\(sys\|os\|os_tests\)\.blood:\|^src/xtls_'; then fail "getrandom outside src/sys.blood: call bawl.sys.random"
+else ok "random bytes come from bawl.sys.random only"; fi
 
-# Text for a person is cleaned by what prints it (awl.text): awl.ui.note, warn, err, raw, and awl.sys.show. Bytes go
+# Text for a person is cleaned by what prints it (bawl.text): bawl.ui.note, warn, err, raw, and bawl.sys.show. Bytes go
 # out as they are only from what draws frames, and as data for a program.
 s=0
 src=$(find src -name '*.blood' ! -name '*_tests.blood' ! -name 'xtls_*' | sort)
 # shellcheck disable=SC2086
-if grep -nE 'write_all\((awl\.sys\.)?(stdout|stderr|1|2),' $src | grep -vE '^src/(docker|log_cli)\.blood:[0-9]+: +(let r = try )?awl\.sys\.write_all\('; then s=1; fi
+if grep -nE 'write_all\((bawl\.sys\.)?(stdout|stderr|1|2),' $src | grep -vE '^src/(docker|log_cli)\.blood:[0-9]+: +(let r = try )?bawl\.sys\.write_all\('; then s=1; fi
 # shellcheck disable=SC2086
-if grep -nE 'give\((awl\.sys\.)?(stderr|2),' $src | grep -v '^src/sys\.blood:'; then s=1; fi
+if grep -nE 'give\((bawl\.sys\.)?(stderr|2),' $src | grep -v '^src/sys\.blood:'; then s=1; fi
 # shellcheck disable=SC2086
-if grep -nE 'give\((awl\.sys\.)?(stdout|1),' $src | grep -vE '^src/(sys|ui|tui|dash|screen|docker|main|quota|tools_agents)(_[a-z]+)?\.blood:'; then s=1; fi
-if [ $s = 1 ]; then fail "bytes written straight to the terminal: awl.sys.show or awl.ui.note clean them"; else ok "what a person sees is cleaned by what prints it"; fi
+if grep -nE 'give\((bawl\.sys\.)?(stdout|1),' $src | grep -vE '^src/(sys|ui|tui|dash|screen|docker|main|quota|tools_agents)(_[a-z]+)?\.blood:'; then s=1; fi
+if [ $s = 1 ]; then fail "bytes written straight to the terminal: bawl.sys.show or bawl.ui.note clean them"; else ok "what a person sees is cleaned by what prints it"; fi
 # Cut first and masked after, half of a key shows; cut anywhere, half of a character does.
 # shellcheck disable=SC2086
 if grep -nE '\[0?\.\.std\.num\.min\([a-z_.]+\.len\(\), ' $src | grep -vE '^src/(bytes|text|redact)\.blood:'; then
-  fail "a text cut by hand: awl.text.brief (masks, then cuts), awl.text.cut (whole characters), awl.bytes.first (bytes)"
-else ok "texts are cut by awl.text and awl.bytes.first only"; fi
+  fail "a text cut by hand: bawl.text.brief (masks, then cuts), bawl.text.cut (whole characters), bawl.bytes.first (bytes)"
+else ok "texts are cut by bawl.text and bawl.bytes.first only"; fi
 
 # One way to start the fake model server: serve in tests/lib.sh. Each script had its own copy,
 # and a log named by $RANDOM (two servers sharing one log) was fixed in one copy at a time.
@@ -85,7 +85,7 @@ if grep -n 're\.sub(.*\\\[time ' tests/*.sh tests/*.py | grep -v '^tests/budget\
   fail "strip the budget line with budget.strip (PYTHONPATH=\$HERE, tests/budget.py), not a local regex"
 else ok "the budget line is stripped only by tests/budget.py"; fi
 
-# No package dependency: what awl is made of is in this repository and in Blood's std.
+# No package dependency: what bawl is made of is in this repository and in Blood's std.
 if grep -nE '^[[:space:]]*deps:' package.blood; then
   fail "a package dependency (copy what is needed into src, as scripts/xtls-vendor.sh does)"
 else ok "no package dependency"; fi
@@ -139,7 +139,7 @@ sys.exit(1 if gone or n == 0 else 0)
 PY
 then ok "every sandbox promise in tests/claims.txt has its check"; else fail "sandbox promise without a check (tests/claims.txt)"; fi
 
-# docs/safety.md is where awl makes its promises: a change to it comes with a line in
+# docs/safety.md is where bawl makes its promises: a change to it comes with a line in
 # tests/claims.txt naming the check (3 of 9 agent runs on 2026-12-09 added a promise and no claim).
 # Against the commit this branch left main at, so a later change on main is not held against it.
 cbase=$(git rev-parse --verify -q origin/main || git rev-parse --verify -q main || true)
@@ -195,30 +195,30 @@ then ok "no arena/LOG.md promise older than 14 days"; else fail "stale promise i
 if bash tests/attribution.sh; then ok "attribution"; else fail "attribution (tests/attribution.sh)"; fi
 selftest tests/attribution_test.sh "attribution check rejects what it should"
 
-if [ "${CI:-}" != true ] && ! cmp -s tests/push_check.sh "$(git rev-parse --git-common-dir)/hooks/awl/push_check.sh"; then
+if [ "${CI:-}" != true ] && ! cmp -s tests/push_check.sh "$(git rev-parse --git-common-dir)/hooks/bawl/push_check.sh"; then
   echo "skip lint and unit tests before a push (not installed, or out of date, in this clone; tests/attribution.sh --install)"
 fi
 
-# Every AWL_* setting the code reads is documented twice: a row in docs/settings.md's table and a
-# mention in `awl -h` (main.blood's usage text). Five drifted before this check existed.
-# AWL_RSS is the budget probe's own switch (tests/peak.sh), not a setting.
+# Every BAWL_* setting the code reads is documented twice: a row in docs/settings.md's table and a
+# mention in `bawl -h` (main.blood's usage text). Five drifted before this check existed.
+# BAWL_RSS is the budget probe's own switch (tests/peak.sh), not a setting.
 d=0
-# A setting is any "AWL_NAME" string of the program, whichever helper reads it.
-read_vars=$(find src -name '*.blood' ! -name '*_tests.blood' -exec grep -ohE '"AWL_[A-Z_]*[A-Z]"' {} + | tr -d '"' | sort -u)
+# A setting is any "BAWL_NAME" string of the program, whichever helper reads it.
+read_vars=$(find src -name '*.blood' ! -name '*_tests.blood' -exec grep -ohE '"BAWL_[A-Z_]*[A-Z]"' {} + | tr -d '"' | sort -u)
 # The usage text alone: all of main.blood also holds the lines that read the settings, which would
-# make this half pass for them, whatever `awl -h` said.
+# make this half pass for them, whatever `bawl -h` said.
 usage=$(sed -n '/^pub const usage: str = /,/^"#$/p' src/main.blood)
-[ -n "$usage" ] || { fail "no 'pub const usage' text in src/main.blood (tests/lint.sh reads \`awl -h\` from it)"; d=1; }
+[ -n "$usage" ] || { fail "no 'pub const usage' text in src/main.blood (tests/lint.sh reads \`bawl -h\` from it)"; d=1; }
 for v in $read_vars; do
-  [ "$v" = AWL_RSS ] && continue
+  [ "$v" = BAWL_RSS ] && continue
   grep -q "^| \`$v\` |" docs/settings.md || { fail "$v is read by src/ but has no row in docs/settings.md"; d=1; }
-  echo "$usage" | grep -qw "$v" || { fail "$v is read by src/ but \`awl -h\` (main.blood usage) does not mention it"; d=1; }
+  echo "$usage" | grep -qw "$v" || { fail "$v is read by src/ but \`bawl -h\` (main.blood usage) does not mention it"; d=1; }
 done
 # And the other way: a row for a setting nothing reads is a setting that was removed or misspelled.
-for v in $(sed -n 's/^| `\(AWL_[A-Z_]*\)` |.*/\1/p' docs/settings.md); do
+for v in $(sed -n 's/^| `\(BAWL_[A-Z_]*\)` |.*/\1/p' docs/settings.md); do
   echo "$read_vars" | grep -qx "$v" || { fail "$v has a row in docs/settings.md but src/ does not read it"; d=1; }
 done
-[ $d = 1 ] || ok "every AWL_* setting is in docs/settings.md and in awl -h, and every row is a setting"
+[ $d = 1 ] || ok "every BAWL_* setting is in docs/settings.md and in bawl -h, and every row is a setting"
 
 # arena/tasks and arena/qa hold task fixtures with planted bugs; they are not linted.
 sh_files=$(git ls-files '*.sh' ':!arena/tasks' ':!arena/qa')
@@ -281,8 +281,8 @@ fi
 
 # Each rule above fires on the mistake it names: tests/lint_test.sh plants one per rule in a
 # scratch copy. It takes about a minute, so it runs in CI and when the lint itself has changed.
-if [ -n "${AWL_LINT_TEST:-}" ]; then
-  echo "skip lint self-test (AWL_LINT_TEST=$AWL_LINT_TEST)"
+if [ -n "${BAWL_LINT_TEST:-}" ]; then
+  echo "skip lint self-test (BAWL_LINT_TEST=$BAWL_LINT_TEST)"
 elif [ "${CI:-}" = true ] || [ -z "$cbase" ] || ! git diff --quiet "$cbase" -- tests/lint.sh tests/lint_test.sh; then
   if bash tests/lint_test.sh >/dev/null 2>&1; then ok "every lint rule fires on its mistake"; else fail "tests/lint_test.sh (run it to see which rule no longer fires)"; fi
 else

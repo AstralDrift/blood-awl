@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake of the three Google Cloud APIs `awl quota` reads (stdlib only), for tests.
+"""A fake of the three Google Cloud APIs `bawl quota` reads (stdlib only), for tests.
 
 Usage: fake_gcp.py --log FILE [--mode ok|vpcsc|deny]
 Prints its port, then serves until killed. Each request is appended to --log as one JSON line:

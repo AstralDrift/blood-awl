@@ -8,9 +8,9 @@ TEMPLATE is a chat_template (Jinja), e.g. Qwen3's:
     python3 -c 'import json,sys; print(json.load(sys.stdin)["chat_template"])' >/tmp/qwen3.jinja
 Needs jinja2 (python3 -m pip install jinja2); it is a one-off tool, not part of t0.
 
-Builds the history awl sends before step N: one user task, then N assistant tool-call turns, each
-with a tool result, and renders it three ways: reasoning_content on every turn (awl's default,
-AWL_KEEP_REASONING=on), on the newest K turns only (AWL_KEEP_REASONING=K), and none (0). Prints the
+Builds the history bawl sends before step N: one user task, then N assistant tool-call turns, each
+with a tool result, and renders it three ways: reasoning_content on every turn (bawl's default,
+BAWL_KEEP_REASONING=on), on the newest K turns only (BAWL_KEEP_REASONING=K), and none (0). Prints the
 rendered size per request in characters (the reasoning text is identical in every variant, so the
 character ratio is the token ratio) and the share of the prompt that is past reasoning.
 """
@@ -28,7 +28,7 @@ def arg(name, default):
 
 
 def history(n, reasoning, result, call, keep):
-    """Messages as awl sends them before step n (0-based): keep = None (all), 0 (none) or newest K."""
+    """Messages as bawl sends them before step n (0-based): keep = None (all), 0 (none) or newest K."""
     msgs = [{"role": "user", "content": "Fix the failing tests in this repository and make the build pass."}]
     for i in range(n):
         m = {"role": "assistant", "content": "",

@@ -12,8 +12,8 @@ if [ "${1:-}" != --inside ]; then
   if [ "${1:-}" = --release ]; then date=$RELEASE_DATE; shift; fi
   case "${1:-}" in ./dev | bash | sh | python3) ;; *) set -- ./dev "$@" ;; esac
   mkdir -p .blood blood-out
-  # privileged: awl's sandbox is made inside this one. init: something has to reap what outlives its parent
-  exec docker run --rm --init --privileged --add-host awl-e2e.test:127.0.0.1 -e CI="${CI:-}" -e GH_TOKEN -e ARCH_DATE="$date" \
+  # privileged: bawl's sandbox is made inside this one. init: something has to reap what outlives its parent
+  exec docker run --rm --init --privileged --add-host bawl-e2e.test:127.0.0.1 -e CI="${CI:-}" -e GH_TOKEN -e ARCH_DATE="$date" \
     -v "$PWD":"$PWD" -w "$PWD" archlinux:latest bash tests/arch.sh --inside "$@"
 fi
 shift
@@ -22,7 +22,7 @@ if [ -n "${ARCH_DATE:-}" ]; then echo "Server=https://archive.archlinux.org/repo
 sed -i 's/^#*ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
 packages=(clang musl git which file binutils python hyperfine bubblewrap) # to build, and tests/check.sh
 if [ -z "${ARCH_DATE:-}" ]; then
-  # to run awl; what its tests drive; the toolchains the sandbox suite builds with; the linters
+  # to run bawl; what its tests drive; the toolchains the sandbox suite builds with; the linters
   packages+=(ripgrep fd poppler
     python-pip openssl util-linux iproute2 procps-ng tmux diffutils curl jq github-cli
     rust go nodejs npm zig

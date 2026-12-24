@@ -1,16 +1,16 @@
-/// awl.prompts: prompt commands. `/NAME args` sends a saved prompt: files
-/// `NAME.md` in `<project>/.agents/prompts/` (a trusted folder only) and `~/.config/awl/prompts/`
+/// bawl.prompts: prompt commands. `/NAME args` sends a saved prompt: files
+/// `NAME.md` in `<project>/.agents/prompts/` (a trusted folder only) and `~/.config/bawl/prompts/`
 /// (the project's win); `$ARGUMENTS` takes everything after the name, `$1`..`$9` its words; with
 /// no placeholder the arguments are added at the end. /review and /init are built in.
-/// `/skill:NAME args` sends a skill (awl.skills) byte for byte without its front matter.
-/// Also the per-model profiles (AWL_PROFILE).
+/// `/skill:NAME args` sends a skill (bawl.skills) byte for byte without its front matter.
+/// Also the per-model profiles (BAWL_PROFILE).
 /// The module has no state.
 /// Tests in src/prompts_tests.blood.
 ///
 /// - `dirs` returns two owners, project first; a path longer than 4200 bytes is "".
 /// - `profiles()` is empty; `pick` returns the INDEX into `table`.
-/// - expand_line's errors are awl.err.E names: UnknownSkill, TooBig, Unreadable.
-namespace awl.prompts
+/// - expand_line's errors are bawl.err.E names: UnknownSkill, TooBig, Unreadable.
+namespace bawl.prompts
 
 pub struct State {}
 pub fn new_state() -> State { State {} }
@@ -45,32 +45,32 @@ pub fn profiles() -> Vec<Profile> { [] }
 
 /// The folders searched, project first. `root`: the project root.
 // Two paths, the project's first ("" when the folder is not trusted, or unknown).
-priv fn dirs(a: awl.app.App, root: [u8]) -> Vec<Vec<u8>> {
+priv fn dirs(a: bawl.app.App, root: [u8]) -> Vec<Vec<u8>> {
     // A repository's prompt files are text a stranger wrote, and one can replace /review: they
-    // load only in a trusted folder, as its skills do (awl.main decides).
+    // load only in a trusted folder, as its skills do (bawl.main decides).
     let b: [u8; 4200] = [0; 4200]
     let v: Vec<Vec<u8>> = []
-    let pn = if a.skills.project_trusted { awl.buf.buf_print(mut b, "{s}/.agents/prompts", [.S(root)]) ?? 0 } else { 0 }
+    let pn = if a.skills.project_trusted { bawl.buf.buf_print(mut b, "{s}/.agents/prompts", [.S(root)]) ?? 0 } else { 0 }
     v.push(b[0..pn].to_vec())
-    let un = awl.sys.config_path(a, mut b, "awl/prompts")
+    let un = bawl.sys.config_path(a, mut b, "bawl/prompts")
     v.push(b[0..un].to_vec())
     v
 }
 
 /// How many prompt commands the files in `dir` give (count() of an untrusted folder's prompts).
-pub fn count(dir: [u8]) -> u64 needs { awl.os.Os } {
+pub fn count(dir: [u8]) -> u64 needs { bawl.os.Os } {
     let n: u64 = 0
-    let dfd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
-    defer awl.sys.close(dfd)
+    let dfd = bawl.sys.open(dir, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return 0
+    defer bawl.sys.close(dfd)
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
-            let nm = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if awl.bytes.ends_with(nm, ".md") && usable(nm[0..nm.len() - 3]) { n += 1 }
+            let nm = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if bawl.bytes.ends_with(nm, ".md") && usable(nm[0..nm.len() - 3]) { n += 1 }
         }
     }
     n
@@ -78,34 +78,34 @@ pub fn count(dir: [u8]) -> u64 needs { awl.os.Os } {
 
 /// Whether `name` can be a prompt command (load() takes it).
 priv fn usable(name: [u8]) -> bool {
-    name.len() > 0 && name.len() <= 64 && awl.bytes.index_of_any(name, "/.").is_none()
+    name.len() > 0 && name.len() <= 64 && bawl.bytes.index_of_any(name, "/.").is_none()
 }
 
 /// Append file `p` whole to `out`; false when it cannot be opened.
-// Reads a.sandbox (awl.sandbox.user_hidden).
-priv fn read_all(a: awl.app.App, p: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
-    if awl.sandbox.user_hidden(a, p) { return false } // AWL_SANDBOX_HIDE: never into a message
-    let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(f)
+// Reads a.sandbox (bawl.sandbox.user_hidden).
+priv fn read_all(a: bawl.app.App, p: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    if bawl.sandbox.user_hidden(a, p) { return false } // BAWL_SANDBOX_HIDE: never into a message
+    let f = bawl.sys.open(p, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(f)
     loop {
-        let got = awl.sys.read_into(mut out, f, 1 << 16) ?? 0
+        let got = bawl.sys.read_into(mut out, f, 1 << 16) ?? 0
         if got == 0 { return true }
     }
     false
 }
 
 /// The text of prompt `name` (file or built in) in `out`; false when there is none.
-pub fn load(a: awl.app.App, root: [u8], name: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+pub fn load(a: bawl.app.App, root: [u8], name: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     if !usable(name) { return false }
     let ds = dirs(a, root)
     for i in 0..ds.len() {
         if ds[i].len() == 0 { continue }
         let pb: [u8; 4400] = [0; 4400]
-        let n = awl.buf.buf_print(mut pb, "{s}/{s}.md", [.S(ds[i]), .S(name)]) ?? continue
+        let n = bawl.buf.buf_print(mut pb, "{s}/{s}.md", [.S(ds[i]), .S(name)]) ?? continue
         if read_all(a, pb[0..n], mut out) { return true }
     }
     for i in 0..builtin_n {
-        if awl.bytes.eql(builtin_name(i), name) {
+        if bawl.bytes.eql(builtin_name(i), name) {
             out.add(builtin_body(i))
             return true
         }
@@ -117,18 +117,18 @@ pub fn load(a: awl.app.App, root: [u8], name: [u8], mut out: awl.buf.Buf) -> boo
 /// `desc`; `.None` when `name` is no prompt command. A prompt's placeholders are filled (expand); a
 /// skill's text is never touched.
 // Fails with UnknownSkill, TooBig, Unreadable.
-pub fn expand_line(a: awl.app.App, root: [u8], text: [u8], mut out: awl.buf.Buf, mut desc: awl.buf.Buf) -> Option<Kind> needs { awl.os.Os } fails { awl.err.Err } {
-    let end = awl.bytes.index_of_any(text, " \t\n") ?? text.len()
+pub fn expand_line(a: bawl.app.App, root: [u8], text: [u8], mut out: bawl.buf.Buf, mut desc: bawl.buf.Buf) -> Option<Kind> needs { bawl.os.Os } fails { bawl.err.Err } {
+    let end = bawl.bytes.index_of_any(text, " \t\n") ?? text.len()
     let name = text[1..end]
-    let args = awl.bytes.trim(text[end..], " \t\n")
-    if awl.bytes.starts_with(name, "skill:") {
-        let sk = awl.skills.find(a, name[6..]) ?? fail awl.err.Err { e: .UnknownSkill }
-        let t = awl.buf.Buf.init(1 << 20)
-        if !read_all(a, sk.path, mut t) { fail awl.err.Err { e: .Unreadable } }
-        if t.full() { fail awl.err.Err { e: .TooBig } }
+    let args = bawl.bytes.trim(text[end..], " \t\n")
+    if bawl.bytes.starts_with(name, "skill:") {
+        let sk = bawl.skills.find(a, name[6..]) ?? fail bawl.err.Err { e: .UnknownSkill }
+        let t = bawl.buf.Buf.init(1 << 20)
+        if !read_all(a, sk.path, mut t) { fail bawl.err.Err { e: .Unreadable } }
+        if t.full() { fail bawl.err.Err { e: .TooBig } }
         let all = t.items_mut()
         let n = lf(mut all)
-        let body = awl.bytes.trim(split(t.items()[0..n]).body, " \t\r\n")
+        let body = bawl.bytes.trim(split(t.items()[0..n]).body, " \t\r\n")
         out.add("<skill name=\"")
         xml(mut out, sk.name)
         out.add("\" location=\"")
@@ -145,7 +145,7 @@ pub fn expand_line(a: awl.app.App, root: [u8], text: [u8], mut out: awl.buf.Buf,
         desc.add(sk.desc)
         return .Some(.skill)
     }
-    let raw = awl.buf.Buf.init(1 << 20)
+    let raw = bawl.buf.Buf.init(1 << 20)
     if !load(a, root, name, mut raw) { return .None }
     let s = split(raw.items())
     expand(s.body, args, mut out)
@@ -154,7 +154,7 @@ pub fn expand_line(a: awl.app.App, root: [u8], text: [u8], mut out: awl.buf.Buf,
 }
 
 /// `s` for an XML attribute: & < > " as entities.
-priv fn xml(mut out: awl.buf.Buf, s: [u8]) {
+priv fn xml(mut out: bawl.buf.Buf, s: [u8]) {
     for c in s {
         match c {
             '&' => out.add("&amp;"),
@@ -181,30 +181,30 @@ priv fn lf(mut text: [u8]) -> u64 {
 
 /// Whether `text` is the built-in prompt `name` (no file replaced it).
 pub fn built_in(name: [u8], text: [u8]) -> bool {
-    for i in 0..builtin_n { if awl.bytes.eql(builtin_name(i), name) { return awl.bytes.eql(builtin_body(i), text) } }
+    for i in 0..builtin_n { if bawl.bytes.eql(builtin_name(i), name) { return bawl.bytes.eql(builtin_body(i), text) } }
     false
 }
 
 /// The body without its front matter, and the description from it ("" when none).
 pub fn split(text: [u8]) -> Parts {
-    if !awl.bytes.starts_with(text, "---\n") { return Parts { body: text, description: text[0..0] } }
-    let end = awl.bytes.index_of(text[4..], "\n---") ?? return Parts { body: text, description: text[0..0] }
+    if !bawl.bytes.starts_with(text, "---\n") { return Parts { body: text, description: text[0..0] } }
+    let end = bawl.bytes.index_of(text[4..], "\n---") ?? return Parts { body: text, description: text[0..0] }
     let fm = text[4..4 + end]
     let rest = text[4 + end + 4..]
-    if awl.bytes.starts_with(rest, "\n") { rest = rest[1..] }
+    if bawl.bytes.starts_with(rest, "\n") { rest = rest[1..] }
     let desc = text[0..0]
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(fm) is .Some(l) {
-        if awl.bytes.starts_with(fm[l.a..l.b], "description:") { desc = awl.bytes.trim(fm[l.a + 12..l.b], " \"'") }
+        if bawl.bytes.starts_with(fm[l.a..l.b], "description:") { desc = bawl.bytes.trim(fm[l.a + 12..l.b], " \"'") }
     }
     Parts { body: rest, description: desc }
 }
 
 /// `body` with $ARGUMENTS and $1..$9 filled from `args`; with neither, the arguments are added
 /// at the end. Trailing blank lines are dropped.
-pub fn expand(body: [u8], args: [u8], mut out: awl.buf.Buf) {
-    let words: [awl.bytes.Span; 9] = [awl.bytes.Span { a: 0, b: 0 }; 9]
-    let it = awl.bytes.tokenize_any(" \t\n")
+pub fn expand(body: [u8], args: [u8], mut out: bawl.buf.Buf) {
+    let words: [bawl.bytes.Span; 9] = [bawl.bytes.Span { a: 0, b: 0 }; 9]
+    let it = bawl.bytes.tokenize_any(" \t\n")
     let nw: u64 = 0
     while it.next(args) is .Some(w) {
         if nw < 9 { words[nw] = w }
@@ -214,7 +214,7 @@ pub fn expand(body: [u8], args: [u8], mut out: awl.buf.Buf) {
     let i: u64 = 0
     while i < body.len() {
         if body[i] == '$' {
-            if awl.bytes.starts_with(body[i..], b"$ARGUMENTS") {
+            if bawl.bytes.starts_with(body[i..], b"$ARGUMENTS") {
                 out.add(args)
                 i += 10
                 used = true
@@ -239,44 +239,44 @@ pub fn expand(body: [u8], args: [u8], mut out: awl.buf.Buf) {
 }
 
 /// Every prompt command, "/name\tdescription" per line, project first, no repeats, then the skills.
-pub fn list(a: awl.app.App, root: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
+pub fn list(a: bawl.app.App, root: [u8], mut out: bawl.buf.Buf) needs { bawl.os.Os } {
     let ds = dirs(a, root)
     for i in 0..ds.len() { if ds[i].len() > 0 { list_dir(a, mut out, root, ds[i]) } }
     for i in 0..builtin_n { add(a, mut out, root, builtin_name(i)) }
-    for sk in awl.skills.all(a) { out.print("/skill:{s}\t{s}\n", [.S(sk.name), .S(awl.skills.cut(sk.desc, 80))]) } // made clean at load
+    for sk in bawl.skills.all(a) { out.print("/skill:{s}\t{s}\n", [.S(sk.name), .S(bawl.skills.cut(sk.desc, 80))]) } // made clean at load
 }
 
 /// One folder of `list`: the body of its loop, a function so that the folder closes at each turn's end.
-priv fn list_dir(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], d: [u8]) needs { awl.os.Os } {
-    let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
-    defer awl.sys.close(dfd)
+priv fn list_dir(a: bawl.app.App, mut out: bawl.buf.Buf, root: [u8], d: [u8]) needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(d, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
+    defer bawl.sys.close(dfd)
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
-            let nm = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if !awl.bytes.ends_with(nm, ".md") || nm.len() < 4 { continue }
+            let nm = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if !bawl.bytes.ends_with(nm, ".md") || nm.len() < 4 { continue }
             add(a, mut out, root, nm[0..nm.len() - 3])
         }
     }
 }
 
-priv fn add(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], name: [u8]) needs { awl.os.Os } {
+priv fn add(a: bawl.app.App, mut out: bawl.buf.Buf, root: [u8], name: [u8]) needs { bawl.os.Os } {
     let lb: [u8; 80] = [0; 80]
-    let ln = awl.buf.buf_print(mut lb, "\n/{s}\t", [.S(name)]) ?? return
+    let ln = bawl.buf.buf_print(mut lb, "\n/{s}\t", [.S(name)]) ?? return
     let line = lb[0..ln]
-    if awl.bytes.starts_with(out.items(), line[1..]) || awl.bytes.index_of(out.items(), line).is_some() { return } // seen
-    let t = awl.buf.Buf.init(1 << 20)
+    if bawl.bytes.starts_with(out.items(), line[1..]) || bawl.bytes.index_of(out.items(), line).is_some() { return } // seen
+    let t = bawl.buf.Buf.init(1 << 20)
     if !load(a, root, name, mut t) { return }
     let d = split(t.items()).description
     // A project's prompt is untrusted: its name and description reach /help, so control bytes show as ?.
     let cb: [u8; 80] = [0; 80]
     let db: [u8; 80] = [0; 80]
-    let cn = awl.skills.clean(mut cb, name)
-    let dn = awl.skills.clean(mut db, awl.skills.cut(d, 80))
+    let cn = bawl.skills.clean(mut cb, name)
+    let dn = bawl.skills.clean(mut db, bawl.skills.cut(d, 80))
     out.print("/{s}\t{s}\n", [.S(cb[0..cn]), .S(db[0..dn])])
 }
 
@@ -285,27 +285,27 @@ priv fn add(a: awl.app.App, mut out: awl.buf.Buf, root: [u8], name: [u8]) needs 
 pub fn pick(table: [Profile], model: [u8]) -> Option<u64> {
     let best: Option<u64> = .None
     for i in 0..table.len() {
-        if table[i].match_.len() == 0 || awl.bytes.index_of_ignore_case(model, table[i].match_).is_none() { continue }
+        if table[i].match_.len() == 0 || bawl.bytes.index_of_ignore_case(model, table[i].match_).is_none() { continue }
         let longer = if best is .Some(j) { table[i].match_.len() > table[j].match_.len() } else { true }
         if longer { best = .Some(i) }
     }
     best
 }
 
-/// In the tools JSON from `from` on (awl.tools.schema's), replace tool `name`'s description with
+/// In the tools JSON from `from` on (bawl.tools.schema's), replace tool `name`'s description with
 /// `desc`. False when that tool is not there (a subagent has no agent tool).
-pub fn override_tool(mut j: awl.buf.Buf, from: u64, name: [u8], desc: [u8]) -> bool {
+pub fn override_tool(mut j: bawl.buf.Buf, from: u64, name: [u8], desc: [u8]) -> bool {
     let kb: [u8; 96] = [0; 96]
-    let kn = awl.buf.buf_print(mut kb, "\"name\":\"{s}\",\"description\":\"", [.S(name)]) ?? return false
+    let kn = bawl.buf.buf_print(mut kb, "\"name\":\"{s}\",\"description\":\"", [.S(name)]) ?? return false
     let len = j.len()
-    let at = from + (awl.bytes.index_of(j.items()[from..], kb[0..kn]) ?? return false) + kn
+    let at = from + (bawl.bytes.index_of(j.items()[from..], kb[0..kn]) ?? return false) + kn
     let end = at
     while end < len && j.items()[end] != '"' { end += if j.items()[end] == '\\' { 2 } else { 1 } }
     if end >= len { return false }
-    let tail = awl.buf.Buf.init(len)
+    let tail = bawl.buf.Buf.init(len)
     tail.add(j.items()[end..])
     j.set_len(at)
-    awl.buf.escape(mut j, desc)
+    bawl.buf.escape(mut j, desc)
     j.add(tail.items())
     true
 }

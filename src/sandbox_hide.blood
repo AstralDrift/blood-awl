@@ -1,25 +1,25 @@
-/// awl.sandbox: AWL_SANDBOX_HIDE (findHidden ... pinHidden), findMounts, whyHidden, WSL.
+/// bawl.sandbox: BAWL_SANDBOX_HIDE (findHidden ... pinHidden), findMounts, whyHidden, WSL.
 /// Tests in src/sandbox_hide_tests.blood.
 /// Types, State and the rules every part follows: the header of src/sandbox.blood.
 ///
 /// - A path that takes its place in the list goes through a copy: `hide` and `mounts` own theirs.
 /// - gitKnows builds git's argv and environment before the fork; its `lb` (8544 bytes) always has
 ///   room for 32 entries of 8192 bytes in all, so its "does not fit" branch cannot happen.
-namespace awl.sandbox
+namespace bawl.sandbox
 
-/// AWL_SANDBOX_HIDE=path:path: paths in the project, kept as named (the links on the way signed and
+/// BAWL_SANDBOX_HIDE=path:path: paths in the project, kept as named (the links on the way signed and
 /// checked before each command: hide_problem; where the one link leads listed too). "~" is not
-/// expanded, as in AWL_SANDBOX_WRITE and AWL_SANDBOX_HOME. Never part of the list: an entry that starts
+/// expanded, as in BAWL_SANDBOX_WRITE and BAWL_SANDBOX_HOME. Never part of the list: an entry that starts
 /// with "~", holds the project or the session folder (it would hide what the sandbox mounts in it), is
 /// outside the project or reached through a link that leads outside it (a link there a command could
-/// repoint, unsigned), or does not fit is why (awl exits 2); one in another is that one. .None: all in.
+/// repoint, unsigned), or does not fit is why (bawl exits 2); one in another is that one. .None: all in.
 // The refusal is written into `why`; its length. No mmap: the "has no
 // room" refusal cannot happen.
-pub fn find_hidden(mut a: awl.app.App, mut why: [u8]) -> Option<u64> needs { awl.os.Os } {
+pub fn find_hidden(mut a: bawl.app.App, mut why: [u8]) -> Option<u64> needs { bawl.os.Os } {
     a.sandbox.hide.clear()
     let used: u64 = 0
-    let list: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_HIDE") ?? awl.bytes.b("")).to_vec()
-    let it = awl.bytes.split_scalar(':')
+    let list: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_HIDE") ?? bawl.bytes.b("")).to_vec()
+    let it = bawl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
         if r.b == r.a { continue }
         if hide_entry(mut a, list[r.a..r.b], mut why, mut used) is .Some(bad) { return .Some(bad) }
@@ -32,20 +32,20 @@ pub fn find_hidden(mut a: awl.app.App, mut why: [u8]) -> Option<u64> needs { awl
     note_ids(mut a)
     let p = hide_problem(a) ?? return .None // a link or a second name in a hidden folder, a hard-linked file
     a.sandbox.hide.clear()
-    let w = awl.buf.Fixed.init(why.len())
+    let w = bawl.buf.Fixed.init(why.len())
     let _ = try w.write_all(p)
-    let _ = try w.write_all("; awl does not start until then")
+    let _ = try w.write_all("; bawl does not start until then")
     .Some(give(mut why, w.buffered()))
 }
 /// A Fixed's text into the caller's buffer; its length.
 priv fn give(mut to: [u8], s: [u8]) -> u64 {
-    awl.bytes.copy(mut to[0..s.len()], s)
+    bawl.bytes.copy(mut to[0..s.len()], s)
     s.len()
 }
 
-/// One entry of AWL_SANDBOX_HIDE into the list (find_hidden); why it cannot be, or .None.
+/// One entry of BAWL_SANDBOX_HIDE into the list (find_hidden); why it cannot be, or .None.
 // The refusal into `why`, its length. `used`: bytes of hide_bytes taken so far.
-priv fn hide_entry(mut a: awl.app.App, e: [u8], mut why: [u8], mut used: u64) -> Option<u64> needs { awl.os.Os } {
+priv fn hide_entry(mut a: bawl.app.App, e: [u8], mut why: [u8], mut used: u64) -> Option<u64> needs { bawl.os.Os } {
     if e[0] == '~' { return .Some(hide_bad(mut a, mut why, e, ["starts with ~, which is not expanded (give the path in the project)"])) }
     let ab: [u8; 8300] = [0; 8300]
     let lb: [u8; 4096] = [0; 4096]
@@ -55,7 +55,7 @@ priv fn hide_entry(mut a: awl.app.App, e: [u8], mut why: [u8], mut used: u64) ->
     let sb: [u8; 4096] = [0; 4096]
     let sn = if a.sandbox.sessions.len() > 0 { resolve(a.sandbox.sessions, mut sb) } else { 0 }
     let ses = sb[0..sn]
-    if under(a.sandbox.root, lex) || under(ses, lex) { return .Some(hide_bad(mut a, mut why, e, ["holds the project or awl's session folder"])) }
+    if under(a.sandbox.root, lex) || under(ses, lex) { return .Some(hide_bad(mut a, mut why, e, ["holds the project or bawl's session folder"])) }
     if !under(lex, a.sandbox.root) { return .Some(hide_bad(mut a, mut why, e, ["is outside the project: only files in it can be hidden (commands cannot see your home anyway, but can read /tmp)"])) }
     if kind_of(lex) == 0 { return .Some(hide_bad(mut a, mut why, e, ["is not there: create it first, even empty (touch it, or mkdir it), so that commands cannot make it"])) }
     if link_sig(lex) != 0 { // the user's link: where it leads is hidden too
@@ -63,7 +63,7 @@ priv fn hide_entry(mut a: awl.app.App, e: [u8], mut why: [u8], mut used: u64) ->
         let w = walk_links(lex, mut tb)
         let to = tb[0..w.n]
         if w.bad { return .Some(hide_bad(mut a, mut why, e, ["is reached through the link ", to, ", which leads on through another link or a \"..\": make it point straight at its file"])) }
-        if under(a.sandbox.root, to) || under(ses, to) { return .Some(hide_bad(mut a, mut why, e, ["leads to the project or awl's session folder"])) }
+        if under(a.sandbox.root, to) || under(ses, to) { return .Some(hide_bad(mut a, mut why, e, ["leads to the project or bawl's session folder"])) }
         if !under(to, a.sandbox.root) { return .Some(hide_bad(mut a, mut why, e, ["leads outside the project (", to, ")"])) }
         if kind_of(to) == 0 { return .Some(hide_bad(mut a, mut why, e, ["leads to ", to, ", which is not there: create it first, even empty"])) }
         if !add_hidden(mut a, to, mut used) { return .Some(hide_bad(mut a, mut why, e, ["does not fit (at most 32 paths, 8 KB in all)"])) }
@@ -77,50 +77,50 @@ priv fn hide_entry(mut a: awl.app.App, e: [u8], mut why: [u8], mut used: u64) ->
 /// signed (link_sig) and the folders above it pinned, but a second link, or a folder before a "..", a
 /// command could swap, the first link's text unchanged.
 // The path is `out[0..w.n]`.
-priv fn walk_links(p: [u8], mut out: [u8]) -> Walk needs { awl.os.Os } {
+priv fn walk_links(p: [u8], mut out: [u8]) -> Walk needs { bawl.os.Os } {
     let cur: [u8; 4096] = [0; 4096]
     let n = std.num.min(p.len(), cur.len())
-    awl.bytes.copy(mut cur[0..n], p[0..n])
+    bawl.bytes.copy(mut cur[0..n], p[0..n])
     let hops: u64 = 0
     let i: u64 = 1
     while i <= n {
-        if (i == n || cur[i] == '/') && kind_of(cur[0..i]) == awl.os.S_IFLNK {
+        if (i == n || cur[i] == '/') && kind_of(cur[0..i]) == bawl.os.S_IFLNK {
             let zb: [u8; 4200] = [0; 4200]
-            let _ = awl.sys.z(mut zb, cur[0..i])
+            let _ = bawl.sys.z(mut zb, cur[0..i])
             let lb: [u8; 4096] = [0; 4096]
-            let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, zb, mut lb)
+            let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, zb, mut lb)
             if rc < 0 { break }
             let text = lb[0..rc.to_u64()]
             hops += 1
-            let parts = awl.bytes.split_scalar('/')
+            let parts = bawl.bytes.split_scalar('/')
             while parts.next(text) is .Some(c) {
-                if awl.bytes.eql(text[c.a..c.b], "..") || hops > 1 {
+                if bawl.bytes.eql(text[c.a..c.b], "..") || hops > 1 {
                     let k = std.num.min(i, out.len())
-                    awl.bytes.copy(mut out[0..k], cur[0..k])
+                    bawl.bytes.copy(mut out[0..k], cur[0..k])
                     return Walk { bad: true, n: k }
                 }
             }
             // go on from where it points: the rest of the path after it
             let ab: [u8; 8300] = [0; 8300]
             let nb: [u8; 4096] = [0; 4096]
-            let an = absolute(text, awl.bytes.dirname(cur[0..i]) ?? awl.bytes.b("/"), mut ab)
+            let an = absolute(text, bawl.bytes.dirname(cur[0..i]) ?? bawl.bytes.b("/"), mut ab)
             let nn = normalize(ab[0..an], "/", mut nb)
             let tb: [u8; 4096] = [0; 4096]
-            let tn = awl.buf.buf_print(mut tb, "{s}{s}", [.S(nb[0..nn]), .S(cur[i..n])]) ?? break
+            let tn = bawl.buf.buf_print(mut tb, "{s}{s}", [.S(nb[0..nn]), .S(cur[i..n])]) ?? break
             n = tn
-            awl.bytes.copy(mut cur[0..n], tb[0..n])
+            bawl.bytes.copy(mut cur[0..n], tb[0..n])
             i = 0
         }
         i += 1
     }
     let k = std.num.min(n, out.len())
-    awl.bytes.copy(mut out[0..k], cur[0..k])
+    bawl.bytes.copy(mut out[0..k], cur[0..k])
     Walk { bad: false, n: k }
 }
 
 /// Store `p` in the list unless one listed holds it (one it holds goes). false: no room.
 // hide_max paths, hide_bytes bytes
-priv fn add_hidden(mut a: awl.app.App, p: [u8], mut used: u64) -> bool {
+priv fn add_hidden(mut a: bawl.app.App, p: [u8], mut used: u64) -> bool {
     let i: u64 = 0
     while i < a.sandbox.hide.len() {
         if under(p, a.sandbox.hide[i]) { return true }
@@ -139,16 +139,16 @@ priv fn add_hidden(mut a: awl.app.App, p: [u8], mut used: u64) -> bool {
 }
 
 /// The symbolic links on the way to `h` and at its end, each with where it points; 0: none.
-priv fn link_sig(h: [u8]) -> u64 needs { awl.os.Os } {
-    let w = awl.bytes.Wyhash.init(0)
+priv fn link_sig(h: [u8]) -> u64 needs { bawl.os.Os } {
+    let w = bawl.bytes.Wyhash.init(0)
     let any = false
     let i: u64 = 1
     while i <= h.len() {
-        if (i == h.len() || h[i] == '/') && kind_of(h[0..i]) == awl.os.S_IFLNK { // (one not there: nothing below it is)
+        if (i == h.len() || h[i] == '/') && kind_of(h[0..i]) == bawl.os.S_IFLNK { // (one not there: nothing below it is)
             let zb: [u8; 4200] = [0; 4200]
-            let _ = awl.sys.z(mut zb, h[0..i])
+            let _ = bawl.sys.z(mut zb, h[0..i])
             let lb: [u8; 4096] = [0; 4096]
-            let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, zb, mut lb)
+            let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, zb, mut lb)
             w.update(h[0..i])
             if rc >= 0 { w.update(lb[0..rc.to_u64()]) }
             any = true
@@ -159,51 +159,51 @@ priv fn link_sig(h: [u8]) -> u64 needs { awl.os.Os } {
 }
 
 // Empties the list; the refusal into `why`, its length.
-priv fn hide_bad(mut a: awl.app.App, mut why: [u8], e: [u8], what: [[u8]]) -> u64 {
+priv fn hide_bad(mut a: bawl.app.App, mut why: [u8], e: [u8], what: [[u8]]) -> u64 {
     a.sandbox.hide.clear()
-    let w = awl.buf.Fixed.init(why.len())
+    let w = bawl.buf.Fixed.init(why.len())
     say(mut w, [e, " "])
     for x in what { let _ = try w.write_all(x) }
-    let _ = try w.write_all("; awl does not start with part of the list")
+    let _ = try w.write_all("; bawl does not start with part of the list")
     give(mut why, w.buffered())
 }
 
 /// Why no command may run while the hidden paths are as they are now, or .None: each problem. A link
-/// at a hidden path or on the way to it made or changed since awl started (a command could plant one
+/// at a hidden path or on the way to it made or changed since bawl started (a command could plant one
 /// where the user will write, and read it under the name it points from, past every mount), or a
-/// second name (hard link) of a hidden file. The user's own links from before awl started are fine:
+/// second name (hard link) of a hidden file. The user's own links from before bawl started are fine:
 /// where they lead is hidden too (find_hidden).
-pub fn hide_problem(a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn hide_problem(a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     if a.sandbox.hide.len() == 0 { return .None }
     hide_problems(a)
 }
 
 // The text is cut at problem_cap bytes.
-priv fn hide_problems(a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    let w = awl.buf.Fixed.init(problem_cap)
+priv fn hide_problems(a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    let w = bawl.buf.Fixed.init(problem_cap)
     for k in 0..a.sandbox.hide.len() {
         let h = a.sandbox.hide[k][0..]
         let was = a.sandbox.hide_links[k]
         if kind_of(h) == 0 { // (a command can make nothing there then)
-            say(mut w, [h, " is hidden but no longer there. No command runs until it is back, or awl starts again"])
+            say(mut w, [h, " is hidden but no longer there. No command runs until it is back, or bawl starts again"])
             continue
         }
         let now = link_sig(h)
         if now == 0 && was != 0 {
-            say(mut w, ["a symbolic link on the way to ", h, " that was there when awl started was removed or replaced. No command runs until the user puts it back or starts awl again"])
+            say(mut w, ["a symbolic link on the way to ", h, " that was there when bawl started was removed or replaced. No command runs until the user puts it back or starts bawl again"])
         } else if now != was {
             let i: u64 = 1
-            while i < h.len() && !(h[i] == '/' && kind_of(h[0..i]) == awl.os.S_IFLNK) { i += 1 }
+            while i < h.len() && !(h[i] == '/' && kind_of(h[0..i]) == bawl.os.S_IFLNK) { i += 1 }
             let q = h[0..i]
             let on_way: [u8] = if i < h.len() { " on the way to " } else { "" }
             let whole: [u8] = if i < h.len() { h } else { "" }
-            say(mut w, [q, " is a symbolic link", on_way, whole, " made or changed since awl started: a command could read the hidden path through it. No command runs until the user removes it (rm ", q, ") or starts awl again"])
+            say(mut w, [q, " is a symbolic link", on_way, whole, " made or changed since bawl started: a command could read the hidden path through it. No command runs until the user removes it (rm ", q, ") or starts bawl again"])
         }
         let pb: [u8; 4096] = [0; 4096]
         let count: u64 = 0
         if h.len() < pb.len() {
-            awl.bytes.copy(mut pb[0..h.len()], h)
-            if !walk_hidden(awl.os.AT_FDCWD, h, mut pb, h.len(), 0, mut count, mut w) {
+            bawl.bytes.copy(mut pb[0..h.len()], h)
+            if !walk_hidden(bawl.os.AT_FDCWD, h, mut pb, h.len(), 0, mut count, mut w) {
                 if count > 10000 { say(mut w, [h, " has more than 10000 entries, or folders 32 deep. No command runs until the user hides less"]) }
                 break
             }
@@ -215,19 +215,19 @@ priv fn hide_problems(a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 
 /// One problem more in `w` (what fits).
 // `w.end` is `w.len()`.
-priv fn say(mut w: awl.buf.Fixed, parts: [[u8]]) {
-    let head: [u8] = if w.len() > 0 { "; AWL_SANDBOX_HIDE: " } else { "AWL_SANDBOX_HIDE: " }
+priv fn say(mut w: bawl.buf.Fixed, parts: [[u8]]) {
+    let head: [u8] = if w.len() > 0 { "; BAWL_SANDBOX_HIDE: " } else { "BAWL_SANDBOX_HIDE: " }
     let _ = put(mut w, [head])
     let _ = put(mut w, parts)
 }
 
 /// false: not all of it fit.
-priv fn put(mut w: awl.buf.Fixed, parts: [[u8]]) -> bool {
+priv fn put(mut w: bawl.buf.Fixed, parts: [[u8]]) -> bool {
     for x in parts { w.write_all(x) ?? return false }
     true
 }
 
-priv fn walk_failed(mut w: awl.buf.Fixed, p: [u8]) -> bool {
+priv fn walk_failed(mut w: bawl.buf.Fixed, p: [u8]) -> bool {
     say(mut w, [p, " cannot be read. No command runs until the user hides less"])
     false
 }
@@ -236,64 +236,64 @@ priv fn walk_failed(mut w: awl.buf.Fixed, p: [u8]) -> bool {
 /// under another name: a symbolic link in a hidden folder, or a file with a second name (hard link).
 /// false: stop, past the cap (10000 entries, 32 folders deep: the caller says so) or not read (said): fail closed.
 // `pb`: 4096 bytes. Recursive.
-priv fn walk_hidden(dfd: i32, name: [u8], mut pb: [u8], n: u64, depth: u64, mut count: u64, mut w: awl.buf.Fixed) -> bool needs { awl.os.Os } {
+priv fn walk_hidden(dfd: i32, name: [u8], mut pb: [u8], n: u64, depth: u64, mut count: u64, mut w: bawl.buf.Fixed) -> bool needs { bawl.os.Os } {
     count += 1
     if count > 10000 || depth > 32 {
         count = std.u64.MAX // (said by the caller, of the hidden folder)
         return false
     }
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, name)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(dfd, zb, awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_TYPE | awl.os.STATX_NLINK, mut st) < 0 { return walk_failed(mut w, pb[0..n]) }
-    let link = awl.os.S_ISLNK(st.mode)
-    if (depth > 0 && link) || (awl.os.S_ISREG(st.mode) && st.nlink > 1) {
+    let _ = bawl.sys.z(mut zb, name)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(dfd, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_TYPE | bawl.os.STATX_NLINK, mut st) < 0 { return walk_failed(mut w, pb[0..n]) }
+    let link = bawl.os.S_ISLNK(st.mode)
+    if (depth > 0 && link) || (bawl.os.S_ISREG(st.mode) && st.nlink > 1) {
         let what: [u8] = if link { " in a hidden folder is a symbolic link" } else { " has another name (hard link)" }
         say(mut w, [pb[0..n], what, ": a command could read it under another name. No command runs until the user removes it"])
     }
-    if !awl.os.S_ISDIR(st.mode) { return true }
-    let fd = awl.os.L.openat(dfd, zb, awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0)
+    if !bawl.os.S_ISDIR(st.mode) { return true }
+    let fd = bawl.os.L.openat(dfd, zb, bawl.os.O_DIRECTORY | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0)
     if fd < 0 { return walk_failed(mut w, pb[0..n]) }
-    defer awl.sys.close(fd)
+    defer bawl.sys.close(fd)
     let b: [u8; 2048] = [0; 2048]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(fd, mut b)) ?? return walk_failed(mut w, pb[0..n])
+        let got = bawl.sys.check(bawl.os.L.getdents64(fd, mut b)) ?? return walk_failed(mut w, pb[0..n])
         if got == 0 { return true }
         let off: u64 = 0
         while off < got {
-            let sub = awl.os.dirent_name(b, off)
-            off += awl.os.dirent_reclen(b, off)
-            if awl.bytes.eql(sub, ".") || awl.bytes.eql(sub, "..") { continue }
+            let sub = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if bawl.bytes.eql(sub, ".") || bawl.bytes.eql(sub, "..") { continue }
             let m = n + 1 + sub.len()
             if m > pb.len() { return walk_failed(mut w, pb[0..n]) }
             pb[n] = '/'
-            awl.bytes.copy(mut pb[n + 1..m], sub)
+            bawl.bytes.copy(mut pb[n + 1..m], sub)
             if !walk_hidden(fd, sub, mut pb, m, depth + 1, mut count, mut w) { return false }
         }
     }
 }
 
-/// `abs` (absolute, or relative to the working directory) is, or is in, a path AWL_SANDBOX_HIDE
+/// `abs` (absolute, or relative to the working directory) is, or is in, a path BAWL_SANDBOX_HIDE
 /// names, links resolved. Whether or not the sandbox is on.
-pub fn user_hidden(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+pub fn user_hidden(a: bawl.app.App, abs: [u8]) -> bool needs { bawl.os.Os } {
     if a.sandbox.hide.len() == 0 { return false }
     let cb: [u8; 4096] = [0; 4096]
-    let have = awl.os.L.getcwd(mut cb) != 0
+    let have = bawl.os.L.getcwd(mut cb) != 0
     let ab: [u8; 8300] = [0; 8300]
     let rb: [u8; 4096] = [0; 4096]
-    let n = absolute(abs, if have { awl.os.cstr(cb) } else { awl.bytes.b("/") }, mut ab)
+    let n = absolute(abs, if have { bawl.os.cstr(cb) } else { bawl.bytes.b("/") }, mut ab)
     let k = resolve(ab[0..n], mut rb)
     in_hide(a, rb[0..k])
 }
 
-priv fn in_hide(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+priv fn in_hide(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
     for h in a.sandbox.hide { if under(p, h) { return true } }
     // and where a link at a hidden path, or on the way to it, leads (hide_problem stops commands then)
     for h in a.sandbox.hide {
         let rb: [u8; 4096] = [0; 4096]
         let n = resolve(h, mut rb)
         let r = rb[0..n]
-        if !awl.bytes.eql(r, h) && !awl.bytes.eql(r, "/nonexistent") && under(p, r) { return true }
+        if !bawl.bytes.eql(r, h) && !bawl.bytes.eql(r, "/nonexistent") && under(p, r) { return true }
     }
     // the same file under another name (a folder around it moved by other means)
     let i: u64 = 1
@@ -311,39 +311,39 @@ priv fn in_hide(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
 }
 
 /// Device and inode of `p`, no link followed; .None when it is not there.
-priv fn file_id(p: [u8]) -> Option<[u64; 2]> needs { awl.os.Os } {
+priv fn file_id(p: [u8]) -> Option<[u64; 2]> needs { bawl.os.Os } {
     if p.len() >= 4200 { return .None }
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, p)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(awl.os.AT_FDCWD, zb, awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_INO, mut st) < 0 { return .None }
+    let _ = bawl.sys.z(mut zb, p)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_INO, mut st) < 0 { return .None }
     .Some([(st.dev_major.to_u64() << 32) | st.dev_minor.to_u64(), st.ino])
 }
 
 /// Remember which file each hidden path is now (hide_ids); one not there keeps what it was.
-priv fn note_ids(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn note_ids(mut a: bawl.app.App) needs { bawl.os.Os } {
     for i in 0..a.sandbox.hide.len() {
         let id = file_id(a.sandbox.hide[i]) ?? continue
         a.sandbox.hide_ids[i] = id
     }
 }
 
-/// The links the user had on the way to hidden paths when awl started, and where each leads
+/// The links the user had on the way to hidden paths when bawl started, and where each leads
 /// (hidden too): said at the start, so that one a model planted in an earlier session is seen.
-pub fn hide_links(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
+pub fn hide_links(a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
     if a.sandbox.hide.len() == 0 { return Vec.new() }
     links_followed(a)
 }
 
 // The text is cut at followed_cap bytes.
-priv fn links_followed(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
-    let w = awl.buf.Fixed.init(followed_cap)
+priv fn links_followed(a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
+    let w = bawl.buf.Fixed.init(followed_cap)
     for k in 0..a.sandbox.hide.len() {
         if a.sandbox.hide_links[k] == 0 { continue }
         let h = a.sandbox.hide[k][0..]
         let tb: [u8; 4096] = [0; 4096]
         let l = walk_links(h, mut tb)
-        let head: [u8] = if w.len() > 0 { ", " } else { "AWL_SANDBOX_HIDE: links followed (where they lead is hidden too): " }
+        let head: [u8] = if w.len() > 0 { ", " } else { "BAWL_SANDBOX_HIDE: links followed (where they lead is hidden too): " }
         if !put(mut w, [head, in_project(a.sandbox.root, h), " leads to ", in_project(a.sandbox.root, tb[0..l.n])]) { break }
     }
     w.buffered().to_vec()
@@ -357,13 +357,13 @@ priv fn in_project(root: [u8], p: [u8]) -> [u8] {
 /// A warning for the user when git tracks a hidden path, or would add it (untracked, not ignored);
 /// "" when not. In the sandbox git meets a device there: `git add -A`, `commit -a`, `stash` and
 /// `reset --hard` fail on it, and its committed bytes are in the repository's history anyway.
-pub fn hidden_in_git(a: awl.app.App) -> Vec<u8> { a.sandbox.hide_git.clone() }
+pub fn hidden_in_git(a: bawl.app.App) -> Vec<u8> { a.sandbox.hide_git.clone() }
 
 /// git ls-files of the hidden paths in the project (tracked, and untracked but not ignored), run
 /// outside the sandbox as the user would (no fsmonitor): the first one named, as a warning.
 // The warning, cut at git_cap bytes, or "". The child changes no state.
-priv fn git_knows(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
-    let args = awl.sys.Args.of(["/usr/bin/git", "-c", "core.fsmonitor=false", "--no-optional-locks", "-C"])
+priv fn git_knows(a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
+    let args = bawl.sys.Args.of(["/usr/bin/git", "-c", "core.fsmonitor=false", "--no-optional-locks", "-C"])
     args.add(root_z(a))
     for x in ["ls-files", "-z", "-t", "-c", "-o", "--directory", "--exclude-standard", "--"] { args.add(x) }
     let head = args.n
@@ -371,55 +371,55 @@ priv fn git_knows(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
     // (not one reached through a link: git keeps the link, and where it leads is listed itself)
     for k in 0..a.sandbox.hide.len() {
         let h = a.sandbox.hide[k][0..]
-        if a.sandbox.hide_links[k] == 0 && h.len() > rl + 1 && under(h, a.sandbox.root) { args.add(awl.bytes.concat([":(literal)", h[rl + 1..]])) }
+        if a.sandbox.hide_links[k] == 0 && h.len() > rl + 1 && under(h, a.sandbox.root) { args.add(bawl.bytes.concat([":(literal)", h[rl + 1..]])) }
     }
     if args.n == head { return Vec.new() }
-    let env = awl.sys.child_envp(a.sys.envp, 1024)
-    let p = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) < 0 { return Vec.new() }
-    let pid = awl.os.L.fork()
+    let env = bawl.sys.child_envp(a.sys.envp, 1024)
+    let p = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) < 0 { return Vec.new() }
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
-        let _ = awl.os.L.dup2(devnull, 0)
-        let _ = awl.os.L.dup2(p.w, 1)
-        let _ = awl.os.L.dup2(devnull, 2)
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve("/usr/bin/git", args, env)
-        awl.os.L.exit_now(127)
+        let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
+        let _ = bawl.os.L.dup2(devnull, 0)
+        let _ = bawl.os.L.dup2(p.w, 1)
+        let _ = bawl.os.L.dup2(devnull, 2)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve("/usr/bin/git", args, env)
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(p.w)
-    defer awl.sys.close(p.r)
+    bawl.sys.close(p.w)
+    defer bawl.sys.close(p.r)
     if pid < 0 { return Vec.new() }
     let ob: [u8; 4096] = [0; 4096]
     let got: u64 = 0
     while got < ob.len() {
-        let k = awl.sys.read(p.r, mut ob[got..]) ?? break
+        let k = bawl.sys.read(p.r, mut ob[got..]) ?? break
         if k == 0 { break }
         got += k
     }
     let rest: [u8; 512] = [0; 512] // the rest unread, so git is not left blocked on the pipe
-    while (awl.sys.read(p.r, mut rest) ?? 0u64) > 0 {}
+    while (bawl.sys.read(p.r, mut rest) ?? 0u64) > 0 {}
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
     git_warning(ob[0..got])
 }
 
 // The end of gitKnows. `listed_`: git's answer, "H path" tracked, "? path" untracked and not
 // ignored, each ended by a NUL.
 priv fn git_warning(listed_: [u8]) -> Vec<u8> {
-    let tw = awl.buf.Fixed.init(300)
-    let uw = awl.buf.Fixed.init(300)
-    let names = awl.bytes.split_scalar(0)
+    let tw = bawl.buf.Fixed.init(300)
+    let uw = bawl.buf.Fixed.init(300)
+    let names = bawl.bytes.split_scalar(0)
     while names.next(listed_) is .Some(r) {
         if r.b - r.a <= 2 { continue }
         if listed_[r.a] == '?' { git_name_(mut uw, listed_[r.a + 2..r.b]) } else { git_name_(mut tw, listed_[r.a + 2..r.b]) }
     }
     if tw.len() + uw.len() == 0 { return Vec.new() }
-    let hw = awl.buf.Fixed.init(git_cap)
-    let _ = try hw.write_all("AWL_SANDBOX_HIDE: ")
+    let hw = bawl.buf.Fixed.init(git_cap)
+    let _ = try hw.write_all("BAWL_SANDBOX_HIDE: ")
     if tw.len() > 0 { let _ = put(mut hw, ["git tracks ", tw.buffered(), ": its history is readable. "]) }
     if uw.len() > 0 {
-        let is_: [u8] = if awl.bytes.index_of(uw.buffered(), ", ").is_none() { " is" } else { " are" }
+        let is_: [u8] = if bawl.bytes.index_of(uw.buffered(), ", ").is_none() { " is" } else { " are" }
         let _ = put(mut hw, [uw.buffered(), is_, " not in .gitignore. "])
     }
     let _ = try hw.write_all("git add -A, commit -a, stash and reset --hard fail on a hidden path in the sandbox: list it in .gitignore")
@@ -427,7 +427,7 @@ priv fn git_warning(listed_: [u8]) -> Vec<u8> {
 }
 // The body of gitKnows' loop over the names. One that does not fit: the text ends in "...", cut
 // at the buffer's end (", .." of it fits).
-priv fn git_name_(mut w: awl.buf.Fixed, x: [u8]) {
+priv fn git_name_(mut w: bawl.buf.Fixed, x: [u8]) {
     let sep: [u8] = if w.len() > 0 { ", " } else { "" }
     if !put(mut w, [sep, x]) {
         w.data.truncate(w.cap - 4)
@@ -435,46 +435,46 @@ priv fn git_name_(mut w: awl.buf.Fixed, x: [u8]) {
     }
 }
 
-/// How many paths AWL_SANDBOX_HIDE hides (the welcome note, the system prompt), and which.
+/// How many paths BAWL_SANDBOX_HIDE hides (the welcome note, the system prompt), and which.
 // `hidden_paths(a.sandbox)`: a view of the list.
 pub fn hidden_paths(s: State) -> [Vec<u8>] { s.hide[0..] }
 
-/// The files and folders AWL_SANDBOX_HIDE names, as they are now: which file each is (device and
+/// The files and folders BAWL_SANDBOX_HIDE names, as they are now: which file each is (device and
 /// inode, no link followed; nothing for one that is not there).
-priv fn hide_sum(a: awl.app.App) -> u64 needs { awl.os.Os } {
-    let h = awl.bytes.Wyhash.init(0)
+priv fn hide_sum(a: bawl.app.App) -> u64 needs { bawl.os.Os } {
+    let h = bawl.bytes.Wyhash.init(0)
     let b: [u8; 16] = [0; 16]
     for p in a.sandbox.hide {
         let id = file_id(p) ?? [0u64, 0]
-        awl.bytes.put_u64_le(mut b, 0, id[0])
-        awl.bytes.put_u64_le(mut b, 8, id[1])
+        bawl.bytes.put_u64_le(mut b, 0, id[0])
+        bawl.bytes.put_u64_le(mut b, 8, id[1])
         h.update(b)
     }
     h.final_()
 }
 
 /// Mask the hidden paths that commands would see: at their own path and where a mount shows them.
-/// A path reached through a link is left alone: where the link led when awl started is listed (and
+/// A path reached through a link is left alone: where the link led when bawl started is listed (and
 /// masked) itself, and one made since stops commands (hide_problem).
-priv fn mask_hidden(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
+priv fn mask_hidden(a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     for i in 0..a.sandbox.hide.len() {
         let h = a.sandbox.hide[i][0..]
         let k = kind_of(h)
-        if k == 0 || a.sandbox.hide_links[i] != 0 || k == awl.os.S_IFLNK || rule_hidden(a, h) { continue } // (a link: where it leads is listed)
+        if k == 0 || a.sandbox.hide_links[i] != 0 || k == bawl.os.S_IFLNK || rule_hidden(a, h) { continue } // (a link: where it leads is listed)
         let own = own_path(a, h)
         if own { hide_at(mut a_, h, h, k) }
         for m in a.sandbox.mounts {
             if !under(h, m.real) { continue }
-            let at = awl.bytes.concat([m.at, h[m.real.len()..]])
+            let at = bawl.bytes.concat([m.at, h[m.real.len()..]])
             if at.len() > 4200 { continue }
-            if !(own && awl.bytes.eql(at, h)) { hide_at(mut a_, h, at, k) }
+            if !(own && bawl.bytes.eql(at, h)) { hide_at(mut a_, h, at, k) }
         }
     }
 }
 
-priv fn hide_at(mut a_: Args, p: [u8], at: [u8], kind: u32) needs { awl.os.Os } {
+priv fn hide_at(mut a_: Args, p: [u8], at: [u8], kind: u32) needs { bawl.os.Os } {
     a_.mask(p, at)
-    if kind == awl.os.S_IFDIR {
+    if kind == bawl.os.S_IFDIR {
         let z = a_.zs.z(at)
         a_.add_all(["--remount-ro", z])
     }
@@ -485,35 +485,35 @@ priv fn hide_at(mut a_: Args, p: [u8], at: [u8], kind: u32) needs { awl.os.Os } 
 /// (A folder on the way renamed and made again would also leave the watcher watching the old one.)
 /// One reached through a link: the folders above the first link on the way (where the link leads is
 /// listed and pinned itself; the link is checked before each command, and a mount cannot go on it).
-priv fn pin_hidden(a: awl.app.App, mut a_: Args, rw: [u8]) needs { awl.os.Os } {
+priv fn pin_hidden(a: bawl.app.App, mut a_: Args, rw: [u8]) needs { bawl.os.Os } {
     for k in 0..a.sandbox.hide.len() {
         let h = a.sandbox.hide[k][0..]
         if rule_hidden(a, h) { continue }
         let i = h.len()
         if a.sandbox.hide_links[k] != 0 {
             i = 1
-            while i < h.len() && !(h[i] == '/' && kind_of(h[0..i]) == awl.os.S_IFLNK) { i += 1 }
+            while i < h.len() && !(h[i] == '/' && kind_of(h[0..i]) == bawl.os.S_IFLNK) { i += 1 }
         }
         pin_parents(a, mut a_, rw, h[0..i]) // (h itself, or its first link: the folders above it)
     }
 }
 
 /// Commands see `s` (resolved) at its own path: the home is open, or it is outside the home or in the project.
-priv fn own_path(a: awl.app.App, s: [u8]) -> bool {
+priv fn own_path(a: bawl.app.App, s: [u8]) -> bool {
     !a.sandbox.closed || !under(s, a.sandbox.home) || under(s, a.sandbox.root)
 }
 
-priv fn mount_list(mut a: awl.app.App, list: [u8], sub: [u8], how: MountHow) needs { awl.os.Os } {
-    let it = awl.bytes.split_scalar(':')
+priv fn mount_list(mut a: bawl.app.App, list: [u8], sub: [u8], how: MountHow) needs { bawl.os.Os } {
+    let it = bawl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
         if r.b == r.a { continue }
-        let p = awl.bytes.concat([list[r.a..r.b], sub])
+        let p = bawl.bytes.concat([list[r.a..r.b], sub])
         if p.len() > 4200 { continue }
         mount(mut a, p, how)
     }
 }
 
-priv fn find_mounts(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn find_mounts(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.sandbox.mounts.clear()
     a.sandbox.mounts_used = 0
     let pb: [u8; 4200] = [0; 4200]
@@ -525,20 +525,20 @@ priv fn find_mounts(mut a: awl.app.App) needs { awl.os.Os } {
         let k = resolve(pb[0..n], mut rb)
         let real = rb[0..k]
         // a link to the home or to a folder around the project would hide those
-        if awl.bytes.eql(pb[0..n], real) || !(under(a.sandbox.home, real) || under(a.sandbox.root, real)) {
+        if bawl.bytes.eql(pb[0..n], real) || !(under(a.sandbox.home, real) || under(a.sandbox.root, real)) {
             let kept_ = keep_path(mut a, real) ?? Vec.new()
             a.sandbox.secrets_at[i] = move kept_
         }
     }
-    let write: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_WRITE") ?? awl.bytes.b("")).to_vec()
-    let show: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "AWL_SANDBOX_HOME") ?? awl.bytes.b("")).to_vec()
+    let write: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_WRITE") ?? bawl.bytes.b("")).to_vec()
+    let show: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_HOME") ?? bawl.bytes.b("")).to_vec()
     a.sandbox.closed = a.sandbox.home.len() > 1 && !under(a.sandbox.home, a.sandbox.root) && !under(a.sandbox.home, "/tmp")
     // An entry that is not absolute is used nowhere: resolved against the cwd, ".." from ~/proj
     // would open the whole home, while mount() ignores it ("~/x" is not expanded either).
     for k in 0..2 {
         let list: [u8] = if k == 0 { write } else { show }
-        let name: [u8] = if k == 0 { "AWL_SANDBOX_WRITE" } else { "AWL_SANDBOX_HOME" }
-        let it = awl.bytes.split_scalar(':')
+        let name: [u8] = if k == 0 { "BAWL_SANDBOX_WRITE" } else { "BAWL_SANDBOX_HOME" }
+        let it = bawl.bytes.split_scalar(':')
         while it.next(list) is .Some(r) {
             let e = list[r.a..r.b]
             if e.len() == 0 { continue }
@@ -568,45 +568,45 @@ priv fn find_mounts(mut a: awl.app.App) needs { awl.os.Os } {
         if plain(pb[0..n]) { mount(mut a, pb[0..n], .ro) }
     }
     for v in vars {
-        let cut = awl.bytes.index_of_scalar(v, '/') ?? v.len()
-        let list: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, v[0..cut]) ?? continue).to_vec()
+        let cut = bawl.bytes.index_of_scalar(v, '/') ?? v.len()
+        let list: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, v[0..cut]) ?? continue).to_vec()
         mount_list(mut a, list, v[cut..], .ro)
     }
     // Every folder on PATH. One named bin has its libraries in the lib beside it; one named shims
     // belongs to a version manager (pyenv, asdf), which needs all of its folder. Never all of
     // the folder around a bin: ~/.tool/bin is often next to ~/.tool/auth.json.
-    let path: Vec<u8> = (awl.sys.getenv_in(a.sys.envp, "PATH") ?? awl.bytes.b("")).to_vec()
+    let path: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, "PATH") ?? bawl.bytes.b("")).to_vec()
     mount_list(mut a, path, "", .ro)
-    let it = awl.bytes.split_scalar(':')
+    let it = bawl.bytes.split_scalar(':')
     while it.next(path) is .Some(r) {
         let e = path[r.a..r.b]
-        let name = awl.bytes.basename(e)
-        let dir = awl.bytes.dirname(e) ?? continue
-        if awl.bytes.eql(name, "shims") { mount(mut a, dir, .ro) }
-        if awl.bytes.eql(name, "bin") && !awl.bytes.eql(dir, a.sandbox.home) {
-            let lib = awl.bytes.concat([dir, "/lib"])
+        let name = bawl.bytes.basename(e)
+        let dir = bawl.bytes.dirname(e) ?? continue
+        if bawl.bytes.eql(name, "shims") { mount(mut a, dir, .ro) }
+        if bawl.bytes.eql(name, "bin") && !bawl.bytes.eql(dir, a.sandbox.home) {
+            let lib = bawl.bytes.concat([dir, "/lib"])
             if lib.len() > 4200 { continue }
             mount(mut a, lib, .ro)
         }
     }
 }
 
-/// A skill the system prompt lists (awl.skills): the user's own may be a link to elsewhere in the
+/// A skill the system prompt lists (bawl.skills): the user's own may be a link to elsewhere in the
 /// home. (One of the project's is refused like any path through the project.)
-pub fn show_skill(mut a: awl.app.App, dir: [u8]) needs { awl.os.Os } {
+pub fn show_skill(mut a: bawl.app.App, dir: [u8]) needs { bawl.os.Os } {
     mount(mut a, dir, .ro)
 }
 
 /// Nothing in this file is named like a secret (secret_name): a key, a table, an inline table or
 /// a comment. A file too long to check is not plain.
-priv fn plain(p: [u8]) -> bool needs { awl.os.Os } {
+priv fn plain(p: [u8]) -> bool needs { bawl.os.Os } {
     let b: [u8; 16384] = [0; 16384]
-    let n = awl.sys.read_file(p, mut b) ?? return false
+    let n = bawl.sys.read_file(p, mut b) ?? return false
     n < b.len() && !secret_name(b[0..n])
 }
 
 /// `p` (resolved) is the project, its git folder or in `mounts`.
-priv fn shown(a: awl.app.App, p: [u8]) -> bool {
+priv fn shown(a: bawl.app.App, p: [u8]) -> bool {
     if under(p, a.sandbox.root) || under(p, a.sandbox.gitdir) { return true }
     for m in a.sandbox.mounts { if under(p, m.real) || under(p, m.at) { return true } }
     false
@@ -617,15 +617,15 @@ priv fn shown(a: awl.app.App, p: [u8]) -> bool {
 /// name in the hidden home.
 // `cap`: the length of the hint's buffer (a hint that does not fit gives
 // the short text).
-pub fn why_hidden(a: awl.app.App, abs: [u8], cap: u64) -> Vec<u8> needs { awl.os.Os } {
+pub fn why_hidden(a: bawl.app.App, abs: [u8], cap: u64) -> Vec<u8> needs { bawl.os.Os } {
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(abs, mut rb)
     let p = rb[0..n]
-    if in_hide(a, p) { return std.bytes.of_str("is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user") }
+    if in_hide(a, p) { return std.bytes.of_str("is hidden by BAWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user") }
     if a.sandbox.closed && under(p, a.sandbox.home) && !secret(a, p) && !in_sessions(a, p) {
         let nb: [u8; 4096] = [0; 4096]
         let k = normalize(abs, "/", mut nb)
-        let hint = awl.buf.format("is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME={s}", [.S(nb[0..k])])
+        let hint = bawl.buf.format("is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting bawl with BAWL_SANDBOX_HOME={s}", [.S(nb[0..k])])
         if hint.len() > cap { return std.bytes.of_str("is hidden: it is in the home folder") }
         return hint
     }
@@ -636,9 +636,9 @@ pub fn why_hidden(a: awl.app.App, abs: [u8], cap: u64) -> Vec<u8> needs { awl.os
 /// --remount-ro finds no folder in the new tmpfs). A mount point covered by a later mount is
 /// listed in /proc/mounts but is not there, and bwrap cannot make it on the read-only root.
 // `used`: bytes of wsl_bytes taken so far.
-priv fn wsl_add(mut a: awl.app.App, mut used: u64, p: [u8]) needs { awl.os.Os } {
+priv fn wsl_add(mut a: bawl.app.App, mut used: u64, p: [u8]) needs { bawl.os.Os } {
     for m in a.sandbox.wsl { if under(p, m) { return } }
-    if !awl.sys.exists(p) { return }
+    if !bawl.sys.exists(p) { return }
     let i: u64 = 0
     while i < a.sandbox.wsl.len() {
         if under(a.sandbox.wsl[i], p) { // the last one takes its place
@@ -655,29 +655,29 @@ priv fn wsl_add(mut a: awl.app.App, mut used: u64, p: [u8]) needs { awl.os.Os } 
     used += p.len()
 }
 
-priv fn find_wsl(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn find_wsl(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.sandbox.wsl.clear()
     let used: u64 = 0
     let ob: [u8; 128] = [0; 128]
-    let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut ob) ?? 0
-    if !awl.sys.exists("/run/WSL") && !awl.sys.exists("/mnt/wslg") && awl.bytes.index_of(ob[0..n], "icrosoft").is_none() { return }
-    for p in ["/run/WSL", "/mnt/wslg"] { if awl.sys.exists(p) { wsl_add(mut a, mut used, p) } }
+    let n = bawl.sys.read_file("/proc/sys/kernel/osrelease", mut ob) ?? 0
+    if !bawl.sys.exists("/run/WSL") && !bawl.sys.exists("/mnt/wslg") && bawl.bytes.index_of(ob[0..n], "icrosoft").is_none() { return }
+    for p in ["/run/WSL", "/mnt/wslg"] { if bawl.sys.exists(p) { wsl_add(mut a, mut used, p) } }
     wsl_drives(mut a, mut used)
 }
 
 /// On WSL only: the Windows drives in /proc/mounts.
 // The first 32768 bytes.
-priv fn wsl_drives(mut a: awl.app.App, mut used: u64) needs { awl.os.Os } {
+priv fn wsl_drives(mut a: bawl.app.App, mut used: u64) needs { bawl.os.Os } {
     let mb: Vec<u8> = Vec.filled(32768, 0)
-    let n = awl.sys.read_file("/proc/mounts", mut mb) ?? 0
+    let n = bawl.sys.read_file("/proc/mounts", mut mb) ?? 0
     wsl_lines(mut a, mut used, mb[0..n])
 }
 // wslDrives' loop over the lines of /proc/mounts
-priv fn wsl_lines(mut a: awl.app.App, mut used: u64, text: [u8]) needs { awl.os.Os } {
-    let lines = awl.bytes.split_scalar('\n')
+priv fn wsl_lines(mut a: bawl.app.App, mut used: u64, text: [u8]) needs { bawl.os.Os } {
+    let lines = bawl.bytes.split_scalar('\n')
     while lines.next(text) is .Some(r) {
         let l = text[r.a..r.b]
-        let f = awl.bytes.split_scalar(' ')
+        let f = bawl.bytes.split_scalar(' ')
         let d = f.next(l) ?? continue
         let m = f.next(l) ?? continue
         let t = f.next(l) ?? continue
@@ -685,29 +685,29 @@ priv fn wsl_lines(mut a: awl.app.App, mut used: u64, text: [u8]) needs { awl.os.
         let mp = l[m.a..m.b]
         // WSL1: type drvfs. WSL2: 9p (or virtiofs) with aname=drvfs; other 9p mounts are WSL's own
         // (/usr/lib/wsl/drivers) and stay. A mount point with an escaped character is skipped.
-        let drive = awl.bytes.eql(l[t.a..t.b], "drvfs") || awl.bytes.eql(l[d.a..d.b], "drvfs") || awl.bytes.index_of(l[o.a..o.b], "aname=drvfs").is_some()
-        if drive && mp.len() > 1 && awl.bytes.index_of_scalar(mp, '\\').is_none() { wsl_add(mut a, mut used, mp) }
+        let drive = bawl.bytes.eql(l[t.a..t.b], "drvfs") || bawl.bytes.eql(l[d.a..d.b], "drvfs") || bawl.bytes.index_of(l[o.a..o.b], "aname=drvfs").is_some()
+        if drive && mp.len() > 1 && bawl.bytes.index_of_scalar(mp, '\\').is_none() { wsl_add(mut a, mut used, mp) }
     }
 }
 
-priv fn wsl_masked(a: awl.app.App, p: [u8]) -> bool {
+priv fn wsl_masked(a: bawl.app.App, p: [u8]) -> bool {
     for m in a.sandbox.wsl { if under(p, m) { return !shown(a, p) } } // what is shown is bound after the masks
     false
 }
 
-/// AWL_SANDBOX_HIDE read (an entry that cannot be used: awl exits 2).
-priv fn hide_start(mut a: awl.app.App) needs { awl.os.Os } {
+/// BAWL_SANDBOX_HIDE read (an entry that cannot be used: bawl exits 2).
+priv fn hide_start(mut a: bawl.app.App) needs { bawl.os.Os } {
     let wb: [u8; 4400] = [0; 4400]
     if find_hidden(mut a, mut wb) is .Some(n) { // the tools refuse these with or without the sandbox
-        awl.sys.show(.err, "awl: ")
-        awl.sys.show(.err, wb[0..n])
-        awl.sys.show(.err, "\n")
-        awl.os.L.exit_now(2)
+        bawl.sys.show(.err, "bawl: ")
+        bawl.sys.show(.err, wb[0..n])
+        bawl.sys.show(.err, "\n")
+        bawl.os.L.exit_now(2)
     }
 }
 
 /// What the user should know at the start: the links followed, git and the hidden paths, a link problem.
-priv fn hide_notes(mut a: awl.app.App, repo: bool) needs { awl.os.Os } {
+priv fn hide_notes(mut a: bawl.app.App, repo: bool) needs { bawl.os.Os } {
     let git = if repo { git_knows(a) } else { Vec.new() }
     a.sandbox.hide_git = move git
     let links_ = hide_links(a)
@@ -715,12 +715,12 @@ priv fn hide_notes(mut a: awl.app.App, repo: bool) needs { awl.os.Os } {
     hide_note(a.sandbox.hide_git)
     if a.sandbox.on {
         if hide_problem(a) is .Some(why) {
-            awl.sys.show(.err, "awl: ")
-            awl.sys.show(.err, why)
-            awl.sys.show(.err, "\n")
+            bawl.sys.show(.err, "bawl: ")
+            bawl.sys.show(.err, why)
+            bawl.sys.show(.err, "\n")
         }
     }
 }
-priv fn hide_note(m: [u8]) needs { awl.os.Os } {
-    if m.len() > 0 { awl.sys.show(.err, awl.buf.format("awl: {s}\n", [.S(m)])) }
+priv fn hide_note(m: [u8]) needs { bawl.os.Os } {
+    if m.len() > 0 { bawl.sys.show(.err, bawl.buf.format("bawl: {s}\n", [.S(m)])) }
 }

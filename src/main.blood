@@ -1,109 +1,109 @@
-/// awl.main: the entry point. Tests in src/main_tests.blood.
+/// bawl.main: the entry point. Tests in src/main_tests.blood.
 ///
 /// - `main` (the one `provide`) calls `real_main` (arguments), then `run` (the rest); the
 ///   argument loop's locals are the struct `Args`. `run` ends in `run_session`, which ends in
 ///   `run_prompt`: the clean-up (tools.killJobs, session.dropView, mcp.stop, agents.end,
 ///   session.close) is the statements after those calls. None of it runs on `sys.exit`
 ///   (die, sandboxGate).
-/// - `reserve`: the three 4 MiB mappings are tried first thing, `awl: panic: mmap` when there is
+/// - `reserve`: the three 4 MiB mappings are tried first thing, `bawl: panic: mmap` when there is
 ///   no room for them, and given back, because the buffers here grow into the room when they
 ///   are used.
-/// - Traps and awl.sys.panic go through src/shim.c and awl.sys.term_guard.
+/// - Traps and bawl.sys.panic go through src/shim.c and bawl.sys.term_guard.
 /// - `die` and `noModel` never return: `die(..)` typed `()`, plus `die_as<T>` / `no_model_as<T>`
 ///   where a value is expected.
 /// - `advisor_getenv` returns an owner: it is stored in a.tools.advisor.
 /// - `gateway_key(a, mut buf)` fills `buf` and returns the length.
-/// - Numbers from settings: `4 * AWL_THINK_MAX` wraps.
-namespace awl.main
+/// - Numbers from settings: `4 * BAWL_THINK_MAX` wraps.
+namespace bawl.main
 
-pub const version: str = awl.build_options.version
+pub const version: str = bawl.build_options.version
 /// "0.1.0 (8d7c9ae)": the version and the commit this binary was built from.
-pub const version_line: str = "${awl.build_options.version} (${short_commit(awl.build_options.commit)})"
+pub const version_line: str = "${bawl.build_options.version} (${short_commit(bawl.build_options.commit)})"
 
 priv fn short_commit(c: str) -> str {
     if c.len() > 7 { c[0..7].clone() } else { c.clone() }
 }
 
-priv const about: str = r#"awl is a coding agent for the Linux terminal. By default it runs commands in a sandbox.
+priv const about: str = r#"bawl is a coding agent for the Linux terminal. By default it runs commands in a sandbox.
 
-  awl                             work with it in this folder
-  awl -p "explain this project"   one answer, then exit
+  bawl                             work with it in this folder
+  bawl -p "explain this project"   one answer, then exit
 
 "#
 
-pub const usage: str = r#"usage: awl [-p PROMPT] [-c | -r FILE] [--model M] [--deadline S] [--budget-tokens N] [--full]
-       awl log [DAY | SESSION] …   what awl did: every session, or one as a timeline (awl log -h)
+pub const usage: str = r#"usage: bawl [-p PROMPT] [-c | -r FILE] [--model M] [--deadline S] [--budget-tokens N] [--full]
+       bawl log [DAY | SESSION] …   what bawl did: every session, or one as a timeline (bawl log -h)
   -p PROMPT   run once and print the reply (no TUI); also --print, --prompt
   -c          continue the latest session started in this directory; also --continue
   -r FILE     resume a session file; also --conversation FILE
-  --model M   the model (AWL_MODEL)
-  --effort E  reasoning effort (AWL_REASONING): minimal, low, medium, high, off
-  --deadline S  seconds a run may take (AWL_DEADLINE): a wrap-up note at 80%, then a final report
-  --budget-tokens N  tokens a run may use, prompts and replies, subagents too (AWL_BUDGET_TOKENS): the same
+  --model M   the model (BAWL_MODEL)
+  --effort E  reasoning effort (BAWL_REASONING): minimal, low, medium, high, off
+  --deadline S  seconds a run may take (BAWL_DEADLINE): a wrap-up note at 80%, then a final report
+  --budget-tokens N  tokens a run may use, prompts and replies, subagents too (BAWL_BUDGET_TOKENS): the same
   --output-format text|json  with -p: the reply as text, or one JSON result line on stdout
-  --dangerously-skip-permissions  run without asking (AWL_MODE=auto; network still asks)
-  --full      full-screen mode (also AWL_FULL=1, or /full)
+  --dangerously-skip-permissions  run without asking (BAWL_MODE=auto; network still asks)
+  --full      full-screen mode (also BAWL_FULL=1, or /full)
   --bg        with -p: run as a background agent (the TUI's ← view starts these)
   --trust     load this repository's own AGENTS.md, skills and prompt files for this run; the
-              TUI asks, and an answer of "always" is kept in ~/.config/awl/trusted
+              TUI asks, and an answer of "always" is kept in ~/.config/bawl/trusted
   --sub       run as a subagent (the agent tool starts these), the prompt on stdin or -p: only the final reply on stdout
-  --version   print "awl VERSION (COMMIT)": the build's version and git commit
+  --version   print "bawl VERSION (COMMIT)": the build's version and git commit
   quota [doctor] [--window 24h|7d|30d] [--json]  what your model accounts used and have left (docs/quota.md)
-env: AWL_URL (http:// or https://, name or address; gcp: Vertex AI in the accounts file's project)
-     AWL_ACCOUNTS (the accounts file for /quota and AWL_URL=gcp, or off; default ~/.config/awl/accounts.json)
-     AWL_CA_FILE (PEM bundle for https) AWL_KEY_CMD (prints a token; run again when it expires)
-     AWL_AGY (the agy tool: path to Antigravity's agy CLI, or off; docs/agy.md) AWL_AGY_MODEL AWL_AGY_MODELS
-     AWL_MCP (MCP servers' config file, or off; docs/settings.md) AWL_MCP_TIMEOUT (s, default 60)
-     AWL_MODEL AWL_KEY AWL_MODE AWL_REASONING AWL_MAX_TOKENS
-     AWL_MAX_STEPS (model calls per prompt, default 10000: a guard against a run that never ends)
-     AWL_RETRIES AWL_TIMEOUT (s without data from the model, default 600; 0: none)
-     AWL_DEADLINE (--deadline; or @UNIX_TIME) AWL_DEADLINE_WRAP (its wrap-up note's %, default 80)
-     AWL_BUDGET_TOKENS (--budget-tokens) AWL_METER (full: the run's tokens after each tool result)
-     AWL_PRICE=IN,CACHED,OUT (dollars per million tokens: with AWL_METER=full, the run's cost too)
-     AWL_CTX (context window in tokens, when the server does not report it)
-     AWL_SYSTEM (FILE: the system prompt instead of the built-in one; default ~/.config/awl/SYSTEM.md, if there)
-     AWL_PROFILE (auto: by model id; off; FILE: its text is added to the system prompt;
-       unset, ~/.config/awl/APPEND_SYSTEM.md is, if there)
-     AWL_AGENTS (off) AWL_WELCOME (off: one line)
-     AWL_ADVISOR (a stronger model the advisor tool asks) AWL_ADVISOR_URL (its server)
-     AWL_ADVISOR_KEY AWL_ADVISOR_KEY_CMD AWL_ADVISOR_CMD (a headless command instead: prompt on stdin)
-     AWL_ADVISOR_MAX (advisor calls per prompt, default 3; docs/advisor.md)
-     AWL_MODELS (Ctrl-P cycles) AWL_STATUS (model,ctx,mode,view,think,tokens,branch,dir,session,agents or off)
-     AWL_SANDBOX (off: no sandbox; docker: a Docker container; on: -p runs where it cannot start, commands refused; docs/safety.md) AWL_SANDBOX_NET (on: every command gets the network) AWL_SANDBOX_WRITE=dir:dir
-     AWL_SANDBOX_IMAGE AWL_SANDBOX_MEMORY AWL_SANDBOX_CPUS AWL_SANDBOX_PIDS AWL_SANDBOX_FILE_SIZE AWL_SANDBOX_TMP (docker's limits)
-     AWL_DOCKER_PLATFORM_OK (1: run a docker image of another architecture, emulated and slow)
-     AWL_SANDBOX_HOME=path:path (more of your home folder that the model may read)
-     AWL_SANDBOX_HIDE=path:path (files and folders of the project hidden from the model)
-     AWL_NETWORK (off: refuse commands that ask for the network, without asking anyone)
-     AWL_REDACT (off: send credentials found in tool output to the model as they are)
-     AWL_VISION (0: read refuses images, for a model without vision)
-     AWL_SANDBOX_SOCKETS=path:path (sockets that commands may still reach)
-     AWL_SUMMARY=FILE (with -p: write a JSON summary of the run there; docs/embedding.md)
-     AWL_THINK_BUDGET=N (SGLang --enable-strict-thinking: cap reasoning per reply)
-     AWL_THINK_MAX=N (any server: stop a reply that thinks past N tokens, then act)
-     AWL_THINKING (off: ask the chat template for no thinking on every request)
-     AWL_REPEAT (off: let a reply stuck repeating itself run on to the token limit)
-     AWL_KEEP_REASONING (N: send only the newest N turns' reasoning back; 0: none)
-     AWL_SWITCH_REASONING (keep: old reasoning crosses /model; drop: strip it; default keep)
-     AWL_PLAN (on: bash takes `then`, commands awl runs next while their guards hold)
-     AWL_CHANGES (on: after a command, list files it created, changed or deleted)
-     AWL_VIEW (compact, normal, detailed or behind: how much of the work shows; Ctrl-O cycles)
-     AWL_THINK_VIEW (off, peek or full: how much reasoning shows; default: the view's)
-     AWL_THINK_ROWS (reasoning rows at most in peek, 0: off; default: from the window's height)
-     AWL_CTX_MODE (fresh: fresh context + session view when the window fills; compact: a summary)
-     AWL_ELIDE (on: trim old tool outputs from 60%; default off, so the cache prefix lasts to the reset)
-     AWL_RESET_AT=N (context reset at N% of the window, 50 to 95; default 85)
-     AWL_DEBUG_KEYS=FILE (log raw input, escaped: for keyboard / paste problems)
-     AWL_NOTIFY (off: no desktop notifications; N: seconds a turn must run first, default 15)
-     AWL_TOOL_DIR (desktop helpers like notify-send: looked for here, then /usr/local/bin, /usr/bin, /bin; never PATH)
-     AWL_COPY_SELECT (off: a selection in awl's terminal does not go on the clipboard)
-     AWL_TITLE (off: leave the terminal title alone) NO_COLOR (any value: no colors)
+env: BAWL_URL (http:// or https://, name or address; gcp: Vertex AI in the accounts file's project)
+     BAWL_ACCOUNTS (the accounts file for /quota and BAWL_URL=gcp, or off; default ~/.config/bawl/accounts.json)
+     BAWL_CA_FILE (PEM bundle for https) BAWL_KEY_CMD (prints a token; run again when it expires)
+     BAWL_AGY (the agy tool: path to Antigravity's agy CLI, or off; docs/agy.md) BAWL_AGY_MODEL BAWL_AGY_MODELS
+     BAWL_MCP (MCP servers' config file, or off; docs/settings.md) BAWL_MCP_TIMEOUT (s, default 60)
+     BAWL_MODEL BAWL_KEY BAWL_MODE BAWL_REASONING BAWL_MAX_TOKENS
+     BAWL_MAX_STEPS (model calls per prompt, default 10000: a guard against a run that never ends)
+     BAWL_RETRIES BAWL_TIMEOUT (s without data from the model, default 600; 0: none)
+     BAWL_DEADLINE (--deadline; or @UNIX_TIME) BAWL_DEADLINE_WRAP (its wrap-up note's %, default 80)
+     BAWL_BUDGET_TOKENS (--budget-tokens) BAWL_METER (full: the run's tokens after each tool result)
+     BAWL_PRICE=IN,CACHED,OUT (dollars per million tokens: with BAWL_METER=full, the run's cost too)
+     BAWL_CTX (context window in tokens, when the server does not report it)
+     BAWL_SYSTEM (FILE: the system prompt instead of the built-in one; default ~/.config/bawl/SYSTEM.md, if there)
+     BAWL_PROFILE (auto: by model id; off; FILE: its text is added to the system prompt;
+       unset, ~/.config/bawl/APPEND_SYSTEM.md is, if there)
+     BAWL_AGENTS (off) BAWL_WELCOME (off: one line)
+     BAWL_ADVISOR (a stronger model the advisor tool asks) BAWL_ADVISOR_URL (its server)
+     BAWL_ADVISOR_KEY BAWL_ADVISOR_KEY_CMD BAWL_ADVISOR_CMD (a headless command instead: prompt on stdin)
+     BAWL_ADVISOR_MAX (advisor calls per prompt, default 3; docs/advisor.md)
+     BAWL_MODELS (Ctrl-P cycles) BAWL_STATUS (model,ctx,mode,view,think,tokens,branch,dir,session,agents or off)
+     BAWL_SANDBOX (off: no sandbox; docker: a Docker container; on: -p runs where it cannot start, commands refused; docs/safety.md) BAWL_SANDBOX_NET (on: every command gets the network) BAWL_SANDBOX_WRITE=dir:dir
+     BAWL_SANDBOX_IMAGE BAWL_SANDBOX_MEMORY BAWL_SANDBOX_CPUS BAWL_SANDBOX_PIDS BAWL_SANDBOX_FILE_SIZE BAWL_SANDBOX_TMP (docker's limits)
+     BAWL_DOCKER_PLATFORM_OK (1: run a docker image of another architecture, emulated and slow)
+     BAWL_SANDBOX_HOME=path:path (more of your home folder that the model may read)
+     BAWL_SANDBOX_HIDE=path:path (files and folders of the project hidden from the model)
+     BAWL_NETWORK (off: refuse commands that ask for the network, without asking anyone)
+     BAWL_REDACT (off: send credentials found in tool output to the model as they are)
+     BAWL_VISION (0: read refuses images, for a model without vision)
+     BAWL_SANDBOX_SOCKETS=path:path (sockets that commands may still reach)
+     BAWL_SUMMARY=FILE (with -p: write a JSON summary of the run there; docs/embedding.md)
+     BAWL_THINK_BUDGET=N (SGLang --enable-strict-thinking: cap reasoning per reply)
+     BAWL_THINK_MAX=N (any server: stop a reply that thinks past N tokens, then act)
+     BAWL_THINKING (off: ask the chat template for no thinking on every request)
+     BAWL_REPEAT (off: let a reply stuck repeating itself run on to the token limit)
+     BAWL_KEEP_REASONING (N: send only the newest N turns' reasoning back; 0: none)
+     BAWL_SWITCH_REASONING (keep: old reasoning crosses /model; drop: strip it; default keep)
+     BAWL_PLAN (on: bash takes `then`, commands bawl runs next while their guards hold)
+     BAWL_CHANGES (on: after a command, list files it created, changed or deleted)
+     BAWL_VIEW (compact, normal, detailed or behind: how much of the work shows; Ctrl-O cycles)
+     BAWL_THINK_VIEW (off, peek or full: how much reasoning shows; default: the view's)
+     BAWL_THINK_ROWS (reasoning rows at most in peek, 0: off; default: from the window's height)
+     BAWL_CTX_MODE (fresh: fresh context + session view when the window fills; compact: a summary)
+     BAWL_ELIDE (on: trim old tool outputs from 60%; default off, so the cache prefix lasts to the reset)
+     BAWL_RESET_AT=N (context reset at N% of the window, 50 to 95; default 85)
+     BAWL_DEBUG_KEYS=FILE (log raw input, escaped: for keyboard / paste problems)
+     BAWL_NOTIFY (off: no desktop notifications; N: seconds a turn must run first, default 15)
+     BAWL_TOOL_DIR (desktop helpers like notify-send: looked for here, then /usr/local/bin, /usr/bin, /bin; never PATH)
+     BAWL_COPY_SELECT (off: a selection in bawl's terminal does not go on the clipboard)
+     BAWL_TITLE (off: leave the terminal title alone) NO_COLOR (any value: no colors)
 "#
 
-/// The process's one `provide`: everything below holds `needs { awl.os.Os }`.
+/// The process's one `provide`: everything below holds `needs { bawl.os.Os }`.
 pub fn main() -> u8 {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         real_main(mut a)
     }
 }
@@ -127,53 +127,59 @@ pub struct Args {
     pub t_start: u64 = 0
 }
 
-/// A copy of argument `i`, which is then blanked in place: anyone can read awl's command line (ps),
-/// and with no sandbox a model's `pkill -f NAME` matches it, so a prompt that names NAME would end awl.
-priv fn take_arg(argv: [Vec<u8>], i: u64) -> Vec<u8> needs { awl.os.Os } {
+/// A copy of argument `i`, which is then blanked in place: anyone can read bawl's command line (ps),
+/// and with no sandbox a model's `pkill -f NAME` matches it, so a prompt that names NAME would end bawl.
+priv fn take_arg(argv: [Vec<u8>], i: u64) -> Vec<u8> needs { bawl.os.Os } {
     let s = argv[i].clone()
-    awl.sys.blank_arg(i)
+    bawl.sys.blank_arg(i)
     s
 }
 
-priv fn usage_error() -> u8 needs { awl.os.Os } {
-    awl.sys.show(.err, usage)
+priv fn usage_error() -> u8 needs { bawl.os.Os } {
+    bawl.sys.show(.err, usage)
     2
 }
 
 /// The address space of tui.bigBuffersLazy, tried and given back.
-priv fn reserve() needs { awl.os.Os } {
+priv fn reserve() needs { bawl.os.Os } {
     let at: [u64; 3] = [0; 3]
     let len: u64 = 4 << 20
     for i in 0..3u64 {
-        at[i] = awl.os.L.mmap(0, len, awl.os.PROT_READ | awl.os.PROT_WRITE, awl.os.MAP_PRIVATE | awl.os.MAP_ANONYMOUS | awl.os.MAP_NORESERVE, -1, 0)
-        if at[i] == awl.os.MAP_FAILED { awl.sys.panic("mmap") }
+        at[i] = bawl.os.L.mmap(0, len, bawl.os.PROT_READ | bawl.os.PROT_WRITE, bawl.os.MAP_PRIVATE | bawl.os.MAP_ANONYMOUS | bawl.os.MAP_NORESERVE, -1, 0)
+        if at[i] == bawl.os.MAP_FAILED { bawl.sys.panic("mmap") }
     }
-    for p in at { let _ = awl.os.L.munmap(p, len) }
+    for p in at { let _ = bawl.os.L.munmap(p, len) }
 }
 
-pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
+pub fn real_main(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
     reserve()
-    a.sys.envp = awl.sys.os_environ()
-    let argv = awl.sys.os_args()
+    a.sys.envp = bawl.from_awl.rename_settings(bawl.sys.os_environ())
+    let argv = bawl.sys.os_args()
 
-    // `awl log …` reads session files and needs nothing else: no model, no sandbox, no terminal setup.
-    if argv.len() > 1 && argv[1].eq(b"log") { return awl.log.main_(mut a, argv[2..]) }
-    // Inside a Docker sandbox (AWL_SANDBOX=docker), awl is the container's first process and each command's runner.
-    if argv.len() > 1 && argv[1].eq(b"sandbox-hold") { return awl.docker.hold_main() }
-    if argv.len() > 1 && argv[1].eq(b"sandbox-exec") { return awl.docker.exec_main(argv[2..], awl.sys.envp_args(a.sys.envp)) }
-    // `awl quota …` reads the accounts' usage APIs: nothing else either.
-    if argv.len() > 1 && argv[1].eq(b"quota") { return awl.quota.main_(mut a, argv[2..]) }
+    // `bawl log …` reads session files and needs nothing else: no model, no sandbox, no terminal setup.
+    if argv.len() > 1 && argv[1].eq(b"log") {
+        bawl.from_awl.bring(a)
+        return bawl.log.main_(mut a, argv[2..])
+    }
+    // Inside a Docker sandbox (BAWL_SANDBOX=docker), bawl is the container's first process and each command's runner.
+    if argv.len() > 1 && argv[1].eq(b"sandbox-hold") { return bawl.docker.hold_main() }
+    if argv.len() > 1 && argv[1].eq(b"sandbox-exec") { return bawl.docker.exec_main(argv[2..], bawl.sys.envp_args(a.sys.envp)) }
+    // `bawl quota …` reads the accounts' usage APIs: nothing else either.
+    if argv.len() > 1 && argv[1].eq(b"quota") {
+        bawl.from_awl.bring(a)
+        return bawl.quota.main_(mut a, argv[2..])
+    }
 
     let x = Args {}
-    x.t_start = awl.sys.now_ns() // -p: AWL_DEADLINE counts from here, startup included
+    x.t_start = bawl.sys.now_ns() // -p: BAWL_DEADLINE counts from here, startup included
     let i: u64 = 1
     while i < argv.len() {
         let arg: [u8] = argv[i]
         let value = i + 1 < argv.len()
         if arg.eq(b"--version") {
-            awl.sys.show(.out, "awl ")
-            awl.sys.show(.out, version_line)
-            awl.sys.show(.out, "\n")
+            bawl.sys.show(.out, "bawl ")
+            bawl.sys.show(.out, version_line)
+            bawl.sys.show(.out, "\n")
             return 0
         } else if (arg.eq(b"-p") || arg.eq(b"--print") || arg.eq(b"--prompt")) && value {
             i += 1
@@ -199,7 +205,7 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
             if f.eq(b"json") {
                 x.json = true
             } else if !f.eq(b"text") {
-                awl.sys.show(.err, "awl: --output-format takes text or json (stream-json is not supported; AWL_SUMMARY=FILE writes a JSON summary of a run)\n")
+                bawl.sys.show(.err, "bawl: --output-format takes text or json (stream-json is not supported; BAWL_SUMMARY=FILE writes a JSON summary of a run)\n")
                 return 2
             }
         } else if arg.eq(b"--dangerously-skip-permissions") {
@@ -217,8 +223,8 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
         } else if arg.eq(b"--idle-rss") {
             x.idle = true
         } else if arg.eq(b"-h") || arg.eq(b"--help") {
-            awl.sys.show(.out, about)
-            awl.sys.show(.out, usage)
+            bawl.sys.show(.out, about)
+            bawl.sys.show(.out, usage)
             return 0
         } else {
             return usage_error()
@@ -233,8 +239,9 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
 }
 
 // The rest of the start-up, up to `agent.init`.
-priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
+priv fn run(mut a: bawl.app.App, move x: Args) -> u8 needs { bawl.os.Os } {
     // Every way out of the argument loop ends the program.
+    bawl.from_awl.bring(a)
     if x.effort is .Some(e) {
         a.agent.has_effort = true
         a.agent.effort = e.clone()
@@ -243,54 +250,54 @@ priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
     if x.sub { a.tools.subagent = true }
 
     if a.tools.subagent && x.prompt.is_none() { // the agent tool sends the prompt on stdin: no argv limit, not in /proc/PID/cmdline
-        let stdin_b = awl.buf.Buf.init(1 << 30)
+        let stdin_b = bawl.buf.Buf.init(1 << 30)
         loop {
-            let n = awl.sys.read_into(mut stdin_b, 0, 1 << 16) ?? 0
+            let n = bawl.sys.read_into(mut stdin_b, 0, 1 << 16) ?? 0
             if n == 0 { break }
         }
         if stdin_b.len() > 0 { x.prompt = .Some(stdin_b.items().to_vec()) }
     }
     let have_prompt = x.prompt.is_some()
     if (x.bg || x.json || a.tools.subagent) && !have_prompt { return usage_error() }
-    if have_prompt && !x.bg && !a.tools.subagent { a.summary.path = env(a, "AWL_SUMMARY") } // the summary is the parent's
-    awl.sys.setup_signals(mut a)
-    awl.tools.detect(mut a)
+    if have_prompt && !x.bg && !a.tools.subagent { a.summary.path = env(a, "BAWL_SUMMARY") } // the summary is the parent's
+    bawl.sys.setup_signals(mut a)
+    bawl.tools.detect(mut a)
     a.ui.oneshot = have_prompt
     a.ui.json_out = x.json || a.tools.subagent // a subagent's replies stay off stdout until the last one
     a.agents.enabled = !have_prompt || x.bg || a.tools.subagent // plain -p (scripts, benchmarks) leaves no status file
     a.agents.kind = if x.bg { .bg } else if a.tools.subagent { .sub } else { .tui }
-    a.ui.color = !a.ui.oneshot && awl.sys.isatty(awl.sys.stdout)
+    a.ui.color = !a.ui.oneshot && bawl.sys.isatty(bawl.sys.stdout)
     // no-color.org: any non-empty NO_COLOR turns hues off.
-    a.ui.no_color = if awl.sys.getenv_in(a.sys.envp, "NO_COLOR") is .Some(v) { v.len() > 0 } else { false }
+    a.ui.no_color = if bawl.sys.getenv_in(a.sys.envp, "NO_COLOR") is .Some(v) { v.len() > 0 } else { false }
     a.look.mono = a.ui.no_color
-    awl.ui.load_theme(mut a)
+    bawl.ui.load_theme(mut a)
 
     let cwd_b: [u8; 4096] = [0; 4096]
-    let cwd: Vec<u8> = if awl.os.L.getcwd(mut cwd_b) != 0 { awl.os.cstr(cwd_b).to_vec() } else { b".".to_vec() }
-    let root: Vec<u8> = awl.agent.project_root(cwd).to_vec()
-    awl.sandbox.setup(mut a, root)
-    awl.mcp.hide(mut a) // awl's settings are locked, or known not to be, before any of them is read
-    awl.agy.find(mut a) // after the sandbox: an agy the model's commands can write is skipped
+    let cwd: Vec<u8> = if bawl.os.L.getcwd(mut cwd_b) != 0 { bawl.os.cstr(cwd_b).to_vec() } else { b".".to_vec() }
+    let root: Vec<u8> = bawl.agent.project_root(cwd).to_vec()
+    bawl.sandbox.setup(mut a, root)
+    bawl.mcp.hide(mut a) // bawl's settings are locked, or known not to be, before any of them is read
+    bawl.agy.find(mut a) // after the sandbox: an agy the model's commands can write is skipped
 
-    awl.quota.load(mut a) // after the sandbox: an accounts file the model's commands can write is not read
-    let url_s: Vec<u8> = env(a, "AWL_URL") ?? b"http://127.0.0.1:12434".to_vec()
+    bawl.quota.load(mut a) // after the sandbox: an accounts file the model's commands can write is not read
+    let url_s: Vec<u8> = env(a, "BAWL_URL") ?? b"http://127.0.0.1:12434".to_vec()
     if url_s.eq(b"gcp") {
-        let v = awl.quota.vertex_url(mut a)
+        let v = bawl.quota.vertex_url(mut a)
         if v is .Some(u) {
             url_s = u.clone()
         } else {
-            let hb = awl.buf.Buf.init(4096)
-            awl.quota.setup_hint(a, mut hb)
-            die(mut a, "AWL_URL=gcp: {s}", [.S(hb.items())])
+            let hb = bawl.buf.Buf.init(4096)
+            bawl.quota.setup_hint(a, mut hb)
+            die(mut a, "BAWL_URL=gcp: {s}", [.S(hb.items())])
         }
     }
-    let parsed = try awl.http.parse_url(mut a, url_s)
+    let parsed = try bawl.http.parse_url(mut a, url_s)
     match parsed {
-        .Ok(u) => { a.agent.cfg = awl.llm.Cfg.init(u.clone()) },
-        .Err(_) => die(mut a, "AWL_URL must look like http://127.0.0.1:12434 or https://host/prefix", []),
+        .Ok(u) => { a.agent.cfg = bawl.llm.Cfg.init(u.clone()) },
+        .Err(_) => die(mut a, "BAWL_URL must look like http://127.0.0.1:12434 or https://host/prefix", []),
     }
-    let want: Option<Vec<u8>> = if x.want_model is .Some(m) { .Some(m.clone()) } else { env(a, "AWL_MODEL") }
-    let found = try awl.http.resolve(mut a.agent.cfg.url)
+    let want: Option<Vec<u8>> = if x.want_model is .Some(m) { .Some(m.clone()) } else { env(a, "BAWL_MODEL") }
+    let found = try bawl.http.resolve(mut a.agent.cfg.url)
     if found.is_err() {
         let name = a.agent.cfg.url.name.clone()
         die(mut a, "cannot resolve {s} (checked /etc/hosts and the resolv.conf nameservers)", [.S(name)])
@@ -300,7 +307,7 @@ priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
     let gateway: Option<[u8]> = if key_n is .Some(n) { .Some(key_b[0..n]) } else { .None }
     let url = a.agent.cfg.url.clone()
     let key: Option<Vec<u8>> = .None
-    let got_key = awl.auth.init(mut a, url, mut key, gateway)
+    let got_key = bawl.auth.init(mut a, url, mut key, gateway)
     a.agent.cfg.key = move key
     if !got_key {
         let why = a.auth.detail.clone()
@@ -310,60 +317,60 @@ priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
 
     // A repository's own AGENTS.md, skills (.agents/skills) and prompt files are text its authors
     // put in front of the model: they load in a trusted folder only. -p and --bg never ask.
-    let ask = !have_prompt && !x.idle && awl.sys.isatty(awl.sys.stdin) && awl.sys.isatty(awl.sys.stdout)
+    let ask = !have_prompt && !x.idle && bawl.sys.isatty(bawl.sys.stdin) && bawl.sys.isatty(bawl.sys.stdout)
     trust_project(mut a, root, cwd, x.trust, ask)
     // MCP servers: read the config now (nothing found costs a failed open), start them once the
     // model and the session are settled. A subagent has none. The config is hidden from commands
     // in every case.
-    a.mcp.timeout_ms = std.num.max(num(mut a, "AWL_MCP_TIMEOUT", U32, 60), 1) * 1000
+    a.mcp.timeout_ms = std.num.max(num(mut a, "BAWL_MCP_TIMEOUT", U32, 60), 1) * 1000
     // Under -p nobody can approve a call, so in any mode but Full access no server starts.
     if have_prompt && !x.bg && a.tools.mode != .full {
-        a.mcp.off_why = b"awl -p in a mode other than Full access: nobody can approve a call, so no server starts".to_vec()
+        a.mcp.off_why = b"bawl -p in a mode other than Full access: nobody can approve a call, so no server starts".to_vec()
     } else if !a.tools.subagent {
-        awl.mcp.load(mut a, root)
+        bawl.mcp.load(mut a, root)
     }
 
-    // The system prompt's files, before any request; after mcp.hide(), which keeps awl's config folder from commands.
-    let bad = awl.agent.load_prompt(mut a)
+    // The system prompt's files, before any request; after mcp.hide(), which keeps bawl's config folder from commands.
+    let bad = bawl.agent.load_prompt(mut a)
     if bad is .Some(why) { die(mut a, "{s}", [.S(why)]) }
 
     if x.idle { // budget probe: full startup minus the network
         a.agent.cfg.model = b"idle".to_vec()
-        awl.agent.init(mut a, cwd)
-        awl.sys.show(.out, awl.buf.format("{d}\n", [.U(awl.sys.peak_rss_kb())]))
+        bawl.agent.init(mut a, cwd)
+        bawl.sys.show(.out, bawl.buf.format("{d}\n", [.U(bawl.sys.peak_rss_kb())]))
         return 0
     }
     pick(mut a, want)
-    awl.agent.init(mut a, cwd)
+    bawl.agent.init(mut a, cwd)
     let rc = run_session(mut a, x, cwd, root)
-    awl.tools.kill_jobs(mut a) // background jobs never outlive awl
+    bawl.tools.kill_jobs(mut a) // background jobs never outlive bawl
     rc
 }
 
 /// The model of this run into a.agent.cfg.model, with what the server says of it.
-priv fn pick(mut a: awl.app.App, want: Option<Vec<u8>>) needs { awl.os.Os } {
-    if awl.sys.isatty(awl.sys.stderr) {
+priv fn pick(mut a: bawl.app.App, want: Option<Vec<u8>>) needs { bawl.os.Os } {
+    if bawl.sys.isatty(bawl.sys.stderr) {
         a.sys.settle = .MainSlowServer
-        a.sys.settle_at = awl.sys.now_ns() + awl.sys.ns_per_s
+        a.sys.settle_at = bawl.sys.now_ns() + bawl.sys.ns_per_s
     }
     let no_server = false
-    let info: Option<awl.llm.ModelInfo> = .None
+    let info: Option<bawl.llm.ModelInfo> = .None
     let cfg = a.agent.cfg.clone()
     let w: Option<[u8]> = if want is .Some(m) { .Some(m[0..]) } else { .None }
-    let r = try awl.llm.pick_model(mut a, cfg, w, 256)
+    let r = try bawl.llm.pick_model(mut a, cfg, w, 256)
     match r {
         .Ok(m) => { info = .Some(m.clone()) },
         .Err(e) => {
             if e.e == .Tls {
                 let host = a.agent.cfg.url.host.clone()
                 let why = a.tls.detail.clone()
-                die(mut a, "TLS to {s} failed: {s}. AWL_CA_FILE=path points at another CA bundle.", [.S(host), .S(why)])
+                die(mut a, "TLS to {s} failed: {s}. BAWL_CA_FILE=path points at another CA bundle.", [.S(host), .S(why)])
             }
             if e.e == .Connect || e.e == .Closed || e.e == .Timeout { no_server = true }
         },
     }
     a.sys.settle_at = 0
-    if want.is_none() && info.is_none() && a.llm.last_status == 401 && a.agent.cfg.key.is_none() { die(mut a, "{s}", [.S(awl.llm.need_key)]) }
+    if want.is_none() && info.is_none() && a.llm.last_status == 401 && a.agent.cfg.key.is_none() { die(mut a, "{s}", [.S(bawl.llm.need_key)]) }
     if want is .Some(m) {
         a.agent.cfg.model = m.clone()
     } else if info is .Some(m) {
@@ -375,132 +382,132 @@ priv fn pick(mut a: awl.app.App, want: Option<Vec<u8>>) needs { awl.os.Os } {
         a.agent.ctx_limit = m.ctx
         a.agent.listed_vision = m.vision
     }
-    let ctx_override = num(mut a, "AWL_CTX", U64, 0) // the server did not say, or said it for another model
+    let ctx_override = num(mut a, "BAWL_CTX", U64, 0) // the server did not say, or said it for another model
     if ctx_override > 0 { a.agent.ctx_limit = ctx_override }
 }
 
 /// The settings main checks, in order.
-priv fn settings(mut a: awl.app.App, x: Args, have_prompt: bool) needs { awl.os.Os } {
+priv fn settings(mut a: bawl.app.App, x: Args, have_prompt: bool) needs { bawl.os.Os } {
     // Numeric settings: a value that is not a whole number is a mistake, not a default (exit 2,
-    // like a bad AWL_MODE), so an embedder's typo cannot run 10000 steps or 65536 tokens unnoticed.
-    a.llm.think_max = num(mut a, "AWL_THINK_MAX", U64, 0).wrapping_mul(4)
-    a.agent.max_steps = num(mut a, "AWL_MAX_STEPS", U64, awl.agent.default_max_steps)
-    if a.agent.max_steps == 0 { die(mut a, "AWL_MAX_STEPS must be at least 1", []) }
-    a.agent.max_retries = num(mut a, "AWL_RETRIES", U32, 5).to_u32()
-    a.agent.reset_at = num(mut a, "AWL_RESET_AT", U64, 85)
-    if a.agent.reset_at < 50 || a.agent.reset_at > 95 { die(mut a, "AWL_RESET_AT must be 50 to 95 (percent of the window)", []) }
-    let _ = num(mut a, "AWL_MAX_TOKENS", U32, 65536) // agent reads it again (0: no cap)
-    let _ = num(mut a, "AWL_THINK_BUDGET", U32, 0) // agent reads it again
-    let dl: Option<Vec<u8>> = if x.deadline is .Some(d) { .Some(d.clone()) } else { env(a, "AWL_DEADLINE") }
+    // like a bad BAWL_MODE), so an embedder's typo cannot run 10000 steps or 65536 tokens unnoticed.
+    a.llm.think_max = num(mut a, "BAWL_THINK_MAX", U64, 0).wrapping_mul(4)
+    a.agent.max_steps = num(mut a, "BAWL_MAX_STEPS", U64, bawl.agent.default_max_steps)
+    if a.agent.max_steps == 0 { die(mut a, "BAWL_MAX_STEPS must be at least 1", []) }
+    a.agent.max_retries = num(mut a, "BAWL_RETRIES", U32, 5).to_u32()
+    a.agent.reset_at = num(mut a, "BAWL_RESET_AT", U64, 85)
+    if a.agent.reset_at < 50 || a.agent.reset_at > 95 { die(mut a, "BAWL_RESET_AT must be 50 to 95 (percent of the window)", []) }
+    let _ = num(mut a, "BAWL_MAX_TOKENS", U32, 65536) // agent reads it again (0: no cap)
+    let _ = num(mut a, "BAWL_THINK_BUDGET", U32, 0) // agent reads it again
+    let dl: Option<Vec<u8>> = if x.deadline is .Some(d) { .Some(d.clone()) } else { env(a, "BAWL_DEADLINE") }
     if dl is .Some(d) {
         let at = d.len() > 0 && d[0] == '@'
-        let v = awl.bytes.parse_uint(d[(if at { 1u64 } else { 0u64 })..], 10, U32) ?? die_as(mut a, "AWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)])
-        if at && v == 0 { die(mut a, "AWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)]) }
+        let v = bawl.bytes.parse_uint(d[(if at { 1u64 } else { 0u64 })..], 10, U32) ?? die_as(mut a, "BAWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)])
+        if at && v == 0 { die(mut a, "BAWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)]) }
         if at { a.agent.deadline_at = v.to_i64() } else { a.agent.deadline_s = v }
     }
-    a.agent.deadline_wrap = num(mut a, "AWL_DEADLINE_WRAP", U64, 80)
-    if a.agent.deadline_wrap > 100 { die(mut a, "AWL_DEADLINE_WRAP must be 0 to 100 (percent)", []) }
+    a.agent.deadline_wrap = num(mut a, "BAWL_DEADLINE_WRAP", U64, 80)
+    if a.agent.deadline_wrap > 100 { die(mut a, "BAWL_DEADLINE_WRAP must be 0 to 100 (percent)", []) }
     if have_prompt { a.agent.deadline_from = x.t_start }
-    let bt: Option<Vec<u8>> = if x.budget is .Some(b) { .Some(b.clone()) } else { env(a, "AWL_BUDGET_TOKENS") }
+    let bt: Option<Vec<u8>> = if x.budget is .Some(b) { .Some(b.clone()) } else { env(a, "BAWL_BUDGET_TOKENS") }
     if bt is .Some(b) {
-        a.agent.budget_tokens = awl.bytes.parse_uint(b, 10, U32) ?? die_as(mut a, "AWL_BUDGET_TOKENS (--budget-tokens) must be a whole number of tokens, not \"{s}\"", [.S(b)])
+        a.agent.budget_tokens = bawl.bytes.parse_uint(b, 10, U32) ?? die_as(mut a, "BAWL_BUDGET_TOKENS (--budget-tokens) must be a whole number of tokens, not \"{s}\"", [.S(b)])
     }
-    if env(a, "AWL_METER") is .Some(s) {
-        if s.eq(b"full") { a.agent.meter_full = true } else if !s.eq(b"short") { die(mut a, "AWL_METER must be short or full, not \"{s}\"", [.S(s)]) }
+    if env(a, "BAWL_METER") is .Some(s) {
+        if s.eq(b"full") { a.agent.meter_full = true } else if !s.eq(b"short") { die(mut a, "BAWL_METER must be short or full, not \"{s}\"", [.S(s)]) }
     }
-    if env(a, "AWL_PRICE") is .Some(s) {
-        a.agent.price = awl.agent.parse_price(s)
-        if a.agent.price.is_none() { die(mut a, "AWL_PRICE must be three prices in dollars per million tokens, input,cached,output (such as 0.5,0.05,2), not \"{s}\"", [.S(s)]) }
+    if env(a, "BAWL_PRICE") is .Some(s) {
+        a.agent.price = bawl.agent.parse_price(s)
+        if a.agent.price.is_none() { die(mut a, "BAWL_PRICE must be three prices in dollars per million tokens, input,cached,output (such as 0.5,0.05,2), not \"{s}\"", [.S(s)]) }
     }
-    let timeout_s = num(mut a, "AWL_TIMEOUT", U32, 600)
+    let timeout_s = num(mut a, "BAWL_TIMEOUT", U32, 600)
     a.http.idle_ms = if timeout_s == 0 { -1 } else { (std.num.min(timeout_s, 2000000) * 1000).to_i32() }
-    if env(a, "AWL_DEBUG_KEYS") is .Some(s) {
+    if env(a, "BAWL_DEBUG_KEYS") is .Some(s) {
         a.tui.has_keylog_path = true
         a.tui.keylog_path = s.clone()
     }
-    if env(a, "AWL_THINKING") is .Some(s) { a.agent.thinking = !s.eq(b"off") }
-    if env(a, "AWL_PLAN") is .Some(s) { a.plan.on = s.eq(b"on") }
-    if env(a, "AWL_CHANGES") is .Some(s) { a.undo.changes_on = s.eq(b"on") }
-    if env(a, "AWL_REPEAT") is .Some(s) { a.llm.repeat_on = !s.eq(b"off") }
+    if env(a, "BAWL_THINKING") is .Some(s) { a.agent.thinking = !s.eq(b"off") }
+    if env(a, "BAWL_PLAN") is .Some(s) { a.plan.on = s.eq(b"on") }
+    if env(a, "BAWL_CHANGES") is .Some(s) { a.undo.changes_on = s.eq(b"on") }
+    if env(a, "BAWL_REPEAT") is .Some(s) { a.llm.repeat_on = !s.eq(b"off") }
     a.agent.keep_reasoning = U64
-    if env(a, "AWL_KEEP_REASONING") is .Some(s) {
-        if s.eq(b"off") { a.agent.keep_reasoning = 0 } else if !s.eq(b"on") { a.agent.keep_reasoning = num(mut a, "AWL_KEEP_REASONING", U64, 0) }
+    if env(a, "BAWL_KEEP_REASONING") is .Some(s) {
+        if s.eq(b"off") { a.agent.keep_reasoning = 0 } else if !s.eq(b"on") { a.agent.keep_reasoning = num(mut a, "BAWL_KEEP_REASONING", U64, 0) }
     }
-    if env(a, "AWL_SWITCH_REASONING") is .Some(s) {
-        if s.eq(b"keep") { a.agent.switch_drop = false } else if s.eq(b"drop") { a.agent.switch_drop = true } else { die(mut a, "AWL_SWITCH_REASONING must be keep or drop, not \"{s}\"", [.S(s)]) }
+    if env(a, "BAWL_SWITCH_REASONING") is .Some(s) {
+        if s.eq(b"keep") { a.agent.switch_drop = false } else if s.eq(b"drop") { a.agent.switch_drop = true } else { die(mut a, "BAWL_SWITCH_REASONING must be keep or drop, not \"{s}\"", [.S(s)]) }
     }
-    if env(a, "AWL_THINK_ROWS").is_some() { a.ui.think_rows = .Some(std.num.min(num(mut a, "AWL_THINK_ROWS", U64, 0), 64)) }
-    if env(a, "AWL_VIEW") is .Some(s) {
-        if awl.ui.View.from_name(s) is .Some(v) { a.ui.view = v } else { die(mut a, "AWL_VIEW must be compact, normal, detailed or behind, not \"{s}\"", [.S(s)]) }
+    if env(a, "BAWL_THINK_ROWS").is_some() { a.ui.think_rows = .Some(std.num.min(num(mut a, "BAWL_THINK_ROWS", U64, 0), 64)) }
+    if env(a, "BAWL_VIEW") is .Some(s) {
+        if bawl.ui.View.from_name(s) is .Some(v) { a.ui.view = v } else { die(mut a, "BAWL_VIEW must be compact, normal, detailed or behind, not \"{s}\"", [.S(s)]) }
     }
-    a.ui.think_view = awl.ui.view_think(a, a.ui.view) // AWL_THINK_ROWS=0: the timer only
-    if env(a, "AWL_THINK_VIEW") is .Some(s) {
-        if awl.ui.ThinkView.from_name(s) is .Some(v) { a.ui.think_view = v } else { die(mut a, "AWL_THINK_VIEW must be off, peek or full, not \"{s}\"", [.S(s)]) }
+    a.ui.think_view = bawl.ui.view_think(a, a.ui.view) // BAWL_THINK_ROWS=0: the timer only
+    if env(a, "BAWL_THINK_VIEW") is .Some(s) {
+        if bawl.ui.ThinkView.from_name(s) is .Some(v) { a.ui.think_view = v } else { die(mut a, "BAWL_THINK_VIEW must be off, peek or full, not \"{s}\"", [.S(s)]) }
         a.ui.think_chosen = true
     }
-    if env(a, "AWL_FULL") is .Some(s) { a.tui.start_full = a.tui.start_full || s.eq(b"1") }
-    if env(a, "AWL_MODE") is .Some(s) {
-        if awl.tools.parse_mode(s) is .Some(m) { a.tools.mode = m } else { die(mut a, "AWL_MODE must be ask (supervised), edits, auto, full or plan", []) }
+    if env(a, "BAWL_FULL") is .Some(s) { a.tui.start_full = a.tui.start_full || s.eq(b"1") }
+    if env(a, "BAWL_MODE") is .Some(s) {
+        if bawl.tools.parse_mode(s) is .Some(m) { a.tools.mode = m } else { die(mut a, "BAWL_MODE must be ask (supervised), edits, auto, full or plan", []) }
     }
     if x.skip_perms { a.tools.mode = .auto }
     advisor_settings(mut a)
 }
 
 /// From the session on: what follows `agent.init(cwd)`.
-priv fn run_session(mut a: awl.app.App, x: Args, cwd: [u8], root: [u8]) -> u8 needs { awl.os.Os } {
+priv fn run_session(mut a: bawl.app.App, x: Args, cwd: [u8], root: [u8]) -> u8 needs { bawl.os.Os } {
     a.ui.cwd = cwd.to_vec()
 
     let model = a.agent.cfg.model.clone()
-    awl.session.set_meta(mut a, model, cwd)
+    bawl.session.set_meta(mut a, model, cwd)
     a.session.on_start = .AgentSessionStart
     a.session.on_lost = .MainNotSaved
     let resume_path: Option<Vec<u8>> = x.resume_path.clone()
     if x.cont { // the newest session started in this directory
-        let one: [awl.session.Entry; 1] = [awl.session.Entry {}; 1]
-        if awl.session.list(a, cwd, mut one) == 0 { die(mut a, "no saved sessions for {s}", [.S(cwd)]) }
+        let one: [bawl.session.Entry; 1] = [bawl.session.Entry {}; 1]
+        if bawl.session.list(a, cwd, mut one) == 0 { die(mut a, "no saved sessions for {s}", [.S(cwd)]) }
         let latest_b: [u8; 512] = [0; 512]
-        if awl.session.path_of(a, one[0], mut latest_b) is .Some(n) { resume_path = .Some(latest_b[0..n].to_vec()) } else { die(mut a, "no saved sessions", []) }
+        if bawl.session.path_of(a, one[0], mut latest_b) is .Some(n) { resume_path = .Some(latest_b[0..n].to_vec()) } else { die(mut a, "no saved sessions", []) }
     }
     if resume_path is .Some(p) {
-        if awl.agents.busy_elsewhere(a, p) is .Some(o) {
+        if bawl.agents.busy_elsewhere(a, p) is .Some(o) {
             let what: [u8] = if o.kind == .bg { ", a background agent" } else { "" }
-            die(mut a, "that session is in use by another awl (pid {d}{s}); open awl and press ← to see it", [.I(o.pid.to_i64()), .S(what)])
+            die(mut a, "that session is in use by another bawl (pid {d}{s}); open bawl and press ← to see it", [.I(o.pid.to_i64()), .S(what)])
         }
-        let r = try awl.agent.resume_(mut a, p)
+        let r = try bawl.agent.resume_(mut a, p)
         let n: u64 = 0
         match r {
             .Ok(k) => { n = k },
             .Err(e) => {
-                // busy: locked by an awl that keeps no status file (awl -p)
-                if e.e == .Busy { die(mut a, "{s}", [.S(awl.session.busy_note(p))]) } else { die(mut a, "cannot read session {s}", [.S(p)]) }
+                // busy: locked by a bawl that keeps no status file (bawl -p)
+                if e.e == .Busy { die(mut a, "{s}", [.S(bawl.session.busy_note(p))]) } else { die(mut a, "cannot read session {s}", [.S(p)]) }
             },
         }
         if !a.ui.oneshot {
             let tb: [u8; 160] = [0; 160]
             let sb: Vec<u8> = Vec.filled(16384, 0)
-            let t = awl.agents.title_of(a.redact.on, p, mut tb, mut sb)
+            let t = bawl.agents.title_of(a.redact.on, p, mut tb, mut sb)
             let plural: [u8] = if n == 1 { "" } else { "s" }
-            awl.ui.note(mut a, "resumed {d} message{s} · {s}", [.U(n), .S(plural), .S(awl.fit.row(tb[t.a..t.b], 160))])
+            bawl.ui.note(mut a, "resumed {d} message{s} · {s}", [.U(n), .S(plural), .S(bawl.fit.row(tb[t.a..t.b], 160))])
         }
         let filled = a.session.filled
-        if filled > 0 { awl.ui.note(mut a, "{d} call(s) had no result (awl was stopped while they ran): the model is told they may have run in part", [.U(filled)]) }
+        if filled > 0 { bawl.ui.note(mut a, "{d} call(s) had no result (bawl was stopped while they ran): the model is told they may have run in part", [.U(filled)]) }
     } else {
         let meta = a.session.start_meta.clone()
-        awl.session.create(mut a, meta)
+        bawl.session.create(mut a, meta)
     }
 
     // With no session path its answers and messages would be read from files in the working directory, which
     // the model's commands can write.
     if x.bg && a.session.path.len() == 0 { die(mut a, "a background agent needs a session file: set HOME or XDG_STATE_HOME", []) }
-    awl.mcp.start(mut a)
+    bawl.mcp.start(mut a)
     let rc = run_prompt(mut a, x, root)
-    awl.mcp.stop(mut a) // servers never outlive awl (PDEATHSIG covers an exit without this)
-    awl.session.drop_view(mut a) // the view is a copy for this run; the session file stays
+    bawl.mcp.stop(mut a) // servers never outlive bawl (PDEATHSIG covers an exit without this)
+    bawl.session.drop_view(mut a) // the view is a copy for this run; the session file stays
     rc
 }
 
 /// The prompt of -p, --bg and --sub, or the TUI.
-priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os.Os } {
+priv fn run_prompt(mut a: bawl.app.App, x: Args, root: [u8]) -> u8 needs { bawl.os.Os } {
     let have_prompt = x.prompt.is_some()
     if have_prompt && !x.bg {
         let us = a.skills.untrusted
@@ -508,27 +515,27 @@ priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os
         let ua = a.skills.untrusted_agents
         if us + up + ua > 0 {
             let ob: [u8; 96] = [0; 96]
-            let on = awl.skills.off_text(mut ob, us, up, ua)
+            let on = bawl.skills.off_text(mut ob, us, up, ua)
             let nb: [u8; 192] = [0; 192]
-            let nn = awl.buf.buf_print(mut nb, "awl: {s} of this repository not loaded: the folder is not trusted (--trust loads them)\n", [.S(ob[0..on])]) ?? 0
-            awl.sys.show(.err, nb[0..nn])
+            let nn = bawl.buf.buf_print(mut nb, "bawl: {s} of this repository not loaded: the folder is not trusted (--trust loads them)\n", [.S(ob[0..on])]) ?? 0
+            bawl.sys.show(.err, nb[0..nn])
         }
-        let notes = awl.skills.notes(a)
-        if notes.len() > 0 { awl.sys.show(.err, notes) }
+        let notes = bawl.skills.notes(a)
+        if notes.len() > 0 { bawl.sys.show(.err, notes) }
     }
     // `-p "/review"` or `-p "/skill:NAME args"` expands as at the TUI's prompt, in a background
     // agent too; other text, /etc/hosts included, goes as typed. An unknown skill is exit 2 with
     // no request.
-    let ex = awl.buf.Buf.init(8 << 20)
-    let desc = awl.buf.Buf.init(4096)
+    let ex = bawl.buf.Buf.init(8 << 20)
+    let desc = bawl.buf.Buf.init(4096)
     let p: Vec<u8> = x.prompt.clone() ?? []
     let expanded = false
     if p.len() > 1 && p[0] == '/' {
-        let r = try awl.prompts.expand_line(a, root, p, mut ex, mut desc)
+        let r = try bawl.prompts.expand_line(a, root, p, mut ex, mut desc)
         match r {
             .Ok(k) => { expanded = k.is_some() },
             .Err(e) => {
-                let end = awl.bytes.index_of_scalar(p, ' ') ?? p.len()
+                let end = bawl.bytes.index_of_scalar(p, ' ') ?? p.len()
                 let why: [u8] = if e.e == .UnknownSkill { "no such skill" } else if e.e == .TooBig { "SKILL.md is 1 MiB or more" } else { "cannot read its SKILL.md" }
                 die(mut a, "{s}: {s}", [.S(p[0..end]), .S(why)])
             },
@@ -540,33 +547,33 @@ priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os
     if x.bg { return background(mut a, sent) }
     if have_prompt {
         let rc = one_shot(mut a, x.json, sent)
-        awl.agents.end(mut a) // a subagent's status file goes when it does
+        bawl.agents.end(mut a) // a subagent's status file goes when it does
         return rc
     }
-    let rc = awl.tui.repl(mut a)
-    awl.session.close(mut a) // a TUI's status file goes with it
+    let rc = bawl.tui.repl(mut a)
+    bawl.session.close(mut a) // a TUI's status file goes with it
     rc
 }
 
-priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.os.Os } {
-    let t0 = awl.sys.now_ns()
-    awl.agent.user(mut a, sent)
-    let o = awl.agent.run(mut a)
-    awl.tools.stop_bg_all(mut a) // a run at its limit does not wait for them; what they used is in its count
+priv fn one_shot(mut a: bawl.app.App, json: bool, sent: [u8]) -> u8 needs { bawl.os.Os } {
+    let t0 = bawl.sys.now_ns()
+    bawl.agent.user(mut a, sent)
+    let o = bawl.agent.run(mut a)
+    bawl.tools.stop_bg_all(mut a) // a run at its limit does not wait for them; what they used is in its count
     if json { json_result(a, o, t0) }
     if a.tools.subagent && !json { // the parent's tool result
-        let last: Vec<u8> = awl.agent.last_text(a.agent).to_vec()
-        awl.sys.give(awl.sys.stdout, match o {
+        let last: Vec<u8> = bawl.agent.last_text(a.agent).to_vec()
+        bawl.sys.give(bawl.sys.stdout, match o {
             .done => last[0..], // empty: the parent says it ended without an answer
-            .max_steps => awl.bytes.b("the subagent reached its step limit (AWL_MAX_STEPS) before it answered"),
-            .deadline => if last.len() > 0 { last[0..] } else { awl.bytes.b("the subagent stopped at its deadline (AWL_DEADLINE) before it answered") },
-            .budget => if last.len() > 0 { last[0..] } else { awl.bytes.b("the subagent stopped at its token budget (AWL_BUDGET_TOKENS) before it answered") },
-            .cancelled => awl.bytes.b("the subagent was stopped"),
-            .failed => awl.summary.last_error(a),
+            .max_steps => bawl.bytes.b("the subagent reached its step limit (BAWL_MAX_STEPS) before it answered"),
+            .deadline => if last.len() > 0 { last[0..] } else { bawl.bytes.b("the subagent stopped at its deadline (BAWL_DEADLINE) before it answered") },
+            .budget => if last.len() > 0 { last[0..] } else { bawl.bytes.b("the subagent stopped at its token budget (BAWL_BUDGET_TOKENS) before it answered") },
+            .cancelled => bawl.bytes.b("the subagent was stopped"),
+            .failed => bawl.summary.last_error(a),
         })
     }
     let rc: u8 = match o { .done => 0, .cancelled => 130, _ => 1 }
-    let status: awl.summary.Status = match o {
+    let status: bawl.summary.Status = match o {
         .done => .done,
         .cancelled => .cancelled,
         .failed => .error_,
@@ -574,9 +581,9 @@ priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.o
         .deadline => .deadline,
         .budget => .budget,
     }
-    awl.summary.write(a, status, rc, a.session.path, a.tools.files_changed.items, version_line)
-    if awl.sys.getenv(a, "AWL_RSS").is_some() { // budget probe: peak RSS of this process
-        awl.sys.show(.err, awl.buf.format("peak_rss_kb {d}\n", [.U(awl.sys.peak_rss_kb())]))
+    bawl.summary.write(a, status, rc, a.session.path, a.tools.files_changed.items, version_line)
+    if bawl.sys.getenv(a, "BAWL_RSS").is_some() { // budget probe: peak RSS of this process
+        bawl.sys.show(.err, bawl.buf.format("peak_rss_kb {d}\n", [.U(bawl.sys.peak_rss_kb())]))
     }
     rc
 }
@@ -585,96 +592,96 @@ priv const U32: u64 = 4294967295
 priv const U64: u64 = 18446744073709551615
 
 /// A setting, owned: it may be held across calls that take `mut a`.
-priv fn env(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
-    if awl.sys.getenv(a, name) is .Some(v) { return .Some(v.to_vec()) }
+priv fn env(a: bawl.app.App, name: [u8]) -> Option<Vec<u8>> {
+    if bawl.sys.getenv(a, name) is .Some(v) { return .Some(v.to_vec()) }
     return .None
 }
 
 // A numeric setting: unset gives `default`; anything but a whole number
 // (or one over `max`, the largest value of its type) is exit 2 through `die`.
-priv fn num(mut a: awl.app.App, name: [u8], max: u64, default: u64) -> u64 needs { awl.os.Os } {
+priv fn num(mut a: bawl.app.App, name: [u8], max: u64, default: u64) -> u64 needs { bawl.os.Os } {
     let s = env(a, name) ?? return default
-    let r = try awl.bytes.parse_uint(s, 10, max)
+    let r = try bawl.bytes.parse_uint(s, 10, max)
     match r {
         .Ok(v) => v,
-        .Err(_) => die_as(mut a, awl.bytes.concat([name, " must be a whole number, not \"{s}\""]), [.S(s)]),
+        .Err(_) => die_as(mut a, bawl.bytes.concat([name, " must be a whole number, not \"{s}\""]), [.S(s)]),
     }
 }
 
 // AdvisorSettings' local `getenv`: a blank value is unset. An owner.
-priv fn advisor_getenv(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
-    let v = awl.sys.getenv(a, name) ?? return .None
-    if awl.bytes.trim(v, " \t").len() == 0 { return .None }
+priv fn advisor_getenv(a: bawl.app.App, name: [u8]) -> Option<Vec<u8>> {
+    let v = bawl.sys.getenv(a, name) ?? return .None
+    if bawl.bytes.trim(v, " \t").len() == 0 { return .None }
     return .Some(v.to_vec())
 }
 
-/// AWL_ADVISOR*: the model (or headless command) the advisor tool asks; checked at start, as AWL_MODE is.
-// Writes a.tools.advisor; awl.http.parse_url writes a.http.
-priv fn advisor_settings(mut a: awl.app.App) needs { awl.os.Os } {
-    a.tools.advisor.model = advisor_getenv(a, "AWL_ADVISOR")
-    a.tools.advisor.cmd = advisor_getenv(a, "AWL_ADVISOR_CMD")
-    a.tools.advisor.server = awl.agents.Server { url: advisor_getenv(a, "AWL_ADVISOR_URL"), key: advisor_getenv(a, "AWL_ADVISOR_KEY"), key_cmd: advisor_getenv(a, "AWL_ADVISOR_KEY_CMD") }
-    a.tools.advisor.max = num(mut a, "AWL_ADVISOR_MAX", U64, 3)
+/// BAWL_ADVISOR*: the model (or headless command) the advisor tool asks; checked at start, as BAWL_MODE is.
+// Writes a.tools.advisor; bawl.http.parse_url writes a.http.
+priv fn advisor_settings(mut a: bawl.app.App) needs { bawl.os.Os } {
+    a.tools.advisor.model = advisor_getenv(a, "BAWL_ADVISOR")
+    a.tools.advisor.cmd = advisor_getenv(a, "BAWL_ADVISOR_CMD")
+    a.tools.advisor.server = bawl.agents.Server { url: advisor_getenv(a, "BAWL_ADVISOR_URL"), key: advisor_getenv(a, "BAWL_ADVISOR_KEY"), key_cmd: advisor_getenv(a, "BAWL_ADVISOR_KEY_CMD") }
+    a.tools.advisor.max = num(mut a, "BAWL_ADVISOR_MAX", U64, 3)
     let u = a.tools.advisor.server.url.clone() ?? return
-    if a.tools.advisor.model.is_none() { die(mut a, "AWL_ADVISOR_URL needs AWL_ADVISOR, the advisor's model", []) }
-    let r = try awl.http.parse_url(mut a, u)
-    if r.is_err() { die(mut a, "AWL_ADVISOR_URL must look like http://127.0.0.1:12434 or https://host/prefix", []) }
+    if a.tools.advisor.model.is_none() { die(mut a, "BAWL_ADVISOR_URL needs BAWL_ADVISOR, the advisor's model", []) }
+    let r = try bawl.http.parse_url(mut a, u)
+    if r.is_err() { die(mut a, "BAWL_ADVISOR_URL must look like http://127.0.0.1:12434 or https://host/prefix", []) }
 }
 
 // Noreturn: ui.err, summary.write(.error_, 2, ..), exit 2.
-priv fn die(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
-    awl.ui.err(mut a, f, args)
-    awl.summary.write(a, .error_, 2, a.session.path, a.tools.files_changed.items, version_line)
-    awl.sys.exit(2)
+priv fn die(mut a: bawl.app.App, f: [u8], args: [bawl.buf.Arg]) needs { bawl.os.Os } {
+    bawl.ui.err(mut a, f, args)
+    bawl.summary.write(a, .error_, 2, a.session.path, a.tools.files_changed.items, version_line)
+    bawl.sys.exit(2)
 }
 
 // `die` in expression position.
-priv fn die_as<T>(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) -> T needs { awl.os.Os } {
+priv fn die_as<T>(mut a: bawl.app.App, f: [u8], args: [bawl.buf.Arg]) -> T needs { bawl.os.Os } {
     die(mut a, f, args)
-    awl.sys.exit_as(2)
+    bawl.sys.exit_as(2)
 }
 
 /// Whether the project's AGENTS.md, skills and prompt files load (skills.project_trusted): --trust,
 /// the root's line in the trust file, or, when `ask`, a yes to the question asked here before the
 /// TUI starts.
-priv fn trust_project(mut a: awl.app.App, root: [u8], cwd: [u8], flag: bool, ask: bool) needs { awl.os.Os } {
+priv fn trust_project(mut a: bawl.app.App, root: [u8], cwd: [u8], flag: bool, ask: bool) needs { bawl.os.Os } {
     if flag {
         a.skills.project_trusted = true
         return
     }
-    let na = awl.agent.project_agents_files(a, root, cwd)
+    let na = bawl.agent.project_agents_files(a, root, cwd)
     let rb: [u8; 4200] = [0; 4200]
-    let sn = awl.buf.buf_print(mut rb, "{s}/.agents/skills", [.S(root)]) ?? return
-    let some = na > 0 || awl.sys.exists(rb[0..sn])
+    let sn = bawl.buf.buf_print(mut rb, "{s}/.agents/skills", [.S(root)]) ?? return
+    let some = na > 0 || bawl.sys.exists(rb[0..sn])
     if !some {
-        let pn = awl.buf.buf_print(mut rb, "{s}/.agents/prompts", [.S(root)]) ?? return
-        some = awl.sys.exists(rb[0..pn])
+        let pn = bawl.buf.buf_print(mut rb, "{s}/.agents/prompts", [.S(root)]) ?? return
+        some = bawl.sys.exists(rb[0..pn])
     }
     if some { trust_existing(mut a, root, na, ask) }
 }
 
-priv fn trust_existing(mut a: awl.app.App, root: [u8], na: u64, ask: bool) needs { awl.os.Os } {
+priv fn trust_existing(mut a: bawl.app.App, root: [u8], na: u64, ask: bool) needs { bawl.os.Os } {
     let rb: [u8; 4200] = [0; 4200]
     let pb: [u8; 4200] = [0; 4200]
-    let sn = awl.buf.buf_print(mut rb, "{s}/.agents/skills", [.S(root)]) ?? return
-    let rn = awl.buf.buf_print(mut pb, "{s}/.agents/prompts", [.S(root)]) ?? return
-    if awl.sys.getenv_in(a.sys.envp, "HOME") is .Some(h) {
-        if awl.bytes.eql(awl.bytes.trim_right(h, "/"), root) { // the home folder: these are yours
+    let sn = bawl.buf.buf_print(mut rb, "{s}/.agents/skills", [.S(root)]) ?? return
+    let rn = bawl.buf.buf_print(mut pb, "{s}/.agents/prompts", [.S(root)]) ?? return
+    if bawl.sys.getenv_in(a.sys.envp, "HOME") is .Some(h) {
+        if bawl.bytes.eql(bawl.bytes.trim_right(h, "/"), root) { // the home folder: these are yours
             a.skills.project_trusted = true
             return
         }
     }
     let tb: [u8; 4200] = [0; 4200]
-    let tn = awl.skills.trust_path(a, mut tb)
+    let tn = bawl.skills.trust_path(a, mut tb)
     let tp = tb[0..tn]
-    if awl.sandbox.trust_open(a) {
-        if awl.sys.exists(tp) { awl.ui.note(mut a, "{s} not used: the model's commands can write there, so what it trusts may not be your choice (docs/safety.md)", [.S(tp)]) }
+    if bawl.sandbox.trust_open(a) {
+        if bawl.sys.exists(tp) { bawl.ui.note(mut a, "{s} not used: the model's commands can write there, so what it trusts may not be your choice (docs/safety.md)", [.S(tp)]) }
     } else {
-        a.skills.project_trusted = awl.skills.trusted_in(mut a, tp, root)
+        a.skills.project_trusted = bawl.skills.trusted_in(mut a, tp, root)
     }
     if a.skills.project_trusted { return }
-    let n = awl.skills.count(mut a, rb[0..sn])
-    let np = awl.prompts.count(pb[0..rn])
+    let n = bawl.skills.count(mut a, rb[0..sn])
+    let np = bawl.prompts.count(pb[0..rn])
     if n + np + na > 0 && ask { a.skills.project_trusted = ask_trust(root, n, np, na, tp) }
     if !a.skills.project_trusted {
         a.skills.untrusted = n
@@ -687,38 +694,38 @@ priv fn trust_existing(mut a: awl.app.App, root: [u8], na: u64, ask: bool) needs
 /// `trust_path`; this run only when `root` holds a line break), anything else no. Before the TUI takes the terminal, so a plain
 /// line read.
 // No state.
-priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> bool needs { awl.os.Os } {
+priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> bool needs { bawl.os.Os } {
     let c1: [u8; 4200] = [0; 4200]
     let ob: [u8; 96] = [0; 96]
     let qb: [u8; 9000] = [0; 9000]
     // the trust file is one root a line: a path with a line break would trust another folder
-    let keep = awl.bytes.index_of_any(root, "\r\n").is_none()
-    let cn = awl.skills.clean(mut c1, root)
-    let on = awl.skills.off_text(mut ob, n, np, na)
+    let keep = bawl.bytes.index_of_any(root, "\r\n").is_none()
+    let cn = bawl.skills.clean(mut c1, root)
+    let on = bawl.skills.off_text(mut ob, n, np, na)
     let always: [u8] = if keep { "a: always for " } else { "a: this time only, a path with a line break is not kept" }
-    let which: [u8] = if keep { c1[0..cn] } else { awl.bytes.b("") }
-    let qn = awl.buf.buf_print(mut qb, "{s} has {s} written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · {s}{s} · n: no (Enter) ", [.S(c1[0..cn]), .S(ob[0..on]), .S(always), .S(which)]) ?? return false
-    awl.sys.show(.out, qb[0..qn])
+    let which: [u8] = if keep { c1[0..cn] } else { bawl.bytes.b("") }
+    let qn = bawl.buf.buf_print(mut qb, "{s} has {s} written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · {s}{s} · n: no (Enter) ", [.S(c1[0..cn]), .S(ob[0..on]), .S(always), .S(which)]) ?? return false
+    bawl.sys.show(.out, qb[0..qn])
     let ab: [u8; 64] = [0; 64]
-    let got = awl.sys.read(awl.sys.stdin, mut ab) ?? 0
-    let said = awl.bytes.trim(ab[0..got], " \t\r\n")
+    let got = bawl.sys.read(bawl.sys.stdin, mut ab) ?? 0
+    let said = bawl.bytes.trim(ab[0..got], " \t\r\n")
     if said.len() == 0 || (said[0] != 'y' && said[0] != 'Y' && said[0] != 'a' && said[0] != 'A') { return false }
     if (said[0] == 'a' || said[0] == 'A') && keep && trust_path.len() > 0 {
-        // ~/.config, then ~/.config/awl: an existing folder is fine
-        let awl_dir = awl.bytes.dirname(trust_path) ?? return true
-        if awl.bytes.dirname(awl_dir) is .Some(cfg) { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(cfg), 493) }
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl_dir), 493)
-        let fd = awl.sys.open(trust_path, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 420) ?? return true
-        defer awl.sys.close(fd)
+        // ~/.config, then ~/.config/bawl: an existing folder is fine
+        let bawl_dir = bawl.bytes.dirname(trust_path) ?? return true
+        if bawl.bytes.dirname(bawl_dir) is .Some(cfg) { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(cfg), 493) }
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl_dir), 493)
+        let fd = bawl.sys.open(trust_path, bawl.os.O_RDWR | bawl.os.O_CREAT | bawl.os.O_APPEND | bawl.os.O_CLOEXEC, 420) ?? return true
+        defer bawl.sys.close(fd)
         // a last line with no newline (a hand edit) would join this root into one line naming
         // neither folder
-        let size = awl.os.L.lseek(fd, 0, awl.os.SEEK_END)
+        let size = bawl.os.L.lseek(fd, 0, bawl.os.SEEK_END)
         let last: [u8; 1] = ['\n']
-        if size > 0 { let _ = awl.os.L.pread(fd, mut last, size - 1) }
+        if size > 0 { let _ = bawl.os.L.pread(fd, mut last, size - 1) }
         let lb: [u8; 4200] = [0; 4200]
         let nl: [u8] = if last[0] == '\n' { "" } else { "\n" }
-        let ln = awl.buf.buf_print(mut lb, "{s}{s}\n", [.S(nl), .S(root)]) ?? return true
-        awl.sys.give(fd, lb[0..ln])
+        let ln = bawl.buf.buf_print(mut lb, "{s}{s}\n", [.S(nl), .S(root)]) ?? return true
+        bawl.sys.give(fd, lb[0..ln])
     }
     true
 }
@@ -726,116 +733,115 @@ priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> boo
 /// --bg: a background agent. Messages sent to it meanwhile (its inbox) run as follow-ups;
 /// questions wait for an answer from the dashboard; SIGINT stops it.
 // Sets a.tools.ask = .AgentsBgAsk, a.agent.steer = .AgentsBgSteer.
-priv fn background(mut a: awl.app.App, prompt: [u8]) -> u8 needs { awl.os.Os } {
+priv fn background(mut a: bawl.app.App, prompt: [u8]) -> u8 needs { bawl.os.Os } {
     a.tools.ask = .AgentsBgAsk
     a.agent.steer = .AgentsBgSteer
-    awl.agent.user(mut a, prompt)
-    let o = awl.agent.run(mut a)
+    bawl.agent.user(mut a, prompt)
+    let o = bawl.agent.run(mut a)
     while o == .done {
-        let more = awl.agents.bg_steer(mut a) ?? break
-        awl.agent.user(mut a, more)
-        o = awl.agent.run(mut a)
+        let more = bawl.agents.bg_steer(mut a) ?? break
+        bawl.agent.user(mut a, more)
+        o = bawl.agent.run(mut a)
     }
-    let end: awl.agents.RunState = match o { .done => .done, .cancelled => .stopped, .deadline => .timed_out, _ => .failed }
-    awl.agents.set(mut a, end)
-    awl.agents.bg_ended(a, end)
-    awl.session.close(mut a)
+    let end: bawl.agents.RunState = match o { .done => .done, .cancelled => .stopped, .deadline => .timed_out, _ => .failed }
+    bawl.agents.set(mut a, end)
+    bawl.agents.bg_ended(a, end)
+    bawl.session.close(mut a)
     match o { .done => 0, .cancelled => 130, _ => 1 }
 }
 
 /// --output-format json: the result object, one line on stdout (the reply was not printed).
 // Reads a.ui.reply, a.session.path, a.agent, a.summary.
-priv fn json_result(a: awl.app.App, o: awl.agent.Outcome, t0: u64) needs { awl.os.Os } {
-    let w = awl.buf.Buf.init(a.ui.reply.len() * 6 + 8192)
+priv fn json_result(a: bawl.app.App, o: bawl.agent.Outcome, t0: u64) needs { bawl.os.Os } {
+    let w = bawl.buf.Buf.init(a.ui.reply.len() * 6 + 8192)
     w.add("{\"conversation_id\":")
-    awl.buf.str_(mut w, a.session.path)
+    bawl.buf.str_(mut w, a.session.path)
     w.add(",\"status\":")
-    awl.buf.str_(mut w, match o { .done => "SUCCESS", .cancelled => "CANCELLED", _ => "ERROR" })
+    bawl.buf.str_(mut w, match o { .done => "SUCCESS", .cancelled => "CANCELLED", _ => "ERROR" })
     w.add(",\"response\":")
-    awl.buf.str_(mut w, a.ui.reply.items())
+    bawl.buf.str_(mut w, a.ui.reply.items())
     if o != .done {
         w.add(",\"error\":")
         if o == .max_steps {
-            awl.buf.str_(mut w, "the step limit was reached (AWL_MAX_STEPS)")
+            bawl.buf.str_(mut w, "the step limit was reached (BAWL_MAX_STEPS)")
         } else if o == .deadline {
-            awl.buf.str_(mut w, "the run's deadline was reached (AWL_DEADLINE)")
+            bawl.buf.str_(mut w, "the run's deadline was reached (BAWL_DEADLINE)")
         } else if o == .budget {
-            awl.buf.str_(mut w, "the run's token budget was reached (AWL_BUDGET_TOKENS)")
+            bawl.buf.str_(mut w, "the run's token budget was reached (BAWL_BUDGET_TOKENS)")
         } else {
-            awl.buf.str_(mut w, awl.summary.last_error(a))
+            bawl.buf.str_(mut w, bawl.summary.last_error(a))
         }
     }
-    let ms = (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms
+    let ms = (bawl.sys.now_ns() - t0) / bawl.sys.ns_per_ms
     w.print(",\"duration_seconds\":{d}.{d:0>2},\"num_turns\":1,\"usage\":{{\"input_tokens\":{d},\"output_tokens\":{d},\"total_tokens\":{d}}}", [
         .U(ms / 1000), .U(ms % 1000 / 10), .U(a.agent.tokens_in), .U(a.agent.tokens_out), .U(a.agent.tokens_in.wrapping_add(a.agent.tokens_out)),
     ])
-    if a.agent.budget_tokens > 0 { w.print(",\"budget\":{{\"limit_tokens\":{d},\"used_tokens\":{d}}}", [.U(a.agent.budget_tokens), .U(awl.agent.budget_used(a))]) }
+    if a.agent.budget_tokens > 0 { w.print(",\"budget\":{{\"limit_tokens\":{d},\"used_tokens\":{d}}}", [.U(a.agent.budget_tokens), .U(bawl.agent.budget_used(a))]) }
     w.add("}\n")
-    awl.sys.give(awl.sys.stdout, w.items())
+    bawl.sys.give(bawl.sys.stdout, w.items())
 }
 
-/// awl -p, AWL_SANDBOX unset, in a mode that runs commands: where the sandbox cannot run them, stop
-/// before the first request (exit 2) rather than spend the run on refused commands. awl never runs
-/// them unsandboxed on its own: AWL_SANDBOX=off is the person's choice (docs/safety.md, "Running awl
-/// in a benchmark or CI container"), and AWL_SANDBOX=on keeps the run going with commands refused.
-/// After the model is picked: a run with no model at AWL_URL says that first.
+/// bawl -p, BAWL_SANDBOX unset, in a mode that runs commands: where the sandbox cannot run them, stop
+/// before the first request (exit 2) rather than spend the run on refused commands. bawl never runs
+/// them unsandboxed on its own: BAWL_SANDBOX=off is the person's choice (docs/safety.md, "Running bawl
+/// in a benchmark or CI container"), and BAWL_SANDBOX=on keeps the run going with commands refused.
+/// After the model is picked: a run with no model at BAWL_URL says that first.
 // Returns only when the run may go on; else exit 2.
-priv fn sandbox_gate(mut a: awl.app.App, json: bool) needs { awl.os.Os } {
-    let locked = awl.sandbox.unlockable(a)
+priv fn sandbox_gate(mut a: bawl.app.App, json: bool) needs { bawl.os.Os } {
+    let locked = bawl.sandbox.unlockable(a)
     if locked is .Some(why) {
-        awl.ui.err(mut a, "awl -p stopped before its first request: {s}", [.S(why)])
+        bawl.ui.err(mut a, "bawl -p stopped before its first request: {s}", [.S(why)])
     } else if a.tools.mode != .auto && a.tools.mode != .full && a.tools.mode != .plan {
         return // the others refuse every command under -p
     } else {
-        let why = awl.sandbox.unusable(mut a) ?? return
-        awl.ui.err(mut a, "awl -p stopped before its first request: {s}, so each command would be refused. Ways on (docs/safety.md, \"Running awl in a benchmark or CI container\"): AWL_SANDBOX=off in a throwaway container or VM made only for this run (commands run without awl's sandbox), AWL_SANDBOX=docker (commands run in a Docker container), or AWL_SANDBOX=on (the run goes on, commands refused)", [.S(why)])
+        let why = bawl.sandbox.unusable(mut a) ?? return
+        bawl.ui.err(mut a, "bawl -p stopped before its first request: {s}, so each command would be refused. Ways on (docs/safety.md, \"Running bawl in a benchmark or CI container\"): BAWL_SANDBOX=off in a throwaway container or VM made only for this run (commands run without bawl's sandbox), BAWL_SANDBOX=docker (commands run in a Docker container), or BAWL_SANDBOX=on (the run goes on, commands refused)", [.S(why)])
     }
-    if json { json_result(a, .failed, awl.sys.now_ns()) }
-    awl.summary.write(a, .error_, 2, a.session.path, a.tools.files_changed.items, version_line)
-    awl.session.drop_view(mut a)
-    awl.sys.exit(2)
+    if json { json_result(a, .failed, bawl.sys.now_ns()) }
+    bawl.summary.write(a, .error_, 2, a.session.path, a.tools.files_changed.items, version_line)
+    bawl.session.drop_view(mut a)
+    bawl.sys.exit(2)
 }
 
 // Noreturn (it ends in `die`).
-priv fn no_model(mut a: awl.app.App, no_server: bool) needs { awl.os.Os } {
+priv fn no_model(mut a: bawl.app.App, no_server: bool) needs { bawl.os.Os } {
     let host = a.agent.cfg.url.host.clone()
     let pb: [u8; 512] = [0; 512]
-    let pn = awl.buf.buf_print(mut pb, "{s}/.local/share/omarchy", [.S(awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.bytes.b(""))]) ?? 0
-    let local = awl.sys.exists("/usr/share/omarchy") || awl.sys.exists(pb[0..pn])
+    let pn = bawl.buf.buf_print(mut pb, "{s}/.local/share/omarchy", [.S(bawl.sys.getenv_in(a.sys.envp, "HOME") ?? bawl.bytes.b(""))]) ?? 0
+    let local = bawl.sys.exists("/usr/share/omarchy") || bawl.sys.exists(pb[0..pn])
     if no_server {
         let begin: [u8] = if local { "Start a model in Omarchy Local AI" } else { "Start one" }
-        die(mut a, "no model server at {s}. {s}, or say where yours is:\n  export AWL_URL=http://127.0.0.1:8080", [.S(host), .S(begin)])
+        die(mut a, "no model server at {s}. {s}, or say where yours is:\n  export BAWL_URL=http://127.0.0.1:8080", [.S(host), .S(begin)])
     }
     let kind: [u8] = if a.llm.last_status == 200 { "" } else { " (is it a model server?)" }
-    die(mut a, "the server at {s} answers but lists no model{s}. Load one there, or name it:\n  export AWL_MODEL=NAME", [.S(host), .S(kind)])
+    die(mut a, "the server at {s} answers but lists no model{s}. Load one there, or name it:\n  export BAWL_MODEL=NAME", [.S(host), .S(kind)])
 }
 
 /// Omarchy Local AI keeps its gateway key here.
-// Into `buf`; the length.
-priv fn gateway_key(a: awl.app.App, mut buf: [u8]) -> Option<u64> needs { awl.os.Os } {
-    let home = awl.sys.getenv_in(a.sys.envp, "HOME") ?? return .None
+priv fn gateway_key(a: bawl.app.App, mut buf: [u8]) -> Option<u64> needs { bawl.os.Os } {
+    let home = bawl.sys.getenv_in(a.sys.envp, "HOME") ?? return .None
     let pb: [u8; 512] = [0; 512]
-    let pn = awl.buf.buf_print(mut pb, "{s}/.local/state/omarchy/local-ai/gateway.key", [.S(home)]) ?? return .None
-    let n = awl.sys.read_file(pb[0..pn], mut buf) ?? return .None
-    let k: Vec<u8> = awl.bytes.trim(buf[0..n], " \r\n\t").to_vec()
+    let pn = bawl.buf.buf_print(mut pb, "{s}/.local/state/omarchy/local-ai/gateway.key", [.S(home)]) ?? return .None
+    let n = bawl.sys.read_file(pb[0..pn], mut buf) ?? return .None
+    let k: Vec<u8> = bawl.bytes.trim(buf[0..n], " \r\n\t").to_vec()
     if k.len() == 0 { return .None }
-    awl.bytes.copy(mut buf[0..k.len()], k)
+    bawl.bytes.copy(mut buf[0..k.len()], k)
     return .Some(k.len())
 }
 
-// Hook targets (awl.hooks).
+// Hook targets (bawl.hooks).
 
-// session.on_lost (awl.hooks.SessionLost.MainNotSaved).
-pub fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
+// session.on_lost (bawl.hooks.SessionLost.MainNotSaved).
+pub fn not_saved(mut a: bawl.app.App) needs { bawl.os.Os } {
     let p: Vec<u8> = if a.session.path.len() > 0 { a.session.path.clone() } else { b"a session file (no HOME)".to_vec() }
-    awl.ui.note(mut a, "this conversation is not being saved: awl cannot write {s} (no permission, or the disk is full); awl log and -c will not have it", [.S(p)])
+    bawl.ui.note(mut a, "this conversation is not being saved: bawl cannot write {s} (no permission, or the disk is full); bawl log and -c will not have it", [.S(p)])
 }
 
 // sys.settle while main waits for the model server
-// (awl.hooks.Settle.MainSlowServer).
-pub fn slow_server(mut a: awl.app.App) needs { awl.os.Os } {
+// (bawl.hooks.Settle.MainSlowServer).
+pub fn slow_server(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.sys.settle_at = 0
-    awl.sys.show(.err, "waiting for the model server at ")
-    awl.sys.show(.err, a.agent.cfg.url.host)
-    awl.sys.show(.err, " (Ctrl-C stops)\n")
+    bawl.sys.show(.err, "waiting for the model server at ")
+    bawl.sys.show(.err, a.agent.cfg.url.host)
+    bawl.sys.show(.err, " (Ctrl-C stops)\n")
 }

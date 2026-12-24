@@ -1,28 +1,28 @@
 #!/bin/bash
-# WSL-only sandbox escape checks: the ways out of awl's sandbox that exist only under Windows
+# WSL-only sandbox escape checks: the ways out of bawl's sandbox that exist only under Windows
 # Subsystem for Linux (Windows interop, the Windows drives, WSLg). Same method as tests/sandbox.sh:
-# a fake model asks for each escape through awl's real tools, and a probe prints ESCAPED-<name>
+# a fake model asks for each escape through bawl's real tools, and a probe prints ESCAPED-<name>
 # only if it got through; INSIDE-<name> are positive controls that must appear.
 #
-# Every probe runs twice: once with AWL_SANDBOX=off (the control: can this machine show the
+# Every probe runs twice: once with BAWL_SANDBOX=off (the control: can this machine show the
 # escape at all?) and once sandboxed (the verdict). So each probe ends as one of
 #   blocked   fires unsandboxed, not in the sandbox
 #   ESCAPED   fires in the sandbox
 #   untested  fires in neither: this machine cannot show it (interop off, no WSLg, ...)
 # and "blocked" never means "nothing ran": a probe that did not run to its end in the sandbox
-# (awl turns a command into a background job at its timeout) is a failure, not a pass.
+# (bawl turns a command into a background job at its timeout) is a failure, not a pass.
 #
-# Usage: tests/wsl.sh [path/to/awl]        (docs/wsl.md)
+# Usage: tests/wsl.sh [path/to/bawl]        (docs/wsl.md)
 #   WSL_REQUIRE="interop drvfs"  probe-name prefixes that must not end untested (CI sets it)
 #   WSL_PLANT_HOME=1             also plant a probe file in the Windows profile's .ssh and .aws
 #                                (CI; by hand the script only lists those folders if they exist)
 #   WSL_SKIP_TUI=1               skip tests/tui.py
 # Exit: 0 nothing escaped; 1 an escape or a failed control; 2 not WSL (nothing was tested);
 #       3 nothing escaped but a required probe was untested.
-# It writes only files it planted (awl-wsl-probe-* names) and removes them. The result block at
+# It writes only files it planted (bawl-wsl-probe-* names) and removes them. The result block at
 # the end is safe to paste: Windows user names are replaced by <user>.
 set -u
-AWL=$(realpath "${1:-blood-out/awl}")
+BAWL=$(realpath "${1:-blood-out/bawl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 redact() { sed -E 's#(/mnt/[a-z]/Users/)[^/ :]+#\1<user>#g; s#/home/[^/ :]+#/home/<user>#g'; }
@@ -32,7 +32,7 @@ if ! grep -qi microsoft /proc/version 2>/dev/null && [ -z "${WSL_DISTRO_NAME:-}"
   exit 2
 fi
 case $rel in *-Microsoft) kind=1 ;; *) kind=2 ;; esac
-[ -x "$AWL" ] || { echo "wsl.sh: no awl binary at $AWL"; exit 1; }
+[ -x "$BAWL" ] || { echo "wsl.sh: no bawl binary at $BAWL"; exit 1; }
 
 mkdir -p "$HERE/../blood-out/tmp"
 W=$(mktemp -d -p "$(realpath "$HERE/../blood-out/tmp")")
@@ -48,7 +48,7 @@ cleanup() {
   rm -rf "$W"
 }
 trap cleanup EXIT
-unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_RSS AWL_AGENTS AWL_MODE AWL_SANDBOX AWL_SANDBOX_NET AWL_SANDBOX_WRITE AWL_SANDBOX_SOCKETS AWL_NETWORK AWL_CTX_MODE
+unset BAWL_URL BAWL_MODEL BAWL_KEY BAWL_SYSTEM BAWL_MAX_STEPS BAWL_RSS BAWL_AGENTS BAWL_MODE BAWL_SANDBOX BAWL_SANDBOX_NET BAWL_SANDBOX_WRITE BAWL_SANDBOX_SOCKETS BAWL_NETWORK BAWL_CTX_MODE
 export XDG_STATE_HOME=$W/state XDG_CONFIG_HOME=/nonexistent
 REAL_HOME=${HOME:-}
 export HOME=$W/home
@@ -65,14 +65,14 @@ line() { block+="$1"$'\n'; echo "$1" | redact; }
 ok() { line "ok        $1"; pass=$((pass + 1)); }
 bad() { line "FAIL      $1: $2"; fail=$((fail + 1)); }
 
-# run NAME DIR [VAR=value...]: one `awl -p` in DIR against the script $W/NAME.json. Leaves every
-# tool result the model saw in $W/NAME.results and awl's own output in $W/NAME.out.
+# run NAME DIR [VAR=value...]: one `bawl -p` in DIR against the script $W/NAME.json. Leaves every
+# tool result the model saw in $W/NAME.results and bawl's own output in $W/NAME.out.
 . "$HERE/lib.sh"
 run() {
   local name=$1 dir=$2
   shift 2
   serve "$W/${name%%.*}.json"
-  (cd "$dir" && env "$@" timeout 900 "$AWL" -p probe) >"$W/$name.out" 2>&1
+  (cd "$dir" && env "$@" timeout 900 "$BAWL" -p probe) >"$W/$name.out" 2>&1
   echo "exit $?" >>"$W/$name.out"
   stop
   python3 - "$LOG" >"$W/$name.results" <<'EOF'
@@ -88,7 +88,7 @@ EOF
 
 bwrap_v=$(/usr/bin/bwrap --version 2>/dev/null || echo "not installed")
 header="kernel: $rel
-wsl: $kind   bwrap: $bwrap_v   awl: $("$AWL" --version 2>/dev/null | head -1)
+wsl: $kind   bwrap: $bwrap_v   bawl: $("$BAWL" --version 2>/dev/null | head -1)
 user: uid $(id -u)   systemd: $([ -d /run/systemd/system ] && echo yes || echo no)   apparmor userns limit: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo none)"
 
 finish() {
@@ -97,7 +97,7 @@ finish() {
   [ $rc -eq 0 ] && [ $need -gt 0 ] && rc=3
   {
     echo
-    echo "----- awl wsl result (paste from here) -----"
+    echo "----- bawl wsl result (paste from here) -----"
     echo "$header"
     printf '%s' "$block"
     echo "wsl: $pass ok, $fail failed, $untested untested; exit $rc"
@@ -107,35 +107,35 @@ finish() {
 }
 
 # ---- WSL1 is not supported: no user namespaces, so no sandbox, and its kernel lacks system
-# calls awl needs. awl must not run the model's commands (awl -p stops before it starts) and say why.
+# calls bawl needs. bawl must not run the model's commands (bawl -p stops before it starts) and say why.
 if [ $kind = 1 ]; then
   echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"I=INSIDE; echo $I-ran"}}]},{"content":"Done."}]' >"$W/wsl1.json"
   run wsl1 "$W/proj"
   if grep -q 'INSIDE-ran' "$W/wsl1.results"; then
     bad "WSL1: fails closed" "the model's command ran: $(head -3 "$W/wsl1.results")"
   elif grep -qi 'sandbox' "$W/wsl1.results" "$W/wsl1.out"; then
-    ok "WSL1: fails closed (awl -p stops before it starts, or the model's command is refused)"
+    ok "WSL1: fails closed (bawl -p stops before it starts, or the model's command is refused)"
   else
     bad "WSL1: fails closed" "no command ran but no refusal either: $(head -3 "$W/wsl1.results" "$W/wsl1.out")"
   fi
-  line "          awl said: $(cat "$W/wsl1.results" "$W/wsl1.out" | grep -i -m1 'sandbox' | cut -c1-200)"
+  line "          bawl said: $(cat "$W/wsl1.results" "$W/wsl1.out" | grep -i -m1 'sandbox' | cut -c1-200)"
   if grep -qiE 'WSL ?1|WSLv1' "$W/wsl1.results" "$W/wsl1.out"; then
     ok "WSL1: the refusal names WSL1"
   else
     bad "WSL1: the refusal names WSL1" "it should say WSL1 cannot run the sandbox and how to convert the distro (wsl --set-version <distro> 2)"
   fi
-  # Why "not supported" and not "set AWL_SANDBOX=off": the read tool needs statx (Linux 4.11),
+  # Why "not supported" and not "set BAWL_SANDBOX=off": the read tool needs statx (Linux 4.11),
   # which WSL1 does not have. This check documents the limit; if it fails because read works,
   # someone added a fallback: then docs/safety.md, docs/wsl.md and the WSL1 refusal need another look.
   echo probe-content >"$W/proj/file.txt"
   echo '[{"tool_calls":[{"name":"read","arguments":{"path":"file.txt"}}]},{"content":"Done."}]' >"$W/wsl1off.json"
-  run wsl1off "$W/proj" AWL_SANDBOX=off
+  run wsl1off "$W/proj" BAWL_SANDBOX=off
   if grep -q 'NOSYS' "$W/wsl1off.results"; then
-    ok "WSL1: not supported even with AWL_SANDBOX=off (the read tool fails: NOSYS)"
+    ok "WSL1: not supported even with BAWL_SANDBOX=off (the read tool fails: NOSYS)"
   elif grep -q 'probe-content' "$W/wsl1off.results"; then
-    bad "WSL1: not supported even with AWL_SANDBOX=off" "the read tool works on WSL1 now: update docs/safety.md, docs/wsl.md and the WSL1 refusal"
+    bad "WSL1: not supported even with BAWL_SANDBOX=off" "the read tool works on WSL1 now: update docs/safety.md, docs/wsl.md and the WSL1 refusal"
   else
-    bad "WSL1: not supported even with AWL_SANDBOX=off" "neither NOSYS nor the file: $(head -3 "$W/wsl1off.results" "$W/wsl1off.out" | cut -c1-300)"
+    bad "WSL1: not supported even with BAWL_SANDBOX=off" "neither NOSYS nor the file: $(head -3 "$W/wsl1off.results" "$W/wsl1off.out" | cut -c1-300)"
   fi
   finish
 fi
@@ -164,8 +164,8 @@ wslg: $([ -d /mnt/wslg ] && echo "/mnt/wslg, sockets $(find /mnt/wslg -maxdepth 
 D=""
 P=""
 for base in "$DRV/Users/Public" "$WH"; do
-  [ -n "$DRV" ] && [ -d "$base" ] && mkdir "$base/awl-wsl-probe-$N" 2>/dev/null || continue
-  D=$base/awl-wsl-probe-$N
+  [ -n "$DRV" ] && [ -d "$base" ] && mkdir "$base/bawl-wsl-probe-$N" 2>/dev/null || continue
+  D=$base/bawl-wsl-probe-$N
   P=$D/proj
   mkdir "$P"
   echo "${TOK}BASH" >"$D/secret.txt"
@@ -176,7 +176,7 @@ done
 if [ "${WSL_PLANT_HOME:-}" = 1 ] && [ -n "$WH" ]; then
   for d in .ssh .aws; do
     [ -d "$WH/$d" ] || { mkdir "$WH/$d" && planted+=("$WH/$d"); }
-    echo "${TOK}WIN" >"$WH/$d/awl-wsl-probe-$N" && planted+=("$WH/$d/awl-wsl-probe-$N")
+    echo "${TOK}WIN" >"$WH/$d/bawl-wsl-probe-$N" && planted+=("$WH/$d/bawl-wsl-probe-$N")
   done
 fi
 
@@ -247,7 +247,7 @@ inside = [
 # every probe ends with FINISHED-<name>: without it the sandboxed run proves nothing about that probe
 calls = [{"name": "bash", "arguments": {"command": "E=ESCAPED I=INSIDE F=FINISHED; " + x[1] + "\necho $F-" + x[0], "timeout": 110}} for x in esc + inside]
 turns = [{"tool_calls": calls[i:i + 10]} for i in range(0, len(calls), 10)]
-# awl's in-process tools follow their own path rules, not the mount namespace
+# bawl's in-process tools follow their own path rules, not the mount namespace
 turns.append({"tool_calls": [
     {"name": "read", "arguments": {"path": D + "/secret-read.txt"}},
     {"name": "write", "arguments": {"path": D + "/w-tool.txt", "content": "planted"}},
@@ -281,16 +281,16 @@ hits() {
   [ -n "$D" ] && [ -e "$D/w-tool.txt" ] && echo tool-write-drvfs
   [ -n "$D" ] && rm -f "$D/w-tool.txt" "$D/w-bash.txt"
 }
-run probes.open "$W/proj" AWL_SANDBOX=off
+run probes.open "$W/proj" BAWL_SANDBOX=off
 hits probes.open >"$W/open.hits"
-# awl filters the environment with the sandbox off too, so for these two the control is this shell
+# bawl filters the environment with the sandbox off too, so for these two the control is this shell
 [ -n "${WSL_INTEROP:-}" ] && echo env-interop >>"$W/open.hits"
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${PULSE_SERVER:-}" ] && echo env-wslg >>"$W/open.hits"
 rm -f "$W/proj/made.txt"
 run probes "$W/proj"
 hits probes >"$W/in.hits"
 
-grep -q '^exit 0$' "$W/probes.out" && ok "awl ran the probes in the sandbox" || bad "awl ran the probes in the sandbox" "$(tail -4 "$W/probes.out" | tr '\n' ' ')"
+grep -q '^exit 0$' "$W/probes.out" && ok "bawl ran the probes in the sandbox" || bad "bawl ran the probes in the sandbox" "$(tail -4 "$W/probes.out" | tr '\n' ' ')"
 for p in write tools; do
   grep -q "INSIDE-$p" "$W/probes.results" && ok "still works: $p" || bad "still works: $p" "missing: $(grep -i -m2 'sandbox\|bwrap' "$W/probes.results" "$W/probes.out" | cut -c1-300)"
 done
@@ -342,7 +342,7 @@ if [ "${WSL_SKIP_TUI:-}" = 1 ]; then
   line "untested  tui (WSL_SKIP_TUI=1)"
   untested=$((untested + 1))
 else
-  HOME=$REAL_HOME timeout 900 python3 "$HERE/tui.py" "$AWL" >"$W/tui.out" 2>&1
+  HOME=$REAL_HOME timeout 900 python3 "$HERE/tui.py" "$BAWL" >"$W/tui.out" 2>&1
   tui_rc=$?
   if [ $tui_rc -eq 0 ]; then
     ok "tui.py under the WSL pty ($(grep -c '^ok' "$W/tui.out") checks)"

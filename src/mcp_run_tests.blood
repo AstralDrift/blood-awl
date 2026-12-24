@@ -1,9 +1,9 @@
 /// Tests of src/mcp_run.blood. Servers that die, flood, hang and page their tools, and /mcp's text:
 /// src/mcp_golden_tests.blood.
-namespace awl.mcp
+namespace bawl.mcp
 
 /// A server of the tests: its name and fds, pushed; its index.
-priv fn fake(mut a: awl.app.App, name: [u8], to: i32, from: i32, state: ServerState) -> u64 {
+priv fn fake(mut a: bawl.app.App, name: [u8], to: i32, from: i32, state: ServerState) -> u64 {
     let s = Server.init()
     s.name = name.to_vec()
     s.to = to
@@ -14,89 +14,89 @@ priv fn fake(mut a: awl.app.App, name: [u8], to: i32, from: i32, state: ServerSt
 }
 
 /// The error of a call that must fail (.Sys: it did not).
-priv fn err_of(mut a: awl.app.App, si: u64, id: u32, deadline: u64) -> awl.err.E needs { awl.os.Os } {
+priv fn err_of(mut a: bawl.app.App, si: u64, id: u32, deadline: u64) -> bawl.err.E needs { bawl.os.Os } {
     let r = try answer(mut a, si, id, deadline)
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
-priv fn send_err(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) -> awl.err.E needs { awl.os.Os } {
+priv fn send_err(mut a: bawl.app.App, si: u64, msg: [u8], deadline: u64) -> bawl.err.E needs { bawl.os.Os } {
     let r = try send(mut a, si, msg, deadline)
     if r is .Err(x) { x.e } else { .Sys }
 }
 
 test "send: a message cut off (its pipe full past the deadline) stops the server" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let p = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let p = bawl.sys.pipe(bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK)?
         let si = fake(mut a, "full", p.w, -1, .ready)
-        let big = awl.golden.rep("x", 256 << 10)
-        assert send_err(mut a, si, big, awl.sys.now_ns() + 50 * awl.sys.ns_per_ms) == .Timeout
+        let big = bawl.golden.rep("x", 256 << 10)
+        assert send_err(mut a, si, big, bawl.sys.now_ns() + 50 * bawl.sys.ns_per_ms) == .Timeout
         assert a.mcp.servers[si].state == .failed && has(a.mcp.servers[si].why, "cut off")
         // nothing written at all (still full): not cut off, the server stays as it was
         let ti = fake(mut a, "t", p.w, -1, .ready)
-        assert send_err(mut a, ti, "{}\n", awl.sys.now_ns() + 20 * awl.sys.ns_per_ms) == .Timeout
+        assert send_err(mut a, ti, "{}\n", bawl.sys.now_ns() + 20 * bawl.sys.ns_per_ms) == .Timeout
         assert a.mcp.servers[ti].state == .ready
-        awl.sys.close(p.r)
-        awl.sys.close(p.w)
+        bawl.sys.close(p.r)
+        bawl.sys.close(p.w)
     }
 }
 
 test "a server that quotes a key as it refuses to start: the key is withheld, also one the cut goes through" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.redact.on = true
-        let key = awl.bytes.concat(["sk-", "proj-", awl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) // in pieces: no credential shape in the repository
-        let both: Vec<Vec<u8>> = [awl.bytes.concat(["bad key ", key, " (401)"]), awl.bytes.concat([awl.golden.rep("x", 180), " ", key])]
+        let key = bawl.bytes.concat(["sk-", "proj-", bawl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) // in pieces: no credential shape in the repository
+        let both: Vec<Vec<u8>> = [bawl.bytes.concat(["bad key ", key, " (401)"]), bawl.bytes.concat([bawl.golden.rep("x", 180), " ", key])]
         for said in both {
             let si = fake(mut a, "k", -1, -1, .starting)
             start_failed2(mut a, si, "refused initialize", .Some(said[0..]))
-            assert awl.bytes.starts_with(a.mcp.servers[si].why, "refused initialize: ") && !has(a.mcp.servers[si].why, key[0..12])
+            assert bawl.bytes.starts_with(a.mcp.servers[si].why, "refused initialize: ") && !has(a.mcp.servers[si].why, key[0..12])
         }
     }
 }
 
 test "framing: one message a line, in pieces; a ping answered, notifications and other ids passed over" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let to = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
-        let from = awl.sys.pipe(awl.os.O_CLOEXEC)?
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let to = bawl.sys.pipe(bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK)?
+        let from = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
         let si = fake(mut a, "fake", to.w, from.r, .off)
-        awl.sys.write_all(from.w, "server log line, not JSON\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"method\":\"ping\"}\r\n{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"sampling/createMessage\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"stale\":true}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"res")?
-        awl.sys.write_all(from.w, "ult\":{\"tools\":[{\"name\":\"a\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-1,\"message\":\"no\"}}\n")?
-        let deadline = awl.sys.now_ns() + 2 * awl.sys.ns_per_s
+        bawl.sys.write_all(from.w, "server log line, not JSON\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"method\":\"ping\"}\r\n{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"sampling/createMessage\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"stale\":true}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"res")?
+        bawl.sys.write_all(from.w, "ult\":{\"tools\":[{\"name\":\"a\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-1,\"message\":\"no\"}}\n")?
+        let deadline = bawl.sys.now_ns() + 2 * bawl.sys.ns_per_s
         let m = answer(mut a, si, 2, deadline)?
-        assert m.has_result && awl.bytes.eql(m.result, "{\"tools\":[{\"name\":\"a\"}]}")
+        assert m.has_result && bawl.bytes.eql(m.result, "{\"tools\":[{\"name\":\"a\"}]}")
         let rb: [u8; 1024] = [0; 1024]
-        let n = awl.sys.read(to.r, mut rb)?
-        assert awl.bytes.eql(rb[0..n], "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"awl does not offer this\"}}\n")
+        let n = bawl.sys.read(to.r, mut rb)?
+        assert bawl.bytes.eql(rb[0..n], "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"bawl does not offer this\"}}\n")
         let e = answer(mut a, si, 3, deadline)?
-        assert e.has_err && awl.bytes.eql(e.err, "no")
+        assert e.has_err && bawl.bytes.eql(e.err, "no")
         // nothing more: the deadline ends the wait; a closed pipe is Closed
-        assert err_of(mut a, si, 4, awl.sys.now_ns() + 50 * awl.sys.ns_per_ms) == .Timeout
+        assert err_of(mut a, si, 4, bawl.sys.now_ns() + 50 * bawl.sys.ns_per_ms) == .Timeout
         a.mcp.servers[si].id = 4
-        awl.sys.close(from.w)
+        bawl.sys.close(from.w)
         let r = try request(mut a, si, "tools/call", "{}", deadline)
         assert (match r { .Ok(_) => false, .Err(x) => x.e == .Closed })
         assert a.mcp.servers[si].id == 5
-        let sent = awl.sys.read(to.r, mut rb)?
-        assert awl.bytes.eql(rb[0..sent], "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}\n")
-        awl.sys.close(to.r)
-        awl.sys.close(to.w)
-        awl.sys.close(from.r)
+        let sent = bawl.sys.read(to.r, mut rb)?
+        assert bawl.bytes.eql(rb[0..sent], "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}\n")
+        bawl.sys.close(to.r)
+        bawl.sys.close(to.w)
+        bawl.sys.close(from.r)
     }
 }
 
 test "tools: <server>__<tool> names, the schema cap, and the request entries" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let _ = fake(mut a, "gh", -1, -1, .off)
     let _ = fake(mut a, "big", -1, -1, .off)
     let nb: [u8; 200] = [0; 200]
     let n = exposed(mut nb, "gh", "search.code/v2")
-    assert awl.bytes.eql(nb[0..n], "gh__search_code_v2")
-    assert exposed(mut nb, "gh", awl.golden.rep("x", 100)) == 64
+    assert bawl.bytes.eql(nb[0..n], "gh__search_code_v2")
+    assert exposed(mut nb, "gh", bawl.golden.rep("x", 100)) == 64
     add_tool(mut a, 0, "search.code", "Find \"code\"\n", "{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}")
     add_tool(mut a, 0, "search/code", "same name once exposed", "{}")
     add_tool(mut a, 0, "plain", "", "[1]") // not an object: an empty schema instead
-    let big = awl.bytes.concat(["{\"type\":\"object\",\"description\":\"", awl.golden.rep("y", 9000), "\"}"])
+    let big = bawl.bytes.concat(["{\"type\":\"object\",\"description\":\"", bawl.golden.rep("y", 9000), "\"}"])
     for _ in 0..5 { add_tool(mut a, 1, "t", "", big) }
     assert a.mcp.servers[0].n_tools == 2
     assert has(a.mcp.notes.items(), "a second tool named gh__search_code left out")
@@ -106,11 +106,11 @@ test "tools: <server>__<tool> names, the schema cap, and the request entries" {
     assert tool(a, "read").is_none()
     assert tool(a, "gh__nope").is_none()
     assert count(a) == 3
-    let o = awl.buf.Buf.init(1 << 20)
+    let o = bawl.buf.Buf.init(1 << 20)
     o.add("[{\"x\":1}")
     schema(a, mut o)
     o.add("]")
-    assert awl.js.validate(o.items())
+    assert bawl.js.validate(o.items())
     assert has(o.items(), ",{\"type\":\"function\",\"function\":{\"name\":\"gh__search_code\",\"description\":\"Find \\\"code\\\"\\n\",\"parameters\":{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}}}")
     assert has(o.items(), "\"name\":\"gh__plain\",\"description\":\"\",\"parameters\":{\"type\":\"object\",\"properties\":{}}")
     // past the cap, the rest of that server is left out too
@@ -123,29 +123,29 @@ test "tools: <server>__<tool> names, the schema cap, and the request entries" {
 }
 
 test "render: text, a resource, links and other kinds named, isError, the size cap" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let o = awl.buf.Buf.init(1 << 20)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let o = bawl.buf.Buf.init(1 << 20)
         assert render(mut a, "s__t", "{\"content\":[{\"type\":\"text\",\"text\":\"one\"},{\"type\":\"resource\",\"resource\":{\"uri\":\"file:///a\",\"text\":\"two\"}},{\"type\":\"resource_link\",\"uri\":\"https://x\"},{\"type\":\"audio\",\"data\":\"AA==\"},{\"type\":\"image\",\"data\":\"!!\",\"mimeType\":\"image/png\"}]}", mut o)
-        assert awl.bytes.eql(o.items(), "one\ntwo\n[link https://x]\n[audio content, not shown]\n[image, not shown: not base64]")
+        assert bawl.bytes.eql(o.items(), "one\ntwo\n[link https://x]\n[audio content, not shown]\n[image, not shown: not base64]")
         o.reset()
         assert !render(mut a, "s__t", "{\"content\":[{\"type\":\"text\",\"text\":\"bad input\"}],\"isError\":true}", mut o)
-        assert awl.bytes.eql(o.items(), "bad input")
+        assert bawl.bytes.eql(o.items(), "bad input")
         o.reset()
         assert render(mut a, "s__t", "{\"content\":[],\"structuredContent\":{\"n\":1}}", mut o)
-        assert awl.bytes.eql(o.items(), "{\"n\":1}")
+        assert bawl.bytes.eql(o.items(), "{\"n\":1}")
         o.reset()
         assert render(mut a, "s__t", "{}", mut o)
-        assert awl.bytes.eql(o.items(), "(no output)")
+        assert bawl.bytes.eql(o.items(), "(no output)")
         o.reset()
-        let long = awl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.golden.rep("z ", result_cap / 2 + 5), "\"}]}"])
+        let long = bawl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", bawl.golden.rep("z ", result_cap / 2 + 5), "\"}]}"])
         assert render(mut a, "s__t", long, mut o)
-        assert awl.bytes.ends_with(o.items(), "z \n[… 10 bytes of the result left out …]")
+        assert bawl.bytes.ends_with(o.items(), "z \n[… 10 bytes of the result left out …]")
         o.reset() // a key cut in two by the cap goes with the cut
-        let key = awl.bytes.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"])
-        let cut = awl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.golden.rep(" ", result_cap - 6), key, " end\"}]}"])
+        let key = bawl.bytes.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"])
+        let cut = bawl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", bawl.golden.rep(" ", result_cap - 6), key, " end\"}]}"])
         assert render(mut a, "s__t", cut, mut o)
-        assert awl.bytes.ends_with(o.items(), " \n[… 44 bytes of the result left out …]")
+        assert bawl.bytes.ends_with(o.items(), " \n[… 44 bytes of the result left out …]")
     }
 }
 
@@ -159,36 +159,36 @@ priv fn json_esc(s: [u8]) -> Vec<u8> {
     r
 }
 
-/// As awl has it (awl.sys.setup_signals): a write to a server gone is EPIPE.
-priv fn no_sigpipe() needs { awl.os.Os } {
-    let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, awl.os.SigSet.of([awl.os.SIGPIPE]), 0)
+/// As bawl has it (bawl.sys.setup_signals): a write to a server gone is EPIPE.
+priv fn no_sigpipe() needs { bawl.os.Os } {
+    let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, bawl.os.SigSet.of([bawl.os.SIGPIPE]), 0)
 }
 
-/// An App whose session folder is `st`/awl/sessions.
-priv fn app_at(st: [u8]) -> awl.app.App {
-    let a = awl.app.App.new()
-    awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
-    a.sys.envp.push(awl.bytes.concat(["XDG_STATE_HOME=", st]))
-    a.sys.envp.push(awl.bytes.concat(["XDG_RUNTIME_DIR=", st]))
+/// An App whose session folder is `st`/bawl/sessions.
+priv fn app_at(st: [u8]) -> bawl.app.App {
+    let a = bawl.app.App.new()
+    bawl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+    a.sys.envp.push(bawl.bytes.concat(["XDG_STATE_HOME=", st]))
+    a.sys.envp.push(bawl.bytes.concat(["XDG_RUNTIME_DIR=", st]))
     a
 }
 
 /// One config entry: server `name` runs `script` in sh.
 priv fn entry(name: [u8], script: [u8]) -> Vec<u8> {
-    awl.bytes.concat(["\"", name, "\":{\"command\":\"sh\",\"args\":[\"-c\",\"", json_esc(script), "\"]}"])
+    bawl.bytes.concat(["\"", name, "\":{\"command\":\"sh\",\"args\":[\"-c\",\"", json_esc(script), "\"]}"])
 }
-priv fn conf(entries: [u8]) -> Vec<u8> { awl.bytes.concat(["{\"mcpServers\":{", entries, "}}"]) }
+priv fn conf(entries: [u8]) -> Vec<u8> { bawl.bytes.concat(["{\"mcpServers\":{", entries, "}}"]) }
 
 /// The script every live server starts with: initialize, then a tools/list of `tools`.
 priv fn hello_sh(tools: [u8]) -> Vec<u8> {
-    awl.bytes.concat([r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read l; read l; echo '{"jsonrpc":"2.0","id":2,"result":{"tools":["#, tools, "]}}'\n"])
+    bawl.bytes.concat([r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read l; read l; echo '{"jsonrpc":"2.0","id":2,"result":{"tools":["#, tools, "]}}'\n"])
 }
 
 test "a real server: start, list, call, a crash reported; stop leaves no process" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         no_sigpipe()
-        let st = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(st)
+        let st = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(st)
         let a = app_at(st)
         // a server in sh: answers initialize, lists one tool, answers one call, then exits
         let script = r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t","version":"1"}}}'
@@ -202,22 +202,22 @@ echo bye >&2; exit 3"#
         ready(mut a)
         assert a.mcp.servers[0].state == .ready
         assert tool(a, "t__echo") == .Some(0)
-        let o = awl.buf.Buf.init(1 << 20)
+        let o = bawl.buf.Buf.init(1 << 20)
         assert call(mut a, 0, "{\n\"x\":1}", mut o)?
-        assert awl.bytes.eql(o.items(), "got it")
+        assert bawl.bytes.eql(o.items(), "got it")
         o.reset()
         assert !call(mut a, 0, "{}", mut o)?
-        assert has(o.items(), awl.bytes.concat(["exited during a call (exit 3); its stderr: ", st, "/awl/sessions/mcp-t.log"]))
+        assert has(o.items(), bawl.bytes.concat(["exited during a call (exit 3); its stderr: ", st, "/bawl/sessions/mcp-t.log"]))
         assert a.mcp.servers[0].state == .failed && a.mcp.servers[0].pid == 0
         o.reset()
         assert !call(mut a, 0, "{}", mut o)?
-        assert awl.bytes.starts_with(o.items(), "not run: MCP server t is not running: exited during a call")
-        assert awl.bytes.eql(awl.testing.read_file(a.mcp.servers[0].log), awl.buf.format("--- awl {d} started t ---\nbye\n", [.I(awl.os.L.getpid().to_i64())]))
-        let tmp = awl.bytes.concat([st, "/awl/sessions", tmp_sub_of(a.mcp)])
-        assert awl.sys.exists(tmp)
+        assert bawl.bytes.starts_with(o.items(), "not run: MCP server t is not running: exited during a call")
+        assert bawl.bytes.eql(bawl.testing.read_file(a.mcp.servers[0].log), bawl.buf.format("--- bawl {d} started t ---\nbye\n", [.I(bawl.os.L.getpid().to_i64())]))
+        let tmp = bawl.bytes.concat([st, "/bawl/sessions", tmp_sub_of(a.mcp)])
+        assert bawl.sys.exists(tmp)
         stop(mut a)
-        assert !awl.sys.exists(tmp)
-        assert awl.os.L.kill(pid, 0) != 0 // reaped
+        assert !bawl.sys.exists(tmp)
+        assert bawl.os.L.kill(pid, 0) != 0 // reaped
     }
 }
 
@@ -226,9 +226,9 @@ test "unbase64: what is decoded, and a bad byte refused" {
     let xs: Vec<Vec<u8>> = [[], b"f".to_vec(), b"fo".to_vec(), b"foo".to_vec(), b"foob".to_vec(), b"fooba".to_vec(), b"foobar".to_vec(), b"\x89PNG\r\n\x1a\n\x00\xff".to_vec()]
     for x in xs {
         let e: Vec<u8> = []
-        awl.bytes.base64_encode(mut e, x)
+        bawl.bytes.base64_encode(mut e, x)
         let n = unbase64(mut b, e) ?? 99
-        assert awl.bytes.eql(b[0..n], x)
+        assert bawl.bytes.eql(b[0..n], x)
     }
     assert unbase64(mut b, "!!").is_none() && unbase64(mut b, "Zm9v\nYmFy") == .Some(6)
 }

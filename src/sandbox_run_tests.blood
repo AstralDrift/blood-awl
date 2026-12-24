@@ -1,13 +1,13 @@
-/// Tests of src/sandbox_run.blood: the table of mounts, the memory awl and its watcher share, the
+/// Tests of src/sandbox_run.blood: the table of mounts, the memory bawl and its watcher share, the
 /// watcher on a stand-in for the sandbox (a `sleep`, and a plain file for its table), and the real
 /// sandbox. The texts of the `golden: ..` tests are pinned outputs: a change to one must be
 /// explained by an intended change of behaviour.
-namespace awl.sandbox
+namespace bawl.sandbox
 
 test "sandbox: a path in the kernel's table of mounts" {
     let b: Vec<u8> = b"/a\\040b\\134/c\\011\\9".to_vec()
     let n = unescape(mut b)
-    assert awl.bytes.eql("/a b\\/c\t\\9", b[0..n])
+    assert bawl.bytes.eql("/a b\\/c\t\\9", b[0..n])
 }
 
 const t_table: str = "21 1 8:1 / / rw - ext4 a rw\n22 21 8:1 /p /p rw - ext4 a rw\n23 21 8:1 /p/AGENTS.md /p/AGENTS.md ro - ext4 a rw\n24 21 0:5 /null /p/.env ro - devtmpfs d rw\n25 21 0:6 / /p/tmpfs ro - tmpfs t rw\n26 21 8:1 /g/.git/config /g/.git/config ro - ext4 a rw\n27 21 8:1 /usr /usr ro - ext4 a rw\n28 21 8:1 /q /tmp/a\\040b\\134c ro - ext4 a rw\n29 21 8:1 /q\n30 21 8:1 /r /p/\\777\\1 ro\n"
@@ -48,20 +48,20 @@ bound 409638ee2bde459
 "#
 
 test "golden: which lines of the table count, their sum, what guards something" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.sandbox.root = b"/p".to_vec()
         a.sandbox.home = b"/h".to_vec()
         a.sandbox.gitdir = b"/g/.git".to_vec()
         a.sandbox.closed = true
         a.sandbox.sessions = b"/h/s".to_vec()
-        let w = awl.buf.Buf.init(1 << 16)
+        let w = bawl.buf.Buf.init(1 << 16)
         let text: [u8] = t_table
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(text) is .Some(r) {
             if mount_of(a, text[r.a..r.b]) is .Some(m) { w.print("{s} [{s}] [{s}]\n", [.S(m.id), .S(m.raw), .S(m.at)]) } else { w.add("-\n") }
         }
-        let b = awl.buf.Buf.init(1 << 20)
+        let b = bawl.buf.Buf.init(1 << 20)
         b.add(text)
         w.print("sum {x}\n", [.U(table_sum(a, b))])
         b.add("40 21 8:1 /p/AGENTS.md /p/AGENTS.md ro - ext4 a rw\n")
@@ -75,7 +75,7 @@ test "golden: which lines of the table count, their sum, what guards something" 
             w.add("\n")
         }
         let a_ = Args.init()
-        for s in ["--ro-bind", "/nonexistent-awl", "/x", "--bind", "/nonexistent-awl", "/"] { a_.v.push(std.bytes.of_str(s)) }
+        for s in ["--ro-bind", "/nonexistent-bawl", "/x", "--bind", "/nonexistent-bawl", "/"] { a_.v.push(std.bytes.of_str(s)) }
         w.print("bound {x}\n", [.U(bound_sum(a_))])
         w.print("bound {x}\n", [.U(bound_sum(Args.init()))])
         assert t_same(w.items(), t_table_want)
@@ -84,19 +84,19 @@ test "golden: which lines of the table count, their sum, what guards something" 
 
 /// A project at `d` with AGENTS.md, and what settle() leaves for a sandbox that has it read-only; its
 /// table is the plain file <d>/table, its first process a `sleep`.
-priv fn t_fake(mut a: awl.app.App, d: [u8]) needs { awl.os.Os } {
+priv fn t_fake(mut a: bawl.app.App, d: [u8]) needs { bawl.os.Os } {
     t_sh(d, r#"cd "$1"; echo hi > AGENTS.md; printf '21 1 8:1 / / rw - ext4 a rw\n23 21 8:1 /x %s/AGENTS.md ro - ext4 a rw\n' "$1" > table"#)
     a.sandbox.on = true
     a.sandbox.root = d.to_vec()
-    let pid = awl.os.L.fork()
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let _ = awl.os.L.setsid()
-        let _ = awl.sys.execve("/bin/sleep", awl.sys.Args.of(["sleep", "20"]), awl.sys.Args.new())
-        awl.os.L.exit_now(127)
+        let _ = bawl.os.L.setsid()
+        let _ = bawl.sys.execve("/bin/sleep", bawl.sys.Args.of(["sleep", "20"]), bawl.sys.Args.new())
+        bawl.os.L.exit_now(127)
     }
     a.sandbox.holder = pid
-    a.sandbox.pidfd = awl.os.L.pidfd_open(pid, 0)
-    a.sandbox.table = awl.sys.open(awl.testing.join(d, "table"), awl.os.O_CLOEXEC, 0) ?? -1
+    a.sandbox.pidfd = bawl.os.L.pidfd_open(pid, 0)
+    a.sandbox.table = bawl.sys.open(bawl.testing.join(d, "table"), bawl.os.O_CLOEXEC, 0) ?? -1
     assert a.sandbox.pidfd >= 0 && a.sandbox.table >= 0
     read_table(a.sandbox.table, mut a.sandbox.table_was)
     a.sandbox.table_sum = table_sum(a, a.sandbox.table_was)
@@ -107,40 +107,40 @@ priv fn t_fake(mut a: awl.app.App, d: [u8]) needs { awl.os.Os } {
     a.sandbox.no_watch = true // a plain file wakes no poll: look every 50 ms
 }
 
-test "the shared memory across a fork: awl's flag reaches the watcher, the watcher's texts reach awl" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
+test "the shared memory across a fork: bawl's flag reaches the watcher, the watcher's texts reach bawl" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
         // without the memory: nothing is written, and a path that is back always counts
         foreground(a, true)
         name_lost(a, "/x")
         say_blind(a, "x")
-        assert awl.bytes.eql(lost_at(a), "a guarded file") && blind_by(mut a) is .None
+        assert bawl.bytes.eql(lost_at(a), "a guarded file") && blind_by(mut a) is .None
         t_fake(mut a, d)
-        assert awl.bytes.eql(lost_at(a), "a guarded file") && blind_by(mut a) is .None
+        assert bawl.bytes.eql(lost_at(a), "a guarded file") && blind_by(mut a) is .None
         a.sandbox.away[6] = true // /AGENTS.md: gone when the sandbox started, and there
         foreground(a, true)
         assert !came_back(mut a, -1)
-        let up = awl.sys.pipe(awl.os.O_CLOEXEC)?
-        let pid = awl.os.L.fork()
+        let up = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            // a stand-in for the watcher: it sees the flag up, says so, and waits until awl takes it down
-            if came_back(mut a, -1) { awl.os.L.exit_now(1) }
-            let _ = awl.os.L.write(up.w, "u")
+            // a stand-in for the watcher: it sees the flag up, says so, and waits until bawl takes it down
+            if came_back(mut a, -1) { bawl.os.L.exit_now(1) }
+            let _ = bawl.os.L.write(up.w, "u")
             let tries: u64 = 0
             while !came_back(mut a, -1) && tries < 5000 {
-                awl.sys.sleep_ns(awl.sys.ns_per_ms)
+                bawl.sys.sleep_ns(bawl.sys.ns_per_ms)
                 tries += 1
             }
-            if tries == 5000 { awl.os.L.exit_now(2) }
+            if tries == 5000 { bawl.os.L.exit_now(2) }
             say_blind(a, "fs.inotify.max_user_instances")
             say_blind(a, "fs.inotify.max_user_watches") // the first one stays
             name_lost(a, "/p/a\x01b\x7f")
-            awl.os.L.exit_now(0)
+            bawl.os.L.exit_now(0)
         }
         let c: [u8; 1] = [0]
-        assert awl.sys.read(up.r, mut c)? == 1
+        assert bawl.sys.read(up.r, mut c)? == 1
         assert blind_by(mut a) is .None && !a.sandbox.blind_said
         foreground(a, false) // written after the fork: the child has it from the page, not from its copy
         // the text is whole as soon as its length is there, while the child still runs
@@ -148,51 +148,51 @@ test "the shared memory across a fork: awl's flag reaches the watcher, the watch
         let tries: u64 = 0
         while said is .None && tries < 5000 {
             said = blind_by(mut a)
-            awl.sys.sleep_ns(awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(bawl.sys.ns_per_ms)
             tries += 1
         }
-        assert awl.bytes.eql(said ?? Vec.new(), "fs.inotify.max_user_instances")
+        assert bawl.bytes.eql(said ?? Vec.new(), "fs.inotify.max_user_instances")
         assert blind_by(mut a) is .None // once
-        assert awl.sys.wait_pid(pid) == 0
-        assert awl.bytes.eql(lost_at(a), "/p/a?b?")
-        name_lost(a, awl.golden.rep("y", 5000))
-        assert lost_at(a).len() == shared_at_cap && awl.os.L.mem_load(a.sandbox.shared + shared_blind_n) == 29
-        awl.sys.close(up.r)
-        awl.sys.close(up.w)
+        assert bawl.sys.wait_pid(pid) == 0
+        assert bawl.bytes.eql(lost_at(a), "/p/a?b?")
+        name_lost(a, bawl.golden.rep("y", 5000))
+        assert lost_at(a).len() == shared_at_cap && bawl.os.L.mem_load(a.sandbox.shared + shared_blind_n) == 29
+        bawl.sys.close(up.r)
+        bawl.sys.close(up.w)
         stop(mut a)
         assert a.sandbox.holder == 0 && a.sandbox.pidfd == -1 && a.sandbox.table == -1
     }
 }
 
-test "the watcher ends the sandbox when a guarded mount is lost, and awl reads which" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
+test "the watcher ends the sandbox when a guarded mount is lost, and bawl reads which" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
         t_fake(mut a, d)
         assert !lost(mut a)
         assert watch_hidden(mut a, hide_sum(a))
         assert a.sandbox.watch_pid > 0 && !watch_unsaid(mut a)
         // another mount comes: the table changes, nothing is lost
         t_sh(d, r#"printf '40 21 8:1 /y %s/new ro - ext4 a rw\n' "$1" >> "$1/table""#)
-        awl.sys.sleep_ns(150 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(150 * bawl.sys.ns_per_ms)
         assert !watch_unsaid(mut a) && a.sandbox.watch_pid != 0
         // the mount's line goes (one write: the table is never half there): 23 is no mount of the sandbox now
-        let was = awl.testing.read_file(awl.testing.join(d, "table"))
-        let fd = awl.sys.open(awl.testing.join(d, "table"), awl.os.O_WRONLY | awl.os.O_CLOEXEC, 0)?
-        assert awl.os.L.pwrite(fd, "99", ((awl.bytes.index_of(was, "\n23 ") ?? 0) + 1).to_i64()) == 2
-        awl.sys.close(fd)
+        let was = bawl.testing.read_file(bawl.testing.join(d, "table"))
+        let fd = bawl.sys.open(bawl.testing.join(d, "table"), bawl.os.O_WRONLY | bawl.os.O_CLOEXEC, 0)?
+        assert bawl.os.L.pwrite(fd, "99", ((bawl.bytes.index_of(was, "\n23 ") ?? 0) + 1).to_i64()) == 2
+        bawl.sys.close(fd)
         let note = false
         let tries: u64 = 0
         while !watch_unsaid(mut a) && tries < 500 {
-            awl.sys.sleep_ns(10 * awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms)
             tries += 1
         }
         assert watch_stopped(mut a, mut note) == 4 && note
         assert watch_stopped(mut a, mut note) == 4 && !note && !watch_unsaid(mut a)
-        let pf: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(a.sandbox.pidfd)]
-        assert awl.os.L.poll(mut pf, 2000) == 1 // the "sandbox" is dead
-        assert awl.bytes.eql(lost_at(a), awl.testing.join(d, "AGENTS.md"))
+        let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(a.sandbox.pidfd)]
+        assert bawl.os.L.poll(mut pf, 2000) == 1 // the "sandbox" is dead
+        assert bawl.bytes.eql(lost_at(a), bawl.testing.join(d, "AGENTS.md"))
         let gen = a.sandbox.gen
         stop(mut a)
         assert a.sandbox.gen == gen + 1 && a.sandbox.watch_pid == 0
@@ -200,23 +200,23 @@ test "the watcher ends the sandbox when a guarded mount is lost, and awl reads w
 }
 
 test "the watcher waits for the foreground command before a path that came back ends the sandbox" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
         t_fake(mut a, d)
         a.sandbox.away[7] = true // /GEMINI.md
         foreground(a, true)
         assert watch_hidden(mut a, hide_sum(a))
         t_sh(d, r#"echo x > "$1/GEMINI.md""#)
-        awl.sys.sleep_ns(200 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(200 * bawl.sys.ns_per_ms)
         watch_reap(mut a, 1)
         assert a.sandbox.watch_pid != 0 && a.sandbox.watch_fired == 0
         foreground(a, false)
         let tries: u64 = 0
         while a.sandbox.watch_pid != 0 && tries < 500 {
             watch_reap(mut a, 1)
-            awl.sys.sleep_ns(10 * awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms)
             tries += 1
         }
         assert a.sandbox.watch_fired == 6
@@ -227,73 +227,73 @@ test "the watcher waits for the foreground command before a path that came back 
 /// One inotify event as the kernel writes it (the name NUL-padded to 16 bytes).
 priv fn t_event(wd: i32, mask: u32, name: [u8]) -> Vec<u8> {
     let v: Vec<u8> = Vec.filled(if name.len() > 0 { 32 } else { 16 }, 0)
-    awl.bytes.put_u32_le(mut v, 0, wd.to_u32())
-    awl.bytes.put_u32_le(mut v, 4, mask)
-    awl.bytes.put_u32_le(mut v, 12, if name.len() > 0 { 16 } else { 0 })
+    bawl.bytes.put_u32_le(mut v, 0, wd.to_u32())
+    bawl.bytes.put_u32_le(mut v, 4, mask)
+    bawl.bytes.put_u32_le(mut v, 12, if name.len() > 0 { 16 } else { 0 })
     for i in 0..name.len() { v[16 + i] = name[i] }
     v
 }
 
 test "watched_change: the next name on the way, a watched folder gone, an overflow" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let wds: [i32; 3] = [1, 2, 3]
     let dirs: [u64; 3] = [2, 1, 4]
-    assert !watched_change(a, t_event(-1, awl.os.IN_Q_OVERFLOW, ""), wds, dirs) // nothing hidden
+    assert !watched_change(a, t_event(-1, bawl.os.IN_Q_OVERFLOW, ""), wds, dirs) // nothing hidden
     for h in ["/p/sub/x", "/top", "/q/r/k"] { a.sandbox.hide.push(std.bytes.of_str(h)) }
-    assert watched_change(a, t_event(1, awl.os.IN_CREATE, "sub"), wds, dirs)
-    assert !watched_change(a, t_event(1, awl.os.IN_CREATE, "x"), wds, dirs) && !watched_change(a, t_event(1, awl.os.IN_CREATE, "su"), wds, dirs)
-    assert watched_change(a, t_event(2, awl.os.IN_DELETE, "top"), wds, dirs) && !watched_change(a, t_event(1, awl.os.IN_DELETE, "top"), wds, dirs)
-    assert watched_change(a, awl.bytes.concat([t_event(3, awl.os.IN_CREATE, "no"), t_event(3, awl.os.IN_MOVED_TO, "k")]), wds, dirs)
-    assert watched_change(a, t_event(-1, awl.os.IN_Q_OVERFLOW, ""), wds, dirs) && watched_change(a, t_event(2, awl.os.IN_DELETE_SELF, ""), wds, dirs)
-    assert !watched_change(a, t_event(9, awl.os.IN_IGNORED, ""), wds, dirs) && !watched_change(a, t_event(1, awl.os.IN_CREATE, ""), wds, dirs)
+    assert watched_change(a, t_event(1, bawl.os.IN_CREATE, "sub"), wds, dirs)
+    assert !watched_change(a, t_event(1, bawl.os.IN_CREATE, "x"), wds, dirs) && !watched_change(a, t_event(1, bawl.os.IN_CREATE, "su"), wds, dirs)
+    assert watched_change(a, t_event(2, bawl.os.IN_DELETE, "top"), wds, dirs) && !watched_change(a, t_event(1, bawl.os.IN_DELETE, "top"), wds, dirs)
+    assert watched_change(a, bawl.bytes.concat([t_event(3, bawl.os.IN_CREATE, "no"), t_event(3, bawl.os.IN_MOVED_TO, "k")]), wds, dirs)
+    assert watched_change(a, t_event(-1, bawl.os.IN_Q_OVERFLOW, ""), wds, dirs) && watched_change(a, t_event(2, bawl.os.IN_DELETE_SELF, ""), wds, dirs)
+    assert !watched_change(a, t_event(9, bawl.os.IN_IGNORED, ""), wds, dirs) && !watched_change(a, t_event(1, bawl.os.IN_CREATE, ""), wds, dirs)
     assert !watched_change(a, b"", wds, dirs)
 }
 
 test "what a sandbox that did not start is said to have said" {
-    provide { awl.os.Os } {
-        assert awl.bytes.eql(unready_text("", ""), "the sandbox did not start: bwrap exited")
-        assert awl.bytes.eql(unready_text("bwrap: no", ". H"), "the sandbox did not start: bwrap: no. H")
-        assert unready_text(awl.golden.rep("x", 301), "").len() == 327
-        assert awl.bytes.eql(unready_text(awl.golden.rep("x", 300), awl.golden.rep("h", 200)), "the sandbox did not start")
-        assert awl.bytes.eql(docker_text(" no\n", 0), "the sandbox did not start: no")
-        assert awl.bytes.eql(docker_text("", 0), "the sandbox did not start: docker run exited")
-        assert awl.bytes.eql(docker_text("", 60000), "the sandbox did not start: docker run did not finish in 60 s")
-        assert docker_text(awl.golden.rep("x", 500), 0).len() == 427
-        let f: [awl.os.SockFilter; 1] = [awl.os.SockFilter { code: 0x1234, jt: 5, jf: 6, k: 0x0a0b0c0d }]
-        assert awl.bytes.eql(filter_bytes(f), "\x34\x12\x05\x06\x0d\x0c\x0b\x0a")
+    provide { bawl.os.Os } {
+        assert bawl.bytes.eql(unready_text("", ""), "the sandbox did not start: bwrap exited")
+        assert bawl.bytes.eql(unready_text("bwrap: no", ". H"), "the sandbox did not start: bwrap: no. H")
+        assert unready_text(bawl.golden.rep("x", 301), "").len() == 327
+        assert bawl.bytes.eql(unready_text(bawl.golden.rep("x", 300), bawl.golden.rep("h", 200)), "the sandbox did not start")
+        assert bawl.bytes.eql(docker_text(" no\n", 0), "the sandbox did not start: no")
+        assert bawl.bytes.eql(docker_text("", 0), "the sandbox did not start: docker run exited")
+        assert bawl.bytes.eql(docker_text("", 60000), "the sandbox did not start: docker run did not finish in 60 s")
+        assert docker_text(bawl.golden.rep("x", 500), 0).len() == 427
+        let f: [bawl.os.SockFilter; 1] = [bawl.os.SockFilter { code: 0x1234, jt: 5, jf: 6, k: 0x0a0b0c0d }]
+        assert bawl.bytes.eql(filter_bytes(f), "\x34\x12\x05\x06\x0d\x0c\x0b\x0a")
     }
 }
 
 /// A command in the session's sandbox: what it prints and its wait status.
-priv fn t_in(a: awl.app.App, mut w: awl.buf.Buf, d: [u8], cmd: [u8]) needs { awl.os.Os } {
-    let out = awl.testing.join(d, "home/said")
-    let argv = awl.sys.Args.of(["/bin/sh", "-c"])
+priv fn t_in(a: bawl.app.App, mut w: bawl.buf.Buf, d: [u8], cmd: [u8]) needs { bawl.os.Os } {
+    let out = bawl.testing.join(d, "home/said")
+    let argv = bawl.sys.Args.of(["/bin/sh", "-c"])
     argv.add(cmd)
-    let pid = awl.os.L.fork()
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let fd = awl.sys.open(out, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC, 384) ?? awl.sys.exit_as(9)
-        let _ = awl.os.L.dup2(fd, 1)
-        let _ = awl.os.L.dup2(awl.sys.open("/dev/null", awl.os.O_WRONLY, 0) ?? 1, 2) // the tools' words differ
-        exec_in(a, argv, awl.sys.Args.of(["PATH=/usr/bin:/bin"]), a.sandbox.root, -1, false)
+        let fd = bawl.sys.open(out, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC, 384) ?? bawl.sys.exit_as(9)
+        let _ = bawl.os.L.dup2(fd, 1)
+        let _ = bawl.os.L.dup2(bawl.sys.open("/dev/null", bawl.os.O_WRONLY, 0) ?? 1, 2) // the tools' words differ
+        exec_in(a, argv, bawl.sys.Args.of(["PATH=/usr/bin:/bin"]), a.sandbox.root, -1, false)
     }
-    let st = awl.sys.wait_pid(pid)
+    let st = bawl.sys.wait_pid(pid)
     if st == 0x200 { st = 0x100 } // a refused redirection: 2 from dash, 1 from bash
-    w.print("$$ {s}\n{s}={x}\n", [.S(cmd), .S(awl.testing.read_file(out)), .U(st.to_u64())])
+    w.print("$$ {s}\n{s}={x}\n", [.S(cmd), .S(bawl.testing.read_file(out)), .U(st.to_u64())])
 }
 
-priv fn t_start(mut a: awl.app.App, mut w: awl.buf.Buf) needs { awl.os.Os } {
+priv fn t_start(mut a: bawl.app.App, mut w: bawl.buf.Buf) needs { bawl.os.Os } {
     a.sandbox.ended = .no
     let gen = a.sandbox.gen
     let why = ready(mut a) ?? std.bytes.of_str("yes")
-    let how: [u8] = match a.sandbox.ended { .no => awl.bytes.b("no"), .restarted => awl.bytes.b("restarted"), .replaced => awl.bytes.b("replaced"), .terminal => awl.bytes.b("terminal"), }
+    let how: [u8] = match a.sandbox.ended { .no => bawl.bytes.b("no"), .restarted => bawl.bytes.b("restarted"), .replaced => bawl.bytes.b("replaced"), .terminal => bawl.bytes.b("terminal"), }
     w.print("ready {s} ended {s} gen+{d} term {s}\n", [.S(why), .S(how), .U((a.sandbox.gen - gen).to_u64()), .S(t_bool(a.sandbox.term_blind))])
 }
 
-priv fn t_ended(mut a: awl.app.App, mut w: awl.buf.Buf) needs { awl.os.Os } {
+priv fn t_ended(mut a: bawl.app.App, mut w: bawl.buf.Buf) needs { bawl.os.Os } {
     for _ in 0..300 {
         watch_reap(mut a, 1)
         if a.sandbox.watch_pid == 0 { break }
-        awl.sys.sleep_ns(10 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms)
     }
     let note = false
     let code = watch_stopped(mut a, mut note)
@@ -309,7 +309,7 @@ echo x > p/.git/HEAD; echo x > p/.git/config; echo hi > p/AGENTS.md; echo secret
 const t_live_want: str = r#"== live
 home @D/home root @D/p
 on true missing false enforce true chosen false net false no_net false config false false
-sessions @D/home/.local/state/awl/sessions sockets 
+sessions @D/home/.local/state/bawl/sessions sockets 
 gitdir @D/p/.git
 ops 0 false
 absent /.git/config.worktree /.git/commondir /HEAD /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
@@ -394,14 +394,14 @@ ready yes ended no gen+1 term false
 "#
 
 test "golden: the session sandbox itself: what commands cannot do, and what the watcher ends it for" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        if !awl.sys.exists(bwrap) || probe(mut a) is .Some(_) { return } // no user namespaces on this machine
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let w = awl.buf.Buf.init(1 << 20)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        if !bawl.sys.exists(bwrap) || probe(mut a) is .Some(_) { return } // no user namespaces on this machine
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let w = bawl.buf.Buf.init(1 << 20)
         t_sh(d, t_live_made)
-        t_setup(mut a, mut w, d, "live", "p", [awl.bytes.b("AWL_SANDBOX_HIDE=hid/f"), awl.buf.format("TMUX_TMPDIR={s}/tm", [.S(d)])])
+        t_setup(mut a, mut w, d, "live", "p", [bawl.bytes.b("BAWL_SANDBOX_HIDE=hid/f"), bawl.buf.format("TMUX_TMPDIR={s}/tm", [.S(d)])])
         t_start(mut a, mut w)
         acting(mut a)
         t_in(a, mut w, d, r#"echo ok > made; cat made AGENTS.md"#)
@@ -430,7 +430,7 @@ test "golden: the session sandbox itself: what commands cannot do, and what the 
         t_start(mut a, mut w)
         foreground(a, true)
         t_in(a, mut w, d, "echo mine > AGENTS.md")
-        awl.sys.sleep_ns(100 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(100 * bawl.sys.ns_per_ms)
         watch_reap(mut a, 1)
         w.print("watching {s}\n", [.S(t_bool(a.sandbox.watch_pid != 0))])
         foreground(a, false)
@@ -445,14 +445,14 @@ test "golden: the session sandbox itself: what commands cannot do, and what the 
         t_flags(a, mut w)
         w.add("== a terminal starts\n")
         t_sh(d, r#"mkdir -p -m 700 "$1/tm/tmux-$(id -u)""#)
-        let sock = awl.os.L.socket(awl.os.AF_UNIX, awl.os.SOCK_STREAM, 0)
-        let at = awl.os.SockAddrUn.of(awl.buf.format("{s}/tm/tmux-{d}/default", [.S(d), .U(awl.os.L.getuid().to_u64())]))
-        assert awl.os.L.bind_un(sock, at, 110) == 0
+        let sock = bawl.os.L.socket(bawl.os.AF_UNIX, bawl.os.SOCK_STREAM, 0)
+        let at = bawl.os.SockAddrUn.of(bawl.buf.format("{s}/tm/tmux-{d}/default", [.S(d), .U(bawl.os.L.getuid().to_u64())]))
+        assert bawl.os.L.bind_un(sock, at, 110) == 0
         t_ended(mut a, mut w)
         t_start(mut a, mut w)
         acting(mut a)
         t_in(a, mut w, d, r#"test -S "$PWD/../tm/tmux-$(id -u)/default" || echo hidden"#)
-        awl.sys.close(sock)
+        bawl.sys.close(sock)
         stop(mut a)
         t_start(mut a, mut w)
         stop(mut a)
@@ -474,7 +474,7 @@ chmod +x docker"#
 const t_docker_want: str = r#"== docker
 home @D/home root @D/p
 on true missing false enforce true chosen true net false no_net false config false false
-sessions @D/home/.local/state/awl/sessions sockets 
+sessions @D/home/.local/state/bawl/sessions sockets 
 gitdir @D/p/.git
 ops 0 false
 absent /.git/config.worktree /.git/hooks /.git/commondir /HEAD /AGENTS.md /GEMINI.md /.agents /mise.toml /.mise.toml /mise.local.toml /.mise.local.toml /.mise /.config/mise /.config/mise.toml /.config/mise.local.toml
@@ -507,31 +507,31 @@ run -i
 rm --force
 "#
 
-test "golden: AWL_SANDBOX=docker: the container is started, waited for and removed (a stand-in for the docker CLI)" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let w = awl.buf.Buf.init(1 << 20)
+test "golden: BAWL_SANDBOX=docker: the container is started, waited for and removed (a stand-in for the docker CLI)" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let w = bawl.buf.Buf.init(1 << 20)
         t_sh(d, t_docker_made)
-        t_setup(mut a, mut w, d, "docker", "p", ["AWL_SANDBOX=on"])
+        t_setup(mut a, mut w, d, "docker", "p", ["BAWL_SANDBOX=on"])
         a.sandbox.on = true
         a.sandbox.backend = .docker
-        a.docker.cli = awl.testing.join(d, "docker")
-        a.docker.self_copy = awl.testing.join(d, "docker")
+        a.docker.cli = bawl.testing.join(d, "docker")
+        a.docker.self_copy = bawl.testing.join(d, "docker")
         a.docker.prepared = true
-        a.docker.endpoint = b"unix:///nonexistent-awl".to_vec()
+        a.docker.endpoint = b"unix:///nonexistent-bawl".to_vec()
         a.docker.image_id = b"sha256:1".to_vec()
         a.docker.config.image = b"i".to_vec()
         for m in ["ok", "says", "silent"] {
-            awl.testing.write_file(awl.testing.join(d, "mode"), awl.buf.format("{s}\n", [.S(m)]))
+            bawl.testing.write_file(bawl.testing.join(d, "mode"), bawl.buf.format("{s}\n", [.S(m)]))
             t_start(mut a, mut w)
-            w.print("name {s} holder {s} in {s} out {s} pidfd {s} table {d} watch {d}\n", [.S(t_bool(awl.bytes.starts_with(a.sandbox.cname.s(), "awl-"))), .S(t_bool(a.sandbox.holder > 0)), .S(t_bool(a.sandbox.holder_in >= 0)), .S(t_bool(a.sandbox.holder_out >= 0)), .S(t_bool(a.sandbox.pidfd >= 0)), .I(a.sandbox.table.to_i64()), .I(a.sandbox.watch_pid.to_i64())])
+            w.print("name {s} holder {s} in {s} out {s} pidfd {s} table {d} watch {d}\n", [.S(t_bool(bawl.bytes.starts_with(a.sandbox.cname.s(), "bawl-"))), .S(t_bool(a.sandbox.holder > 0)), .S(t_bool(a.sandbox.holder_in >= 0)), .S(t_bool(a.sandbox.holder_out >= 0)), .S(t_bool(a.sandbox.pidfd >= 0)), .I(a.sandbox.table.to_i64()), .I(a.sandbox.watch_pid.to_i64())])
             t_start(mut a, mut w)
             stop(mut a)
             w.print("name {s} holder {d} in {d} out {d} pidfd {d}\n", [.S(a.sandbox.cname.s()), .I(a.sandbox.holder.to_i64()), .I(a.sandbox.holder_in.to_i64()), .I(a.sandbox.holder_out.to_i64()), .I(a.sandbox.pidfd.to_i64())])
         }
-        w.add(awl.testing.read_file(awl.testing.join(d, "log")))
+        w.add(bawl.testing.read_file(bawl.testing.join(d, "log")))
         assert t_same(t_masked(w.items(), d), t_docker_want)
     }
 }

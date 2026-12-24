@@ -1,10 +1,10 @@
-/// awl.llm: the model listing (GET /v1/models), a tool call the model wrote into its
+/// bawl.llm: the model listing (GET /v1/models), a tool call the model wrote into its
 /// reply text, and what an error's text says (a spent quota, a wait).
 /// Tests in src/llm_text_tests.blood. Types, State and the header notes are in src/llm.blood.
 ///
 /// - All the model ids together are cut at `ids_cap` in `parse_models`.
 /// - A list closed by the wrong bracket (`[1}`) ends in .Server.
-namespace awl.llm
+namespace bawl.llm
 
 /// `vision`: whether the listing says the model takes images (llama.cpp's "capabilities",
 /// OpenRouter's "input_modalities"); null when it does not say. `id` is an owner.
@@ -14,12 +14,12 @@ pub struct ModelInfo {
     pub vision: Option<bool> = .None
 }
 
-/// The model to use, from GET /v1/models: `want` (AWL_MODEL) when the server lists it, else the
+/// The model to use, from GET /v1/models: `want` (BAWL_MODEL) when the server lists it, else the
 /// first one. The id is cut at `max` bytes; ctx is the context length the server
 /// reports for that model, or 0. A wanted model the list does not name keeps a single-model
 /// server's one length (vLLM's --served-model-name alias is a common case) and is otherwise
-/// unknown (AWL_CTX sets it).
-pub fn pick_model(mut a: awl.app.App, cfg: Cfg, want: Option<[u8]>, max: u64) -> ModelInfo needs { awl.os.Os } fails { awl.err.Err } {
+/// unknown (BAWL_CTX sets it).
+pub fn pick_model(mut a: bawl.app.App, cfg: Cfg, want: Option<[u8]>, max: u64) -> ModelInfo needs { bawl.os.Os } fails { bawl.err.Err } {
     let l = models(mut a, cfg, 1024)?
     let id: Vec<u8> = l[0].id.clone()
     let ctx = l[0].ctx
@@ -30,7 +30,7 @@ pub fn pick_model(mut a: awl.app.App, cfg: Cfg, want: Option<[u8]>, max: u64) ->
             vision = .None
         }
         for i in 0..l.len() {
-            if awl.bytes.eql(l[i].id, w) {
+            if bawl.bytes.eql(l[i].id, w) {
                 id = l[i].id.clone()
                 ctx = l[i].ctx
                 vision = l[i].vision
@@ -43,18 +43,18 @@ pub fn pick_model(mut a: awl.app.App, cfg: Cfg, want: Option<[u8]>, max: u64) ->
 }
 
 /// Every model GET /v1/models lists (at most `max`).
-pub fn models(mut a: awl.app.App, cfg: Cfg, max: u64) -> Vec<ModelInfo> needs { awl.os.Os } fails { awl.err.Err } {
+pub fn models(mut a: bawl.app.App, cfg: Cfg, max: u64) -> Vec<ModelInfo> needs { bawl.os.Os } fails { bawl.err.Err } {
     let none: [[u8]] = []
     let r = request(mut a, cfg, "GET", "/models", none)?
     let got = try read_models(mut a, mut r, max)
     release(mut a, mut r)
     return got?
 }
-priv fn read_models(mut a: awl.app.App, mut r: awl.http.Response, max: u64) -> Vec<ModelInfo> needs { awl.os.Os } fails { awl.err.Err } {
-    let b = awl.buf.Buf.init(16 << 20) // OpenRouter lists hundreds, with descriptions
+priv fn read_models(mut a: bawl.app.App, mut r: bawl.http.Response, max: u64) -> Vec<ModelInfo> needs { bawl.os.Os } fails { bawl.err.Err } {
+    let b = bawl.buf.Buf.init(16 << 20) // OpenRouter lists hundreds, with descriptions
     while r.body(mut a)? is .Some(x) { b.add(x) }
     a.llm.last_status = r.status
-    if r.status != 200 { fail awl.err.Err { e: .Status } }
+    if r.status != 200 { fail bawl.err.Err { e: .Status } }
     return parse_models(b.items(), max)?
 }
 
@@ -64,7 +64,7 @@ priv fn read_models(mut a: awl.app.App, mut r: awl.http.Response, max: u64) -> V
 pub struct Says {
     pub v: Option<bool> = .None
 }
-pub fn Says.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Says fails { awl.err.Err } {
+pub fn Says.json_parse(mut sc: bawl.js.Scanner, s: [u8]) -> Says fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? != .array_begin {
         sc.skip_value(s)?
         return Says {}
@@ -77,8 +77,8 @@ pub fn Says.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Says fails { awl.err.
             r = .None
             continue
         }
-        let x = awl.jint.Str.json_parse(mut sc, s)?
-        if r.is_some() && (awl.bytes.eql(x.v, "image") || awl.bytes.eql(x.v, "multimodal") || awl.bytes.eql(x.v, "vision")) { r = .Some(true) }
+        let x = bawl.jint.Str.json_parse(mut sc, s)?
+        if r.is_some() && (bawl.bytes.eql(x.v, "image") || bawl.bytes.eql(x.v, "multimodal") || bawl.bytes.eql(x.v, "vision")) { r = .Some(true) }
     }
     let _ = sc.next(s)?
     return Says { v: r }
@@ -89,7 +89,7 @@ pub fn Says.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Says fails { awl.err.
 pub struct Arch {
     pub v: Option<bool> = .None
 }
-pub fn Arch.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Arch fails { awl.err.Err } {
+pub fn Arch.json_parse(mut sc: bawl.js.Scanner, s: [u8]) -> Arch fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? != .object_begin {
         sc.skip_value(s)?
         return Arch {}
@@ -97,8 +97,8 @@ pub fn Arch.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Arch fails { awl.err.
     let _ = sc.next(s)?
     let r = Arch {}
     while sc.peek_next_token_type(s)? != .object_end {
-        let k = awl.jint.Str.json_parse(mut sc, s)?
-        if awl.bytes.eql(k.v, "input_modalities") { r.v = Says.json_parse(mut sc, s)?.v } else { sc.skip_value(s)? }
+        let k = bawl.jint.Str.json_parse(mut sc, s)?
+        if bawl.bytes.eql(k.v, "input_modalities") { r.v = Says.json_parse(mut sc, s)?.v } else { sc.skip_value(s)? }
     }
     let _ = sc.next(s)?
     return r
@@ -121,100 +121,100 @@ priv struct Listing {
     pub data: Vec<Listed>
     pub models: Vec<Named>
 }
-priv fn opt_u64(mut sc: awl.js.Scanner, s: [u8]) -> Option<u64> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
-    return .Some(awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?.v)
+priv fn opt_u64(mut sc: bawl.js.Scanner, s: [u8]) -> Option<u64> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
+    return .Some(bawl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?.v)
 }
-priv fn parse_listed(mut sc: awl.js.Scanner, s: [u8]) -> Listed fails { awl.err.Err } {
+priv fn parse_listed(mut sc: bawl.js.Scanner, s: [u8]) -> Listed fails { bawl.err.Err } {
     let d = Listed { id: [], architecture: Arch {} }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "id") {
-            awl.js.once(mut seen, 0)?
-            d.id = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "max_model_len") {
-            awl.js.once(mut seen, 1)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "id") {
+            bawl.js.once(mut seen, 0)?
+            d.id = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "max_model_len") {
+            bawl.js.once(mut seen, 1)?
             d.max_model_len = opt_u64(mut sc, s)?
-        } else if awl.bytes.eql(key, "context_length") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "context_length") {
+            bawl.js.once(mut seen, 2)?
             d.context_length = opt_u64(mut sc, s)?
-        } else if awl.bytes.eql(key, "architecture") {
-            awl.js.once(mut seen, 3)?
+        } else if bawl.bytes.eql(key, "architecture") {
+            bawl.js.once(mut seen, 3)?
             d.architecture = Arch.json_parse(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
-    if seen & 1 == 0 { fail awl.err.Err { e: .MissingField } }
+    if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } }
     return d
 }
-priv fn parse_named(mut sc: awl.js.Scanner, s: [u8]) -> Named fails { awl.err.Err } {
+priv fn parse_named(mut sc: bawl.js.Scanner, s: [u8]) -> Named fails { bawl.err.Err } {
     let d = Named { name: [], model: [], capabilities: Says {} }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "name") {
-            awl.js.once(mut seen, 0)?
-            d.name = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "model") {
-            awl.js.once(mut seen, 1)?
-            d.model = awl.jint.Str.json_parse(mut sc, s)?.v
-        } else if awl.bytes.eql(key, "capabilities") {
-            awl.js.once(mut seen, 2)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "name") {
+            bawl.js.once(mut seen, 0)?
+            d.name = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "model") {
+            bawl.js.once(mut seen, 1)?
+            d.model = bawl.jint.Str.json_parse(mut sc, s)?.v
+        } else if bawl.bytes.eql(key, "capabilities") {
+            bawl.js.once(mut seen, 2)?
             d.capabilities = Says.json_parse(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     return d
 }
-priv fn parse_listing(s: [u8]) -> Listing fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_listing(s: [u8]) -> Listing fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let m = Listing { data: [], models: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "data") {
-            awl.js.once(mut seen, 0)?
-            awl.js.array_begin(mut sc, s)?
-            while awl.js.array_next(mut sc, s)? {
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "data") {
+            bawl.js.once(mut seen, 0)?
+            bawl.js.array_begin(mut sc, s)?
+            while bawl.js.array_next(mut sc, s)? {
                 let d = parse_listed(mut sc, s)?
                 m.data.push(move d)
             }
-        } else if awl.bytes.eql(key, "models") {
-            awl.js.once(mut seen, 1)?
-            if !awl.js.parse_null(mut sc, s)? {
-                awl.js.array_begin(mut sc, s)?
-                while awl.js.array_next(mut sc, s)? {
+        } else if bawl.bytes.eql(key, "models") {
+            bawl.js.once(mut seen, 1)?
+            if !bawl.js.parse_null(mut sc, s)? {
+                bawl.js.array_begin(mut sc, s)?
+                while bawl.js.array_next(mut sc, s)? {
                     let d = parse_named(mut sc, s)?
                     m.models.push(move d)
                 }
             }
         } else { sc.skip_value(s)? }
     }
-    awl.js.end_of_document(mut sc, s)?
+    bawl.js.end_of_document(mut sc, s)?
     return m
 }
 
 priv const ids_cap: u64 = 1048576
 
-/// The listing's models, at most `max` (a typed parse, written out with the awl.js
+/// The listing's models, at most `max` (a typed parse, written out with the bawl.js
 /// steps). .Server for a body that does not parse or lists none.
-priv fn parse_models(body: [u8], max: u64) -> Vec<ModelInfo> fails { awl.err.Err } {
-    let m = parse_listing(body) ?? fail awl.err.Err { e: .Server }
-    if m.data.len() == 0 { fail awl.err.Err { e: .Server } }
+priv fn parse_models(body: [u8], max: u64) -> Vec<ModelInfo> fails { bawl.err.Err } {
+    let m = parse_listing(body) ?? fail bawl.err.Err { e: .Server }
+    if m.data.len() == 0 { fail bawl.err.Err { e: .Server } }
     let k = std.num.min(max, m.data.len())
     let out: Vec<ModelInfo> = []
     let used: u64 = 0
     for i in 0..k {
         let did: [u8] = m.data[i].id
         // The Gemini API lists "models/gemini-..." and takes the bare name.
-        let id: [u8] = if awl.bytes.starts_with(did, "models/") { did[7..] } else { did }
-        id = awl.bytes.first(id, ids_cap - used)
+        let id: [u8] = if bawl.bytes.starts_with(did, "models/") { did[7..] } else { did }
+        id = bawl.bytes.first(id, ids_cap - used)
         used += id.len()
         let vision = m.data[i].architecture.v
         for j in 0..m.models.len() {
-            let same = awl.bytes.eql(m.models[j].name, did) || awl.bytes.eql(m.models[j].model, did) || (m.models.len() == 1 && m.data.len() == 1)
+            let same = bawl.bytes.eql(m.models[j].name, did) || bawl.bytes.eql(m.models[j].model, did) || (m.models.len() == 1 && m.data.len() == 1)
             if vision.is_none() && same { vision = m.models[j].capabilities.v }
         }
         let ctx = m.data[i].max_model_len ?? (m.data[i].context_length ?? 0)
@@ -242,49 +242,49 @@ priv const TOOL_CALLS: str = "[TOOL_CALLS]"
 priv const PYTHON_TAG: str = "<|python_tag|>"
 
 pub fn text_tool_call(text: [u8]) -> Option<TextCall> {
-    let t: [u8] = awl.bytes.trim_right(text, WS)
-    if awl.bytes.ends_with(t, "</think>") { t = awl.bytes.trim_right(t[0..t.len() - "</think>".len()], WS) }
+    let t: [u8] = bawl.bytes.trim_right(text, WS)
+    if bawl.bytes.ends_with(t, "</think>") { t = bawl.bytes.trim_right(t[0..t.len() - "</think>".len()], WS) }
     // Hermes / GLM / <tool_call> around Qwen3-Coder: the last opener, or (when the reply ends with
     // </tool_call>) an earlier one whose block is the whole rest of the reply, as when an argument's
     // value holds a <tool_call> tag itself
     let end = t.len()
     let tries: u64 = 0
-    while awl.bytes.last_index_of(t[0..end], "<tool_call>") is .Some(i) {
+    while bawl.bytes.last_index_of(t[0..end], "<tool_call>") is .Some(i) {
         if hermes_call(t[i + "<tool_call>".len()..], tries == 0) is .Some(c) { return .Some(move c) }
         tries += 1
-        if tries == 4 || !awl.bytes.ends_with(t, "</tool_call>") { break }
+        if tries == 4 || !bawl.bytes.ends_with(t, "</tool_call>") { break }
         end = i
     }
     // Mistral v11 (Devstral): [TOOL_CALLS]NAME[ARGS]{...} that ends the reply
-    if awl.bytes.last_index_of(t, TOOL_CALLS) is .Some(i) {
+    if bawl.bytes.last_index_of(t, TOOL_CALLS) is .Some(i) {
         let rest = t[i + TOOL_CALLS.len()..]
-        if awl.bytes.index_of(rest, "[ARGS]") is .Some(k) {
-            let obj = awl.bytes.trim_left(rest[k + "[ARGS]".len()..], WS)
-            let name = awl.bytes.trim(rest[0..k], " \t")
+        if bawl.bytes.index_of(rest, "[ARGS]") is .Some(k) {
+            let obj = bawl.bytes.trim_left(rest[k + "[ARGS]".len()..], WS)
+            let name = bawl.bytes.trim(rest[0..k], " \t")
             if ident(name) && obj.len() > 0 && obj[0] == '{' {
                 if value_end(obj, 0) is .Some(e) { if e == obj.len() { return text_call_of("tool_calls+args", name) } }
             }
         }
     }
-    if awl.bytes.ends_with(t, "</function>") {
+    if bawl.bytes.ends_with(t, "</function>") {
         // the block that ends the reply: the first <function= after the </function> before the last
         // (text may come right before it on its line; a parameter's value may name another function)
-        let prev = awl.bytes.last_index_of(t[0..t.len() - "</function>".len()], "</function>")
+        let prev = bawl.bytes.last_index_of(t[0..t.len() - "</function>".len()], "</function>")
         let from: u64 = if prev is .Some(p) { p + "</function>".len() } else { 0 }
-        if awl.bytes.index_of_pos(t, from, "<function=") is .Some(i) {
+        if bawl.bytes.index_of_pos(t, from, "<function=") is .Some(i) {
             if coder_call(t[i..], "function") is .Some(c) { return .Some(move c) }
         }
         // a parameter's value held a </function> itself: the last <function= that starts a line, when its
         // block ends as a call's does (its last parameter closed right before the final </function>)
-        let inner = awl.bytes.trim_right(t[0..t.len() - "</function>".len()], WS)
+        let inner = bawl.bytes.trim_right(t[0..t.len() - "</function>".len()], WS)
         // (and only when the </function> before it sits inside an open parameter: not prose after an example)
         let open_: bool = if prev is .Some(p) { in_open(t[0..p]) } else { true }
-        if awl.bytes.ends_with(inner, "</parameter>") && open_ {
+        if bawl.bytes.ends_with(inner, "</parameter>") && open_ {
             let at = t.len()
-            while awl.bytes.last_index_of(t[0..at], "<function=") is .Some(i) {
-                let before = awl.bytes.trim_right(t[0..i], " \t")
+            while bawl.bytes.last_index_of(t[0..at], "<function=") is .Some(i) {
+                let before = bawl.bytes.trim_right(t[0..i], " \t")
                 // only the last one that starts a line: an earlier one is in a value or an example
-                if before.len() == 0 || before[before.len() - 1] == '\n' || awl.bytes.ends_with(before, "<tool_call>") { return coder_call(t[i..], "function") }
+                if before.len() == 0 || before[before.len() - 1] == '\n' || bawl.bytes.ends_with(before, "<tool_call>") { return coder_call(t[i..], "function") }
                 at = i
             }
         }
@@ -292,17 +292,17 @@ pub fn text_tool_call(text: [u8]) -> Option<TextCall> {
     }
     // JSON: an object, or an array of them, alone on its lines that ends the reply, in a code fence or not
     let j: [u8] = t
-    if awl.bytes.ends_with(j, "```") { j = awl.bytes.trim_right(j[0..j.len() - 3], WS) }
+    if bawl.bytes.ends_with(j, "```") { j = bawl.bytes.trim_right(j[0..j.len() - 3], WS) }
     if j.len() == 0 || (j[j.len() - 1] != '}' && j[j.len() - 1] != ']') { return .None }
     // the lines from the last, each one's first non-blank byte: one pass back over the text
     let line_end = j.len()
     loop {
-        let ls: u64 = if awl.bytes.last_index_of_scalar(j[0..line_end], '\n') is .Some(nl) { nl + 1 } else { 0 }
+        let ls: u64 = if bawl.bytes.last_index_of_scalar(j[0..line_end], '\n') is .Some(nl) { nl + 1 } else { 0 }
         let i = ls
         while i < line_end && (j[i] == ' ' || j[i] == '\t') { i += 1 }
         // after a tag, spaces and tabs only: the line ends at line_end
-        if awl.bytes.starts_with(j[i..line_end], TOOL_CALLS) { i = skip_blank(j[0..line_end], i + TOOL_CALLS.len()) }
-        if awl.bytes.starts_with(j[i..line_end], PYTHON_TAG) { i = skip_blank(j[0..line_end], i + PYTHON_TAG.len()) } // Llama 3
+        if bawl.bytes.starts_with(j[i..line_end], TOOL_CALLS) { i = skip_blank(j[0..line_end], i + TOOL_CALLS.len()) }
+        if bawl.bytes.starts_with(j[i..line_end], PYTHON_TAG) { i = skip_blank(j[0..line_end], i + PYTHON_TAG.len()) } // Llama 3
         if i < line_end && (j[i] == '{' || j[i] == '[') {
             if value_end(j, i) is .Some(e) { if e == j.len() { return json_call(j[i..]) } }
         }
@@ -316,20 +316,20 @@ pub fn text_tool_call(text: [u8]) -> Option<TextCall> {
 /// and its whole body must be the call (the tags inside an argument's value are part of it).
 priv fn hermes_call(after: [u8], last: bool) -> Option<TextCall> {
     let body: [u8] = after
-    let closed = awl.bytes.ends_with(body, "</tool_call>")
-    if closed { body = body[0..body.len() - "</tool_call>".len()] } else if !last || awl.bytes.index_of(body, "</tool_call>") is .Some(_) { return .None } // text after the call
-    body = awl.bytes.trim(body, WS)
+    let closed = bawl.bytes.ends_with(body, "</tool_call>")
+    if closed { body = body[0..body.len() - "</tool_call>".len()] } else if !last || bawl.bytes.index_of(body, "</tool_call>") is .Some(_) { return .None } // text after the call
+    body = bawl.bytes.trim(body, WS)
     // an earlier opener: an example's own closing tag inside the body, outside an argument's value, means
     // it is prose, not one call (inside a value it is part of the call)
     if !last && body.len() > 0 && body[0] != '{' {
         let from: u64 = 0
-        while awl.bytes.index_of_pos(body, from, "</tool_call>") is .Some(c) {
+        while bawl.bytes.index_of_pos(body, from, "</tool_call>") is .Some(c) {
             if !in_open(body[0..c]) { return .None }
             from = c + 1
         }
     }
-    if awl.bytes.starts_with(body, "<function=") {
-        if !awl.bytes.ends_with(body, "</function>") && !(last && !closed) { return .None }
+    if bawl.bytes.starts_with(body, "<function=") {
+        if !bawl.bytes.ends_with(body, "</function>") && !(last && !closed) { return .None }
         return coder_call(body, "tool_call+function")
     }
     if body.len() > 0 && body[0] == '{' {
@@ -343,10 +343,10 @@ priv fn hermes_call(after: [u8], last: bool) -> Option<TextCall> {
     // GLM: the name, then <arg_key>/<arg_value> pairs (or nothing)
     if !closed { return .None }
     let k: u64 = 0
-    while k < body.len() && (awl.bytes.is_alphanumeric(body[k]) || body[k] == '_' || body[k] == '-' || body[k] == '.') { k += 1 }
-    let rest = awl.bytes.trim_left(body[k..], WS)
+    while k < body.len() && (bawl.bytes.is_alphanumeric(body[k]) || body[k] == '_' || body[k] == '-' || body[k] == '.') { k += 1 }
+    let rest = bawl.bytes.trim_left(body[k..], WS)
     if !ident(body[0..k]) { return .None }
-    if rest.len() == 0 || (awl.bytes.starts_with(rest, "<arg_key>") && awl.bytes.ends_with(rest, "</arg_value>")) { return text_call_of("tool_call+glm", body[0..k]) }
+    if rest.len() == 0 || (bawl.bytes.starts_with(rest, "<arg_key>") && bawl.bytes.ends_with(rest, "</arg_value>")) { return text_call_of("tool_call+glm", body[0..k]) }
     return .None
 }
 
@@ -378,8 +378,8 @@ priv fn json_call(v: [u8]) -> Option<TextCall> {
 /// `<function=NAME>` at the start of `s`: its NAME, when it is a plain identifier.
 priv fn coder_call(s: [u8], format: [u8]) -> Option<TextCall> {
     let rest = s["<function=".len()..]
-    let end = awl.bytes.index_of_scalar(rest, '>') ?? return .None
-    let name = awl.bytes.trim(rest[0..end], " ")
+    let end = bawl.bytes.index_of_scalar(rest, '>') ?? return .None
+    let name = bawl.bytes.trim(rest[0..end], " ")
     if !ident(name) { return .None }
     return text_call_of(format, name)
 }
@@ -405,7 +405,7 @@ priv fn call_name(obj: [u8], need_args: bool, depth: u8) -> Option<[u8]> {
     if field(obj, "parameters") is .Some(p) {
         if p.len() > 0 && p[0] == '{' {
             if field(p, "properties").is_some() { return .None }
-            if field(p, "type") is .Some(ty) { if awl.bytes.eql(ty, "\"object\"") { return .None } }
+            if field(p, "type") is .Some(ty) { if bawl.bytes.eql(ty, "\"object\"") { return .None } }
         }
     }
     return .Some(name)
@@ -425,7 +425,7 @@ priv fn field(obj: [u8], want: [u8]) -> Option<[u8]> {
         if i >= obj.len() || obj[i] != ':' { return .None }
         i = skip_ws(obj, i + 1)
         let ve = value_end(obj, i) ?? return .None
-        if awl.bytes.eql(k, want) { return .Some(obj[i..ve]) }
+        if bawl.bytes.eql(k, want) { return .Some(obj[i..ve]) }
         i = skip_ws(obj, ve)
         if i >= obj.len() || obj[i] != ',' { return .None }
         i += 1
@@ -439,8 +439,8 @@ priv fn in_open(s: [u8]) -> bool {
 }
 /// One turn of in_open's loop over its pairs.
 priv fn open_after(s: [u8], opener: [u8], closer: [u8]) -> bool {
-    let o = awl.bytes.last_index_of(s, opener) ?? return false
-    let c = awl.bytes.last_index_of(s, closer) ?? return true
+    let o = bawl.bytes.last_index_of(s, opener) ?? return false
+    let c = bawl.bytes.last_index_of(s, closer) ?? return true
     return o > c
 }
 
@@ -484,13 +484,13 @@ priv fn value_end(s: [u8], i: u64) -> Option<u64> {
         return .None
     }
     let k = i
-    while k < s.len() && !awl.bytes.contains_byte(",}] \t\r\n", s[k]) { k += 1 }
+    while k < s.len() && !bawl.bytes.contains_byte(",}] \t\r\n", s[k]) { k += 1 }
     return if k == i { .None } else { .Some(k) }
 }
 
 priv fn ident(s: [u8]) -> bool {
     if s.len() == 0 || s.len() > 64 { return false }
-    for c in s { if !awl.bytes.is_alphanumeric(c) && c != '_' && c != '-' && c != '.' { return false } }
+    for c in s { if !bawl.bytes.is_alphanumeric(c) && c != '_' && c != '-' && c != '.' { return false } }
     return true
 }
 
@@ -499,7 +499,7 @@ priv fn ident(s: [u8]) -> bool {
 /// It resets in hours or on payment, so a retry only spends the user's time.
 priv fn quota_gone(body: [u8]) -> bool {
     for k in ["\"insufficient_quota\"", "\"usage_limit_reached\"", "\"credit_balance_exhausted\"", "\"organization_usage_limit_exceeded\"", "\"usage_not_included\"", "UsageLimitError\""] {
-        if awl.bytes.index_of(body, k).is_some() { return true }
+        if bawl.bytes.index_of(body, k).is_some() { return true }
     }
     return false
 }
@@ -508,18 +508,18 @@ priv fn quota_gone(body: [u8]) -> bool {
 /// "in 20ms" / "in 1m30s", Gemini's "Please retry in 33.5s". Null when the text names none.
 priv fn hint_ms(text: [u8]) -> Option<u64> {
     for k in ["try again in ", "retry in "] {
-        let at = awl.bytes.index_of_ignore_case(text, k) ?? continue
+        let at = bawl.bytes.index_of_ignore_case(text, k) ?? continue
         let i = at + k.len()
         let ms: u64 = 0
         let parts: u64 = 0
         loop { // number and unit, repeated: 1h2m3.5s
             let n0 = i
-            while i < text.len() && (awl.bytes.is_digit(text[i]) || text[i] == '.') { i += 1 }
+            while i < text.len() && (bawl.bytes.is_digit(text[i]) || text[i] == '.') { i += 1 }
             if i == n0 || i == text.len() { break }
             let c = text[i]
-            let unit: u64 = if awl.bytes.starts_with(text[i..], "ms") { 1 } else if c == 's' { 1000 } else if c == 'm' { 60000 } else if c == 'h' { 3600000 } else { 0 }
+            let unit: u64 = if bawl.bytes.starts_with(text[i..], "ms") { 1 } else if c == 's' { 1000 } else if c == 'm' { 60000 } else if c == 'h' { 3600000 } else { 0 }
             if unit == 0 { break }
-            let w = awl.http.Response.wait_ms(text[n0..i], unit) ?? break
+            let w = bawl.http.Response.wait_ms(text[n0..i], unit) ?? break
             ms = ms.saturating_add(w)
             i += if unit == 1 { 2 } else { 1 }
             parts += 1

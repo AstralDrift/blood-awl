@@ -2,15 +2,15 @@
 
 - **Sandbox** (bubblewrap, required by default): the model's commands (bash and background jobs)
   run in one sandbox per session. They see the filesystem read-only and can write only to the project
-  (git root or cwd), `/tmp`, build caches and `AWL_SANDBOX_WRITE` dirs. Hidden from them: your home folder, but for the project and the few
-  things a build needs ([below](#your-home-folder)), awl's session files (all but this run's
+  (git root or cwd), `/tmp`, build caches and `BAWL_SANDBOX_WRITE` dirs. Hidden from them: your home folder, but for the project and the few
+  things a build needs ([below](#your-home-folder)), bawl's session files (all but this run's
   view, read-only), `/run/user` (D-Bus, Hyprland, keyring
-  sockets), sockets under `/tmp` (two levels deep), the host's service sockets under `/run` (every one you could connect to when the sandbox starts, three folders deep, and any folder there you can enter but not list: docker, the system bus, and systemd-resolved, which would otherwise answer DNS for a command with no network; `AWL_SANDBOX_SOCKETS=path:path` keeps named ones), every other socket the kernel lists with a path (`/proc/net/unix`) that you could connect to, at any depth (lxd's and incus's under `/var`, which give root to their group; not SSSD's name lookups in `/var/lib/sss/pipes`), other processes, and any environment variable not on
+  sockets), sockets under `/tmp` (two levels deep), the host's service sockets under `/run` (every one you could connect to when the sandbox starts, three folders deep, and any folder there you can enter but not list: docker, the system bus, and systemd-resolved, which would otherwise answer DNS for a command with no network; `BAWL_SANDBOX_SOCKETS=path:path` keeps named ones), every other socket the kernel lists with a path (`/proc/net/unix`) that you could connect to, at any depth (lxd's and incus's under `/var`, which give root to their group; not SSSD's name lookups in `/var/lib/sss/pipes`), other processes, and any environment variable not on
   a short allowlist (names with TOKEN, KEY, SECRET, PASS, AUTH, ... never pass). They cannot create user
   namespaces, and cannot use the kernel keyring: `add_key`, `keyctl` and `request_key` fail with EPERM, for
   32-bit and x32 programs too (other 32-bit calls work), in every mode, in the sandbox's own long-lived processes
   as well, and `/proc/keys` and `/proc/key-users` are unreadable. The keyring is not namespaced, so a command could otherwise
-  list the keys of your other login sessions, read and add keys in your session's keyring that outlive awl, and
+  list the keys of your other login sessions, read and add keys in your session's keyring that outlive bawl, and
   make the kernel run the host's `request-key` helpers as root outside the sandbox (a DNS lookup from a command
   with no network). `io_uring` fails with EPERM the same way, as in Docker's default profile: a second way into
   most of the kernel that commands do not need (libuv, node's, falls back to plain calls). So does
@@ -23,10 +23,10 @@
   runs a trusted config's hooks and `[env]` in your shell at every prompt.
   `AGENTS.md` or `.git/hooks` may be a symbolic link: then the file it names is read-only.
 - **Your home folder** is empty to the model, commands and `read` alike, except for the project and what
-  is listed under [Your home folder](#your-home-folder). `AWL_SANDBOX_HOME=path:path` shows more.
-- **Files you hide** with `AWL_SANDBOX_HIDE=path:path` (a `.env`, a `keys/` folder) are unreadable to
-  commands and refused by `read`, `write` and `edit`, also with `AWL_SANDBOX=off`, where commands can still
-  read them and awl says so at the start. What it does and does not cover: [Hiding files from the model](#hiding-files-from-the-model).
+  is listed under [Your home folder](#your-home-folder). `BAWL_SANDBOX_HOME=path:path` shows more.
+- **Files you hide** with `BAWL_SANDBOX_HIDE=path:path` (a `.env`, a `keys/` folder) are unreadable to
+  commands and refused by `read`, `write` and `edit`, also with `BAWL_SANDBOX=off`, where commands can still
+  read them and bawl says so at the start. What it does and does not cover: [Hiding files from the model](#hiding-files-from-the-model).
 - **Git on your side of the sandbox.** git runs programs its config names, so a command may not decide
   which config your git reads. One rule: in the project's `.git`, every file that names a config, hooks
   or another git folder is read-only to commands, and neither it nor a folder above it can be moved. That covers
@@ -35,20 +35,20 @@
   When the project is itself a linked worktree, commands can also write the main repository's `.git`,
   under the same rule, because git keeps the index, branches and objects there.
   A guarded path that does not exist yet cannot be made read-only, so if one that was not there appears while a command
-  or background job runs, awl moves it to `<name>.awl-refused` after that tool call and says so; if you made it just then, move it
+  or background job runs, bawl moves it to `<name>.bawl-refused` after that tool call and says so; if you made it just then, move it
   back. One you make while nothing of the model's runs is yours, and stays (`.git/commondir`, which normally does not exist;
   and `HEAD` at the top of a project that has a `.git`, when the files beside it make the folder a repository of its own). No command can replace or
-  remove a guarded symbolic link. With `AWL_SANDBOX=docker`, or a kernel that cannot mount on a link, one can: awl cannot tell then
+  remove a guarded symbolic link. With `BAWL_SANDBOX=docker`, or a kernel that cannot mount on a link, one can: bawl cannot tell then
   whether you or a command did, keeps what is there, says so, and the next command has it read-only. A git command that stops on one of these (a reset, checkout or
   pull that changes `AGENTS.md` or adds a skill) tells the model to ask you to run it yourself, as
-  `!command` at awl's prompt or as plain `command` in a terminal, and to check `git status`; awl shows you
-  the command too, and quotes it only when it is one plain git invocation. awl's own `/diff` runs git inside a sandbox, with the project read-only
+  `!command` at bawl's prompt or as plain `command` in a terminal, and to check `git status`; bawl shows you
+  the command too, and quotes it only when it is one plain git invocation. bawl's own `/diff` runs git inside a sandbox, with the project read-only
   (`.git/lfs` is an empty throwaway folder there, for Git LFS's filter).
   An unfinished rebase or cherry-pick acts on your own `git rebase --continue` or
   `git cherry-pick --continue`: `exec` lines, a merge strategy, which git runs as the program
-  `git-merge-<name>`, and strategy options (`--index-output` writes a file anywhere). When awl ends, a
+  `git-merge-<name>`, and strategy options (`--index-output` writes a file anywhere). When bawl ends, a
   `.git/rebase-merge` or `.git/sequencer` (the project's, or another worktree's) that holds any of these
-  that was not in it when awl started is moved to `<name>.awl-refused`, and awl says so. Until then it
+  that was not in it when bawl started is moved to `<name>.bawl-refused`, and bawl says so. Until then it
   belongs to the model: a rebase of its own that stops on a conflict goes on in its next tool call.
   A rebase with none of them, and one you started, stay; one the model leaves stopped with `-X` options
   is moved too.
@@ -59,63 +59,63 @@
     that folder uses that config. If the repository is also in the index (`git add`, a submodule), `git status`, `git diff`
     and `git commit` at the top of the project run it too. `git status --ignore-submodules=all` and
     `git diff --ignore-submodules=all` do not.
-  - *While a command or background job is running*, what awl moves aside only after a tool call is in
+  - *While a command or background job is running*, what bawl moves aside only after a tool call is in
     place: new hooks where there was no `.git/hooks`, a `.git/commondir` that names another config, or a repository laid out in the project folder after `.git/HEAD` was removed. The same holds
-    if awl is killed or its terminal closed in the middle of a command. `git config --global safe.bareRepository explicit` makes your git refuse the last.
-  - *While awl is running*, an unfinished rebase or cherry-pick that a command left, `exec` lines and all,
-    is in place for your git in another terminal, and stays if awl is killed. If `git status` reports a
+    if bawl is killed or its terminal closed in the middle of a command. `git config --global safe.bareRepository explicit` makes your git refuse the last.
+  - *While bawl is running*, an unfinished rebase or cherry-pick that a command left, `exec` lines and all,
+    is in place for your git in another terminal, and stays if bawl is killed. If `git status` reports a
     rebase you did not start, read `.git/rebase-merge/git-rebase-todo` or use `git rebase --abort`.
   - *Files your own config points at inside the project* (`core.hooksPath = .husky`, an `include`) are
     ordinary project files, like a Makefile.
-  - A linked worktree you add while awl is running is guarded from the next start of awl. In a folder with no `.git`, a repository the model
+  - A linked worktree you add while bawl is running is guarded from the next start of bawl. In a folder with no `.git`, a repository the model
     creates with `git init` is its own, hooks and config included.
 - **tmux's and Herdr's control sockets.** Whoever connects to one runs programs in your terminals, outside the
-  sandbox. awl makes tmux's folder (`/tmp/tmux-UID`, or the one in `TMUX_TMPDIR`) if it is not there and puts an
+  sandbox. bawl makes tmux's folder (`/tmp/tmux-UID`, or the one in `TMUX_TMPDIR`) if it is not there and puts an
   empty one over it for commands, so a tmux you start later is out of reach too. Herdr's sockets are among
   your own files (`~/.config/herdr`): where commands see that folder (the project is your home folder,
   `~/.config` or a dotfiles repository), each socket is hidden and the files stay as they are, for git too. The
   sockets that `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH` and `TMUX` name are hidden wherever they are. When
-  Herdr starts, starts again or opens a new session there, or tmux's folder is removed, awl ends the sandbox: the
+  Herdr starts, starts again or opens a new session there, or tmux's folder is removed, bawl ends the sandbox: the
   running command and background jobs end, the model and you are told, and the next command has the new socket
-  hidden. `AWL_SANDBOX_SOCKETS` keeps one you name.
+  hidden. `BAWL_SANDBOX_SOCKETS` keeps one you name.
   - *What stays open:* a process already running that connects in a tight loop can get through in the
-    milliseconds before awl stops it (50 where awl cannot watch: no inotify instance left, or
+    milliseconds before bawl stops it (50 where bawl cannot watch: no inotify instance left, or
     `~/.config/herdr` a link to nothing). So can one on a socket deeper than two folders in `/tmp`, or in the
-    project, that no variable of awl's names; on screen's or zellij's when they start after awl; and on
-    another program's socket made in the project while awl runs. Working in a project folder, not
+    project, that no variable of bawl's names; on screen's or zellij's when they start after bawl; and on
+    another program's socket made in the project while bawl runs. Working in a project folder, not
     in your home folder or `~/.config`, keeps Herdr's sockets out of sight altogether.
-- **A guarded file that is replaced while awl runs.** git saves `.git/config` (`git config`, `git push -u`) and many
+- **A guarded file that is replaced while bawl runs.** git saves `.git/config` (`git config`, `git push -u`) and many
   editors `AGENTS.md` by renaming a new file over the old one. The read-only mount goes with the old file, and
-  nothing unprivileged can stop that. awl ends the sandbox when it happens, and also when you move or remove such a file or approve
+  nothing unprivileged can stop that. bawl ends the sandbox when it happens, and also when you move or remove such a file or approve
   a write to one: the running command and background jobs end, the model's tool result says
   `[sandbox stopped: a file that is read-only to commands ...]`, and the next command
   starts a new sandbox with the new file read-only.
-  - *What stays open:* a process already running that waits for this can write to the file before awl ends it, once or, in a
+  - *What stays open:* a process already running that waits for this can write to the file before bawl ends it, once or, in a
     tight loop, many times. One write is enough: it stays in the file, and git runs the programs that
-    `.git/config` and hooks name. If a command, a background job or something one left was running, awl shows a note that names the
+    `.git/config` and hooks name. If a command, a background job or something one left was running, bawl shows a note that names the
     file: look at it before you use git there again.
   - *A file that is there again.* One that was there in this session, went away (another branch, a stash,
     a rebase, an editor's save, your `rm`) and comes back is never moved, whoever made it. If a command or
-    background job was running then, awl cannot tell whether you or it made the file: it says so, keeps the file, and ends the
+    background job was running then, bawl cannot tell whether you or it made the file: it says so, keeps the file, and ends the
     sandbox so that the next command has it read-only. Until the running command returns, commands can write to it.
   - When other programs use up inotify's instances or watches (`fs.inotify.max_user_instances`,
-    `fs.inotify.max_user_watches`), awl looks 20 times a second instead of being woken, and says so once. Commands with
-    `AWL_SANDBOX_HIDE` do not run then.
-  - With `AWL_SANDBOX=docker` this needs the container's first process to be visible to awl; where it is not
-    (a daemon on another machine or in a VM), a replaced file is writable to commands until awl is started again.
+    `fs.inotify.max_user_watches`), bawl looks 20 times a second instead of being woken, and says so once. Commands with
+    `BAWL_SANDBOX_HIDE` do not run then.
+  - With `BAWL_SANDBOX=docker` this needs the container's first process to be visible to bawl; where it is not
+    (a daemon on another machine or in a VM), a replaced file is writable to commands until bawl is started again.
 - Other limit: an `AGENTS.md` in a subfolder is guarded for write/edit only (a command can still create or
   change one).
 - **No network unless you say yes.** Commands share a private localhost (a dev server started in the
   background is reachable from the next command) but nothing beyond it. When the model needs the
-  internet it sets `network: true` on one bash call, or calls `fetch` with a URL; awl shows the command or
-  URL and asks in every mode but Full access, for that call only. `fetch` runs in awl itself, outside the
+  internet it sets `network: true` on one bash call, or calls `fetch` with a URL; bawl shows the command or
+  URL and asks in every mode but Full access, for that call only. `fetch` runs in bawl itself, outside the
   sandbox, so it gets the same question, and a yes covers that site only: a redirect to another scheme, host or
-  port stops the fetch and tells the model where it leads, so fetching that URL asks again. With no terminal (`awl -p`) the answer is no. `AWL_SANDBOX_NET=on`, or
+  port stops the fetch and tells the model where it leads, so fetching that URL asks again. With no terminal (`bawl -p`) the answer is no. `BAWL_SANDBOX_NET=on`, or
   `/network on` typed by you (the model cannot), gives every command the network without asking until
-  `/network off` (plan-mode commands stay offline); the sandbox restarts for it, ending background jobs in it. `AWL_NETWORK=off` refuses every
+  `/network off` (plan-mode commands stay offline); the sandbox restarts for it, ending background jobs in it. `BAWL_NETWORK=off` refuses every
   such call without asking and overrides both (for sandboxes and CI where nobody should be asked).
 - **Credentials in tool output are withheld.** Before a tool result reaches the model, the screen or the
-  session file, awl replaces private key blocks, AWS key ids and secret keys, GitHub, GitLab, Hugging Face
+  session file, bawl replaces private key blocks, AWS key ids and secret keys, GitHub, GitLab, Hugging Face
   and npm tokens, `sk-` API keys, Stripe and Google API keys, Slack tokens and JWTs with `[REDACTED]` and
   tells the model and you how many it withheld; files keep the real values. Where a command's output, a
   line read shows, an agy answer or an MCP result is cut short, a key cut in two goes with the cut; the
@@ -127,18 +127,18 @@
   unlike text before them (`git blame` over several commits), and one joined with spaces on a single line.
   Nor, in the view of a background job whose log is over 64 KB (it shows the last part, on your screen only), a
   private key that has something before each line and starts before that part.
-  This holds for every `AWL_URL` (a localhost URL can be a proxy to a cloud model) and for a resumed
-  session written before. `AWL_REDACT=off` sends tool output as it is (work on credential-handling code).
+  This holds for every `BAWL_URL` (a localhost URL can be a proxy to a cloud model) and for a resumed
+  session written before. `BAWL_REDACT=off` sends tool output as it is (work on credential-handling code).
 - write/edit follow the same write rule after resolving symlinks, and ask before every change to `.git`,
   `AGENTS.md`, `GEMINI.md` or `.agents/`; read refuses the hidden paths. Without `/usr/bin/bwrap` the model's commands
-  are refused (install bubblewrap), and `awl -p` stops before it starts
-  ([Running awl in a benchmark or CI container](#running-awl-in-a-benchmark-or-ci-container)); `AWL_SANDBOX=off` turns all of it off. Your own `!` command (`!ls`) is never
+  are refused (install bubblewrap), and `bawl -p` stops before it starts
+  ([Running bawl in a benchmark or CI container](#running-bawl-in-a-benchmark-or-ci-container)); `BAWL_SANDBOX=off` turns all of it off. Your own `!` command (`!ls`) is never
   sandboxed.
 - `/undo` puts back the files the last turn wrote or edited (and removes files it created);
   repeat it to go further back. The model is told what was undone. What the turn's commands
-  changed in the working directory goes back too: before and after each command, awl records
+  changed in the working directory goes back too: before and after each command, bawl records
   the working directory in a git
-  repository of its own under `~/.local/state/awl/sessions/undo/` (hidden from commands, which can
+  repository of its own under `~/.local/state/bawl/sessions/undo/` (hidden from commands, which can
   neither read nor change it; the project's `.git` is left as it is; `.gitignore`d files are left
   out; no line-ending or filter conversion). That git finds no other git to run, so it never runs
   one in a nested repository, whose config could run commands outside the sandbox. In the sandbox
@@ -152,7 +152,7 @@
   the turn (by you, another session or a background job), a file that was unreadable during the
   session (no permission on it or a folder above it; a folder a command replaced with a file or
   a link is not that: its files come back), a guarded file (`AGENTS.md`, `.agents`,
-  the git folder) and its `.awl-refused` copy, and never removes a file that was there before the
+  the git folder) and its `.bawl-refused` copy, and never removes a file that was there before the
   command without being in its record (ignored, unreadable, in a nested repository).
   Each record is a pair of trees, before and after a command: a change made while a command runs
   (your editor, a background job, another session) counts as the command's, and undo puts it
@@ -163,12 +163,12 @@
   was when you ran `/undo`, and what it wrote back stay in that repository for 7 days (`refs/undo/*`). If git fails, nothing changes; that turn's commands
   are passed over by the next `/undo`, and rewind goes on with the turns before. One undo puts
   back at most 256 MB. Not tracked: without `git`, when the working directory is your home
-  folder, `/` or holds awl's state folder, files over 16 MB (`/undo` names them), unreadable
+  folder, `/` or holds bawl's state folder, files over 16 MB (`/undo` names them), unreadable
   files, files inside a nested git repository, for the rest of the session once a snapshot takes
   over 5 s (the session's first: the folder is then skipped for a day, as no command of that
   session had run yet) or 2 s (later ones), and in `-p` runs. `/undo` says once
   when the session does not track commands.
-- **Four permission modes**, least to most allowed. `/mode NAME` picks one (Shift-Tab cycles all but Full access); `AWL_MODE` sets
+- **Four permission modes**, least to most allowed. `/mode NAME` picks one (Shift-Tab cycles all but Full access); `BAWL_MODE` sets
   the first (the value in brackets; the name works too: `supervised`, `auto-accept-edits`, `full-access`).
 
   | Mode | An edit (write/edit) | A command (bash) | A command with `network: true`, or `fetch` | A write outside the project |
@@ -179,16 +179,16 @@
   | **Full access** (`full`): commands, edits and the network run without asking, including fetch and localhost; the sandbox still confines files, and guarded files still ask | runs | runs | runs | refused |
 
   "Outside the project" means outside what commands may write (the project, `/tmp`, build caches,
-  `AWL_SANDBOX_WRITE`): no mode asks about it, every mode refuses it. In every mode a write or edit to a
-  guarded file (`.git`, `AGENTS.md`, `GEMINI.md`, `.agents/`) asks, and `AWL_NETWORK=off` refuses the
-  network. **Full access gives the network away without a question.** `fetch` runs in awl itself, outside
+  `BAWL_SANDBOX_WRITE`): no mode asks about it, every mode refuses it. In every mode a write or edit to a
+  guarded file (`.git`, `AGENTS.md`, `GEMINI.md`, `.agents/`) asks, and `BAWL_NETWORK=off` refuses the
+  network. **Full access gives the network away without a question.** `fetch` runs in bawl itself, outside
   the sandbox, so it reaches anything the host can: services on the host's localhost, the LAN, the cloud
   metadata address 169.254.169.254. A command with `network: true` runs with the host network, the host's
   localhost included. What Full access keeps is bubblewrap for files: commands still see only what the
   sandbox shows, write only where it lets them, and a command without `network: true` stays offline.
-  Shift-Tab never enters Full access: only `/mode full` or `AWL_MODE=full` does, and Shift-Tab from it goes
+  Shift-Tab never enters Full access: only `/mode full` or `BAWL_MODE=full` does, and Shift-Tab from it goes
   to Supervised.
-  With `AWL_SANDBOX=off` nothing confines commands or guards files, the network question never comes up, and Auto runs
+  With `BAWL_SANDBOX=off` nothing confines commands or guards files, the network question never comes up, and Auto runs
   them as Full access does.
   A question about an edit shows its diff first. At a command's question `p` allows its prefix (e.g.
   `zig build`) until the conversation ends: after `/new` or `/resume` it asks again. A command that chains,
@@ -198,10 +198,10 @@
   project's own code and build files do, and what their options can start. Programs that run or evaluate what
   they are given (`python3`, `sh`, `env`, `find`, `printf`, `test`, `trap`), and ones that can delete or overwrite
   any file (`rm`, `sort`, `tree`, also `git diff --output`), ask each time, as does `rg --pre`.
-  (awl reads the command as it is written: an option it cannot see there, such as a file named `--pre=x` behind a
+  (bawl reads the command as it is written: an option it cannot see there, such as a file named `--pre=x` behind a
   `*`, runs unasked, in the sandbox like the rest.) In
   Supervised and Auto-accept edits `a` allows the rest: the mode becomes Auto. With no terminal
-  (`awl -p`) nobody can approve, so what a mode would ask about is refused: Supervised refuses every
+  (`bawl -p`) nobody can approve, so what a mode would ask about is refused: Supervised refuses every
   command and file change, Auto-accept edits every command, Supervised, Auto-accept edits and Auto
   every command with `network: true` and every `fetch`, and every mode a guarded file.
 - **Plan** (`plan`) stands outside the ladder: files are read-only, commands ask and run with the project
@@ -221,39 +221,39 @@
   move through it. What a
   file change writes is not always shown whole: a change of a file, or a new one, shows up to half a screen of its diff and says how many rows
   are not shown, a background agent's question only the path
-  (`awl log 1 --full` in another terminal shows the newest session's calls). Right-to-left letters are shown as they are; a
+  (`bawl log 1 --full` in another terminal shows the newest session's calls). Right-to-left letters are shown as they are; a
   terminal that reorders them can show a command's words out of order.
 - **Background agents** each run in a sandbox of their own. One gets the settings and the current mode
-  (`auto` after `a`) of the awl that starts or continues it, but no allowed prefix and no network yes; no
+  (`auto` after `a`) of the bawl that starts or continues it, but no allowed prefix and no network yes; no
   prompt or message changes its mode. Its questions wait until you answer. Commands of one agent cannot
   read another's session or answer its questions. What agents do share is the project and `/tmp`: a command
-  in one can read and change another's `/tmp/awl-<pid>-*.log`, the full output of its long commands and jobs.
+  in one can read and change another's `/tmp/bawl-<pid>-*.log`, the full output of its long commands and jobs.
 - **The agy tool** runs Google's Antigravity CLI as you, outside the sandbox, with agy's own permissions
-  and sandbox ([docs/agy.md](agy.md)). It is gated like a command, and awl finds agy only in fixed places
-  (`AWL_AGY`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`), never on `PATH`, and skips one the model's
-  commands could write (the project, `/tmp`, `AWL_SANDBOX_WRITE`), so a command cannot plant a program
-  that then runs unsandboxed. Once you set agy's model (`/agy model`, `AWL_AGY_MODEL`, `AWL_AGY_MODELS`), a
-  call naming any other is refused in every mode. agy's file changes are not covered by `/undo`, and awl's guarded files are not
+  and sandbox ([docs/agy.md](agy.md)). It is gated like a command, and bawl finds agy only in fixed places
+  (`BAWL_AGY`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`), never on `PATH`, and skips one the model's
+  commands could write (the project, `/tmp`, `BAWL_SANDBOX_WRITE`), so a command cannot plant a program
+  that then runs unsandboxed. Once you set agy's model (`/agy model`, `BAWL_AGY_MODEL`, `BAWL_AGY_MODELS`), a
+  call naming any other is refused in every mode. agy's file changes are not covered by `/undo`, and bawl's guarded files are not
   guarded from it.
 - **MCP servers** ([settings.md](settings.md#mcp-servers)) run outside the sandbox, as you: with your
-  environment (less the `AWL_` variables) and their config's `env`, your files and the host network.
+  environment (less the `BAWL_` variables) and their config's `env`, your files and the host network.
   They are programs you installed, and most need what the sandbox takes away (GitHub, the web, a
   token in the environment): one held in the sandbox would be broken, and one given those would be
-  as free as outside it. So awl guards the calls instead, as a command with the network:
+  as free as outside it. So bawl guards the calls instead, as a command with the network:
   - *Every call asks*, for that call only, in every mode but Full access, Plan included;
     the question shows the tool and all of its arguments, offers no prefix and no "all", and
-    `/network on` does not answer it. With no terminal (`awl -p`, or a prompt given as an argument)
+    `/network on` does not answer it. With no terminal (`bawl -p`, or a prompt given as an argument)
     no server starts at all, as no call could be approved; a background agent's calls wait in the
     agents view. **Full access runs them
     unasked**, as it runs the network.
-  - *`AWL_NETWORK=off` starts no server* and offers no MCP tool (nor does `AWL_MCP=off`, nor a
+  - *`BAWL_NETWORK=off` starts no server* and offers no MCP tool (nor does `BAWL_MCP=off`, nor a
     subagent).
   - *What starts is what you wrote where the model cannot*: your own config only, read only if
     commands can neither write it nor put another in its place: a config in the project, `/tmp` or
-    `AWL_SANDBOX_WRITE`, or in a folder inside one (a project that is the home holds
-    `~/.config/awl`), or behind a link in one, is refused with a note. Its servers run in the folder
-    of the file the config resolves to. Where commands could change it, it is locked ("awl's own settings",
-    below), and so is `AWL_MCP`'s folder, but not one that is or holds the project, the home, the session
+    `BAWL_SANDBOX_WRITE`, or in a folder inside one (a project that is the home holds
+    `~/.config/bawl`), or behind a link in one, is refused with a note. Its servers run in the folder
+    of the file the config resolves to. Where commands could change it, it is locked ("bawl's own settings",
+    below), and so is `BAWL_MCP`'s folder, but not one that is or holds the project, the home, the session
     folder or a folder commands write, or is in a project other than the home: there only the file. **No server starts through a link** in
     a folder of yours on the way to the config or the session folder (a stow or dotfiles setup):
     a command that can write that folder in some session moves the link aside and puts a real
@@ -270,23 +270,23 @@
     to, does not start; nor does a script whose `#!` interpreter is there (a `#!/usr/bin/env X`
     looks on the server's `PATH`, below; a `#!/usr/bin/env /path/X` runs that path, held to the
     same rule).
-  - *The config is a secret*: `~/.config/awl/mcp.json` (`$XDG_CONFIG_HOME/awl/mcp.json`) and
-    `AWL_MCP`'s file are hidden from commands and from `read` like `~/.ssh`, even where the home is
-    shown (`AWL_SANDBOX_HOME`, a project that is the home), and whether or not servers start (`-p`,
-    `AWL_NETWORK=off`, a subagent): their `env` holds tokens. awl's own config folder is hidden
+  - *The config is a secret*: `~/.config/bawl/mcp.json` (`$XDG_CONFIG_HOME/bawl/mcp.json`) and
+    `BAWL_MCP`'s file are hidden from commands and from `read` like `~/.ssh`, even where the home is
+    shown (`BAWL_SANDBOX_HOME`, a project that is the home), and whether or not servers start (`-p`,
+    `BAWL_NETWORK=off`, a subagent): their `env` holds tokens. bawl's own config folder is hidden
     whole, as an empty read-only folder, from commands and from `read` (backup and swap files
-    too), so a config saved there by a rename (`sed -i`, an editor) or made while awl runs stays
-    hidden too; where a mount or a shown home would show it and it is not there, awl makes it
-    (0700). Nothing in the sandbox reads it (awl and its subagents read `AGENTS.md`, `prompts/`
+    too), so a config saved there by a rename (`sed -i`, an editor) or made while bawl runs stays
+    hidden too; where a mount or a shown home would show it and it is not there, bawl makes it
+    (0700). Nothing in the sandbox reads it (bawl and its subagents read `AGENTS.md`, `prompts/`
     and `trusted` outside). Not where that folder is or holds the project, the home, the session
     folder or a folder commands write, nor in a project other than the home: there, and for
-    `AWL_MCP` anywhere else, a mount on the file. An `AWL_MCP` that is not a file or nothing yet
+    `BAWL_MCP` anywhere else, a mount on the file. An `BAWL_MCP` that is not a file or nothing yet
     (`/dev/null`, a folder, a file of `/proc`) is refused with a note and starts no server. Keep
-    tokens in `~/.config/awl/mcp.json`.
-  - *A server loads nothing from where commands write*, as far as awl can tell it where to look:
-    - it runs in its config file's folder, not awl's working directory, so `python3 -m NAME` does not
+    tokens in `~/.config/bawl/mcp.json`.
+  - *A server loads nothing from where commands write*, as far as bawl can tell it where to look:
+    - it runs in its config file's folder, not bawl's working directory, so `python3 -m NAME` does not
       import a module in the project and `npx` does not run the project's `node_modules/.bin`;
-    - its `PATH` is awl's (or its config's) without relative folders and folders commands can write,
+    - its `PATH` is bawl's (or its config's) without relative folders and folders commands can write,
       so a `#!/usr/bin/env node` does not find a `node` planted in a project's venv;
     - variables that point code loading at a folder are dropped unless its config's `env` sets
       them: `PYTHONPATH` and every `PYTHON*`, `NODE_PATH`, `NODE_OPTIONS`, `LD_*`, `GCONV_PATH`,
@@ -301,28 +301,28 @@
       `REQUESTS_CA_BUNDLE`) are kept when they name a file commands cannot write; an
       `SSH_AUTH_SOCK` under `/tmp` is not (set it in the config's `env` if a server needs it);
     - its temporary files go to a folder of this run's own, `mcp-tmp-PID-HEX` (`TMPDIR`, `TMP`,
-      `TEMP`; removed when awl exits), and its caches to `mcp-cache` (`XDG_CACHE_HOME`,
+      `TEMP`; removed when bawl exits), and its caches to `mcp-cache` (`XDG_CACHE_HOME`,
       `npm_config_cache`, `UV_CACHE_DIR`, `GOMODCACHE`, `PUPPETEER_CACHE_DIR`,
-      `CYPRESS_CACHE_FOLDER`, `SE_CACHE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`), both in awl's session
+      `CYPRESS_CACHE_FOLDER`, `SE_CACHE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`), both in bawl's session
       folder, instead of `/tmp`, `~/.npm` and `~/.cache`, which commands write. Its config's `env`
       can name others.
   - *The session folder holds what servers load, so it is guarded*: commands see it empty (a
     tmpfs over it), and every folder around it that they can write (a project that is the home, a
     state folder under `/tmp`) is a mount point in their sandbox, so they cannot rename it aside
     and put their own in its place (a link on the way cannot be pinned). A session with other rules
-    (or an older awl) had no such pins, so **no server starts while a folder around the session
+    (or an older bawl) had no such pins, so **no server starts while a folder around the session
     folder is one commands can write**, and none starts when the session folder or its `mcp-cache`
-    is not a folder of yours only you can write (a link, another owner, writable by others). An awl
+    is not a folder of yours only you can write (a link, another owner, writable by others). A bawl
     from before this check, run with such rules, could have left a cache there. Temporary folders
-    of runs that are gone are removed when servers next start (an awl in another pid namespace that
+    of runs that are gone are removed when servers next start (a bawl in another pid namespace that
     shares this home looks gone too).
-  - *A server that stops answering is stopped*: one that does not answer within `AWL_MCP_TIMEOUT`,
+  - *A server that stops answering is stopped*: one that does not answer within `BAWL_MCP_TIMEOUT`,
     at start or in a call, is ended (writing lines that are not its answer does not count as
     answering), and its tools are not called again that session; so is one a message to was cut
     off (Ctrl-C or a time limit in the middle of writing it).
   - *A result is tool output*: credentials in it are withheld like any other, and it cannot forge a
     message (below). Its text, and the tools' descriptions, reach the model as the server wrote them:
-    trust a server's words as far as its author. What awl prints of a config or a server (names,
+    trust a server's words as far as its author. What bawl prints of a config or a server (names,
     errors) has its control bytes replaced.
   - Not covered:
     - what a server does: its file changes are not undone by `/undo`, and guarded files are not
@@ -335,49 +335,49 @@
       the variables above do not move;
     - a script that starts its interpreter itself: pip's and uv's launchers for a long path are
       `#!/bin/sh` and an `'''exec' /path/to/python` line, whose python is not checked;
-    - a link replaced in a session awl did not see (an older awl, `AWL_SANDBOX=off`), or before a
+    - a link replaced in a session bawl did not see (an older bawl, `BAWL_SANDBOX=off`), or before a
       reboot cleared `/run/user` when the session folder was itself behind it;
     - other secret files (`~/.npmrc`, `~/.netrc`, `~/.git-credentials`, cargo's and Hugging
       Face's tokens) are hidden by a mount on the file, made when the session starts: one saved by
-      a rename while it runs is readable by its commands until awl restarts;
-    - the same for an MCP config outside awl's own config folder (`AWL_MCP` elsewhere) or in one
-      commands can write (awl run in `~/.config/awl`): saved by a rename or made while awl runs,
-      it is readable until awl restarts, and so are backup and swap files next to it (`mcp.json~`,
-      `.mcp.json.swp`); keep tokens in `~/.config/awl/mcp.json`;
-    - another awl session: "can commands write it" is judged against this session's sandbox. A
-      server installed under another project you run awl in (`~/src/foo-mcp`) can be rewritten by a
+      a rename while it runs is readable by its commands until bawl restarts;
+    - the same for an MCP config outside bawl's own config folder (`BAWL_MCP` elsewhere) or in one
+      commands can write (bawl run in `~/.config/bawl`): saved by a rename or made while bawl runs,
+      it is readable until bawl restarts, and so are backup and swap files next to it (`mcp.json~`,
+      `.mcp.json.swp`); keep tokens in `~/.config/bawl/mcp.json`;
+    - another bawl session: "can commands write it" is judged against this session's sandbox. A
+      server installed under another project you run bawl in (`~/src/foo-mcp`) can be rewritten by a
       session there, and then runs here as you.
-    A server's stderr goes to a log in awl's session folder, which commands cannot read.
-- **awl's own settings.** `mcp.json`, `accounts.json` (its `token_cmd`) and `trusted` say what a later awl, in
+    A server's stderr goes to a log in bawl's session folder, which commands cannot read.
+- **bawl's own settings.** `mcp.json`, `accounts.json` (its `token_cmd`) and `trusted` say what a later bawl, in
   any project, starts outside the sandbox and which folders it trusts; your system prompt files (below) instruct it. In most projects commands cannot reach
-  them. They could when the project is or holds `~/.config` or awl's folder in it, or when links lead from
-  there into the project (dotfiles). awl follows each path to them, folder by folder and link by link: in this
-  run's config folder, in `~/.config/awl`, and what `AWL_MCP` and `AWL_ACCOUNTS` name.
+  them. They could when the project is or holds `~/.config` or bawl's folder in it, or when links lead from
+  there into the project (dotfiles). bawl follows each path to them, folder by folder and link by link: in this
+  run's config folder, in `~/.config/bawl`, and what `BAWL_MCP` and `BAWL_ACCOUNTS` name.
   - *Commands can change nothing on the way*: nothing is done.
-  - *What they could change is real folders and files*: awl's config folder (made if it is not there), or the
+  - *What they could change is real folders and files*: bawl's config folder (made if it is not there), or the
     single file a link leads to, is read-only to commands, `write` and `edit` from before the first command,
     and nothing above it can be renamed. The rest of the project is writable. A git command that would change
-    them stops, and you can run it yourself. If the project is awl's config folder itself, only these files
+    them stops, and you can run it yourself. If the project is bawl's config folder itself, only these files
     are read-only; a missing one of the first three is made, empty.
   - *Otherwise nothing of the model's runs there*: a link in a folder commands can write, a file that is not
     there yet, a file with a second name (a hard link) where commands can write, the project mounted a second
-    time around them. So it is with awl started in your home folder when `~/.config` is a link. When it
-    starts (`awl -p`: exit 2) awl names the path and what to type: `cd` to your project's folder (a dotfiles
+    time around them. So it is with bawl started in your home folder when `~/.config` is a link. When it
+    starts (`bawl -p`: exit 2) bawl names the path and what to type: `cd` to your project's folder (a dotfiles
     set-up can stay as it is), the command that makes a missing file, or the variable to unset.
 
   `/tmp` and the caches count as folders commands can write. Only when `XDG_CONFIG_HOME` (or `HOME`) itself
   names a place there that cannot be locked (CI, embedders) do commands run all the same: the `trusted` and
-  `accounts.json` in it are then not used, and awl says so. `awl quota` decides as a session in the same folder
+  `accounts.json` in it are then not used, and bawl says so. `bawl quota` decides as a session in the same folder
   would: where the project holds the accounts file (your home folder, say), it is not read.
 
   A relative `XDG_CONFIG_HOME` is ignored, as its specification says. Not covered:
-    - a file that only a variable names (`AWL_MCP`, `AWL_ACCOUNTS`, `XDG_CONFIG_HOME`), or another `HOME`, when
+    - a file that only a variable names (`BAWL_MCP`, `BAWL_ACCOUNTS`, `XDG_CONFIG_HOME`), or another `HOME`, when
       the session did not have the variable: a session in a project that holds the folder, and for one in
       `/tmp` or a cache any session, can fill it for a later run that names it. Set `XDG_CONFIG_HOME` for
       every run or none, and to a folder outside `/tmp` and your projects;
-    - sessions with `AWL_SANDBOX=off` or of an older awl, and what they left: look at the files once;
+    - sessions with `BAWL_SANDBOX=off` or of an older bawl, and what they left: look at the files once;
     - the milliseconds after you save a file that is locked alone by a rename, as many editors do, or make a
-      folder on the way anew: the lock is on the old one. awl stops the running command and background jobs
+      folder on the way anew: the lock is on the old one. bawl stops the running command and background jobs
       then, and the next command has the new one locked, but one writing in a tight loop gets some writes in;
     - what the settings name: a script in an MCP server's `args`, the program in `token_cmd`, and, where only the
       files are read-only, modules beside `mcp.json`;
@@ -388,29 +388,29 @@
   last words, 400 bytes at most, with the note's own markers and the checklist header defused); a line close to a header
   (a space before it, say) can still be printed, and text planted in an output stays readable there. A
   resumed session is trusted as it is in the file, and so are the skills, prompts, `AGENTS.md` and the
-  trust file (`~/.config/awl/trusted`, the folders whose own skills load) in your home folder: commands can
-  change them only where you made those places writable (awl started in your home folder,
-  `AWL_SANDBOX_WRITE` or `XDG_STATE_HOME` pointing there or at `/tmp`, `-r` with a file in the project, a
-  skill that is a link into the project, `AWL_SANDBOX=off`). `~/.config/awl` is the exception: where
+  trust file (`~/.config/bawl/trusted`, the folders whose own skills load) in your home folder: commands can
+  change them only where you made those places writable (bawl started in your home folder,
+  `BAWL_SANDBOX_WRITE` or `XDG_STATE_HOME` pointing there or at `/tmp`, `-r` with a file in the project, a
+  skill that is a link into the project, `BAWL_SANDBOX=off`). `~/.config/bawl` is the exception: where
   commands could write it, it is read-only to them and to `write` and `edit` (its `trusted`,
   `AGENTS.md` and prompts too), unless it is the project or holds it.
   `AGENTS.md` and prompts too), unless it is the project (above).
-- **Your system prompt** (`~/.config/awl/SYSTEM.md` and `APPEND_SYSTEM.md`) instructs every later run, so it is
-  locked with awl's own settings (above), in this run's config folder and in `~/.config/awl`: read-only to
+- **Your system prompt** (`~/.config/bawl/SYSTEM.md` and `APPEND_SYSTEM.md`) instructs every later run, so it is
+  locked with bawl's own settings (above), in this run's config folder and in `~/.config/bawl`: read-only to
   commands, `write` and `edit`, and where that cannot be made certain nothing of the model's runs. If the project
-  is awl's config folder itself, the two files are guarded as a project's `AGENTS.md` is: read-only to commands,
+  is bawl's config folder itself, the two files are guarded as a project's `AGENTS.md` is: read-only to commands,
   moved aside if a command makes one, and `write` and `edit` ask you.
   They are held to more when they are read, too: a file is not used, and a note says why, in `/tmp`, a cache or the
   project (but with the project the home it is), behind a link in a folder of yours, or where such a link was
   replaced. Your `AGENTS.md` and `GEMINI.md` beside them are locked in the same way, but refuse nothing: one behind
   a link that commands could replace stays open to them. Not covered, besides what is listed above:
-    - `AWL_SANDBOX=off`;
-    - a run with `HOME` unset or empty in a project that is the home: awl does not know the folder to lock;
-    - the project awl's config folder itself, and awl killed (SIGKILL) while a command runs: a prompt file that the
+    - `BAWL_SANDBOX=off`;
+    - a run with `HOME` unset or empty in a project that is the home: bawl does not know the folder to lock;
+    - the project bawl's config folder itself, and bawl killed (SIGKILL) while a command runs: a prompt file that the
       command made is not moved aside, and the next run uses it;
     - `AGENTS.md` that a command wrote or replaced through such a link: only the two prompt files are checked for
       that when they are read;
-    - the files `AWL_SYSTEM` and `AWL_PROFILE` name, which are read wherever they are.
+    - the files `BAWL_SYSTEM` and `BAWL_PROFILE` name, which are read wherever they are.
 
 ## Your home folder
 
@@ -419,30 +419,30 @@ Commands see an empty home folder with these put back, and `read` follows the sa
 | What | Access |
 |---|---|
 | the project (and, for a linked worktree or submodule, the repository it belongs to) | write (a submodule's repository: read) |
-| caches: `~/.cache`, `~/.npm`, `~/.cargo/registry`, `~/go/pkg`; `AWL_SANDBOX_WRITE` folders | write |
-| in them, what your own builds and hooks later run: `~/.cache/pre-commit`, `~/.cargo/registry/src`, `~/go/pkg/mod`; `~/.cache/zig`, where commands get a cache of their own (`~/.cache/awl-sandbox/zig`) | read |
+| caches: `~/.cache`, `~/.npm`, `~/.cargo/registry`, `~/go/pkg`; `BAWL_SANDBOX_WRITE` folders | write |
+| in them, what your own builds and hooks later run: `~/.cache/pre-commit`, `~/.cargo/registry/src`, `~/go/pkg/mod`; `~/.cache/zig`, where commands get a cache of their own (`~/.cache/bawl-sandbox/zig`) | read |
 | every folder on your `PATH`, with the `lib` beside a `bin`, and all of a version manager whose `shims` folder is on it (pyenv, asdf) | read |
 | where toolchain variables point: `RUSTUP_HOME`, `GOROOT`, `JAVA_HOME`, `NVM_DIR`, `VIRTUAL_ENV`, `PYTHONPATH` and the like (`vars` in `src/sandbox.blood`) | read |
 | `~/.rustup`, `~/.cargo/git`, `~/.local/lib`, `~/.local/go`, `~/.local/share/mise`, mise's trusted configs (`~/.local/state/mise`), uv's and pipx's tools, gems, `~/.m2/repository`, `~/.nuget/packages` | read |
 | `~/.config/mise/config.toml` and `~/.cargo/config.toml`, unless anything in them is named like a secret (TOKEN, KEY, PASS, ...) | read |
 | `~/.agents/skills` and the folders its links lead to | read |
 | `~/.gitconfig`, rewritten: your name and email, ignore and attributes files, line endings, `safe.directory` and filters (Git LFS). Not credential helpers, `url` rewrites, headers, aliases or commit signing, so the model's commits are not signed | read |
-| `AWL_SANDBOX_HOME` paths | read |
+| `BAWL_SANDBOX_HOME` paths | read |
 
 Nothing else in the home is there: other projects, documents, `~/.netrc`, browser profiles, the settings of
 every program. A refused `read`, and a command's "No such file" error for a full path, name the setting
 that shows the path. To show one project for one run:
 
-    AWL_SANDBOX_HOME=~/code/other awl
+    BAWL_SANDBOX_HOME=~/code/other bawl
 
 - Known secrets (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.config/gcloud`, `~/.gemini`, `~/.docker`,
   `~/.kube`, keyrings, the Local AI key, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, cargo's and Hugging Face's
-  tokens) stay hidden inside a folder you show, unless `AWL_SANDBOX_HOME` names the secret itself.
-- `AWL_SANDBOX_HOME=$HOME` shows everything but those.
-- Each path must be absolute. A relative or `~` entry in `AWL_SANDBOX_HOME` or `AWL_SANDBOX_WRITE` is used
-  nowhere, and awl says so when it starts. A hint names a path as it was given, never where a link in it leads.
+  tokens, and awl's settings and sessions in `~/.config/awl` and `~/.local/state/awl`) stay hidden inside a folder you show, unless `BAWL_SANDBOX_HOME` names the secret itself.
+- `BAWL_SANDBOX_HOME=$HOME` shows everything but those.
+- Each path must be absolute. A relative or `~` entry in `BAWL_SANDBOX_HOME` or `BAWL_SANDBOX_WRITE` is used
+  nowhere, and bawl says so when it starts. A hint names a path as it was given, never where a link in it leads.
 - **When the project is your home folder, or contains it, all of the home is the project**: only the known
-  secrets are hidden. The same holds for `AWL_SANDBOX_WRITE=$HOME` and for a home under `/tmp`. Start awl inside a project.
+  secrets are hidden. The same holds for `BAWL_SANDBOX_WRITE=$HOME` and for a home under `/tmp`. Start bawl inside a project.
 - Private package registries need credentials that are now hidden (`~/.npmrc`, `pip.conf`): name the file to
   allow it. A program on `PATH` that is a link to a folder not listed above is not found; name that folder. So is
   a repository's other half elsewhere in the home: the objects of a `git clone --shared` or `--reference`, a
@@ -453,29 +453,29 @@ that shows the path. To show one project for one run:
   own builds and hooks run: pre-commit, cargo and Go use what is there (a new hook, crate or module needs your
   own run first), and zig builds in its own cache. Go's build cache (`~/.cache/go-build`) is still shared.
   Only those default places: one that `XDG_CACHE_HOME`, `ZIG_GLOBAL_CACHE_DIR`, `PRE_COMMIT_HOME`, `CARGO_HOME`
-  or `GOMODCACHE` moves to a place commands write (inside a cache above, `/tmp`, an `AWL_SANDBOX_WRITE` folder)
+  or `GOMODCACHE` moves to a place commands write (inside a cache above, `/tmp`, an `BAWL_SANDBOX_WRITE` folder)
   stays writable.
 - Folders on `PATH` are shown whole, so a password written in a script there can be read.
-- A link inside a writable place is not followed when awl decides what to show: a command could have made it.
+- A link inside a writable place is not followed when bawl decides what to show: a command could have made it.
 - Other folders outside the home keep the rules above: readable, not writable. So does the home of
   your account when `HOME` names another folder.
 
 ## Hiding files from the model
 
-`AWL_SANDBOX_HIDE=path:path` names files and folders of the project the model must not see. A relative
-path is in the project (the git root, even when awl starts in a subfolder: the welcome lists each path as
-resolved); an absolute one must be in it too. A name with `:` in it cannot be listed. awl does not start
-(exit 2) when an entry starts with `~` (it is not expanded, as in `AWL_SANDBOX_WRITE` and
-`AWL_SANDBOX_HOME`), holds the project or awl's session folder, is outside the project, is reached through
+`BAWL_SANDBOX_HIDE=path:path` names files and folders of the project the model must not see. A relative
+path is in the project (the git root, even when bawl starts in a subfolder: the welcome lists each path as
+resolved); an absolute one must be in it too. A name with `:` in it cannot be listed. bawl does not start
+(exit 2) when an entry starts with `~` (it is not expanded, as in `BAWL_SANDBOX_WRITE` and
+`BAWL_SANDBOX_HOME`), holds the project or bawl's session folder, is outside the project, is reached through
 a link that leads outside it, or does not fit (at most 32 paths, 8 KB in all): never with part of the list.
 
-**Every hidden path must be there when awl starts**, and where a link to it leads too: create it first,
-even empty (`touch .env.local`, `mkdir keys`). awl exits 2 otherwise. **A hidden folder may hold no
-symbolic link and no file with a second name** (a hard link, anywhere): awl exits 2 and names each one,
+**Every hidden path must be there when bawl starts**, and where a link to it leads too: create it first,
+even empty (`touch .env.local`, `mkdir keys`). bawl exits 2 otherwise. **A hidden folder may hold no
+symbolic link and no file with a second name** (a hard link, anywhere): bawl exits 2 and names each one,
 as a command could read it under the other name. Remove them, or hide less. A folder with more than
 10000 entries, or 32 folders deep, is refused the same way.
-Outside the project commands already cannot see your home folder (except what `AWL_SANDBOX_HOME` or
-`AWL_SANDBOX_WRITE` shows), but they can read `/tmp` and the rest of the system: keep secrets in the
+Outside the project commands already cannot see your home folder (except what `BAWL_SANDBOX_HOME` or
+`BAWL_SANDBOX_WRITE` shows), but they can read `/tmp` and the rest of the system: keep secrets in the
 project or your home.
 
 - **Commands** (bash, background jobs, subagents, plan mode, `/diff`, `/undo`'s git) find a hidden file
@@ -484,54 +484,54 @@ project or your home.
   point). A link elsewhere in the project that points at it leads to the same device.
 - **git and hidden files.** To git the device is not a file: in the sandbox `git add -A`, `git commit -a`,
   `git stash` and `git reset --hard` fail on a hidden path git tracks or would add (untracked and not in
-  `.gitignore`). awl says at the start when git tracks or would add one; list it in `.gitignore`. The model is
+  `.gitignore`). bawl says at the start when git tracks or would add one; list it in `.gitignore`. The model is
   told that git commands on hidden paths fail, to add files by name, and never to remove a hidden path from git.
 - **read, write and edit** refuse the path and anything under it, after resolving links, and say it
-  `is hidden by AWL_SANDBOX_HIDE`; so do the advisor's attached files and an `@file` you type. A hard link
+  `is hidden by BAWL_SANDBOX_HIDE`; so do the advisor's attached files and an `@file` you type. A hard link
   to a hidden file, or a folder around one moved by other means, is refused too (it is the same file).
   `/undo` never writes or removes a hidden path, and its snapshots leave them out. AGENTS.md, GEMINI.md,
   skills and prompt files inside a hidden path are not loaded.
-- **Links.** Your own symbolic links from before awl started (`.env -> .env.development`, a folder on
-  the way) are fine: where each leads is hidden too, to commands and to the tools, and awl names each at
+- **Links.** Your own symbolic links from before bawl started (`.env -> .env.development`, a folder on
+  the way) are fine: where each leads is hidden too, to commands and to the tools, and bawl names each at
   the start (`.env leads to .env.development`), so a link left by a model in an earlier session is seen.
-  A link at a hidden path or on the way to it that is made, changed or removed while awl runs, or a second
+  A link at a hidden path or on the way to it that is made, changed or removed while bawl runs, or a second
   name (hard link) of a hidden file, stops every command: the model and you are told each such path, and
-  to remove it (or put your own link back), or to start awl again. So a model cannot plant a link at a
+  to remove it (or put your own link back), or to start bawl again. So a model cannot plant a link at a
   hidden path, nor remove yours, and read what you put there later. `read`, `write`
   and `edit` refuse where a link leads. A link on the way whose target has `..` in it
-  (`.env -> sub/../real.env`), or that leads on through a second link, stops awl at the start (exit 2): a
+  (`.env -> sub/../real.env`), or that leads on through a second link, stops bawl at the start (exit 2): a
   command could swap the folder before the `..`, or the second link, and send it elsewhere. Make the link
   point straight at its file.
-- **A hidden path gone while awl runs** (you removed it, a branch switch) stops every command, with
-  `... is hidden but no longer there`, until it is back or you start awl again: so the model cannot make
+- **A hidden path gone while bawl runs** (you removed it, a branch switch) stops every command, with
+  `... is hidden but no longer there`, until it is back or you start bawl again: so the model cannot make
   it while it is gone. When it is back, or replaced, a hidden folder is checked again for links and
   second names before the next command, and one found stops commands until you remove it. The folders
   above a hidden path are pinned, so a command cannot move them away and make new ones; so are the
   folders above a link on the way to a hidden path, and above where it leads.
 - **Hiding guards a file as it is, and against later reads; not against a reader racing a save.** When
-  a hidden file is replaced from outside awl (an editor that saves by renaming, `git checkout`), the
-  mask stays on the old file and nothing unprivileged can stop the rename. awl stops the sandbox when it
+  a hidden file is replaced from outside bawl (an editor that saves by renaming, `git checkout`), the
+  mask stays on the old file and nothing unprivileged can stop the rename. bawl stops the sandbox when it
   sees the name change (inotify on the folder that holds it): the running command and background jobs
-  end, the model's tool result says `[sandbox stopped: a hidden path (AWL_SANDBOX_HIDE) changed ...]`, you
+  end, the model's tool result says `[sandbox stopped: a hidden path (BAWL_SANDBOX_HIDE) changed ...]`, you
   get a note, and the next command starts a new sandbox with the new file hidden. A command already
-  running when you save can read the new contents before awl stops it (a tight loop does, in
-  milliseconds). Save secrets while the agent is idle, or before you start awl. If awl cannot start the
+  running when you save can read the new contents before bawl stops it (a tight loop does, in
+  milliseconds). Save secrets while the agent is idle, or before you start bawl. If bawl cannot start the
   process that watches, no command runs.
 - **What it does not cover.** What git has committed is in the repository, which commands read:
   `git show HEAD:.env` prints it. Remove it from history, or keep such files out of the repository. Copies
-  are not hidden. With `AWL_SANDBOX=off` nothing confines commands. agy and MCP servers run outside the
+  are not hidden. With `BAWL_SANDBOX=off` nothing confines commands. agy and MCP servers run outside the
   sandbox and see what you see, as does your own `!command`. A hidden path the sandbox already hides (in the
   home folder) needs no mount.
 
 ## The Docker sandbox
 
-`AWL_SANDBOX=docker` runs the model's commands in a Docker container instead of bubblewrap, for a
+`BAWL_SANDBOX=docker` runs the model's commands in a Docker container instead of bubblewrap, for a
 machine where bubblewrap cannot start and you cannot change that (stock Ubuntu 24.04 without sudo) but
 you may run containers (you are in the `docker` group). Its settings are those of
 [Berry](https://github.com/turing-machines/berry)'s Docker sandbox, with defaults sized for builds and test runs.
 The container shows the same things of the host as the bubblewrap sandbox, worked out by the same code:
-the project, `/tmp`, build caches, toolchains and `AWL_SANDBOX_HOME` paths at their own paths, the home
-folder otherwise empty and read-only, secrets, sockets and `AWL_SANDBOX_HIDE` paths hidden, `.git/config`,
+the project, `/tmp`, build caches, toolchains and `BAWL_SANDBOX_HOME` paths at their own paths, the home
+folder otherwise empty and read-only, secrets, sockets and `BAWL_SANDBOX_HIDE` paths hidden, `.git/config`,
 hooks and `AGENTS.md` read-only. What differs is the rest of the filesystem: commands run the image's
 programs (its `/usr`, `/etc`), not the host's. Toolchains kept in your home folder (mise, rustup, uv,
 `~/.local`) are mounted as with bubblewrap and run if the image's C library suits them: pick an image
@@ -539,28 +539,28 @@ of your own distribution (the default, `ubuntu:24.04`, for Ubuntu 24.04).
 
 | Setting | Default | What it sets |
 |---|---|---|
-| `AWL_SANDBOX_IMAGE` | `ubuntu:24.04` | The image. It must already be installed (`docker pull ubuntu:24.04`): awl never pulls one, and runs the exact image it found at start, by its ID (`--pull=never`) |
-| `AWL_DOCKER_PLATFORM_OK` | unset | `1`: run an image of another architecture than this machine's (see below) |
-| `AWL_SANDBOX_MEMORY` | 4096 | MiB of memory; the same with swap, so no swap (`--memory`, `--memory-swap`) |
-| `AWL_SANDBOX_CPUS` | unset | CPUs, `0.5` for half of one (`--cpus`); unset: no limit |
-| `AWL_SANDBOX_PIDS` | 1024 | Processes and threads at once (`--pids-limit`) |
-| `AWL_SANDBOX_FILE_SIZE` | 1024 | MiB a command may write to one file (`--ulimit fsize`) |
-| `AWL_SANDBOX_TMP` | unset | MiB of a `/tmp` of the container's own (`--tmpfs`); unset: the host's `/tmp`, as with bubblewrap, so `read` and `write` see what commands put there and job logs are readable from commands |
+| `BAWL_SANDBOX_IMAGE` | `ubuntu:24.04` | The image. It must already be installed (`docker pull ubuntu:24.04`): bawl never pulls one, and runs the exact image it found at start, by its ID (`--pull=never`) |
+| `BAWL_DOCKER_PLATFORM_OK` | unset | `1`: run an image of another architecture than this machine's (see below) |
+| `BAWL_SANDBOX_MEMORY` | 4096 | MiB of memory; the same with swap, so no swap (`--memory`, `--memory-swap`) |
+| `BAWL_SANDBOX_CPUS` | unset | CPUs, `0.5` for half of one (`--cpus`); unset: no limit |
+| `BAWL_SANDBOX_PIDS` | 1024 | Processes and threads at once (`--pids-limit`) |
+| `BAWL_SANDBOX_FILE_SIZE` | 1024 | MiB a command may write to one file (`--ulimit fsize`) |
+| `BAWL_SANDBOX_TMP` | unset | MiB of a `/tmp` of the container's own (`--tmpfs`); unset: the host's `/tmp`, as with bubblewrap, so `read` and `write` see what commands put there and job logs are readable from commands |
 
-An invalid value stops awl (exit 2). Every container also gets: no network (`--network=none`;
-`AWL_SANDBOX_NET=on`, `/network on` and a command the user lets use the network get Docker's default
+An invalid value stops bawl (exit 2). Every container also gets: no network (`--network=none`;
+`BAWL_SANDBOX_NET=on`, `/network on` and a command the user lets use the network get Docker's default
 bridge network, not the host's, so nothing listening on the host's localhost is reachable), a read-only
 root filesystem, no capabilities, `no-new-privileges`, Docker's default seccomp profile (which refuses
-user namespaces) and awl's own filter on top (the keyring, `io_uring`, vsock), its own process and IPC
+user namespaces) and bawl's own filter on top (the keyring, `io_uring`, vsock), its own process and IPC
 namespaces with an init process, a 64 MiB `/dev/shm`, your user and group ids (files it makes in the
-project are yours, and so are the folders awl empties, such as a tmux socket folder), binds that do not
+project are yours, and so are the folders bawl empties, such as a tmux socket folder), binds that do not
 propagate and do not take along what is mounted under them (Docker 25 and later), no Docker socket, and
 no environment variable beyond the allowlist, which reaches the container through a file descriptor,
 not the command line (a value with a line break, bytes that are not UTF-8 or over 60 KB is left out).
-Only a local Docker engine is used: awl reads `DOCKER_HOST` (unless `DOCKER_CONTEXT` is set) or the
+Only a local Docker engine is used: bawl reads `DOCKER_HOST` (unless `DOCKER_CONTEXT` is set) or the
 current context when it starts, refuses anything but a `unix://` socket, and every later docker call
 goes there whatever a context change says. Those calls get `HOME`, a fixed `PATH`, the pinned
-`DOCKER_HOST` and an empty docker config of awl's own: proxies and credentials in
+`DOCKER_HOST` and an empty docker config of bawl's own: proxies and credentials in
 `~/.docker/config.json` reach no container. It refuses an engine that cannot enforce the memory and
 process limits (or a CPU quota when one is set), one that runs containers without a seccomp profile, a
 rootless or `userns-remap` engine (your user id would not be yours there), an image that is not a Linux
@@ -569,86 +569,86 @@ image, and a path to show or hide with a line break in its name. The docker CLI 
 An image of another architecture than this machine's (`docker image inspect` against `uname -m`) is
 refused too: with qemu's handlers installed it would run without a word, its programs 10 to 40 times
 slower. The refusal names both architectures and the `docker pull --platform` that gets the right image;
-`AWL_DOCKER_PLATFORM_OK=1` runs it anyway. An image that records no architecture (none, or `unknown`) is
-not refused, nor is a `386` image on x86_64, which runs it natively; one awl does not know is compared by
+`BAWL_DOCKER_PLATFORM_OK=1` runs it anyway. An image that records no architecture (none, or `unknown`) is
+not refused, nor is a `386` image on x86_64, which runs it natively; one bawl does not know is compared by
 name. The sandbox line in the system prompt names the
 image's architecture.
 Unlike bubblewrap's sandbox, `/proc/key-users` (how many kernel keys each user id holds) is readable:
 Docker lets no mount be put there.
 
 One container serves the session, as one bubblewrap sandbox does: each command joins it (`docker exec`),
-so a server a background job starts is reachable from the next command. awl itself, read-only at
-`/.awl/awl`, is its first process and runs each command, with the same seccomp filter and its own
-process group; when awl's side of a command is killed (a timeout, Ctrl-C, awl exiting) that group gets
-TERM, then KILL half a second later. What runs there is a copy of awl made when it starts, in
-`.awl-docker` in its state folder (removed by the next awl once this one has ended), so rebuilding or
-upgrading awl's file while it runs does not stop the sandbox. `read`'s PDF tools (poppler) run in the
+so a server a background job starts is reachable from the next command. bawl itself, read-only at
+`/.bawl/bawl`, is its first process and runs each command, with the same seccomp filter and its own
+process group; when bawl's side of a command is killed (a timeout, Ctrl-C, bawl exiting) that group gets
+TERM, then KILL half a second later. What runs there is a copy of bawl made when it starts, in
+`.bawl-docker` in its state folder (removed by the next bawl once this one has ended), so rebuilding or
+upgrading bawl's file while it runs does not stop the sandbox. `read`'s PDF tools (poppler) run in the
 container too: the image needs `poppler-utils` for `read` to open a PDF; their input goes in on the
-same pipe, kept in the container until they read it, so they too end when awl's side goes. When a
-hidden path changes, awl kills the container's first process, so the container ends at once, as the
+same pipe, kept in the container until they read it, so they too end when bawl's side goes. When a
+hidden path changes, bawl kills the container's first process, so the container ends at once, as the
 bubblewrap sandbox does (where the daemon's process IDs are not the host's, as with Docker Desktop,
-awl kills its `docker run` instead and the daemon ends the container). The container ends when awl does: its first process waits on a pipe
-only awl holds. A command the user lets use the network, and a plan-mode command, get a container of
+bawl kills its `docker run` instead and the daemon ends the container). The container ends when bawl does: its first process waits on a pipe
+only bawl holds. A command the user lets use the network, and a plan-mode command, get a container of
 their own, as with bubblewrap, and so does `/undo`'s git.
 
-Berry's settings and awl's:
+Berry's settings and bawl's:
 
-| Berry | awl |
+| Berry | bawl |
 |---|---|
-| `--pull=never`, image by immutable ID or digest | `--pull=never`; `AWL_SANDBOX_IMAGE` by name or digest, resolved to its ID at start and run by that ID |
+| `--pull=never`, image by immutable ID or digest | `--pull=never`; `BAWL_SANDBOX_IMAGE` by name or digest, resolved to its ID at start and run by that ID |
 | `--network=none` | `--network=none`; `bridge` when the network is allowed (Berry has no network option) |
 | `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--init` | the same |
-| `--memory` = `--memory-swap` (512 MiB) | the same, 4096 MiB (`AWL_SANDBOX_MEMORY`) |
-| `--cpus` (1) | `AWL_SANDBOX_CPUS`, no limit by default |
-| `--pids-limit` (64) | 1024 (`AWL_SANDBOX_PIDS`) |
-| `--ulimit fsize` (64 MiB) | 1024 MiB (`AWL_SANDBOX_FILE_SIZE`) |
-| `--tmpfs /tmp` (64 MiB) | the host's `/tmp`, or a tmpfs of `AWL_SANDBOX_TMP` MiB |
+| `--memory` = `--memory-swap` (512 MiB) | the same, 4096 MiB (`BAWL_SANDBOX_MEMORY`) |
+| `--cpus` (1) | `BAWL_SANDBOX_CPUS`, no limit by default |
+| `--pids-limit` (64) | 1024 (`BAWL_SANDBOX_PIDS`) |
+| `--ulimit fsize` (64 MiB) | 1024 MiB (`BAWL_SANDBOX_FILE_SIZE`) |
+| `--tmpfs /tmp` (64 MiB) | the host's `/tmp`, or a tmpfs of `BAWL_SANDBOX_TMP` MiB |
 | `--shm-size 1m` | 64 MiB (browsers and test runners need more than 1) |
 | `--user uid:gid` | the same |
-| the workspace at `/workspace`, `bind-propagation=rprivate`, `bind-recursive=disabled`, paths with `,` or a newline refused | the project and the paths awl shows at their own paths, the same bind options (`bind-recursive` from Docker 25), such paths quoted |
+| the workspace at `/workspace`, `bind-propagation=rprivate`, `bind-recursive=disabled`, paths with `,` or a newline refused | the project and the paths bawl shows at their own paths, the same bind options (`bind-recursive` from Docker 25), such paths quoted |
 | the environment through a private `--env-file` | through a memory file (`--env-file /proc/self/fd/N`); a value with a line break is left out |
-| a local `unix://` endpoint, pinned; the caller's environment does not configure the client | the same: the docker CLI gets `HOME`, a fixed `PATH`, the pinned `DOCKER_HOST` and an empty config of awl's own |
-| `docker info`: Linux, memory, pids and CPU limits | the same (CPU only when `AWL_SANDBOX_CPUS` is set), and a seccomp profile |
-| one container per command, removed after | one per session (commands join it), removed when awl ends |
+| a local `unix://` endpoint, pinned; the caller's environment does not configure the client | the same: the docker CLI gets `HOME`, a fixed `PATH`, the pinned `DOCKER_HOST` and an empty config of bawl's own |
+| `docker info`: Linux, memory, pids and CPU limits | the same (CPU only when `BAWL_SANDBOX_CPUS` is set), and a seccomp profile |
+| one container per command, removed after | one per session (commands join it), removed when bawl ends |
 | a disk quota for the workspace (optional) | none: the project is your folder, not a volume |
 
-## Running awl in a benchmark or CI container
+## Running bawl in a benchmark or CI container
 
-A benchmark harness or a CI job often copies awl into each task's container and runs `awl -p` there. Such a
+A benchmark harness or a CI job often copies bawl into each task's container and runs `bawl -p` there. Such a
 container rarely has bubblewrap, and where it does, bubblewrap usually cannot start: Docker's default
-seccomp profile and an unprivileged container refuse the user namespaces it needs. awl never runs the
-model's commands unsandboxed on its own, so with `AWL_SANDBOX` unset, `awl -p` in Auto, Full access or Plan
+seccomp profile and an unprivileged container refuse the user namespaces it needs. bawl never runs the
+model's commands unsandboxed on its own, so with `BAWL_SANDBOX` unset, `bawl -p` in Auto, Full access or Plan
 mode first tries bubblewrap alone (the sandbox's namespaces, `/proc` and `/dev`, running a shell that does
 nothing) and, when it is missing or does not start, stops before its first request: exit status 2, and one
 line on stderr that says why (`/usr/bin/bwrap is missing`, or what bubblewrap said) and names the ways on.
-`--output-format json`'s `error` and `AWL_SUMMARY`'s carry the same line. Before, the run went on with
+`--output-format json`'s `error` and `BAWL_SUMMARY`'s carry the same line. Before, the run went on with
 every command refused and spent its time limit failing. The session sandbox itself still starts at the
 first command, and what stops it there for this project alone (too many sockets to hide, a problem with
-`AWL_SANDBOX_HIDE`) is still said in each refusal. Supervised and Auto-accept edits refuse every command
+`BAWL_SANDBOX_HIDE`) is still said in each refusal. Supervised and Auto-accept edits refuse every command
 under `-p` anyway, so they do not stop.
 
 The ways on, for the person who runs the benchmark:
 
-- **`AWL_SANDBOX=off`, only in a container or VM that exists for this one run and is thrown away after
-  it.** The container is then the only sandbox. Commands run as awl's own user with nothing of awl's
+- **`BAWL_SANDBOX=off`, only in a container or VM that exists for this one run and is thrown away after
+  it.** The container is then the only sandbox. Commands run as bawl's own user with nothing of bawl's
   around them: they read and write whatever that user can, reach the network (`network: true` and
-  `AWL_NETWORK=off` are no longer enforced), and can see awl's process, read its environment in `/proc`
-  (where `AWL_KEY` is) and signal it. awl blanks the prompt on its own command line, so a `pkill -f` with a word
-  of the task does not match awl; a script that starts awl should read the prompt from a file (`awl -p "$(cat FILE)"`),
+  `BAWL_NETWORK=off` are no longer enforced), and can see bawl's process, read its environment in `/proc`
+  (where `BAWL_KEY` is) and signal it. bawl blanks the prompt on its own command line, so a `pkill -f` with a word
+  of the task does not match bawl; a script that starts bawl should read the prompt from a file (`bawl -p "$(cat FILE)"`),
   or the script's own shell matches. `write` and `edit` have no path rules either: they change any file
   the user can, the guarded files (`.git/config`, `.git/hooks`, `AGENTS.md`, `.agents`) included. What
-  still holds: commands get only the environment allowlist, so `AWL_KEY` and your own variables are not in
+  still holds: commands get only the environment allowlist, so `BAWL_KEY` and your own variables are not in
   theirs ([embedding.md](embedding.md#environment)); `read`, `write` and `edit` refuse the paths
-  `AWL_SANDBOX_HIDE` names; credentials in tool output are withheld; and the mode decides what runs. So
+  `BAWL_SANDBOX_HIDE` names; credentials in tool output are withheld; and the mode decides what runs. So
   mount nothing into the container that the run should not change, put no credential in it that matters
-  outside the run (give awl a key that a proxy swaps, as the arena does), and do not give it the Docker
+  outside the run (give bawl a key that a proxy swaps, as the arena does), and do not give it the Docker
   socket. Never set it on your own machine to get past this check.
-- **`AWL_SANDBOX=docker`**, where the job can reach a Docker engine: the commands run in a container of
+- **`BAWL_SANDBOX=docker`**, where the job can reach a Docker engine: the commands run in a container of
   their own with the same rules ([The Docker sandbox](#the-docker-sandbox)).
 - **A container where bubblewrap can start**: bubblewrap installed and user namespaces allowed (this
   project's CI runs its sandbox suite in containers started with `--privileged`).
-- **`AWL_SANDBOX=on`** starts the run anyway with every command refused, as before: for a run that needs
-  only `read`, `write` and `edit`, such as awl inside an outer sandbox that cannot nest bubblewrap
+- **`BAWL_SANDBOX=on`** starts the run anyway with every command refused, as before: for a run that needs
+  only `read`, `write` and `edit`, such as bawl inside an outer sandbox that cannot nest bubblewrap
   ([nested-sandbox.md](nested-sandbox.md)).
 
 The TUI, background agents and subagents do not stop: the TUI says at the start that bubblewrap is
@@ -663,15 +663,15 @@ is allowed to skip there.
 | Where | What is checked |
 |---|---|
 | Arch Linux, x86_64 | every suite |
-| bubblewrap missing, or unable to start (`tests/nosandbox.sh`) | `awl -p` stops before its first request (exit 2) with the reason; with `AWL_SANDBOX=on` commands are refused with the reason and read/write keep their rules |
-| `AWL_SANDBOX=off` | commands run; the environment allowlist still applies |
-| `AWL_SANDBOX=docker` (Docker's `ubuntu:24.04`) | `tests/docker.sh`: the mounts, limits, settings, network, the container ending with awl, refusals |
+| bubblewrap missing, or unable to start (`tests/nosandbox.sh`) | `bawl -p` stops before its first request (exit 2) with the reason; with `BAWL_SANDBOX=on` commands are refused with the reason and read/write keep their rules |
+| `BAWL_SANDBOX=off` | commands run; the environment allowlist still applies |
+| `BAWL_SANDBOX=docker` (Docker's `ubuntu:24.04`) | `tests/docker.sh`: the mounts, limits, settings, network, the container ending with bawl, refusals |
 
 Other systems are not tested now. What was built for them is still there:
 
 Ubuntu 24.04 blocks bubblewrap through AppArmor until its own profile for it is loaded, once, with sudo;
 Ubuntu 26.04 comes with that profile loaded. [ubuntu.md](ubuntu.md) has the commands and the choices
-without sudo. Until then awl refuses the model's commands rather than run them unsandboxed (and `awl -p`
+without sudo. Until then bawl refuses the model's commands rather than run them unsandboxed (and `bawl -p`
 stops before it starts, as above), and the message names that page.
 
 On WSL the code still masks the Windows drives (`/mnt/c`), `/run/WSL` and `/mnt/wslg`; see [wsl.md](wsl.md).
@@ -680,17 +680,17 @@ On WSL the code still masks the Windows drives (`/mnt/c`), `/run/WSL` and `/mnt/
 
 A file, a command's output, a server or the model can hold control codes that move the cursor, write your clipboard or
 change the window's title. What prints a line for you takes them out itself, so no caller can forget to: of all escape
-sequences only color and weight are left, and only where awl chose them. Credentials are withheld before a text is
+sequences only color and weight are left, and only where bawl chose them. Credentials are withheld before a text is
 cut to fit, so no half of a key shows.
 
 ## The connection to the model
 
-awl brings its own TLS: Blood's `tls` package, copied into `src/`. **Its authors call it early and unaudited, and so
-do we.** If that is not good enough for your keys, let a proxy you trust speak https and point `AWL_URL` at it on
+bawl brings its own TLS: Blood's `tls` package, copied into `src/`. **Its authors call it early and unaudited, and so
+do we.** If that is not good enough for your keys, let a proxy you trust speak https and point `BAWL_URL` at it on
 `127.0.0.1`.
 
 - It speaks TLS 1.3 only, with X25519 or P-256. A server that has only TLS 1.2 is refused (`TlsAlert`).
-- The server's certificate must lead to one in `AWL_CA_FILE`, or in your system's bundle. A certificate in the
-  bundle that awl cannot read or that has expired is passed over; the others still count.
-- Without random bytes from the system awl stops, and makes no connection.
-- The keys of a connection are wiped when the next one is made, not when it ends; awl's exit gives the memory back.
+- The server's certificate must lead to one in `BAWL_CA_FILE`, or in your system's bundle. A certificate in the
+  bundle that bawl cannot read or that has expired is passed over; the others still count.
+- Without random bytes from the system bawl stops, and makes no connection.
+- The keys of a connection are wiped when the next one is made, not when it ends; bawl's exit gives the memory back.

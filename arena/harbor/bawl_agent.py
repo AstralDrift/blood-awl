@@ -1,17 +1,17 @@
-"""Harbor adapter for awl: uploads the static binary into the task container and runs
-`awl --trust -p INSTRUCTION` there, the instruction read from a file (--trust: the task's AGENTS.md loads,
+"""Harbor adapter for bawl: uploads the static binary into the task container and runs
+`bawl --trust -p INSTRUCTION` there, the instruction read from a file (--trust: the task's AGENTS.md loads,
 as other harnesses read it).
-awl needs no runtime, so install is one file copy.
+bawl needs no runtime, so install is one file copy.
 
 Env (host side, read when the job starts):
-  AWL_BIN      path to the awl binary (default: <repo>/blood-out/awl)
-  AWL_TB_URL   model endpoint as seen from the container, IPv4 literal
-               (awl has no DNS), e.g. http://172.21.0.9:18080/run/awl
-  AWL_TB_MODEL model id
-  AWL_*        any other awl setting (e.g. AWL_THINK_MAX=4096) is passed through to the container
-  AWL_TB_DEADLINE  on: awl gets AWL_DEADLINE = the task's agent timeout (as Harbor resolved it, multiplier
+  BAWL_BIN      path to the bawl binary (default: <repo>/blood-out/bawl)
+  BAWL_TB_URL   model endpoint as seen from the container, IPv4 literal
+               (bawl has no DNS), e.g. http://172.21.0.9:18080/run/bawl
+  BAWL_TB_MODEL model id
+  BAWL_*        any other bawl setting (e.g. BAWL_THINK_MAX=4096) is passed through to the container
+  BAWL_TB_DEADLINE  on: bawl gets BAWL_DEADLINE = the task's agent timeout (as Harbor resolved it, multiplier
                included) minus 30 s for Harbor's own teardown; a number N: minus N s instead. Unset or off:
-               no deadline (an AWL_DEADLINE of your own still passes through as above).
+               no deadline (an BAWL_DEADLINE of your own still passes through as above).
 """
 import asyncio
 import json
@@ -47,7 +47,7 @@ def agent_time_left() -> float | None:
 
 
 def deadline_env(setting: str | None, left: float | None, warn=lambda msg: None) -> dict:
-    """AWL_DEADLINE for AWL_TB_DEADLINE (`setting`) and the time Harbor gives the agent (`left`, seconds).
+    """BAWL_DEADLINE for BAWL_TB_DEADLINE (`setting`) and the time Harbor gives the agent (`left`, seconds).
     A setting it cannot use only loses the deadline, never the trial: `warn` says why."""
     setting = (setting or "").strip().lower()
     if not setting or setting == "off" or left is None:
@@ -57,12 +57,12 @@ def deadline_env(setting: str | None, left: float | None, warn=lambda msg: None)
     except ValueError:
         margin = -1
     if margin < 0:
-        warn(f"AWL_TB_DEADLINE is on, off or a margin in whole seconds, not {setting!r}: no deadline")
+        warn(f"BAWL_TB_DEADLINE is on, off or a margin in whole seconds, not {setting!r}: no deadline")
         return {}
     if margin >= int(left):
-        warn(f"AWL_TB_DEADLINE's margin of {margin} s is not less than the agent's {int(left)} s: no deadline")
+        warn(f"BAWL_TB_DEADLINE's margin of {margin} s is not less than the agent's {int(left)} s: no deadline")
         return {}
-    return {"AWL_DEADLINE": str(int(left) - margin)}
+    return {"BAWL_DEADLINE": str(int(left) - margin)}
 
 
 class Awl(BaseInstalledAgent):
@@ -70,22 +70,22 @@ class Awl(BaseInstalledAgent):
 
     @staticmethod
     def name() -> str:
-        return "awl"
+        return "bawl"
 
     def get_version_command(self) -> str | None:
-        return "/installed-agent/awl --version"
+        return "/installed-agent/bawl --version"
 
     def parse_version(self, stdout: str) -> str:
-        return stdout.strip().removeprefix("awl ").strip()
+        return stdout.strip().removeprefix("bawl ").strip()
 
     @property
     def remote_session_logs_dir(self) -> PurePosixPath | None:
-        return PurePosixPath("/logs/agent/state/awl/sessions")
+        return PurePosixPath("/logs/agent/state/bawl/sessions")
 
     async def install(self, environment: BaseEnvironment) -> None:
-        binary = os.environ.get("AWL_BIN") or str(REPO / "blood-out/awl")
-        await environment.upload_file(binary, "/installed-agent/awl")
-        await self.exec_as_root(environment, "chmod 755 /installed-agent/awl")
+        binary = os.environ.get("BAWL_BIN") or str(REPO / "blood-out/bawl")
+        await environment.upload_file(binary, "/installed-agent/bawl")
+        await self.exec_as_root(environment, "chmod 755 /installed-agent/bawl")
 
     def convert_trajectory(self, logs_dir: Path) -> Trajectory | None:
         data = atif.convert_logs_dir(logs_dir)
@@ -97,7 +97,7 @@ class Awl(BaseInstalledAgent):
         try:
             trajectory = self.convert_trajectory(self.logs_dir)
         except Exception:
-            self.logger.exception("Failed to convert the awl session to ATIF")
+            self.logger.exception("Failed to convert the bawl session to ATIF")
             return
         if trajectory is None:
             return
@@ -123,27 +123,27 @@ class Awl(BaseInstalledAgent):
     @with_prompt_template
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         env = {
-            "AWL_URL": os.environ["AWL_TB_URL"],
-            "AWL_MODEL": os.environ["AWL_TB_MODEL"],
-            "AWL_KEY": "local",  # the proxy swaps in the real key
+            "BAWL_URL": os.environ["BAWL_TB_URL"],
+            "BAWL_MODEL": os.environ["BAWL_TB_MODEL"],
+            "BAWL_KEY": "local",  # the proxy swaps in the real key
             "XDG_STATE_HOME": "/logs/agent/state",  # the session file comes back with the logs
         }
-        # Any other AWL_* setting on the host (AWL_THINK_MAX, AWL_REASONING, ...) goes into the container too.
-        # AWL_TB_DEADLINE: the time Harbor gives this run, less a margin for its teardown, so awl writes its final
+        # Any other BAWL_* setting on the host (BAWL_THINK_MAX, BAWL_REASONING, ...) goes into the container too.
+        # BAWL_TB_DEADLINE: the time Harbor gives this run, less a margin for its teardown, so bawl writes its final
         # report before Harbor kills it. Read now, at the start of the run, when the clock is already counting.
-        setting = (os.environ.get("AWL_TB_DEADLINE") or "").strip().lower()
+        setting = (os.environ.get("BAWL_TB_DEADLINE") or "").strip().lower()
         left = agent_time_left() if setting and setting != "off" else None
         if setting and setting != "off" and left is None:
-            self.logger.warning("AWL_TB_DEADLINE: no agent timeout found in Harbor's event loop; awl runs without a deadline")
+            self.logger.warning("BAWL_TB_DEADLINE: no agent timeout found in Harbor's event loop; bawl runs without a deadline")
         env.update(deadline_env(setting, left, self.logger.warning))
         env.update({k: v for k, v in os.environ.items()
-                    if k.startswith("AWL_") and k not in ("AWL_BIN", "AWL_TB_URL", "AWL_TB_MODEL", "AWL_KEY", "AWL_URL", "AWL_MODEL", "AWL_TB_DEADLINE", "AWL_SANDBOX")})
+                    if k.startswith("BAWL_") and k not in ("BAWL_BIN", "BAWL_TB_URL", "BAWL_TB_MODEL", "BAWL_KEY", "BAWL_URL", "BAWL_MODEL", "BAWL_TB_DEADLINE", "BAWL_SANDBOX")})
         # The task container is the sandbox: it has no bwrap (tasks install packages) and is thrown away
-        # after the run (docs/safety.md, "Running awl in a benchmark or CI container"). Set last: a host's
-        # own AWL_SANDBOX (docker, on) cannot work in there, and awl -p would stop before its first request.
-        env["AWL_SANDBOX"] = "off"
+        # after the run (docs/safety.md, "Running bawl in a benchmark or CI container"). Set last: a host's
+        # own BAWL_SANDBOX (docker, on) cannot work in there, and bawl -p would stop before its first request.
+        env["BAWL_SANDBOX"] = "off"
         # The instruction goes in a file: on this shell's command line, a model's `pkill -f` with a word of it would
-        # end the run (awl blanks its own copy). x: $() drops newlines at the end.
+        # end the run (bawl blanks its own copy). x: $() drops newlines at the end.
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "instruction"
             file.write_bytes(instruction.encode())
@@ -153,9 +153,9 @@ class Awl(BaseInstalledAgent):
             environment,
             command=(
                 "p=$(cat /installed-agent/instruction && printf x) && "
-                "/installed-agent/awl --trust -p \"${p%x}\" "
-                ">/logs/agent/answer.md 2>/logs/agent/awl.log; rc=$?; "
-                "tail -c 2000 /logs/agent/awl.log; exit $rc"
+                "/installed-agent/bawl --trust -p \"${p%x}\" "
+                ">/logs/agent/answer.md 2>/logs/agent/bawl.log; rc=$?; "
+                "tail -c 2000 /logs/agent/bawl.log; exit $rc"
             ),
             env=env,
         )
@@ -189,7 +189,7 @@ class HermesFixed(Hermes):
 
 
 # Same model settings for every harness (2026-12-12): the window the server has (TB_AGENT_CTX), a 65536-token reply cap
-# (TB_MAX_OUT; awl's own default), a reasoning model, and the chat completions API.
+# (TB_MAX_OUT; bawl's own default), a reasoning model, and the chat completions API.
 CTX_ENV, OUT_ENV = "TB_AGENT_CTX", "TB_MAX_OUT"
 
 

@@ -1,6 +1,6 @@
-/// Tests of awl.sandbox (src/sandbox_exec.blood): the filter, the
+/// Tests of bawl.sandbox (src/sandbox_exec.blood): the filter, the
 /// environment and the path rules.
-namespace awl.sandbox
+namespace bawl.sandbox
 
 test "sandbox: the filter denies the key, io_uring and vsock calls of every ABI on both architectures, and nothing else" {
     let deny: u32 = 0x00050001 // SECCOMP_RET_ERRNO | EPERM
@@ -37,19 +37,19 @@ test "sandbox: the filter denies the key, io_uring and vsock calls of every ABI 
     }
 }
 /// classic BPF, the five instructions key_filter uses, run as the kernel would
-priv fn bpf(prog: [awl.os.SockFilter], arch: u32, nr: u32, a0: u32) -> u32 {
+priv fn bpf(prog: [bawl.os.SockFilter], arch: u32, nr: u32, a0: u32) -> u32 {
     let pc: u64 = 0
     let acc: u32 = 0
     loop {
         let i = prog[pc]
         match i.code {
             0x20 => {
-                acc = match i.k { 0 => nr, 4 => arch, 16 => a0, _ => awl.bytes.never() }
+                acc = match i.k { 0 => nr, 4 => arch, 16 => a0, _ => bawl.bytes.never() }
             },
             0x54 => { acc = acc & i.k },
             0x15 => { pc += if acc == i.k { i.jt.to_u64() } else { i.jf.to_u64() } },
             0x06 => { return i.k },
-            _ => { return awl.bytes.never() },
+            _ => { return bawl.bytes.never() },
         }
         pc += 1
     }
@@ -66,7 +66,7 @@ test "sandbox: environment allowlist" {
     assert !env_ok("OPENAI_API_KEY")
     assert !env_ok("DBUS_SESSION_BUS_ADDRESS")
     assert !env_ok("SSH_AUTH_SOCK")
-    assert !env_ok("AWL_KEY")
+    assert !env_ok("BAWL_KEY")
 }
 
 test "golden: the filter's bytes are keyFilter's for x86_64 and aarch64" {
@@ -78,25 +78,25 @@ priv fn filter_hex(x86: bool) -> Vec<u8> {
     let out: Vec<u8> = []
     for i in key_filter(x86) {
         let b: [u8; 8] = [0; 8]
-        awl.bytes.put_u16_le(mut b, 0, i.code)
+        bawl.bytes.put_u16_le(mut b, 0, i.code)
         b[2] = i.jt
         b[3] = i.jf
-        awl.bytes.put_u32_le(mut b, 4, i.k)
-        for c in b { awl.bytes.append(mut out, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
+        bawl.bytes.put_u32_le(mut b, 4, i.k)
+        for c in b { bawl.bytes.append(mut out, bawl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
     }
     out
 }
 
 test "sandbox: restrict() in a child: no keyring, no io_uring, and no privileges to gain" {
-    provide { awl.os.Os } {
-        let pid = awl.os.L.fork()
+    provide { bawl.os.Os } {
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            if !restrict() { awl.os.L.exit_now(10) }
-            if awl.os.L.socket(awl.os.AF_VSOCK, awl.os.SOCK_STREAM, 0) != -1 || awl.os.L.errno() != awl.os.EPERM { awl.os.L.exit_now(11) }
-            if awl.os.L.socket(awl.os.AF_UNIX, awl.os.SOCK_STREAM, 0) < 0 { awl.os.L.exit_now(12) }
-            awl.os.L.exit_now(0)
+            if !restrict() { bawl.os.L.exit_now(10) }
+            if bawl.os.L.socket(bawl.os.AF_VSOCK, bawl.os.SOCK_STREAM, 0) != -1 || bawl.os.L.errno() != bawl.os.EPERM { bawl.os.L.exit_now(11) }
+            if bawl.os.L.socket(bawl.os.AF_UNIX, bawl.os.SOCK_STREAM, 0) < 0 { bawl.os.L.exit_now(12) }
+            bawl.os.L.exit_now(0)
         }
-        assert awl.sys.wait_pid(pid) == 0
+        assert bawl.sys.wait_pid(pid) == 0
     }
 }
 
@@ -104,7 +104,7 @@ test "sandbox: normalize, absolute, under, in_home: what fits, what is folded" {
     let b: [u8; 256] = [0; 256]
     for x in [["../a/./b/../c", "/p/x", "/p/a/c"], ["/tmp/../etc/passwd", "/p", "/etc/passwd"], ["", "/", "/"], ["../../..", "/a", "/"], ["a//b/", "/c/", "/c/a/b"], ["x", "", "/x"]] {
         let n = normalize(x[0], x[1], mut b)
-        assert awl.bytes.eql(b[0..n], x[2])
+        assert bawl.bytes.eql(b[0..n], x[2])
     }
     let s: [u8; 8] = [0; 8]
     let n = normalize("/abc/defgh/i", "/", mut s) // the segment that does not fit ends it
@@ -114,7 +114,7 @@ test "sandbox: normalize, absolute, under, in_home: what fits, what is folded" {
     assert absolute("/abcdefghi", "/p", mut s) == 8 && s.eq(b"/abcdefg")
     assert absolute("abcdefghi", "/p", mut s) == 0
     assert under("/a/b", "/a") && under("/a", "/a") && under("/a/b", "/a/") && under("/x", "/") && !under("/ab", "/a") && !under("/a", "") && !under("/a", "/a/")
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.sandbox.home = std.bytes.of_str("/home/u")
     let k = in_home(a, mut b, "/.ssh") ?? 0
     assert b[0..k].eq(b"/home/u/.ssh")
@@ -126,39 +126,39 @@ test "sandbox: normalize, absolute, under, in_home: what fits, what is folded" {
 
 test "sandbox: normalize keeps 256 segments; a .. past them takes the last one kept" {
     let deep: Vec<u8> = []
-    for _ in 0..300 { awl.bytes.append(mut deep, "/a") }
+    for _ in 0..300 { bawl.bytes.append(mut deep, "/a") }
     let b: [u8; 1024] = [0; 1024]
     assert normalize(deep, "/", mut b) == 512
-    awl.bytes.append(mut deep, "/..")
+    bawl.bytes.append(mut deep, "/..")
     assert normalize(deep, "/", mut b) == 510
 }
 
 test "sandbox: resolve and fd_path: links as the kernel follows them, a missing rest folded, a dangling leaf nowhere" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        for x in ["/real", "/real/in"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x])), 448) == 0 }
-        for x in [["real/in", "/l"], ["/etc/awl-nope", "/dangling"]] {
-            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x[1]]))) == 0
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        for x in ["/real", "/real/in"] { assert bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([d, x])), 448) == 0 }
+        for x in [["real/in", "/l"], ["/etc/bawl-nope", "/dangling"]] {
+            assert bawl.os.L.symlinkat(bawl.sys.zs(x[0]), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([d, x[1]]))) == 0
         }
         let b: [u8; 4096] = [0; 4096]
         let base = b[0..resolve(d, mut b)].to_vec()
         for x in [["/l", "/real/in"], ["/l/../x", "/real/x"], ["/l/none/../y", "/real/in/y"], ["/no/./x", "/no/x"]] {
-            let n = resolve(awl.bytes.concat([d, x[0]]), mut b)
-            assert awl.bytes.eql(b[0..n], awl.bytes.concat([base, x[1]]))
+            let n = resolve(bawl.bytes.concat([d, x[0]]), mut b)
+            assert bawl.bytes.eql(b[0..n], bawl.bytes.concat([base, x[1]]))
         }
-        for x in [["/", "/"], ["/nonexistent-awl/a/..", "/nonexistent-awl"], ["", "/"]] {
+        for x in [["/", "/"], ["/nonexistent-bawl/a/..", "/nonexistent-bawl"], ["", "/"]] {
             let n = resolve(x[0], mut b)
-            assert awl.bytes.eql(b[0..n], x[1])
+            assert bawl.bytes.eql(b[0..n], x[1])
         }
-        let n = resolve(awl.bytes.concat([d, "/dangling"]), mut b)
+        let n = resolve(bawl.bytes.concat([d, "/dangling"]), mut b)
         assert b[0..n].eq(b"/nonexistent")
-        let fd = awl.sys.open(awl.bytes.concat([d, "/l"]), awl.os.O_PATH | awl.os.O_CLOEXEC, 0)?
+        let fd = bawl.sys.open(bawl.bytes.concat([d, "/l"]), bawl.os.O_PATH | bawl.os.O_CLOEXEC, 0)?
         let k = fd_path(fd, mut b) ?? 0
-        assert awl.bytes.eql(b[0..k], awl.bytes.concat([base, "/real/in"]))
+        assert bawl.bytes.eql(b[0..k], bawl.bytes.concat([base, "/real/in"]))
         let s: [u8; 4] = [0; 4]
         assert fd_path(fd, mut s) == .None // filled to its end: cut
-        awl.sys.close(fd)
+        bawl.sys.close(fd)
         assert fd_path(fd, mut b) == .None
     }
 }
@@ -172,35 +172,35 @@ test "sandbox: ZStrings counts the bytes held; past its end nothing is told apar
 }
 
 test "sandbox: envp: only allowlisted variables, one less than the room" {
-    let a = awl.app.App.new()
-    let src: Vec<Vec<u8>> = [b"PATH=/bin".to_vec(), b"noequals".to_vec(), b"AWL_X=1".to_vec(), b"HOME=/h=x".to_vec(), b"LANG=".to_vec()]
+    let a = bawl.app.App.new()
+    let src: Vec<Vec<u8>> = [b"PATH=/bin".to_vec(), b"noequals".to_vec(), b"BAWL_X=1".to_vec(), b"HOME=/h=x".to_vec(), b"LANG=".to_vec()]
     let e = envp(a, src, 1024)
     assert e.n == 3 && e.get(0).eq(b"PATH=/bin") && e.get(1).eq(b"HOME=/h=x") && e.get(2).eq(b"LANG=")
     assert envp(a, src, 3).n == 2
 }
 
 test "sandbox: this kernel is not WSL1" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let b: [u8; 128] = [0; 128]
-        let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
-        assert wsl1().is_some() == awl.bytes.ends_with(awl.bytes.trim(b[0..n], " \n"), "-Microsoft")
+        let n = bawl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
+        assert wsl1().is_some() == bawl.bytes.ends_with(bawl.bytes.trim(b[0..n], " \n"), "-Microsoft")
     }
 }
 
 test "sandbox: write rule and path normalization" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let nb: [u8; 256] = [0; 256]
         let n = normalize("../a/./b/../c", "/p/x", mut nb)
         assert nb[0..n].eq(b"/p/a/c")
         let m = normalize("/tmp/../etc/passwd", "/p", mut nb)
         assert nb[0..m].eq(b"/etc/passwd")
-        let a = awl.app.App.new()
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         test_home(mut a, "/home/u", "/home/u/proj", [])
         assert writable(a, "/home/u/proj/src/a.zig")
         assert writable(a, "/home/u/proj")
         assert writable(a, "/tmp/x")
-        assert writable(a, "/home/u/.cache/x") && writable(a, "/home/u/.cache/awl-sandbox/zig/x") && writable(a, "/home/u/.cargo/registry/cache/x")
+        assert writable(a, "/home/u/.cache/x") && writable(a, "/home/u/.cache/bawl-sandbox/zig/x") && writable(a, "/home/u/.cargo/registry/cache/x")
         // caches the host runs code from: commands get their own or see them read-only, write none
         for p in ["/home/u/.cache/zig/p/x/build.zig", "/home/u/.cache/pre-commit/x", "/home/u/.cargo/registry/src/i/c/build.rs", "/home/u/go/pkg/mod/x"] { assert !writable(a, p) }
         assert !writable(a, "/home/u/proj2/a")
@@ -213,10 +213,10 @@ test "sandbox: write rule and path normalization" {
         assert guarded_path(a, "/home/u/proj/GEMINI.md")
         assert guarded_path(a, "/home/u/proj/src/GEMINI.md")
         for g in ["mise.toml", ".mise.toml", "mise.local.toml", ".mise/config.toml", ".config/mise/conf.d/a.toml", ".config/mise.toml"] {
-            assert guarded_path(a, awl.buf.format("/home/u/proj/{s}", [.S(g)]))
+            assert guarded_path(a, bawl.buf.format("/home/u/proj/{s}", [.S(g)]))
         }
         assert !guarded_path(a, "/home/u/proj/mise.lock")
-        // a project's own SYSTEM.md is none of the user's prompt files, but where the project is awl's config folder
+        // a project's own SYSTEM.md is none of the user's prompt files, but where the project is bawl's config folder
         assert !guarded_path(a, "/home/u/proj/SYSTEM.md") && !guarded_path(a, "/home/u/proj/APPEND_SYSTEM.md")
         a.sandbox.in_config[1] = true
         assert guarded_path(a, "/home/u/proj/SYSTEM.md") && guarded_path(a, "/home/u/proj/APPEND_SYSTEM.md") && !guarded_path(a, "/home/u/proj/notes.md")
@@ -226,37 +226,37 @@ test "sandbox: write rule and path normalization" {
         assert hidden(a, "/home/u/.ssh/id_ed25519")
         assert hidden(a, "/proc/1/environ")
         assert !hidden(a, "/home/u/proj/a")
-        a.sandbox.sessions = b"/home/u/.local/state/awl/sessions".to_vec()
-        a.session.view_path = b"/home/u/.local/state/awl/sessions/view-42.txt".to_vec()
-        assert hidden(a, "/home/u/.local/state/awl/sessions/20261030-120000-7.jsonl")
-        assert hidden(a, "/home/u/.local/state/awl/sessions/view-41.txt")
-        assert hidden(a, "/home/u/.local/state/awl/sessions")
-        assert !hidden(a, "/home/u/.local/state/awl/sessions/view-42.txt")
+        a.sandbox.sessions = b"/home/u/.local/state/bawl/sessions".to_vec()
+        a.session.view_path = b"/home/u/.local/state/bawl/sessions/view-42.txt".to_vec()
+        assert hidden(a, "/home/u/.local/state/bawl/sessions/20261030-120000-7.jsonl")
+        assert hidden(a, "/home/u/.local/state/bawl/sessions/view-41.txt")
+        assert hidden(a, "/home/u/.local/state/bawl/sessions")
+        assert !hidden(a, "/home/u/.local/state/bawl/sessions/view-42.txt")
         // a writable place that contains secrets or session files does not make them writable
-        assert !writable(a, "/home/u/.local/state/awl/sessions/20261030-120000-7.answer")
-        assert !writable(a, "/home/u/.local/state/awl/sessions/view-42.txt")
+        assert !writable(a, "/home/u/.local/state/bawl/sessions/20261030-120000-7.answer")
+        assert !writable(a, "/home/u/.local/state/bawl/sessions/view-42.txt")
         // MCP: the config holds tokens; servers load from the session folder, so none may start while
         // a folder around it is one commands write
         assert !hidden(a, "/srv/cfg/mcp.json")
         hide_secret(mut a, 0, "/srv/cfg/mcp.json")
-        hide_secret(mut a, 1, "/home/u/.config/awl/mcp.json")
-        assert hidden(a, "/home/u/.config/awl/mcp.json")
+        hide_secret(mut a, 1, "/home/u/.config/bawl/mcp.json")
+        assert hidden(a, "/home/u/.config/bawl/mcp.json")
         assert hidden(a, "/srv/cfg/mcp.json") && !writable(a, "/srv/cfg/mcp.json") && !hidden(a, "/srv/cfg/x")
         let sessions_ = a.sandbox.sessions.clone()
         assert !exposed(a, sessions_)
-        assert !exposed(a, "/home/u/.config/awl/mcp.json")
-        test_home(mut a, "/home/u", "/home/u/proj", ["AWL_SANDBOX_WRITE=/home/u/.local/state:/home/u/.config"])
+        assert !exposed(a, "/home/u/.config/bawl/mcp.json")
+        test_home(mut a, "/home/u", "/home/u/proj", ["BAWL_SANDBOX_WRITE=/home/u/.local/state:/home/u/.config"])
         assert exposed(a, sessions_)
         // a secret is not writable, but one in a folder commands write can be made or swapped
-        assert !writable(a, "/home/u/.config/awl/mcp.json") && exposed(a, "/home/u/.config/awl/mcp.json")
+        assert !writable(a, "/home/u/.config/bawl/mcp.json") && exposed(a, "/home/u/.config/bawl/mcp.json")
         test_home(mut a, "/home/u", "/home/u", [])
         assert exposed(a, sessions_)
         assert writable(a, "/home/u/notes.txt")
         assert !hidden(a, "/home/u/notes.txt")
         assert hidden(a, "/home/u/.netrc")
         assert !writable(a, "/home/u/.ssh/authorized_keys")
-        assert !writable(a, "/home/u/.local/state/awl/sessions/x.answer")
-        test_home(mut a, "/home/u", "/home/u/proj", ["AWL_SANDBOX_WRITE=/home/u"])
+        assert !writable(a, "/home/u/.local/state/bawl/sessions/x.answer")
+        test_home(mut a, "/home/u", "/home/u/proj", ["BAWL_SANDBOX_WRITE=/home/u"])
         assert writable(a, "/home/u/notes.txt")
         assert !writable(a, "/home/u/.aws/credentials")
         test_home(mut a, "/", "/proj", []) // root's home in some containers: "/.ssh", not "//.ssh"
@@ -266,42 +266,42 @@ test "sandbox: write rule and path normalization" {
 }
 
 test "sandbox: symlinks resolve before the rule" {
-    provide { awl.os.Os } {
-        let dir = awl.buf.format("/tmp/awl-sbx-test-{d}", [.I(awl.os.L.getpid().to_i64())]) // (in /tmp: writable)
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(dir), 448)
-        defer awl.testing.remove_tree(dir)
-        let _ = awl.os.L.symlinkat(awl.sys.zs("/etc/passwd"), awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "out")))
-        let _ = awl.os.L.symlinkat(awl.sys.zs("/etc/awl-nope"), awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "dangling")))
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let dir = bawl.buf.format("/tmp/bawl-sbx-test-{d}", [.I(bawl.os.L.getpid().to_i64())]) // (in /tmp: writable)
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(dir), 448)
+        defer bawl.testing.remove_tree(dir)
+        let _ = bawl.os.L.symlinkat(bawl.sys.zs("/etc/passwd"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(dir, "out")))
+        let _ = bawl.os.L.symlinkat(bawl.sys.zs("/etc/bawl-nope"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(dir, "dangling")))
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         test_home(mut a, "", "/nonexistent-root", [])
-        assert !writable(a, awl.testing.join(dir, "out"))
-        assert !writable(a, awl.testing.join(dir, "dangling"))
-        assert writable(a, awl.testing.join(dir, "new/file"))
+        assert !writable(a, bawl.testing.join(dir, "out"))
+        assert !writable(a, bawl.testing.join(dir, "dangling"))
+        assert writable(a, bawl.testing.join(dir, "new/file"))
         a.sandbox.enforce = false
-        assert writable(a, awl.testing.join(dir, "out")) && !exposed(a, dir) && !guarded_path(a, dir) && !hidden(a, "/proc/1")
+        assert writable(a, bawl.testing.join(dir, "out")) && !exposed(a, dir) && !guarded_path(a, dir) && !hidden(a, "/proc/1")
     }
 }
 
 test "sandbox: /undo's git has no network, whatever the session's sandbox shares; a session restart starts it again" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        a.sys.envp = awl.sys.os_environ()
-        let d = awl.buf.format("/tmp/awl-gitsb-{d}", [.I(awl.os.L.getpid().to_i64())])
-        test_run(mut a, sh_args(awl.buf.format("rm -rf {s}; mkdir -p {s}/proj {s}/shadow; readlink /proc/self/ns/net >{s}/host", [.S(d), .S(d), .S(d), .S(d)])), false)
-        defer awl.testing.remove_tree(d)
-        setup(mut a, awl.testing.join(d, "proj"))
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = bawl.sys.os_environ()
+        let d = bawl.buf.format("/tmp/bawl-gitsb-{d}", [.I(bawl.os.L.getpid().to_i64())])
+        test_run(mut a, sh_args(bawl.buf.format("rm -rf {s}; mkdir -p {s}/proj {s}/shadow; readlink /proc/self/ns/net >{s}/host", [.S(d), .S(d), .S(d), .S(d)])), false)
+        defer bawl.testing.remove_tree(d)
+        setup(mut a, bawl.testing.join(d, "proj"))
         if !a.sandbox.on { return }
-        a.sandbox.net = true // /network on, or AWL_SANDBOX_NET=on
-        let shadow = awl.testing.join(d, "shadow")
+        a.sandbox.net = true // /network on, or BAWL_SANDBOX_NET=on
+        let shadow = bawl.testing.join(d, "shadow")
         let why = git_ready(mut a, shadow)
         if why is .Some(w) { let _ = dbg(std.bytes.to_str(w) ?? "") }
         assert why.is_none()
         assert a.sandbox.net && a.sandbox.pidfd == -1 // the session's own, untouched
-        test_run(mut a, sh_args(awl.buf.format("readlink /proc/self/ns/net >{s}/git", [.S(shadow)])), true)
-        let host = awl.testing.read_file(awl.testing.join(d, "host"))
-        let in_git = awl.testing.read_file(awl.testing.join(shadow, "git"))
-        assert in_git.len() > 0 && !awl.bytes.eql(host, in_git)
+        test_run(mut a, sh_args(bawl.buf.format("readlink /proc/self/ns/net >{s}/git", [.S(shadow)])), true)
+        let host = bawl.testing.read_file(bawl.testing.join(d, "host"))
+        let in_git = bawl.testing.read_file(bawl.testing.join(shadow, "git"))
+        assert in_git.len() > 0 && !bawl.bytes.eql(host, in_git)
         // kept while the session's sandbox is the same; started again after it stops
         let first = a.sandbox.git_holder
         assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder == first
@@ -309,100 +309,100 @@ test "sandbox: /undo's git has no network, whatever the session's sandbox shares
         assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder != first && a.sandbox.git_holder != 0
         // a git sandbox that died is reaped by git_ready and started again
         let second = a.sandbox.git_holder
-        let _ = awl.os.L.kill(second, awl.os.SIGKILL)
+        let _ = bawl.os.L.kill(second, bawl.os.SIGKILL)
         // until it is gone, but left for git_ready to reap; one that is still there after 10 s fails the test
         let gone = false
         for _ in 0..1000 {
-            let si = awl.os.SigInfo.zero()
-            let _ = awl.os.L.waitid(awl.os.P_PID, second.to_u32(), mut si, awl.os.WEXITED | awl.os.WNOHANG | awl.os.WNOWAIT)
-            if si.signo == awl.os.SIGCHLD {
+            let si = bawl.os.SigInfo.zero()
+            let _ = bawl.os.L.waitid(bawl.os.P_PID, second.to_u32(), mut si, bawl.os.WEXITED | bawl.os.WNOHANG | bawl.os.WNOWAIT)
+            if si.signo == bawl.os.SIGCHLD {
                 gone = true
                 break
             }
-            awl.sys.sleep_ns(10 * awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms)
         }
         assert gone
         assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder != second && a.sandbox.git_holder != 0
-        test_run(mut a, sh_args(awl.buf.format("echo again >{s}/git", [.S(shadow)])), true)
-        assert awl.testing.read_file(awl.testing.join(shadow, "git")).eq(b"again\n")
+        test_run(mut a, sh_args(bawl.buf.format("echo again >{s}/git", [.S(shadow)])), true)
+        assert bawl.testing.read_file(bawl.testing.join(shadow, "git")).eq(b"again\n")
         git_stop(mut a)
         assert a.sandbox.git_holder == 0 && a.sandbox.git_pidfd == -1
         stop(mut a)
     }
 }
-priv fn sh_args(cmd: [u8]) -> awl.sys.Args {
-    let x = awl.sys.Args.of(["/bin/sh", "-c"])
+priv fn sh_args(cmd: [u8]) -> bawl.sys.Args {
+    let x = bawl.sys.Args.of(["/bin/sh", "-c"])
     x.add(cmd)
     x
 }
 
 test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a filter, the project read-only and its exit code" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        a.sys.envp = awl.sys.os_environ()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(d, "proj")), 448) == 0
-        setup(mut a, awl.testing.join(d, "proj"))
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = bawl.sys.os_environ()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        assert bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "proj")), 448) == 0
+        setup(mut a, bawl.testing.join(d, "proj"))
         if !a.sandbox.on { return }
-        let cwd = awl.testing.join(d, "proj")
-        let cmd = awl.buf.format("grep -E 'NoNewPrivs|Seccomp:|CapBnd|CapEff' /proc/self/status | tr -d '\\t' | tr '\\n' ' ' >{s}/out; pwd >>{s}/out; touch in-project 2>/dev/null; echo $$? >>{s}/out; exit 7", [.S(d), .S(d), .S(d)])
-        let pid = awl.os.L.fork()
+        let cwd = bawl.testing.join(d, "proj")
+        let cmd = bawl.buf.format("grep -E 'NoNewPrivs|Seccomp:|CapBnd|CapEff' /proc/self/status | tr -d '\\t' | tr '\\n' ' ' >{s}/out; pwd >>{s}/out; touch in-project 2>/dev/null; echo $$? >>{s}/out; exit 7", [.S(d), .S(d), .S(d)])
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            exec_once(mut a, sh_args(cmd), awl.sys.Args.of(["PATH=/usr/bin:/bin"]), cwd, false, true)
-            awl.os.L.exit_now(99)
+            exec_once(mut a, sh_args(cmd), bawl.sys.Args.of(["PATH=/usr/bin:/bin"]), cwd, false, true)
+            bawl.os.L.exit_now(99)
         }
-        let st = awl.sys.wait_pid(pid)
-        assert awl.os.WIFEXITED(st) && awl.os.WEXITSTATUS(st) == 7
-        assert awl.bytes.eql(awl.testing.read_file(awl.testing.join(d, "out")), awl.buf.format("CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 {s}\n1\n", [.S(cwd)]))
+        let st = bawl.sys.wait_pid(pid)
+        assert bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 7
+        assert bawl.bytes.eql(bawl.testing.read_file(bawl.testing.join(d, "out")), bawl.buf.format("CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 {s}\n1\n", [.S(cwd)]))
         // the session's sandbox, joined: a signal is 128 + its number, the pid is the one in there
         assert ready(mut a).is_none()
-        let p = awl.sys.pipe(0)?
-        let pid2 = awl.os.L.fork()
+        let p = bawl.sys.pipe(0)?
+        let pid2 = bawl.os.L.fork()
         if pid2 == 0 {
-            awl.sys.close(p.r)
-            exec_in(a, sh_args("kill -9 $$$$"), awl.sys.Args.of(["PATH=/usr/bin:/bin"]), "/nonexistent-awl", p.w, true)
-            awl.os.L.exit_now(99)
+            bawl.sys.close(p.r)
+            exec_in(a, sh_args("kill -9 $$$$"), bawl.sys.Args.of(["PATH=/usr/bin:/bin"]), "/nonexistent-bawl", p.w, true)
+            bawl.os.L.exit_now(99)
         }
-        awl.sys.close(p.w)
+        bawl.sys.close(p.w)
         let b: [u8; 16] = [0; 16]
-        let n = awl.sys.read(p.r, mut b)?
-        awl.sys.close(p.r)
-        assert n > 0 && (awl.bytes.parse_u64(b[0..n], 10) ?? 0u64) > 1
-        let st2 = awl.sys.wait_pid(pid2)
-        assert awl.os.WIFEXITED(st2) && awl.os.WEXITSTATUS(st2) == 137
+        let n = bawl.sys.read(p.r, mut b)?
+        bawl.sys.close(p.r)
+        assert n > 0 && (bawl.bytes.parse_u64(b[0..n], 10) ?? 0u64) > 1
+        let st2 = bawl.sys.wait_pid(pid2)
+        assert bawl.os.WIFEXITED(st2) && bawl.os.WEXITSTATUS(st2) == 137
         stop(mut a)
         // no sandbox to enter
-        let pid3 = awl.os.L.fork()
+        let pid3 = bawl.os.L.fork()
         if pid3 == 0 {
-            let _ = awl.os.L.close(2)
-            exec_in(a, sh_args("exit 0"), awl.sys.Args.of([]), "/", -1, false)
-            awl.os.L.exit_now(99)
+            let _ = bawl.os.L.close(2)
+            exec_in(a, sh_args("exit 0"), bawl.sys.Args.of([]), "/", -1, false)
+            bawl.os.L.exit_now(99)
         }
-        assert awl.os.WEXITSTATUS(awl.sys.wait_pid(pid3)) == 126
+        assert bawl.os.WEXITSTATUS(bawl.sys.wait_pid(pid3)) == 126
     }
 }
 
 // ---- test helpers ----
 
 /// The rules for a home, a project and an environment.
-priv fn test_home(mut a: awl.app.App, h: [u8], project: [u8], env: [str]) needs { awl.os.Os } {
+priv fn test_home(mut a: bawl.app.App, h: [u8], project: [u8], env: [str]) needs { bawl.os.Os } {
     a.sandbox.home = h.to_vec()
     a.sandbox.root = project.to_vec()
-    awl.sys.set_envp(mut a, env)
+    bawl.sys.set_envp(mut a, env)
     find_mounts(mut a)
-    awl.sys.set_envp(mut a, [])
+    bawl.sys.set_envp(mut a, [])
 }
 
 /// Forks; the child runs argv, in git's sandbox when `git_sb`; the parent waits.
-priv fn test_run(mut a: awl.app.App, argv: awl.sys.Args, git_sb: bool) needs { awl.os.Os } {
-    let env = awl.sys.Args.of(["PATH=/usr/bin:/bin"])
-    let pid = awl.os.L.fork()
+priv fn test_run(mut a: bawl.app.App, argv: bawl.sys.Args, git_sb: bool) needs { bawl.os.Os } {
+    let env = bawl.sys.Args.of(["PATH=/usr/bin:/bin"])
+    let pid = bawl.os.L.fork()
     if pid == 0 {
         if git_sb { exec_git(mut a, argv, env, "/") }
-        let _ = awl.sys.execve(argv.get(0), argv, env)
-        awl.os.L.exit_now(127)
+        let _ = bawl.sys.execve(argv.get(0), argv, env)
+        bawl.os.L.exit_now(127)
     }
     let st: i32 = 0
-    let _ = awl.os.L.wait4(pid, mut st, 0, 0)
+    let _ = bawl.os.L.wait4(pid, mut st, 0, 0)
 }

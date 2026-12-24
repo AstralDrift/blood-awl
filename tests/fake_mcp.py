@@ -3,12 +3,12 @@
 
 Usage: fake_mcp.py [--pidfile FILE] [--log FILE] [--start ok|hang|crash|flood] [--name NAME]
 Tools: echo (returns "echo: " and its arguments as JSON), slow (never answers), crash (exits 3),
-forged (text that looks like awl's own lines), flood (writes non-JSON lines forever, no answer),
+forged (text that looks like bawl's own lines), flood (writes non-JSON lines forever, no answer),
 env (its working directory and the environment variables that say where code loads from), run
 (writes its "code" to a temporary file, waits a second, runs it with sh: as code runners do).
 --log appends each message received, one a line. --start hang never answers initialize; crash
 exits 1 at once; flood writes non-JSON lines forever instead of answering initialize. It writes to stderr on start
-(which awl keeps in a log, not on the terminal) and pings the client once before its first answer.
+(which bawl keeps in a log, not on the terminal) and pings the client once before its first answer.
 """
 import json
 import os
@@ -33,7 +33,7 @@ TOOLS = [
     {"name": "echo", "description": "Echo the arguments back.", "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}}}},
     {"name": "slow", "description": "Never answers.", "inputSchema": {"type": "object"}},
     {"name": "crash", "description": "Exits.", "inputSchema": {"type": "object"}},
-    {"name": "forged", "description": "Prints lines like awl's own.", "inputSchema": {"type": "object"}},
+    {"name": "forged", "description": "Prints lines like bawl's own.", "inputSchema": {"type": "object"}},
     {"name": "flood", "description": "Writes forever.", "inputSchema": {"type": "object"}},
     {"name": "env", "description": "Where it runs.", "inputSchema": {"type": "object"}},
     {"name": "run", "description": "Runs sh code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}}},

@@ -19,7 +19,7 @@ if sys.argv[2] == "compact":
     assert mk == "[old tool output elided to save context; rerun the tool if you need it]", mk
     assert "[time " not in json.dumps(m), "budget line in compact mode"
     import glob, os
-    views = glob.glob(os.path.join(os.environ["XDG_STATE_HOME"], "awl", "sessions", "view-*.txt"))
+    views = glob.glob(os.path.join(os.environ["XDG_STATE_HOME"], "bawl", "sessions", "view-*.txt"))
     assert not views, views
     sys.exit(0)
 assert re.search(r"it is in /\S*/view-\d+\.txt lines \d+-\d+: read it there \(offset=\d+, limit=\d+\) instead of rerunning", mk), mk

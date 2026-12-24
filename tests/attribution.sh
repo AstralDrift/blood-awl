@@ -1,5 +1,5 @@
 #!/bin/bash
-# One author. awl's commits, tags and commit messages name the project's own identity and nobody
+# One author. bawl's commits, tags and commit messages name the project's own identity and nobody
 # else: no other author or committer, no co-author trailer, no "generated with" line, no session
 # link. GitHub builds a repository's contributors list from exactly these, and history has to be
 # rewritten to take a name back out, so the check runs at three points:
@@ -67,7 +67,7 @@ while IFS=$'\t' read -r tag tagger; do
 done < <(git for-each-ref refs/tags --format='%(refname:short)%09%(taggername) %(taggeremail)')
 [ "${CI:-}" = true ] || identity
 if [ "${CI:-}" != true ] && [ $# -eq 0 ]; then # the whole-history run, as lint makes it: is this clone guarded?
-  cmp -s tests/attribution.sh "$hooks/awl/attribution.sh" && [ -x "$hooks/commit-msg" ] && [ -x "$hooks/pre-push" ] ||
+  cmp -s tests/attribution.sh "$hooks/bawl/attribution.sh" && [ -x "$hooks/commit-msg" ] && [ -x "$hooks/pre-push" ] ||
     bad "the commit-msg and pre-push hooks are missing or out of date in this clone: run tests/attribution.sh --install"
 fi
 [ $rc = 0 ] && echo "attribution: $n commits and every tag name only the project's own identity"

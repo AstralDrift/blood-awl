@@ -1,7 +1,7 @@
-/// Tests of awl.log (src/log_print.blood): among them 300 made-up sessions
+/// Tests of bawl.log (src/log_print.blood): among them 300 made-up sessions
 /// as timeline, footer, row and JSON, and the text helpers. Every format string runs there.
 /// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
-namespace awl.log
+namespace bawl.log
 
 test "tokRate: the window from the first token to the last, or the whole request when it cannot hold them" {
     assert tok_rate(1500, 700, 1500, 40, false) == .Some(48) // a record from before last_ms
@@ -23,9 +23,9 @@ test "requestTail: no speed for an estimated count or one token; hidden reasonin
         ["{\"ms\":952,\"ttft_ms\":651,\"last_ms\":950,\"in\":9,\"out\":500,\"reasoning_tokens\":490,\"reasoning_hidden\":true}", " · 952ms (first visible token 651ms, 525 tok/s) · ↑9 ↓500"],
     ]
     for c in cases {
-        let o = awl.buf.Buf.init(1024)
+        let o = bawl.buf.Buf.init(1024)
         request_tail(mut o, Rec.of(c[0]))
-        assert awl.bytes.eql(o.items(), c[1])
+        assert bawl.bytes.eql(o.items(), c[1])
     }
 }
 
@@ -54,7 +54,7 @@ pub const fixture: str = r#"{"awl":"0.1.0","model":"m1","cwd":"/home/u/proj"}
 
 test "reader and timeline: a recorded session, as text" {
     let rd = Reader.init()
-    let o = awl.buf.Buf.init(1 << 20)
+    let o = bawl.buf.Buf.init(1 << 20)
     let st = Stats.new()
     let day: i64 = std.i64.MIN
     let opts = Opts { zone: Zone.new() }
@@ -63,7 +63,7 @@ test "reader and timeline: a recorded session, as text" {
         timeline(mut o, e, st, opts, mut day)
     }
     footer(mut o, st, opts)
-    assert awl.bytes.eql(o.items(), r#"23:59:58  awl 0.1.0 (8d7c9ae) started · tui · mode ask · sandbox on · network ask
+    assert bawl.bytes.eql(o.items(), r#"23:59:58  bawl 0.1.0 (8d7c9ae) started · tui · mode ask · sandbox on · network ask
           model m1 at http://127.0.0.1:8080/v1
           git main 16c56bf
 
@@ -117,7 +117,7 @@ summary
     // the list's line for it
     o.reset()
     row(mut o, opts, 7, st, st.start, st.last)
-    assert awl.bytes.eql(o.items(), "   7  2026-12-11 23:59  9.3s    proj              m2                      1     3     1    1.5k  fix the tests  [1 failed, 1 declined]\n")
+    assert bawl.bytes.eql(o.items(), "   7  2026-12-11 23:59  9.3s    proj              m2                      1     3     1    1.5k  fix the tests  [1 failed, 1 declined]\n")
 }
 
 test "timeline: a model switch names from, to and step" {
@@ -126,7 +126,7 @@ test "timeline: a model switch names from, to and step" {
 {"awl":"model","t":"2026-12-12T10:00:01.000Z","from":"m1","to":"m2","step":2}
 "#
     let rd = Reader.init()
-    let o = awl.buf.Buf.init(1 << 16)
+    let o = bawl.buf.Buf.init(1 << 16)
     let st = Stats.new()
     let day: i64 = std.i64.MIN
     let opts = Opts { zone: Zone.new() }
@@ -134,11 +134,11 @@ test "timeline: a model switch names from, to and step" {
         st.add(e)
         timeline(mut o, e, st, opts, mut day)
     }
-    assert awl.bytes.index_of(o.items(), "model m1 to m2 at step 2").is_some()
-    assert awl.bytes.eql(st.model, "m2")
+    assert bawl.bytes.index_of(o.items(), "model m1 to m2 at step 2").is_some()
+    assert bawl.bytes.eql(st.model, "m2")
 }
 
-test "reader: awl stopped mid-run: the calls without a result are shown, and that no end was recorded" {
+test "reader: bawl stopped mid-run: the calls without a result are shown, and that no end was recorded" {
     // killed while the first of two calls ran; resumed later; killed again after a call's record, before its result
     let text: [u8] = r#"{"awl":"0.1.0","model":"m","cwd":"/p"}
 {"awl":"start","t":"2026-12-12T10:00:00.000Z","how":"new","version":"0.1.0","commit":"abc","pid":1,"ui":"tui","endpoint":"http://h","model":"m","mode":"auto","sandbox":"on","network":"ask"}
@@ -154,30 +154,30 @@ test "reader: awl stopped mid-run: the calls without a result are shown, and tha
 {"awl":"tool","t":"2026-12-12T11:00:01.000Z","ms":900,"tool":"bash","status":"failed","exit":2,"by":"mode"}
 {"role":"tool","tool_call_id":"a","content":"torn by a cra"#
     let rd = Reader.init()
-    let o = awl.buf.Buf.init(1 << 20)
+    let o = bawl.buf.Buf.init(1 << 20)
     let st = Stats.new()
     let day: i64 = std.i64.MIN
     let opts = Opts { zone: Zone.new() }
-    let js = awl.buf.Buf.init(1 << 20)
+    let js = bawl.buf.Buf.init(1 << 20)
     while rd.next(text) is .Some(e) {
         st.add(e)
         if e.kind == .tool { json_event(mut js, e) }
         if e.kind == .tool || (e.kind == .start && st.was_open) { timeline(mut o, e, st, opts, mut day) }
     }
     assert st.run_open
-    assert awl.bytes.eql(o.items(), r#"--:--:--  bash make deploy · NO RESULT: awl was stopped before this finished, or is still running it
+    assert bawl.bytes.eql(o.items(), r#"--:--:--  bash make deploy · NO RESULT: bawl was stopped before this finished, or is still running it
 
---:--:--  bash echo after · NO RESULT: awl was stopped before this finished, or is still running it
+--:--:--  bash echo after · NO RESULT: bawl was stopped before this finished, or is still running it
 
-          no end recorded for this run: awl was stopped here (killed, its terminal closed), or is still running
+          no end recorded for this run: bawl was stopped here (killed, its terminal closed), or is still running
 
-11:00:00  awl 0.1.0 (abc) resumed the session · print · mode auto · sandbox on · network ask
+11:00:00  bawl 0.1.0 (abc) resumed the session · print · mode auto · sandbox on · network ask
           model m at http://h
 
 11:00:01  bash make deploy · FAILED exit 2 · 900ms · allowed by the mode
 
 "#)
-    assert awl.bytes.eql(js.items(), r#"{"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"make deploy\"}","output":""}
+    assert bawl.bytes.eql(js.items(), r#"{"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"make deploy\"}","output":""}
 {"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"echo after\"}","output":""}
 {"type":"tool","t":"2026-12-12T11:00:01.000Z","ms":900,"tool":"bash","status":"failed","exit":2,"by":"mode","arguments":"{\"command\":\"make deploy\"}","output":""}
 "#)
@@ -187,20 +187,20 @@ test "reader: awl stopped mid-run: the calls without a result are shown, and tha
     o.reset()
     st.no_end += 1
     row(mut o, opts, 1, st, st.start, st.last)
-    assert awl.bytes.eql(o.items(), "   1  2026-12-12 10:00  1h00m   p                 m                       2     3     0      24  deploy  [1 failed, stopped mid-run]\n")
+    assert bawl.bytes.eql(o.items(), "   1  2026-12-12 10:00  1h00m   p                 m                       2     3     0      24  deploy  [1 failed, stopped mid-run]\n")
 }
 
-/// The summary's time line and the JSON row's time fields of a session, as `awl log` prints them.
-priv fn time_of(text: [u8], mut js: awl.buf.Buf) -> Vec<u8> fails { awl.err.Err } {
+/// The summary's time line and the JSON row's time fields of a session, as `bawl log` prints them.
+priv fn time_of(text: [u8], mut js: bawl.buf.Buf) -> Vec<u8> fails { bawl.err.Err } {
     let rd = Reader.init()
     let st = Stats.new()
     while rd.next(text) is .Some(e) { st.add(e) }
     if st.run_open { st.no_end += 1 }
-    let o = awl.buf.Buf.init(1 << 16)
+    let o = bawl.buf.Buf.init(1 << 16)
     footer(mut o, st, Opts { zone: Zone.new() })
     json_row(mut js, "s", "/p", st, st.start, st.last)
     let s = o.items()
-    let at = awl.bytes.index_of(s, "\n  time: ") ?? fail awl.err.Err { e: .NoTimeLine }
+    let at = bawl.bytes.index_of(s, "\n  time: ") ?? fail bawl.err.Err { e: .NoTimeLine }
     s[at + 3..s.len() - 1].to_vec()
 }
 
@@ -267,10 +267,10 @@ test "summary time: retry waits have their own bucket; a missing first token is 
         ],
     ]
     for c in cases {
-        let js = awl.buf.Buf.init(1 << 16)
-        let line = time_of(awl.bytes.concat([head, c[0]]), mut js)?
-        assert awl.bytes.eql(line, c[1])
-        assert awl.bytes.index_of(js.items(), c[2]).is_some()
+        let js = bawl.buf.Buf.init(1 << 16)
+        let line = time_of(bawl.bytes.concat([head, c[0]]), mut js)?
+        assert bawl.bytes.eql(line, c[1])
+        assert bawl.bytes.index_of(js.items(), c[2]).is_some()
     }
 }
 
@@ -284,8 +284,8 @@ test "reader: a session from before records reads the same, with no times and st
 {"role":"tool","tool_call_id":"d","content":"edited a at line 1 (-1 +1 lines)"}
 {"role":"assistant","content":"ok"}"#
     let rd = Reader.init()
-    let o = awl.buf.Buf.init(1 << 20)
-    let j = awl.buf.Buf.init(1 << 20)
+    let o = bawl.buf.Buf.init(1 << 20)
+    let j = bawl.buf.Buf.init(1 << 20)
     let st = Stats.new()
     let day: i64 = std.i64.MIN
     let opts = Opts { zone: Zone.new() }
@@ -295,7 +295,7 @@ test "reader: a session from before records reads the same, with no times and st
         json_event(mut j, e)
     }
     footer(mut o, st, opts)
-    assert awl.bytes.eql(o.items(), r#"--:--:--  you
+    assert bawl.bytes.eql(o.items(), r#"--:--:--  you
     [The user ran /undo.]
 
     go
@@ -306,7 +306,7 @@ test "reader: a session from before records reads the same, with no times and st
     [exit 1]
     [time 0s]
 
---:--:--  bash curl x · REFUSED by awl
+--:--:--  bash curl x · REFUSED by bawl
     not run: the network is off in the sandbox
 
 --:--:--  read a · status not recorded
@@ -323,10 +323,10 @@ summary
   refused: 1 · declined by the user: 0
   approvals: 0 yes, 0 no · network approvals: 0
   files written: 1 (a)
-  totals: 1 prompt, 4 tool calls (times, tokens and approvals were not recorded: this session is from before awl kept them)
+  totals: 1 prompt, 4 tool calls (times, tokens and approvals were not recorded: this session is from before bawl kept them)
 "#)
-    assert awl.bytes.eql(st.first_prompt, "go")
-    assert awl.bytes.eql(j.items(), r#"{"type":"session","awl":"0.1.0","model":"m","cwd":"/p"}
+    assert bawl.bytes.eql(st.first_prompt, "go")
+    assert bawl.bytes.eql(j.items(), r#"{"type":"session","awl":"0.1.0","model":"m","cwd":"/p"}
 {"type":"prompt","t":null,"text":"[The user ran /undo.]\n\ngo"}
 {"type":"reply","t":null,"text":"","reasoning":"","calls":[{"name":"bash","arguments":"{\"command\":\"false\"}"},{"name":"bash","arguments":"{\"command\":\"curl x\",\"network\":true}"},{"name":"read","arguments":"{\"path\":\"a\"}"},{"name":"edit","arguments":"{\"path\":\"a\"}"}]}
 {"type":"tool","t":null,"tool":"bash","status":"failed","exit":1,"arguments":"{\"command\":\"false\"}","output":"\n[exit 1]\n[time 0s]"}
@@ -339,29 +339,29 @@ summary
 
 test "json events: a record's fields, then the message's" {
     let rd = Reader.init()
-    let j = awl.buf.Buf.init(1 << 20)
+    let j = bawl.buf.Buf.init(1 << 20)
     let n: u64 = 0
     while rd.next(fixture) is .Some(e) {
         if n == 2 || n == 5 || n == 11 { json_event(mut j, e) }
         n += 1
     }
-    assert awl.bytes.eql(j.items(), r#"{"type":"prompt","t":"2026-12-11T23:59:59.000Z","by":"user","text":"fix the tests"}
+    assert bawl.bytes.eql(j.items(), r#"{"type":"prompt","t":"2026-12-11T23:59:59.000Z","by":"user","text":"fix the tests"}
 {"type":"tool","t":"2026-12-12T00:00:01.000Z","ms":2900,"tool":"bash","status":"failed","exit":2,"by":"user","arguments":"{\"command\":\"make test\"}","output":"FAIL\n[exit 2]"}
 {"type":"request","t":"2026-12-12T00:00:06.000Z","ms":300,"model":"m1","error":"Status","http":500,"detail":"boom"}
 "#)
 }
 
-test "scrub: control bytes from a session never reach the terminal; awl's own colors do" {
+test "scrub: control bytes from a session never reach the terminal; bawl's own colors do" {
     let b: Vec<u8> = b"a\x1b]0;title\x07b\x1b[2Jc\x9b31m \xc2\x9b1m\r\x00\x7f\t\n\x1b[31mred\x1b[0m\x1b[1m\x1b[2m\x1b[8m\x1b[31".to_vec()
     scrub(mut b, false, false)
-    assert awl.bytes.eql(b, b"a?]0;title?b?[2Jc\x9b31m ??1m???\t\n?[31mred?[0m?[1m?[2m?[8m?[31")
+    assert bawl.bytes.eql(b, b"a?]0;title?b?[2Jc\x9b31m ??1m???\t\n?[31mred?[0m?[1m?[2m?[8m?[31")
     let c: Vec<u8> = b"\x9bK\x1b[31mred\x1b[0m\x1b[1m\x1b[2m \x1b[8m\x1b[3m\x1b[31;5m\x1b[2J\x1b[31".to_vec()
     scrub(mut c, true, true) // the chunk before ended in 0xC2: with this one's first byte, a C1 control
-    assert awl.bytes.eql(c, "?K\x1b[31mred\x1b[0m\x1b[1m\x1b[2m ?[8m?[3m?[31;5m?[2J?[31")
+    assert bawl.bytes.eql(c, "?K\x1b[31mred\x1b[0m\x1b[1m\x1b[2m ?[8m?[3m?[31;5m?[2J?[31")
     // a record's strings, for text: on one line
     let r = Rec.of("{\"awl\":\"tool\",\"t\":\"x\",\"tool\":\"wr\\u001b[2Jite\\nFORGED\"}")
     r.clean = true
-    assert awl.bytes.eql(r.str_("tool"), "wr [2Jite FORGED")
+    assert bawl.bytes.eql(r.str_("tool"), "wr [2Jite FORGED")
 }
 
 test "files written: each once, however many" {
@@ -369,14 +369,14 @@ test "files written: each once, however many" {
     for i in 0u64..80u64 { // 40 files, each written twice
         let e = Event.of(.tool)
         e.name = b"write".to_vec()
-        e.args = awl.buf.format("{{\"path\":\"f{d}\"}}", [.U(i % 40)])
+        e.args = bawl.buf.format("{{\"path\":\"f{d}\"}}", [.U(i % 40)])
         e.status = b"ok".to_vec()
         st.add(e)
     }
-    let o = awl.buf.Buf.init(1 << 16)
+    let o = bawl.buf.Buf.init(1 << 16)
     footer(mut o, st, Opts { zone: Zone.new() })
-    assert awl.bytes.index_of(o.items(), "files written: 40 (f0, ").is_some()
-    assert awl.bytes.index_of(o.items(), "f31, 8 more)").is_some()
+    assert bawl.bytes.index_of(o.items(), "files written: 40 (f0, ").is_some()
+    assert bawl.bytes.index_of(o.items(), "f31, 8 more)").is_some()
 }
 
 
@@ -395,7 +395,7 @@ pub fn ref_lines() -> Vec<str> {
         "{\"awl\":\"prompt\",\"t\":\"@T\",\"by\":\"awl\"}",
         "{\"role\":\"user\",\"content\":\"fix the tests\"}",
         "{\"role\":\"user\",\"content\":\"  \\r\\n\\nfirst\\n\\n\\tsecond\\u0001 line éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}",
-        "{\"role\":\"user\",\"content\":\"[awl: note]\\n\\ndo\\nthis\\nnow\\nplease\\n\"}",
+        "{\"role\":\"user\",\"content\":\"[bawl: note]\\n\\ndo\\nthis\\nnow\\nplease\\n\"}",
         "{\"role\":\"user\",\"content\":\"[a]\\n\\nl0\\nl1\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7\\nl8\\nl9\\nl10\\nl11\\nl12\\nl13\\nl14\\nl15\\nl16\\nl17\\nl18\\nl19\\nl20\\nl21\\nl22\\nl23\\nl24\\nl25\\nl26\\nl27\\nl28\\nl29\\nl30\\nl31\\nl32\\nl33\\nl34\\nl35\\nl36\\nl37\\nl38\\nl39\\nl40\\nl41\\nl42\\nl43\\nl44\"}",
         "{\"role\":\"user\",\"content\":\"\"}",
         "{\"role\":\"user\",\"content\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxéé tail\"}",
@@ -478,38 +478,38 @@ pub fn ref_lines() -> Vec<str> {
     ]
 }
 /// A session of 1 to 60 lines drawn from `ls`, the clock running on.
-pub fn ref_session(mut r: awl.golden.Lcg, ls: Vec<str>) -> Vec<u8> {
+pub fn ref_session(mut r: bawl.golden.Lcg, ls: Vec<str>) -> Vec<u8> {
     let t: Vec<u8> = Vec.new()
     let ms = 1797069600000 + (r.rnd() % 86400000).to_i64()
     let sb: [u8; 24] = [0; 24]
     for _ in 0..1 + r.rnd() % 60 {
         let l: [u8] = ls[r.rnd() % ls.len()]
         ms += (if r.rnd() % 8 == 0 { r.rnd() % 40000000 } else { r.rnd() % 4000 }).to_i64()
-        if awl.bytes.index_of(l, "@T") is .Some(k) {
-            awl.bytes.append(mut t, l[0..k])
-            let n = awl.session.stamp(ms, mut sb)
-            awl.bytes.append(mut t, sb[0..n])
-            awl.bytes.append(mut t, l[k + 2..])
+        if bawl.bytes.index_of(l, "@T") is .Some(k) {
+            bawl.bytes.append(mut t, l[0..k])
+            let n = bawl.session.stamp(ms, mut sb)
+            bawl.bytes.append(mut t, sb[0..n])
+            bawl.bytes.append(mut t, l[k + 2..])
         } else {
-            awl.bytes.append(mut t, l)
+            bawl.bytes.append(mut t, l)
         }
         t.push('\n')
     }
     t
 }
-pub fn ref_text(mut r: awl.golden.Lcg, max: u64) -> Vec<u8> {
+pub fn ref_text(mut r: bawl.golden.Lcg, max: u64) -> Vec<u8> {
     let toks: Vec<Vec<u8>> = [
         b"a".to_vec(), b"Bc".to_vec(), b" ".to_vec(), b"\n".to_vec(), b"\r".to_vec(), b"\xc3\xa9".to_vec(), b"\xe2\x9c\x93".to_vec(), b"\xf0\x9f\x98\x80".to_vec(), b"\t".to_vec(), b"\x1b[2m".to_vec(), b"\x1b[31m".to_vec(), b"\x1b[3".to_vec(), b"\x1b[".to_vec(), b"\xc2".to_vec(), b"\x9b".to_vec(), b"\x80".to_vec(), b"\x7f".to_vec(), b"\x00".to_vec(),
         b"https://".to_vec(), b"://".to_vec(), b"@".to_vec(), b"/".to_vec(), b".zig".to_vec(), b".".to_vec(), b":80".to_vec(), b"?".to_vec(), b"xyzxyzxyzxyzxyzxyzxyzxyzxyzxyz".to_vec(), b"BUILD".to_vec(), b"\xf0\x9f".to_vec(), b"\"".to_vec(),
     ]
     let t: Vec<u8> = Vec.new()
-    for _ in 0..r.rnd() % (max + 1) { awl.bytes.append(mut t, toks[r.rnd() % toks.len()]) }
+    for _ in 0..r.rnd() % (max + 1) { bawl.bytes.append(mut t, toks[r.rnd() % toks.len()]) }
     t
 }
 
 test "golden: made-up sessions as timeline, footer, row and JSON" {
-    let r = awl.golden.Lcg { x: 44 }
-    let w = awl.buf.Buf.init(1 << 30)
+    let r = bawl.golden.Lcg { x: 44 }
+    let w = bawl.buf.Buf.init(1 << 30)
     let ls = ref_lines()
     let rules: [str; 4] = ["CST6CDT,M3.2.0,M11.1.0", "CST6CDT", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3"]
     let z = Zone.new()
@@ -532,13 +532,13 @@ test "golden: made-up sessions as timeline, footer, row and JSON" {
         row(mut w, opts, i * 7, st, st.start, last)
         json_row(mut w, "s", "/p", st, st.start, last)
     }
-    assert w.len() == 2419000
-    assert awl.golden.fnv1a(w.items()) == 939603216852903800
+    assert w.len() == 2421021
+    assert bawl.golden.fnv1a(w.items()) == 7399925300362547114
 }
 
 test "golden: padding, cutting, blocks, scrubbing and speeds" {
-    let r = awl.golden.Lcg { x: 45 }
-    let w = awl.buf.Buf.init(1 << 30)
+    let r = bawl.golden.Lcg { x: 45 }
+    let w = bawl.buf.Buf.init(1 << 30)
     for i in 0u64..3000u64 {
         let opts = Opts { zone: Zone.new(), full: i % 3 == 1, color: i % 2 == 1 }
         let s = ref_text(mut r, 14)
@@ -560,10 +560,10 @@ test "golden: padding, cutting, blocks, scrubbing and speeds" {
         w.print("{s}\n", [.S(opt_num(tok_rate(ms, ttft, last, out, r.rnd() % 4 == 0)))])
     }
     assert w.len() == 401413
-    assert awl.golden.fnv1a(w.items()) == 11476080365330369496
+    assert bawl.golden.fnv1a(w.items()) == 11476080365330369496
 }
 
-// The expected values below are what the shipped awl (ReleaseSmall, no overflow checks) printed.
+// The expected values below are what the shipped bawl (ReleaseSmall, no overflow checks) printed.
 test "numbers that wrap: speeds" {
     assert tok_rate(1152921504606846976, 1, 1152921504606846976, 18446744073709553, false) == .Some(0)
     assert tok_rate(1152921504606846976, 1, 3, 18446744073709553, false) == .Some(192)
@@ -581,7 +581,7 @@ test "numbers that wrap: a run's tokens at its end, the summary, the list's row"
     let rd = Reader.init()
     rd.clean = true
     let st = Stats.new()
-    let o = awl.buf.Buf.init(1 << 20)
+    let o = bawl.buf.Buf.init(1 << 20)
     let day: i64 = std.i64.MIN
     let opts = Opts { zone: Zone.new() }
     while rd.next(wrap_session) is .Some(e) {
@@ -590,7 +590,7 @@ test "numbers that wrap: a run's tokens at its end, the summary, the list's row"
     }
     footer(mut o, st, opts)
     row(mut o, opts, 1, st, st.start, st.last)
-    assert awl.bytes.eql(o.items(), r#"10:00:00  awl  () rewound the session · tui · mode  · sandbox  · network 
+    assert bawl.bytes.eql(o.items(), r#"10:00:00  bawl  () rewound the session · tui · mode  · sandbox  · network 
           model  at 
 
 10:00:00  you

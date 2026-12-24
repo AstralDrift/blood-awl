@@ -1,0 +1,65 @@
+/// Tests of src/from_awl.blood.
+namespace bawl.from_awl
+
+test "awl's settings count under their old names; bawl's own win" {
+    let out = rename_settings([b"AWL_URL=u".to_vec(), b"HOME=/h".to_vec(), b"AWL_KEY=old".to_vec(), b"BAWL_KEY=new".to_vec(), b"AWL_X".to_vec(), b"BAWL_MODE=".to_vec(), b"AWL_MODE=ask".to_vec(), b"XAWL_Y=1".to_vec()])
+    let all = bawl.buf.Buf.init(1 << 10)
+    for e in out { all.print("{s}|", [.S(e)]) }
+    assert bawl.bytes.eql(all.items(), "BAWL_URL=u|HOME=/h|BAWL_KEY=new|BAWL_X|BAWL_MODE=|XAWL_Y=1|")
+}
+
+priv fn put(d: [u8], sub: [u8], text: [u8]) needs { bawl.os.Os } {
+    let p = bawl.testing.join(d, sub)
+    bawl.session.mkdirs(bawl.bytes.dirname(p) ?? bawl.bytes.never())
+    bawl.testing.write_file(p, text)
+}
+
+priv fn got(d: [u8], sub: [u8]) -> Vec<u8> needs { bawl.os.Os } { bawl.testing.read_file(bawl.testing.join(d, sub)) }
+
+test "the first start copies awl's settings and sessions, once, and leaves awl's alone" {
+    provide { bawl.os.Os } {
+        let tb = bawl.testing.tmp_dir()
+        let d: [u8] = tb
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.bytes.concat(["HOME=", d])]
+        bring(a) // nothing to copy: nothing is made
+        assert !bawl.sys.exists(bawl.testing.join(d, ".config")) && !bawl.sys.exists(bawl.testing.join(d, ".local"))
+
+        put(d, ".config/awl/mcp.json", "{}")
+        put(d, ".config/awl/prompts/fix.md", "Mend")
+        put(d, ".config/awl/.git/config", "[core]")
+        put(d, "dot/SYSTEM.md", "Be brief.")
+        assert bawl.os.L.symlinkat(bawl.sys.zs("../../dot/SYSTEM.md"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, ".config/awl/SYSTEM.md"))) == 0
+        assert bawl.os.L.symlinkat(bawl.sys.zs("nowhere"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, ".config/awl/gone"))) == 0
+        put(d, ".local/state/awl/sessions/20260101-000000-1.jsonl", "{\"awl\":\"0.6.0\"}\n")
+        put(d, ".local/state/awl/sessions/view-1.txt", "v")
+        put(d, ".local/state/awl/sessions/undo/ab/config", "[core]")
+        bring(a)
+        assert got(d, ".config/bawl/mcp.json").eq(b"{}") && got(d, ".config/bawl/prompts/fix.md").eq(b"Mend") && got(d, ".config/bawl/SYSTEM.md").eq(b"Be brief.")
+        assert got(d, ".local/state/bawl/sessions/20260101-000000-1.jsonl").eq(b"{\"awl\":\"0.6.0\"}\n")
+        for p in [".config/bawl/.git", ".config/bawl/gone", ".local/state/bawl/sessions/view-1.txt", ".local/state/bawl/sessions/undo"] { assert !bawl.sys.exists(bawl.testing.join(d, p)) }
+        assert got(d, ".config/awl/mcp.json").eq(b"{}") && bawl.sys.exists(bawl.testing.join(d, ".local/state/awl/sessions/view-1.txt"))
+
+        bawl.testing.write_file(bawl.testing.join(d, ".config/awl/mcp.json"), "{\"later\":1}")
+        bring(a) // bawl has its own by now
+        assert got(d, ".config/bawl/mcp.json").eq(b"{}")
+    }
+}
+
+test "a copy that cannot be finished leaves nothing" {
+    provide { bawl.os.Os } {
+        let tb = bawl.testing.tmp_dir()
+        let d: [u8] = tb
+        defer bawl.testing.remove_tree(d)
+        let part = bawl.buf.format("{s}/to.new-{d}", [.S(d), .I(bawl.os.L.getpid().to_i64())])
+        put(d, "awl/a/mcp.json", "{}")
+        assert bawl.os.L.symlinkat(bawl.sys.zs("/proc/self/mem"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "awl/a/unreadable"))) == 0 // opens, and fails to read
+        assert bring_folder(bawl.testing.join(d, "awl"), bawl.testing.join(d, "to"), false) == 0
+        assert !bawl.sys.exists(bawl.testing.join(d, "to")) && !bawl.sys.exists(part)
+        put(d, "empty/.git/config", "")
+        assert bring_folder(bawl.testing.join(d, "empty"), bawl.testing.join(d, "to"), false) == 0
+        assert !bawl.sys.exists(bawl.testing.join(d, "to")) && bawl.sys.exists(bawl.testing.join(d, "empty/.git/config"))
+        assert !bawl.sys.exists(part)
+    }
+}

@@ -1,17 +1,17 @@
-# Using awl
+# Using bawl
 
-Everything the TUI does. `/help` inside awl shows the keys and commands.
+Everything the TUI does. `/help` inside bawl shows the keys and commands.
 
 The model gets seven tools: read, write, edit (one change or an `edits` list, all or nothing),
 bash (with background jobs; a command still running at its timeout becomes one instead of being
 killed), fetch (a URL as text, saved to a file under /tmp; the same network rules as bash), todo
 (a checklist that survives context trimming) and agent (a subagent, below), and an eighth, agy, when
 Antigravity's agy CLI is installed ([agy.md](agy.md)). There is no search tool: the model
-searches with grep, rg or find through bash. awl itself is one static binary of 3 MB, with
+searches with grep, rg or find through bash. bawl itself is one static binary of 3 MB, with
 its own TLS and DNS; `./dev check` holds it to a 3 ms start and 8 MB of memory (it peaks at about 4 MB over 50
 turns).
 
-When a normal reply ends the run, awl reports how many items remain open on the
+When a normal reply ends the run, bawl reports how many items remain open on the
 last checklist the model set during that run. A headless run also warns if it
 finished waiting with background work still running. These notices use no extra
 model calls and leave the answer and exit status unchanged.
@@ -50,14 +50,14 @@ The input line also takes Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K and Ctrl-W, as a shell 
 | `/rewind` | go back to an earlier prompt |
 | `/diff` | show the uncommitted changes |
 | `/agents` | agents and sessions (same as ←) |
-| `/agy` | the agy tool: which agy awl found (or why none), its model, whether it is signed in, its quota ([agy.md](agy.md)) |
+| `/agy` | the agy tool: which agy bawl found (or why none), its model, whether it is signed in, its quota ([agy.md](agy.md)) |
 | `/quota [24h\|7d\|30d]` | what your model accounts have used and how much is left: your tokens by day and model, the project's per-minute limits against its busiest minute, its throttling ([quota.md](quota.md)); `/quota doctor` checks each step |
-| `/agy model [NAME]` | agy's model, until awl exits (`/bg` agents too); a call may then name no other outside `AWL_AGY_MODELS`; with no name, the current one and `agy models`; `none` is agy's own default; `default` goes back to `AWL_AGY_MODEL` |
+| `/agy model [NAME]` | agy's model, until bawl exits (`/bg` agents too); a call may then name no other outside `BAWL_AGY_MODELS`; with no name, the current one and `agy models`; `none` is agy's own default; `default` goes back to `BAWL_AGY_MODEL` |
 | `/mcp` | the MCP servers: the config files read, each server's state and tool count, why one failed or was left out ([settings.md](settings.md#mcp-servers)) |
 | `/bg TASK` | start a background agent on TASK |
-| `/model [NAME]` | switch model (`AWL_SWITCH_REASONING`: `keep` sends earlier reasoning to the new model, `drop` strips it) |
+| `/model [NAME]` | switch model (`BAWL_SWITCH_REASONING`: `keep` sends earlier reasoning to the new model, `drop` strips it) |
 | `/mode [MODE]` | `supervised` (or `ask`), `edits`, `auto`, `full` or `plan` ([Safety](safety.md)); with no argument, the mode and what each allows; Shift-Tab cycles all but `full` |
-| `/network [on\|off]` | the host network for every command this session, without asking (also `/online`, `/offline`); shows it with no argument. The sandbox restarts, ending its background jobs. Plan-mode commands stay offline. It lasts through `/new` and `/resume` until awl exits; `awl --resume` starts offline again. `AWL_NETWORK=off` refuses it ([Safety](safety.md)) |
+| `/network [on\|off]` | the host network for every command this session, without asking (also `/online`, `/offline`); shows it with no argument. The sandbox restarts, ending its background jobs. Plan-mode commands stay offline. It lasts through `/new` and `/resume` until bawl exits; `bawl --resume` starts offline again. `BAWL_NETWORK=off` refuses it ([Safety](safety.md)) |
 | `/undo` | undo the last turn's file edits |
 | `/copy`, `/copy code` | copy the last reply, or its last code block |
 | `/expand [N]` | a tool output or a diff in full: the last one, or number N (a row that was cut names it) |
@@ -68,12 +68,12 @@ The input line also takes Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K and Ctrl-W, as a shell 
 | `/compact` | free up context now |
 | `/full` | full-screen mode on or off |
 | `/theme` | reload the theme colors |
-| `/quit` | leave awl (also `/exit`, Ctrl-D) |
+| `/quit` | leave bawl (also `/exit`, Ctrl-D) |
 
 ## Views
 
 One setting says how much of the work shows. Ctrl-O goes to the next view, `/view NAME` to one of them,
-and `AWL_VIEW` sets the one awl starts with.
+and `BAWL_VIEW` sets the one bawl starts with.
 
 | View | What it shows |
 |---|---|
@@ -82,22 +82,22 @@ and `AWL_VIEW` sets the one awl starts with.
 | `detailed` | all of the thinking, the whole of every command, output, file read and diff |
 | `behind` (the scenes) | `detailed`, and a line after each model request (tokens in and out, the share the server had cached, how full the context is, time to the first token, total time, speed) and each call (its time, and how much of its output the model gets) |
 
-Context resets, retries and withheld credentials are noted in every view. awl draws inline, so a
+Context resets, retries and withheld credentials are noted in every view. bawl draws inline, so a
 change applies to what is printed from then on: rows already printed belong to the terminal and stay as
 they are, and so does the conversation in full-screen mode. `/expand` prints the last tool output whole in
-any view, `/expand N` an earlier one by its number. A view is a display choice only: the model is sent the same bytes in all of them. `awl -p` ignores it.
+any view, `/expand N` an earlier one by its number. A view is a display choice only: the model is sent the same bytes in all of them. `bawl -p` ignores it.
 
 ## Thinking
 
-While the model reasons, awl shows one of three views. `peek` (the default) shows whole sentences
+While the model reasons, bawl shows one of three views. `peek` (the default) shows whole sentences
 of the reasoning over the state line, a new one every 2 seconds at most under the ones before it, then
 folds them into one `thought` row with the last of them and the time (none for a thought under a second). Models think much faster than anyone reads, so it passes
 over most sentences and gives you time to read the ones it shows; a taller window shows more of them
-(3 to 8 rows, or `AWL_THINK_ROWS`). The state line counts the tokens thought so far. `full` prints the whole
+(3 to 8 rows, or `BAWL_THINK_ROWS`). The state line counts the tokens thought so far. `full` prints the whole
 reasoning, dimmed, into the scrollback as it streams, and keeps it. `off` shows only the
 `thought` row. Each view above has its own: `compact` has `off`, `normal` has `peek`, the other two
-`full`, so Ctrl-O reaches all three. `/think VIEW` or `AWL_THINK_VIEW` sets another one until the view
-changes; `/think` and the `view` item of `AWL_STATUS` name it (“view normal · thinking off”). `/think last` prints every thought of the last turn in full, numbered, so a
+`full`, so Ctrl-O reaches all three. `/think VIEW` or `BAWL_THINK_VIEW` sets another one until the view
+changes; `/think` and the `view` item of `BAWL_STATUS` name it (“view normal · thinking off”). `/think last` prints every thought of the last turn in full, numbered, so a
 thought that folded or scrolled past before a tool call can still be read. The view is a display
 choice only: what the model is sent and its token budget do not change.
 
@@ -107,7 +107,7 @@ as the next prompt.
 
 ## The screen
 
-awl draws inline, so the terminal keeps its scrollback and plain copy and paste. Replies stream
+bawl draws inline, so the terminal keeps its scrollback and plain copy and paste. Replies stream
 with light markdown (headings, **bold**, `code`, bullets, task lists, quotes, rules, clickable
 links, code blocks without fence lines and in color, tables with aligned columns that wrap to fit). Rows
 break between words, at 100 columns in a wider window; a list item's later rows start under its text, and a long line of code goes on under its first column. These are real
@@ -126,7 +126,7 @@ appears when it is whole; until then the state line counts its rows. Each call i
 | `?` | a question to you |
 | `!` | a warning, or a request to the model that failed |
 
-Under a change stands its diff with the file's line numbers, the changed words marked. On a terminal that says it has 24-bit color, awl
+Under a change stands its diff with the file's line numbers, the changed words marked. On a terminal that says it has 24-bit color, bawl
 asks it once for its background and colors and tints the changed lines to fit; otherwise it uses the
 terminal's own 16 colors, and the `+` and `-` signs say the same without any.
 
@@ -142,48 +142,48 @@ the live ones, and what is printed is not touched again. A command in the backgr
 ends, with its exit code and time; a subagent one row, its answer behind `/expand`. Text before a call has no mark: `●` is the answer.
 
 The live
-lines go through the same credential check as the finished output (`AWL_REDACT`). What later output could
+lines go through the same credential check as the finished output (`BAWL_REDACT`). What later output could
 still make part of a key waits: the last run of letters and digits of an unfinished line, a private key without its END line, and lines that end
 in 48 or more characters of base64, until another line follows them. So a long base64 dump
 does not show live, nor do lines that hold only a hash until another kind of line comes, nor may an unfinished line of tens of KB before it ends.
 
-- On start awl shows its version, the model, and the last conversation held in this folder or two
+- On start bawl shows its version, the model, and the last conversation held in this folder or two
   hints. It adds a line when the project's AGENTS.md was loaded or commands are not sandboxed. In a
-  terminal of at least 28 rows an owl comes first; a key press ends its animation (`AWL_WELCOME=off`
+  terminal of at least 28 rows an owl comes first; a key press ends its animation (`BAWL_WELCOME=off`
   leaves it out).
 - A status line under the prompt shows the model, context use (amber from 60%; red from 80%, near
-  the context reset), the mode, “network on” after `/network on`, and the git branch (`AWL_STATUS`).
+  the context reset), the mode, “network on” after `/network on`, and the git branch (`BAWL_STATUS`).
 - Each turn ends with one row: done, stopped or failed, the number of calls, the files and lines
   changed, and the time (in `behind` also the context and tokens). A turn of 15 s or more that ends after the terminal reported it lost the focus rings
-  the bell and sends a desktop notification (`notify-send`, "awl finished: “task” after 42s"); so
-  does an approval question asked then ("awl asks: allow? …"). A terminal that sends no focus
+  the bell and sends a desktop notification (`notify-send`, "bawl finished: “task” after 42s"); so
+  does an approval question asked then ("bawl asks: allow? …"). A terminal that sends no focus
   reports (tmux without `focus-events on`) never counts as away; there an approval left 30 s
-  unanswered is notified. `AWL_NOTIFY` sets the length or turns them off.
+  unanswered is notified. `BAWL_NOTIFY` sets the length or turns them off.
 - When the model keeps a checklist, it stays pinned over the state line while the model works:
   finished items fold into a count, the one in progress is highlighted. Ctrl-T hides it (a `☰ 2/5`
   count stays on the state line) and shows it again.
-- Full-screen mode (`awl --full`, `AWL_FULL=1` or `/full`): the conversation scrolls above a
+- Full-screen mode (`bawl --full`, `BAWL_FULL=1` or `/full`): the conversation scrolls above a
   fixed input and status line (PgUp/PgDn or the mouse wheel; an arrow at the top right says how
   far up you are, what you read stays in place while output arrives, and End returns to the newest). A drag selects text and copies it on release (OSC 52, like `/copy`); Shift-drag
   is the terminal's own selection. In a wide window replies and thinking wrap at 100 columns, while code,
   tables and tool output use the full width. Leaving it prints the conversation on the normal screen, so
   it stays in the scrollback.
-- Copy on select, inline: awl leaves the mouse to the terminal, so the wheel scrolls its
-  scrollback and its selection works as always, and text you highlight in awl's terminal also
+- Copy on select, inline: bawl leaves the mouse to the terminal, so the wheel scrolls its
+  scrollback and its selection works as always, and text you highlight in bawl's terminal also
   goes on the clipboard; the status line says “copied N lines”. On Wayland a
-  `wl-paste --primary --watch` child tells awl each time the PRIMARY selection changes (only its
-  size, never the text); a change seen while awl's terminal has the focus is read and copied
+  `wl-paste --primary --watch` child tells bawl each time the PRIMARY selection changes (only its
+  size, never the text); a change seen while bawl's terminal has the focus is read and copied
   through the terminal (OSC 52), one made in another window is left alone. It fails closed:
-  awl copies only after the terminal reported focus in, reads every key and focus report
+  bawl copies only after the terminal reported focus in, reads every key and focus report
   waiting before it acts, stops at focus out, and drops what was queued on every focus change
   and after Ctrl-Z and `fg` (the focus is unknown again until the next report). kitty reports
   nothing until the focus first changes, so a drag made before you ever leave the window is not
   copied; a terminal that never sends focus reports has no copy on select at all. A selection
-  over 256 KiB is not copied (“selection too large to copy”). What awl copies is whatever
-  PRIMARY holds, so a program that writes PRIMARY while awl's terminal has the focus is copied
+  over 256 KiB is not copied (“selection too large to copy”). What bawl copies is whatever
+  PRIMARY holds, so a program that writes PRIMARY while bawl's terminal has the focus is copied
   too. Under tmux, screen or zellij there is no watcher: a pane's focus does not follow its neighbours,
   and tmux copies a drag itself (`set-clipboard`). X11 and ssh sessions have no watcher either;
-  the terminal's own copy on select setting still works there. `AWL_COPY_SELECT=off` turns it
+  the terminal's own copy on select setting still works there. `BAWL_COPY_SELECT=off` turns it
   off.
 - Pasted text is only ever text: no key, command or answer in it runs, and only Enter sends
   (what holds when the terminal does not mark its pastes: [docs/paste.md](paste.md)). A paste
@@ -193,16 +193,16 @@ does not show live, nor do lines that hold only a hash until another kind of lin
   and over ssh.
 - Colors follow the active Omarchy theme and change with it (from the next prompt). `NO_COLOR`
   drops them.
-- The terminal title shows the folder, with `⋯` while awl works and `?` while it waits for you;
-  the old title comes back on exit (`AWL_TITLE=off` leaves it alone).
+- The terminal title shows the folder, with `⋯` while bawl works and `?` while it waits for you;
+  the old title comes back on exit (`BAWL_TITLE=off` leaves it alone).
 
 ## Conversations
 
-- `/resume` lists the conversations started in this folder, `/resume N` opens one, `awl -c`
-  continues the newest, `awl -r FILE` opens a session file; each shows the last prompt and the reply to it.
+- `/resume` lists the conversations started in this folder, `/resume N` opens one, `bawl -c`
+  continues the newest, `bawl -r FILE` opens a session file; each shows the last prompt and the reply to it.
   `/new` starts over. Prompt history is
   kept across sessions.
-- `awl log` (in a shell) lists every project's conversations, `awl log SESSION` prints one as a
+- `bawl log` (in a shell) lists every project's conversations, `bawl log SESSION` prints one as a
   timeline: [log.md](log.md).
 - Esc Esc at an empty prompt (or `/rewind`) goes back to before an earlier prompt: pick it, then
   choose whether the files changed since go back too (tracked like `/undo`). The prompt returns to the input line, and
@@ -222,20 +222,20 @@ does not show live, nor do lines that hold only a hash until another kind of lin
   run in the sandbox) with a `--- page N ---` line where each page starts; a scanned PDF comes back
   as page images, three per call. `fetch` of an image or a PDF shows it the same way. An image an
   old step read becomes a marker as the context fills, or when a request would carry over 20 MB of
-  images. `AWL_VISION=0` makes `read` refuse images for a model without vision. A server whose
+  images. `BAWL_VISION=0` makes `read` refuse images for a model without vision. A server whose
   model list says the model takes no images, or that refuses the first one as a model without
   vision, turns them off until the next `/model`; one that does not say gets a hedge in read's
   result, since a server without vision may drop images without an error.
 - `/compact` starts a fresh context now that points at the session view (a summary with
-  `AWL_CTX_MODE=compact`).
+  `BAWL_CTX_MODE=compact`).
 - `/model` and `/resume` without an argument open a picker (the server's models, or this
-  folder's conversations): filter by typing, choose with ↑↓ and Enter, Esc cancels. Ctrl-P switches to the next model in `AWL_MODELS`, or opens the model picker.
+  folder's conversations): filter by typing, choose with ↑↓ and Enter, Esc cancels. Ctrl-P switches to the next model in `BAWL_MODELS`, or opens the model picker.
 - `/context` shows the window use, the system prompt in use (built-in, or your files), the tokens used so far (with the share the server served from
   its prompt cache) and the files read and changed. `/usage` shows more of the tokens: a chart of
   the input per request (cached and new; the context growing, and falling where it was
   compacted), a table of the last turns, and the background agents started in this folder with
   what each used.
-- Your own commands: `~/.config/awl/prompts/NAME.md` or `<project>/.agents/prompts/NAME.md` runs
+- Your own commands: `~/.config/bawl/prompts/NAME.md` or `<project>/.agents/prompts/NAME.md` runs
   as `/NAME args` (`$ARGUMENTS`, `$1`..`$9`; an optional `description:` front matter shows in the
   picker and `/help`). As it is sent, one line shows the description; `/expand` shows the prompt.
   `/review` (the uncommitted changes, read only) and `/init` (writes AGENTS.md, the project
@@ -250,24 +250,24 @@ does not show live, nor do lines that hold only a hash until another kind of lin
   This is how a skill marked `disable-model-invocation: true`, which the model is never shown, is
   used at all. A SKILL.md of 1 MiB or more is refused, not cut.
 
-## Planned steps (AWL_PLAN)
+## Planned steps (BAWL_PLAN)
 
-With `AWL_PLAN=on` the bash tool takes `then`: up to 8 commands the model already knows it will run
-next, each `{command, timeout, exit, contains}`. After the call awl runs them in order, each only if the
+With `BAWL_PLAN=on` the bash tool takes `then`: up to 8 commands the model already knows it will run
+next, each `{command, timeout, exit, contains}`. After the call bawl runs them in order, each only if the
 command before it exited with `exit` (default 0) and, with `contains`, that text is in its result as the
-model sees it (awl's endings such as `[exit 1]` included, the notices of finished background jobs before it not); the first whose
+model sees it (bawl's endings such as `[exit 1]` included, the notices of finished background jobs before it not); the first whose
 guard does not hold stops the rest, and the model decides from its result. No model request is made between
 them, which is what saves tokens: each step that runs would otherwise cost a request that resends the whole
 conversation. Each step is a bash call of its own as far as safety goes: the same approvals (ask mode asks
 for each), sandbox, redaction and output caps; a step cannot ask for the network (it has what any command has
-without asking: none, unless `/network on` or `AWL_SANDBOX=off`), so one that needs it goes in a later call. Their results come back after the call's own, each under `[then N: COMMAND]`, and a stop says why
+without asking: none, unless `/network on` or `BAWL_SANDBOX=off`), so one that needs it goes in a later call. Their results come back after the call's own, each under `[then N: COMMAND]`, and a stop says why
 (`[then 2 not run: the command before it exited 1, not 0; …]`). When every step ran, the `then` list is left
 out of the call's arguments in the history, since the results name each command (a command over 2000 bytes
 shows only its start there, and its call keeps the list); after a stop, the call keeps it, so the model still
 sees the steps that did not run. A step may also be a bare command string, and the list may come as a JSON
 string. A malformed list (no command, more than 8, a key other than the four, a step that repeats the
 command) runs the call alone and says so: a misnamed guard key never lets a step run unguarded. Each step
-that ran gets a `tool` record with `"then": N` ([log.md](log.md)) and an entry in the run summary; `awl log`
+that ran gets a `tool` record with `"then": N` ([log.md](log.md)) and an entry in the run summary; `bawl log`
 shows it inside its call's result. A message you type while the steps run reaches the model after them.
 
 This is guarded decision reuse and callback substitution from HarnessMinusMinus (Jiang et al.,
@@ -276,54 +276,54 @@ only, one chain (so a step commits without a selector request), guards that read
 it. It is off by default: whether a model writes useful plans, and whether that saves tokens without
 losing tasks, is for an A/B ([benchmarks.md](benchmarks.md)).
 
-## Command file changes (AWL_CHANGES)
+## Command file changes (BAWL_CHANGES)
 
-With `AWL_CHANGES=on`, after a command awl diffs the working directory before and after it ran and
+With `BAWL_CHANGES=on`, after a command bawl diffs the working directory before and after it ran and
 appends `[changed while it ran: +new.txt, ~src/a.py (you read it), -old.log]`. A rename is
 `old -> new`. At most 20 paths are named; the rest are counted (`and 5 more`). A path the model
 read with `read` is marked `(you read it)`. The note says the files changed while the command ran,
 because you may be editing too. Ignored files are left out, as `/undo`'s trees leave them out.
 
-Plan-mode commands and background jobs get no note. Under `-p` awl takes the trees only when
+Plan-mode commands and background jobs get no note. Under `-p` bawl takes the trees only when
 this setting is on, so a benchmark can measure it. `/undo` still tracks commands only in the
 TUI. Off by default until an A/B shows it saves requests without losing tasks.
 
 ## Files changed since the model read them
 
 A file the model read with `read` can change without it: in your editor, by a watcher or a background job.
-The next tool result then ends with `[changed since you read it: app.py]`. awl checks before and
+The next tool result then ends with `[changed since you read it: app.py]`. bawl checks before and
 after each tool runs, so a change you make between turns is told with the first result of the next one.
 
 - **Once.** A file is named once, then not again until the model reads, writes or edits it. At most 20 paths
   are named; the rest are counted. When the call itself read, edited or wrote the file, the note says that the
   lines shown are the new ones, or that the change came before the edit or write.
-- **Not awl's own changes.** `write`, `edit` and `/undo` are never told. A command (or an MCP or agy call) that
+- **Not bawl's own changes.** `write`, `edit` and `/undo` are never told. A command (or an MCP or agy call) that
   changes a file it names, or names as `*.py`, is not told either: after `sed -i s/a/b/ app.py` the model knows. A
   file changed while a command ran that does not name it is told, whether a script, a formatter run on the whole
-  project or you changed it. With `AWL_CHANGES=on` a file in that note is not told twice.
-- **Contents, not times.** When a file's size, times or inode differ, awl compares a hash, so a `touch`, a
+  project or you changed it. With `BAWL_CHANGES=on` a file in that note is not told twice.
+- **Contents, not times.** When a file's size, times or inode differ, bawl compares a hash, so a `touch`, a
   `chmod` or a save with nothing changed is silent. Over 64 MB the times alone decide. A rewrite of the same
   size that also leaves both times as they were (a program writing through a memory map can) is not seen.
-- **What is checked.** The 64 files read last, since the last context reset, trimming (`AWL_ELIDE=on`), rewind
+- **What is checked.** The 64 files read last, since the last context reset, trimming (`BAWL_ELIDE=on`), rewind
   or `/new`; the note is about text the model can still see. Not checked: files the model only saw through a
-  command (`cat`), and awl's own session view and command logs.
+  command (`cat`), and bawl's own session view and command logs.
 - **Not told.** A change something else makes to a file while a command that names the file runs: it counts as
-  the command's. And one made between sessions: after `awl -c`, awl watches only the files read since it started.
+  the command's. And one made between sessions: after `bawl -c`, bawl watches only the files read since it started.
 
 ## Subagents
 
-The model can hand a question to a subagent with the agent tool: the same awl binary, started as
-`awl --sub -r FILE` in this folder with the current model, the prompt on its stdin (no argv size limit,
+The model can hand a question to a subagent with the agent tool: the same bawl binary, started as
+`bawl --sub -r FILE` in this folder with the current model, the prompt on its stdin (no argv size limit,
 and not in `/proc/PID/cmdline`). It sees none of the conversation,
-runs in plan mode (nothing to approve), never gets the network (`AWL_NETWORK=off`), and has no
+runs in plan mode (nothing to approve), never gets the network (`BAWL_NETWORK=off`), and has no
 agent tool of its own. Plan mode's sandbox is all that holds its commands: the project and the
 session files are read-only to them, but, as for any command, `/tmp` (and a home or state folder
-under it), the build caches and `AWL_SANDBOX_WRITE` stay writable. Its commands run only in the OS sandbox: with
-`AWL_SANDBOX=off` it runs none and has read alone. Only its final reply, or its error, comes back as
+under it), the build caches and `BAWL_SANDBOX_WRITE` stay writable. Its commands run only in the OS sandbox: with
+`BAWL_SANDBOX=off` it runs none and has read alone. Only its final reply, or its error, comes back as
 the tool result (replies with no text, an answer left in the reasoning, are asked for again like any empty
 reply, and the third comes back as its error, `no answer was received`, not an earlier reply's text), so the files it read cost the main conversation nothing. Agent calls next to each other
 in one reply run at once (three of 1 s take about 1 s), after every call before them and before any
-after them, so they see the reply's earlier writes; not when each needs a yes: in ask and plan mode awl
+after them, so they see the reply's earlier writes; not when each needs a yes: in ask and plan mode bawl
 asks before it starts one, one call at a time. A last line gives its requests, its tokens and its
 session file; the model passes that file as `session` to ask a follow-up, also for the part of an
 answer over 64 KB that was cut. Only a subagent of the current conversation can be continued (its session file, however `-r`
@@ -332,7 +332,7 @@ call at a time (a second is refused while it answers). Its tokens count as the p
 status line, in `/usage` and in `--output-format json`, also when it was stopped. Esc, or the parent dying (even by SIGKILL),
 stops every running subagent and the command it is running. Its session file names the parent's
 session: `-c` and `/resume` skip it, ← lists it under its parent (`└ agent: <its prompt>`), and
-`awl log` lists it marked `[sub]`.
+`bawl log` lists it marked `[sub]`.
 
 While subagents or background agents of this folder run during a turn, each has a row over the state line: its task, step,
 what it does now, and how long it has run (`◆ list the tests  step 3 · bash make test · 1m 56s · quiet 1m 15s`).
@@ -354,12 +354,12 @@ when the model's reply has ended, as a message and the model goes on, with no po
 finishes while the prompt is empty starts a turn at once; while you type a draft it goes with that prompt. With `-p` (and for `--bg` agents and
 subagents) a reply that ends while jobs or background agents run waits for the next one to finish: up to
 10 minutes while a background agent runs (past that the model is told once, and the run ends when it next
-stops), 30 s for bash jobs alone, since a server never exits (past that the run ends). awl then stops what
+stops), 30 s for bash jobs alone, since a server never exits (past that the run ends). bawl then stops what
 still runs. Ctrl-C ends the wait. A job you stop yourself in the ← view (below) starts no turn: the next
 tool result or your next prompt says `[background job N (CMD) was stopped by the user; output in LOG]`.
 
 The agy tool is the other kind of subagent: Google's Antigravity CLI, run headless on your
-Antigravity sign-in, outside awl's sandbox and with its own permissions ([agy.md](agy.md)).
+Antigravity sign-in, outside bawl's sandbox and with its own permissions ([agy.md](agy.md)).
 
 ## Background agents (←)
 
@@ -369,9 +369,9 @@ and background agents. It updates live, groups what needs you first (**Needs you
 end of its conversation. Wide terminals show the preview beside the list, narrow ones below it.
 
 - **Background agents** run on their own while you keep working: `n` in the view, or `/bg TASK`
-  at the prompt. Each is a separate `awl --bg` process with its own sandbox, using the current
-  model and mode ([what it inherits](safety.md)). It keeps running if you close awl. It sends a desktop notification when it asks a question,
-  or ends a run of 15 s or more, unless an awl TUI's terminal reported it has the focus (that TUI
+  at the prompt. Each is a separate `bawl --bg` process with its own sandbox, using the current
+  model and mode ([what it inherits](safety.md)). It keeps running if you close bawl. It sends a desktop notification when it asks a question,
+  or ends a run of 15 s or more, unless a bawl TUI's terminal reported it has the focus (that TUI
   shows a note instead);
   never when you stop it.
 - `m` messages the selected one: a running agent reads it before its next step (steering); a finished or
@@ -383,7 +383,7 @@ end of its conversation. Wide terminals show the preview beside the list, narrow
 - `x` stops an agent; `⏎` opens a session here (or shows a running agent's live transcript full screen);
   `space` expands the preview to the full screen (`space` or `esc` again shrinks it); `r` renames; `f` forks a copy and opens it; `⌫` deletes (asks
   first); `/` searches; `⇥` switches between this folder and all folders; `esc` or `←` goes back.
-- **Background jobs** lists this awl's background shell jobs, and what a command left running with `&`: the
+- **Background jobs** lists this bawl's background shell jobs, and what a command left running with `&`: the
   command, how long it has run (and `no output for …` after 10 s without any), and once ended its exit code. The
   last eight that ended stay listed. The preview shows the end of the output (`space` for
   the full screen) under the same check as a running command's live lines, control codes left out. Of a log over
@@ -402,58 +402,58 @@ end of its conversation. Wide terminals show the preview beside the list, narrow
   says when an agent finished or is waiting.
 - A session is open in one place at a time: one in use by a background agent or another
   terminal cannot be resumed (`-r`, `-c`, `/resume`, the view) until that one is done. A plain
-  `awl -p` run neither holds nor checks that lock (it leaves no status file; scripts that resume
+  `bawl -p` run neither holds nor checks that lock (it leaves no status file; scripts that resume
   the same session from two `-p` runs at once must not).
-- How it works: every running awl (a subagent too, while it runs) keeps a small `<session>.live` status file and holds a lock
+- How it works: every running bawl (a subagent too, while it runs) keeps a small `<session>.live` status file and holds a lock
   on it, so a crashed agent never shows as running. A background agent reads messages from
   `<session>.inbox` and answers from `<session>.answer`; its own output goes to `<session>.log`.
   The agent wakes when `.answer` is written; the view wakes when a session file is created, moved,
   deleted, or a `.live` file is written. Without inotify both fall back to a timed poll (5 s for an
   answer, the old 250 ms / 2 s intervals in the view).
 
-## What awl saves
+## What bawl saves
 
-Your conversation goes to the server in `AWL_URL` and to no one else: there is no telemetry and
+Your conversation goes to the server in `BAWL_URL` and to no one else: there is no telemetry and
 no update check. (The agy tool runs Antigravity's agy, which talks to Google itself: [agy.md](agy.md).) On disk it writes:
 
 | Where | What |
 |---|---|
-| `~/.local/state/awl/sessions/<time>.jsonl` | one file per conversation: the messages, and between them records of when each prompt, request and tool call happened, how it ended and who decided (`awl log` reads them back, [log.md](log.md)). Credentials in tool output are `[REDACTED]` ([safety.md](safety.md)). Readable by you only. Kept until you delete it (`⌫` in the ← view) |
-| next to a session: `.title`, `.live`, `.log`, `.inbox`, `.answer` | the name you gave it; a running awl's status (locked, so a crashed agent never shows as running); a background agent's output, the messages sent to it and the answers to its questions |
-| `~/.local/state/awl/sessions/view-<pid>.txt` | the running conversation as plain text for the model to search; removed on exit |
-| `~/.local/state/awl/sessions/undo/<hash>/` | a git repository per working directory: its files as they were around the model's commands, for `/undo` and rewind. Kept between sessions, deleted after 30 days unused; what an undo undid stays 7 days (`refs/undo/*`). Delete it whenever awl is not running |
-| `~/.local/state/awl/history` | the prompts you typed, for ↑ and Ctrl-R |
-| `/tmp/awl-<pid>-*.log` | the full output of a background job, or of a command whose output was too long to send whole |
-| the file named by `AWL_SUMMARY` or `AWL_DEBUG_KEYS` | only when you set them ([Settings](settings.md)) |
+| `~/.local/state/bawl/sessions/<time>.jsonl` | one file per conversation: the messages, and between them records of when each prompt, request and tool call happened, how it ended and who decided (`bawl log` reads them back, [log.md](log.md)). Credentials in tool output are `[REDACTED]` ([safety.md](safety.md)). Readable by you only. Kept until you delete it (`⌫` in the ← view) |
+| next to a session: `.title`, `.live`, `.log`, `.inbox`, `.answer` | the name you gave it; a running bawl's status (locked, so a crashed agent never shows as running); a background agent's output, the messages sent to it and the answers to its questions |
+| `~/.local/state/bawl/sessions/view-<pid>.txt` | the running conversation as plain text for the model to search; removed on exit |
+| `~/.local/state/bawl/sessions/undo/<hash>/` | a git repository per working directory: its files as they were around the model's commands, for `/undo` and rewind. Kept between sessions, deleted after 30 days unused; what an undo undid stays 7 days (`refs/undo/*`). Delete it whenever bawl is not running |
+| `~/.local/state/bawl/history` | the prompts you typed, for ↑ and Ctrl-R |
+| `/tmp/bawl-<pid>-*.log` | the full output of a background job, or of a command whose output was too long to send whole |
+| the file named by `BAWL_SUMMARY` or `BAWL_DEBUG_KEYS` | only when you set them ([Settings](settings.md)) |
 
 `XDG_STATE_HOME` moves `~/.local/state`. The files `/undo` can put back are held in memory and
-gone when awl exits.
+gone when bawl exits.
 
 ## What it loads
 
-- The system prompt: awl's own, or yours ([below](#your-own-system-prompt)).
-- A per-model profile (`AWL_PROFILE`): text added to the end of the system prompt, and tool
-  descriptions replaced, for models whose id contains a name in awl's built-in table (the longest
-  match wins). The table is empty until an A/B earns a model an entry. `AWL_PROFILE=FILE` adds that
+- The system prompt: bawl's own, or yours ([below](#your-own-system-prompt)).
+- A per-model profile (`BAWL_PROFILE`): text added to the end of the system prompt, and tool
+  descriptions replaced, for models whose id contains a name in bawl's built-in table (the longest
+  match wins). The table is empty until an A/B earns a model an entry. `BAWL_PROFILE=FILE` adds that
   file's text instead (an `arena/evolve.py profile` result), `off` adds nothing. It is picked for the
-  model awl starts with; `/context` names it.
-- `AGENTS.md`: your own `~/.config/awl/AGENTS.md` (or `$XDG_CONFIG_HOME/awl/`), then the git root
+  model bawl starts with; `/context` names it.
+- `AGENTS.md`: your own `~/.config/bawl/AGENTS.md` (or `$XDG_CONFIG_HOME/bawl/`), then the git root
   down to the working directory, outermost first so the nearest wins (24 KB cap). Nothing above the
   repository; outside one, only the working directory's file. A folder with no `AGENTS.md` gives its
-  `GEMINI.md` (Gemini CLI's and agy's name) instead. `AWL_AGENTS=off` loads none. The project's own
+  `GEMINI.md` (Gemini CLI's and agy's name) instead. `BAWL_AGENTS=off` loads none. The project's own
   files load only in a trusted folder, as its skills do (below): your own file always loads.
 - Skills in the Agent Skills format from `~/.agents/skills/` and `<project>/.agents/skills/`:
   only each skill's name and description go in the prompt; the model reads a `SKILL.md` when a task
   matches. A repository's own skills are text whoever wrote it puts in front of the model, so they load
   only in a trusted folder, and so do its prompt files (`.agents/prompts/`) and its `AGENTS.md` and `GEMINI.md`
   files: the TUI asks once (y: this time, a: always, kept as a line in
-  `~/.config/awl/trusted`, except a path with a line break, which is asked about each time; anything else: no, and the banner says how many it left off); `-p` and
+  `~/.config/bawl/trusted`, except a path with a line break, which is asked about each time; anything else: no, and the banner says how many it left off); `-p` and
   background agents never ask and load them only with `--trust` or that line (a background agent or a
-  subagent started from an awl that loaded them gets them too). A skill without `name:` takes its folder's name; a name
+  subagent started from a bawl that loaded them gets them too). A skill without `name:` takes its folder's name; a name
   outside the spec (1-64 of a-z, 0-9, single inner hyphens) is warned about, and dropped when it could
   not be typed after `/skill:`; when two skills share a name the first wins (the project's before
   yours) and the note at start names both files; the same file reached through two links is one
-  skill. awl loads 512 skills; past that, which ones are left depends on directory order, and the
+  skill. bawl loads 512 skills; past that, which ones are left depends on directory order, and the
   note at start names the first of them by path (as many as fit in 4 KB) and counts the rest. The
   system prompt lists 32 and says how many more there are. Control bytes in a name or description show as `?` wherever they are printed.
 
@@ -461,56 +461,56 @@ gone when awl exits.
 
 Two files of yours change the system prompt, for every model and in every project:
 
-- `~/.config/awl/SYSTEM.md` replaces awl's built-in prompt. `AWL_SYSTEM=FILE` names another file.
-- `~/.config/awl/APPEND_SYSTEM.md` is added to the prompt, built-in or yours. `AWL_PROFILE=FILE` names
+- `~/.config/bawl/SYSTEM.md` replaces bawl's built-in prompt. `BAWL_SYSTEM=FILE` names another file.
+- `~/.config/bawl/APPEND_SYSTEM.md` is added to the prompt, built-in or yours. `BAWL_PROFILE=FILE` names
   another file.
 
-`$XDG_CONFIG_HOME/awl/` is used instead of `~/.config/awl/` when that is set. A user file is read only when
-its variable is unset, so `AWL_SYSTEM= AWL_PROFILE=off awl` runs with the built-in prompt whatever files
-you have. After the prompt awl still adds the working directory, the model, the date, the system, how
+`$XDG_CONFIG_HOME/bawl/` is used instead of `~/.config/bawl/` when that is set. A user file is read only when
+its variable is unset, so `BAWL_SYSTEM= BAWL_PROFILE=off bawl` runs with the built-in prompt whatever files
+you have. After the prompt bawl still adds the working directory, the model, the date, the system, how
 commands run, `AGENTS.md` and the skills list; the tools are sent as always. Rules for how to work on your
 projects fit better in `AGENTS.md` (above), which leaves the built-in prompt as it is.
 
-- **Limits.** Each file is up to 16 KB. If the replacement cannot be read or is larger, awl says so and
+- **Limits.** Each file is up to 16 KB. If the replacement cannot be read or is larger, bawl says so and
   exits with 2 before any request; an addition is left out with a note.
-- **An empty replacement** is allowed and sends no base prompt, only what awl adds after it.
+- **An empty replacement** is allowed and sends no base prompt, only what bawl adds after it.
 - **Same prompt everywhere.** Subagents, the advisor and background agents read the same files when they start.
-  A file you edit during a session reaches the ones started after that; the running awl keeps its prompt.
+  A file you edit during a session reaches the ones started after that; the running bawl keeps its prompt.
 - **No project prompt.** A `SYSTEM.md` in a repository is not read.
 - **Not where the model's commands could write it.** A user file in `/tmp`, in the project or behind a link
-  in a folder of yours is not used, and a note says why ([safety.md](safety.md)). `AWL_SYSTEM` and
-  `AWL_PROFILE` read any file you name: keep it out of the project, or a command can change it for the next run.
+  in a folder of yours is not used, and a note says why ([safety.md](safety.md)). `BAWL_SYSTEM` and
+  `BAWL_PROFILE` read any file you name: keep it out of the project, or a command can change it for the next run.
 
 `/context` shows which prompt is in use: `built-in`, or each file with its size.
 
 ## Long sessions
 
 - Old tool outputs stay as they are, so the server's cached prompt prefix holds until the context reset,
-  the only thing that frees room. `AWL_ELIDE=on` trims them once the prompt passes 60% of the window
+  the only thing that frees room. `BAWL_ELIDE=on` trims them once the prompt passes 60% of the window
   (never the checklist); each trim edits an old message, so the server rereads the prompt from there.
-- By default (`AWL_CTX_MODE=fresh`), while awl runs, the session is
+- By default (`BAWL_CTX_MODE=fresh`), while bawl runs, the session is
   also kept as plain text, `view-<pid>.txt` next to the session files (each message starts with a line
   `{"n":<line in the session file>,"role":…}`; the model's commands can read this one file, read-only;
   removed on exit). Trimmed outputs say where they are in the view (`read it there (offset=…,
-  limit=…)`), every tool result ends with the run's time and the context used, and at 85% (`AWL_RESET_AT`; or when
+  limit=…)`), every tool result ends with the run's time and the context used, and at 85% (`BAWL_RESET_AT`; or when
   the server says the request is too long: a 413, or a 400, a 422 or an error event in the stream that says so;
-  again on the next such answer, while each reset shrank the context, up to 3 a run) awl starts a fresh context with no model request: the task, one note naming the view, the checklist, the files
+  again on the next such answer, while each reset shrank the context, up to 3 a run) bawl starts a fresh context with no model request: the task, one note naming the view, the checklist, the files
   read and changed, the user's messages since the task that would be dropped (the newest of them whole; the earlier ones in 16 KB together, less
   in a window under 32K tokens: a long one by its start and end, the oldest dropped first), and the newest messages. A resumed session that is
   already over the window does this before its first request.
 - The note carries progress. The changed files are those written or edited, and the files read in the project
-  (not in awl's own sessions folder; both compared as real paths, links followed) whose time stamp is after awl started, so a file a command changed (a
+  (not in bawl's own sessions folder; both compared as real paths, links followed) whose time stamp is after bawl started, so a file a command changed (a
   heredoc, `sed -i`, a script) is listed. Not listed: a file a command created that the model never read, and
   one a command wrote with its old time stamp kept (`cp -p`, `tar x`, `rsync -a`). The model's newest words
   among the dropped messages (its text, or its reasoning when it wrote none) come last in `<last-progress>`,
   introduced as quoted words, not instructions, up to 400 bytes, cut at the front, with the note's own markers in them defused. The lists hold up to 64 files each.
-- `AWL_CTX_MODE=compact`: at the same points the model instead summarizes the work and awl continues from the task, the summary, the checklist, the user's messages since the task and the newest
+- `BAWL_CTX_MODE=compact`: at the same points the model instead summarizes the work and bawl continues from the task, the summary, the checklist, the user's messages since the task and the newest
   messages.
-- Transient model errors (connection loss, 408, 425, 429, and every 5xx but 501 and 505, so 529 overloaded too) are retried with backoff (1, 2, 4, 8, 16 s), or after the wait the server names in `Retry-After` / `retry-after-ms` or in the error's text (`try again in 1.5s`), when that is longer (up to 600 s; a longer one fails at once). An error whose code says the quota or credit is spent (`insufficient_quota`) is not retried. Nor is a 500 from a chat template's exception (llama.cpp's `Jinja Exception`): the same request raises it again. One on a request without thinking that carried `reasoning_effort` is sent once more without the effort (`AWL_REASONING`). A reply cut off mid-stream (the connection lost, an error event) is retried too, whole: nothing of it is kept or run, and the note says the text shown so far is dropped. `awl -p` that has printed some of its text (not with `--output-format json`) fails instead, as stdout cannot take it back. Ctrl-C stops a wait.
+- Transient model errors (connection loss, 408, 425, 429, and every 5xx but 501 and 505, so 529 overloaded too) are retried with backoff (1, 2, 4, 8, 16 s), or after the wait the server names in `Retry-After` / `retry-after-ms` or in the error's text (`try again in 1.5s`), when that is longer (up to 600 s; a longer one fails at once). An error whose code says the quota or credit is spent (`insufficient_quota`) is not retried. Nor is a 500 from a chat template's exception (llama.cpp's `Jinja Exception`): the same request raises it again. One on a request without thinking that carried `reasoning_effort` is sent once more without the effort (`BAWL_REASONING`). A reply cut off mid-stream (the connection lost, an error event) is retried too, whole: nothing of it is kept or run, and the note says the text shown so far is dropped. `bawl -p` that has printed some of its text (not with `--output-format json`) fails instead, as stdout cannot take it back. Ctrl-C stops a wait.
 - A reply with no text and no tool call (an empty one, or one whose answer stayed in its reasoning; a tool call
   left in its reasoning is the next case) does not end the turn: the same request goes again a second later with nothing added, twice at most; a third ends the
   run as failed ("no answer was received"; `-p` exits 1), not as done with an empty answer. With background
   work still running, an empty reply waits for it as before.
-- A reply with no tool calls whose text ends with one (the server's tool-call parser missed it: `<tool_call>{"name": …}</tool_call>`, GLM's `<tool_call>NAME<arg_key>…`, `<function=NAME>…</function>`, Mistral's `[TOOL_CALLS]NAME[ARGS]{…}`, or a JSON object or array alone on its lines or after `[TOOL_CALLS]` or `<|python_tag|>`, fenced or not, with `name` and `arguments` (or `parameters`), naming a tool awl offers or an MCP server's; or, with no text, its reasoning ends with one) is not taken as the answer: nothing in it runs, and awl asks the model to make the call through the tools interface or give its answer again. A third such reply in a row fails the run with a note about the server's tool-call parser. An example followed by prose, a `<tool_call>` example in a code fence, a tool's schema or a JSON answer without `arguments` or `parameters` is still an answer; an answer that must end with call-shaped JSON should end with a line of prose after it. The session file gets a `text_call` record each time.
-- A reply stuck repeating itself (local models loop most in their reasoning; a Qwen reply once ran 69K tokens) is stopped as it streams instead of running on to the token limit: when the reasoning or the text, before any tool call, ends with the same block of 200 bytes or more said at least 4 times back to back over 4 KB or more, awl closes the connection (the server stops generating), keeps that reply up to the block's first copy, and tells the model it was repeating itself and to go on. After a loop in the reasoning the next request asks for no thinking, as after `AWL_THINK_MAX`. A third such reply in a row fails the run (`-p` exits 1). Text that repeats lines but not a whole passage word for word (a table, similar lines of code, a log quoted once) is not a loop; text made of a unit under 200 bytes said over and over (one line or one byte, a JSON array of one object, a blank grid) passes for one only past 16 KB. A tool call written as text over and over is answered as a call written as text (it did not run), not as a loop. Under `awl -p` the looping text already printed stays on stdout (`--output-format json` gives only the final answer). A repeating bash command that has already reached the Linux limit for one argument (32 pages including the terminating zero) also stops the stream. This check recognizes the literal `command` key in any field order and counts escaped characters conservatively. So does a call to any tool once its arguments end with 256 KB or more of one block of at most 8 KB repeated exactly; shorter runs of zeros, spaces or equal lines, and rows that differ, are data and run as sent. No tool from that reply runs, nothing of it is sent back, and the model is told to make the call again without the repetition. The session file gets a `repeat` record each time. `AWL_REPEAT=off` turns this off.
-- Commands the model runs never see `AWL_*` variables (so not the API key).
+- A reply with no tool calls whose text ends with one (the server's tool-call parser missed it: `<tool_call>{"name": …}</tool_call>`, GLM's `<tool_call>NAME<arg_key>…`, `<function=NAME>…</function>`, Mistral's `[TOOL_CALLS]NAME[ARGS]{…}`, or a JSON object or array alone on its lines or after `[TOOL_CALLS]` or `<|python_tag|>`, fenced or not, with `name` and `arguments` (or `parameters`), naming a tool bawl offers or an MCP server's; or, with no text, its reasoning ends with one) is not taken as the answer: nothing in it runs, and bawl asks the model to make the call through the tools interface or give its answer again. A third such reply in a row fails the run with a note about the server's tool-call parser. An example followed by prose, a `<tool_call>` example in a code fence, a tool's schema or a JSON answer without `arguments` or `parameters` is still an answer; an answer that must end with call-shaped JSON should end with a line of prose after it. The session file gets a `text_call` record each time.
+- A reply stuck repeating itself (local models loop most in their reasoning; a Qwen reply once ran 69K tokens) is stopped as it streams instead of running on to the token limit: when the reasoning or the text, before any tool call, ends with the same block of 200 bytes or more said at least 4 times back to back over 4 KB or more, bawl closes the connection (the server stops generating), keeps that reply up to the block's first copy, and tells the model it was repeating itself and to go on. After a loop in the reasoning the next request asks for no thinking, as after `BAWL_THINK_MAX`. A third such reply in a row fails the run (`-p` exits 1). Text that repeats lines but not a whole passage word for word (a table, similar lines of code, a log quoted once) is not a loop; text made of a unit under 200 bytes said over and over (one line or one byte, a JSON array of one object, a blank grid) passes for one only past 16 KB. A tool call written as text over and over is answered as a call written as text (it did not run), not as a loop. Under `bawl -p` the looping text already printed stays on stdout (`--output-format json` gives only the final answer). A repeating bash command that has already reached the Linux limit for one argument (32 pages including the terminating zero) also stops the stream. This check recognizes the literal `command` key in any field order and counts escaped characters conservatively. So does a call to any tool once its arguments end with 256 KB or more of one block of at most 8 KB repeated exactly; shorter runs of zeros, spaces or equal lines, and rows that differ, are data and run as sent. No tool from that reply runs, nothing of it is sent back, and the model is told to make the call again without the repetition. The session file gets a `repeat` record each time. `BAWL_REPEAT=off` turns this off.
+- Commands the model runs never see `BAWL_*` variables (so not the API key).

@@ -1,22 +1,22 @@
-/// awl.sandbox: the seccomp filter, running a command in the sandbox (exec_in, exec_once, /undo's
+/// bawl.sandbox: the seccomp filter, running a command in the sandbox (exec_in, exec_once, /undo's
 /// git sandbox), the environment allowlist, and the path rules of read / write / edit (resolve,
-/// writable, hidden ...), which every other file of awl.sandbox calls; and two test helpers
+/// writable, hidden ...), which every other file of bawl.sandbox calls; and two test helpers
 /// (test_home, test_run), kept here so that every test file can call them.
 /// Tests in src/sandbox_exec_tests.blood.
 /// Types, State and the rules every file follows: the header of src/sandbox.blood.
 ///
-/// - `cwd`, `argv[0]` and the project's root have no NUL-terminated buffers: awl.sys.zs makes the
+/// - `cwd`, `argv[0]` and the project's root have no NUL-terminated buffers: bawl.sys.zs makes the
 ///   C string at the call (cut at 4095 bytes, past which the kernel takes no path anyway).
-namespace awl.sandbox
+namespace bawl.sandbox
 
 /// On WSL1 the sandbox cannot start (its kernel fails memfd_create before bwrap runs, and bwrap
 /// after): the refusal names WSL1 and how to leave it, whichever step failed first.
-priv fn wsl1() -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn wsl1() -> Option<Vec<u8>> needs { bawl.os.Os } {
     let ob: [u8; 128] = [0; 128]
-    let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut ob) ?? 0
-    let rel = awl.bytes.trim(ob[0..n], " \n")
-    if !awl.bytes.ends_with(rel, "-Microsoft") { return .None }
-    .Some(std.bytes.of_str("the sandbox did not start: this is WSL1, which awl does not support (no user namespaces, and its kernel lacks system calls awl needs). Convert the distro in Windows: wsl.exe --set-version <distro> 2"))
+    let n = bawl.sys.read_file("/proc/sys/kernel/osrelease", mut ob) ?? 0
+    let rel = bawl.bytes.trim(ob[0..n], " \n")
+    if !bawl.bytes.ends_with(rel, "-Microsoft") { return .None }
+    .Some(std.bytes.of_str("the sandbox did not start: this is WSL1, which bawl does not support (no user namespaces, and its kernel lacks system calls bawl needs). Convert the distro in Windows: wsl.exe --set-version <distro> 2"))
 }
 
 /// The kernel keyring is not namespaced: without this filter a command reads and adds keys in the
@@ -34,7 +34,7 @@ priv fn wsl1() -> Option<Vec<u8>> needs { awl.os.Os } {
 /// The numbers are the kernel's; a test pins the whole program for both architectures.
 // `x86_64`: the table for x86_64 (with i386 as compat),
 // else aarch64 (with ARM). 28 or 25 instructions, from the literal syscall numbers.
-priv fn key_filter(x86_64: bool) -> Vec<awl.os.SockFilter> {
+priv fn key_filter(x86_64: bool) -> Vec<bawl.os.SockFilter> {
     let x86 = x86_64
     // AUDIT_ARCH_*: the ELF machine | __AUDIT_ARCH_LE, | __AUDIT_ARCH_64BIT for the native one
     let native: u32 = if x86 { 0xc000003e } else { 0xc00000b7 }
@@ -53,14 +53,14 @@ priv fn key_filter(x86_64: bool) -> Vec<awl.os.SockFilter> {
     let allow = arg + 2
     let deny = arg + 3
     // in the order of their places: f[0], f[1] ...
-    let f: Vec<awl.os.SockFilter> = []
+    let f: Vec<bawl.os.SockFilter> = []
     f.push(ins(ld, 4, 0, 0))
     f.push(ins(jeq, native, 0, 12 - 2))
     f.push(ins(ld, 0, 0, 0))
     f.push(ins(0x54, 0xbfffffff, 0, 0)) // BPF_ALU|BPF_AND|BPF_K: x32 is x86_64's numbers | 0x40000000
     for i in 0..6 { f.push(ins(jeq, bad_n[i], deny - (4 + i) - 1, 0)) }
     f.push(ins(jeq, socket_n, arg - 11, 0)) // f[10]
-    f.push(ins(ret, awl.os.SECCOMP_RET_ALLOW, 0, 0))
+    f.push(ins(ret, bawl.os.SECCOMP_RET_ALLOW, 0, 0))
     f.push(ins(jeq, compat, 0, allow - 13))
     f.push(ins(ld, 0, 0, 0))
     for i in 0..6 { f.push(ins(jeq, bad_c[i], deny - (14 + i) - 1, 0)) }
@@ -71,25 +71,25 @@ priv fn key_filter(x86_64: bool) -> Vec<awl.os.SockFilter> {
         f.push(ins(jeq, 1, deny - 24, allow - 24)) // SYS_SOCKET
     }
     f.push(ins(ld, 16, 0, 0)) // f[arg]
-    f.push(ins(jeq, awl.os.AF_VSOCK.to_u32(), deny - arg - 2, 0))
-    f.push(ins(ret, awl.os.SECCOMP_RET_ALLOW, 0, 0)) // f[allow]
-    f.push(ins(ret, awl.os.SECCOMP_RET_ERRNO | awl.os.EPERM.to_u32(), 0, 0)) // f[deny]
+    f.push(ins(jeq, bawl.os.AF_VSOCK.to_u32(), deny - arg - 2, 0))
+    f.push(ins(ret, bawl.os.SECCOMP_RET_ALLOW, 0, 0)) // f[allow]
+    f.push(ins(ret, bawl.os.SECCOMP_RET_ERRNO | bawl.os.EPERM.to_u32(), 0, 0)) // f[deny]
     f
 }
-priv fn ins(code: u16, k: u32, jt: u64, jf: u64) -> awl.os.SockFilter {
-    awl.os.SockFilter { code, jt: jt.to_u8(), jf: jf.to_u8(), k }
+priv fn ins(code: u16, k: u32, jt: u64, jf: u64) -> bawl.os.SockFilter {
+    bawl.os.SockFilter { code, jt: jt.to_u8(), jf: jf.to_u8(), k }
 }
 
-/// Inside a Docker sandbox (awl sandbox-hold, sandbox-exec): what exec_in sets for every command
+/// Inside a Docker sandbox (bawl sandbox-hold, sandbox-exec): what exec_in sets for every command
 /// of the bubblewrap sandbox: no_new_privs and the keyring/io_uring/vsock filter. False: it said why.
-pub fn restrict() -> bool needs { awl.os.Os } {
-    if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
-        awl.sys.show(.err, "awl: could not set no_new_privs in the sandbox\n")
+pub fn restrict() -> bool needs { bawl.os.Os } {
+    if bawl.os.e32(bawl.os.L.prctl(bawl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
+        bawl.sys.show(.err, "bawl: could not set no_new_privs in the sandbox\n")
         return false
     }
-    let f = key_filter(awl.os.is_x86_64())
-    if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
-        awl.sys.show(.err, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+    let f = key_filter(bawl.os.is_x86_64())
+    if bawl.os.e32(bawl.os.L.seccomp(f)) != 0 {
+        bawl.sys.show(.err, "bawl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
         return false
     }
     true
@@ -100,48 +100,48 @@ pub fn restrict() -> bool needs { awl.os.Os } {
 /// the command runs as its grandchild. With `pid_fd`, the command leads its own process
 /// group and writes its pid as seen inside the sandbox there (for `kill -- -PID`).
 // `cwd` without NUL. Reads state only (the child's copy).
-pub fn exec_in(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], pid_fd: i32, own_group: bool) needs { awl.os.Os } {
-    if a.sandbox.backend == .docker { awl.docker.exec_client(a, argv, env, cwd, pid_fd, a.sandbox.cname.s(), a.sandbox.own_holder) }
-    let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // nothing in the sandbox may ptrace us while we hold its capabilities
-    let e = awl.os.e32(awl.os.L.setns(a.sandbox.pidfd, join_ns(a)))
+pub fn exec_in(a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8], pid_fd: i32, own_group: bool) needs { bawl.os.Os } {
+    if a.sandbox.backend == .docker { bawl.docker.exec_client(a, argv, env, cwd, pid_fd, a.sandbox.cname.s(), a.sandbox.own_holder) }
+    let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // nothing in the sandbox may ptrace us while we hold its capabilities
+    let e = bawl.os.e32(bawl.os.L.setns(a.sandbox.pidfd, join_ns(a)))
     if e != 0 {
-        awl.sys.show(.err, awl.buf.format("awl: could not enter the sandbox ({s})\n", [.S(awl.os.errno_name(e))]))
-        awl.os.L.exit_now(126)
+        bawl.sys.show(.err, bawl.buf.format("bawl: could not enter the sandbox ({s})\n", [.S(bawl.os.errno_name(e))]))
+        bawl.os.L.exit_now(126)
     }
-    let pid = awl.os.L.fork()
-    if awl.os.e32(pid) != 0 { awl.os.L.exit_now(126) }
+    let pid = bawl.os.L.fork()
+    if bawl.os.e32(pid) != 0 { bawl.os.L.exit_now(126) }
     if pid == 0 {
-        if own_group { let _ = awl.os.L.setpgid(0, 0) } // a job the model stops with kill -- -pid from inside the sandbox
+        if own_group { let _ = bawl.os.L.setpgid(0, 0) } // a job the model stops with kill -- -pid from inside the sandbox
         if pid_fd >= 0 {
-            awl.sys.give(pid_fd, awl.buf.format("{d}", [.I(awl.os.L.getpid().to_i64())]))
-            awl.sys.close(pid_fd)
+            bawl.sys.give(pid_fd, bawl.buf.format("{d}", [.I(bawl.os.L.getpid().to_i64())]))
+            bawl.sys.close(pid_fd)
         }
-        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+        let _ = bawl.os.L.prctl(bawl.os.PR_SET_PDEATHSIG, bawl.os.SIGKILL.to_u64(), 0, 0, 0)
         // no setuid binary may hand the command privileges back: without this, nothing runs
-        if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
-            awl.sys.show(.err, "awl: could not set no_new_privs in the sandbox\n")
-            awl.os.L.exit_now(126)
+        if bawl.os.e32(bawl.os.L.prctl(bawl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
+            bawl.sys.show(.err, "bawl: could not set no_new_privs in the sandbox\n")
+            bawl.os.L.exit_now(126)
         }
-        let f = key_filter(awl.os.is_x86_64())
-        if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
-            awl.sys.show(.err, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
-            awl.os.L.exit_now(126)
+        let f = key_filter(bawl.os.is_x86_64())
+        if bawl.os.e32(bawl.os.L.seccomp(f)) != 0 {
+            bawl.sys.show(.err, "bawl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+            bawl.os.L.exit_now(126)
         }
-        if awl.os.e32(awl.os.L.chdir(awl.sys.zs(cwd))) != 0 { let _ = awl.os.L.chdir(awl.sys.zs(root_z(a))) }
+        if bawl.os.e32(bawl.os.L.chdir(bawl.sys.zs(cwd))) != 0 { let _ = bawl.os.L.chdir(bawl.sys.zs(root_z(a))) }
         // exec as our own uid (not 0) drops the capabilities setns gave us; as uid 0 (a dev container,
         // CI) it would keep them all, so the bounding set goes first: nothing exec'd can hold a capability
-        for c in 0..64 { let _ = awl.os.L.prctl(awl.os.PR_CAPBSET_DROP, c, 0, 0, 0) }
-        let _ = awl.sys.execve(argv.get(0), argv, env)
-        awl.os.L.exit_now(127)
+        for c in 0..64 { let _ = bawl.os.L.prctl(bawl.os.PR_CAPBSET_DROP, c, 0, 0, 0) }
+        let _ = bawl.sys.execve(argv.get(0), argv, env)
+        bawl.os.L.exit_now(127)
     }
-    // The waiter never execs, so close-on-exec does not apply: it lives as long as the command, past awl if
-    // awl is killed (exec_once), and must not hold awl's files: the session's lock would keep a resume refused.
-    if awl.os.e32(awl.os.L.close_range(0, 0x7fffffff, 0)) != 0 {
-        for fd in 0..1024i32 { awl.sys.close(fd) } // a kernel before 5.9
+    // The waiter never execs, so close-on-exec does not apply: it lives as long as the command, past bawl if
+    // bawl is killed (exec_once), and must not hold bawl's files: the session's lock would keep a resume refused.
+    if bawl.os.e32(bawl.os.L.close_range(0, 0x7fffffff, 0)) != 0 {
+        for fd in 0..1024i32 { bawl.sys.close(fd) } // a kernel before 5.9
     }
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
-    awl.os.L.exit_now(if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) })
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
+    bawl.os.L.exit_now(if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) })
 }
 
 /// In a forked child: run argv in a sandbox of its own, started the way the session's is (so
@@ -149,7 +149,7 @@ pub fn exec_in(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8],
 /// `with_net`: it keeps the host network (one command the user approved). `read_only`: the
 /// project is mounted read-only (plan mode). Same rules otherwise; it does not see the
 /// session's localhost or processes, and ends with the command. Never returns.
-pub fn exec_once(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8], with_net: bool, read_only: bool) needs { awl.os.Os } {
+pub fn exec_once(mut a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8], with_net: bool, read_only: bool) needs { bawl.os.Os } {
     // the session sandbox belongs to the parent: not ours to wait for or stop
     a.sandbox.holder = 0
     a.sandbox.pidfd = -1
@@ -161,10 +161,10 @@ pub fn exec_once(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd:
     a.sandbox.net = with_net
     a.sandbox.ro_root = read_only
     if ready(mut a) is .Some(why) {
-        awl.sys.show(.err, "awl: ")
-        awl.sys.show(.err, why)
-        awl.sys.show(.err, "\n")
-        awl.os.L.exit_now(126)
+        bawl.sys.show(.err, "bawl: ")
+        bawl.sys.show(.err, why)
+        bawl.sys.show(.err, "\n")
+        bawl.os.L.exit_now(126)
     }
     a.sandbox.own_holder = a.sandbox.holder_in // Docker: the container ends when this waiter does
     exec_in(a, argv, env, cwd, -1, false) // bwrap's --die-with-parent ends the sandbox when we exit
@@ -172,15 +172,15 @@ pub fn exec_once(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd:
 
 /// /undo's git sandbox: like a plan-mode command's (no network, the project read-only) with
 /// the shadow repository `repo` writable, started once and kept (each git call only joins it).
-/// git walks the project outside awl's control (a folder swapped for a link meanwhile is
+/// git walks the project outside bawl's control (a folder swapped for a link meanwhile is
 /// followed): in here it can read only what commands can. .None when it runs, else why not.
 /// It lives no longer than the session sandbox it was started with (`gen`): a restart there (a
 /// new view: a secret masked since, the network) starts it again.
-pub fn git_ready(mut a: awl.app.App, repo: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
+pub fn git_ready(mut a: bawl.app.App, repo: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
     if a.sandbox.git_holder != 0 {
         let st: i32 = 0
-        let rc = awl.os.L.wait4(a.sandbox.git_holder, mut st, awl.os.WNOHANG, 0)
-        let e = awl.os.e32(rc)
+        let rc = bawl.os.L.wait4(a.sandbox.git_holder, mut st, bawl.os.WNOHANG, 0)
+        let e = bawl.os.e32(rc)
         if a.sandbox.git_gen == a.sandbox.gen && e == 0 && rc == 0 && a.sandbox.git_sum == hide_sum(a) { return .None }
         if e == 0 && rc == a.sandbox.git_holder { a.sandbox.git_holder = 0 } // reaped: its pid is not ours to kill
         git_stop(mut a)
@@ -232,7 +232,7 @@ pub fn git_ready(mut a: awl.app.App, repo: [u8]) -> Option<Vec<u8>> needs { awl.
     why
 }
 
-priv fn git_stop(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn git_stop(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.sandbox.git_pidfd < 0 { return }
     let holder = a.sandbox.holder
     let holder_out = a.sandbox.holder_out
@@ -267,7 +267,7 @@ priv fn git_stop(mut a: awl.app.App) needs { awl.os.Os } {
 
 /// In a forked child, after git_ready: run git in that sandbox (its namespaces, the network's
 /// too, whatever the session's sandbox shares). Never returns.
-pub fn exec_git(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8]) needs { awl.os.Os } {
+pub fn exec_git(mut a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8]) needs { bawl.os.Os } {
     a.sandbox.pidfd = a.sandbox.git_pidfd
     a.sandbox.cname = a.sandbox.git_name
     a.sandbox.net = false
@@ -275,7 +275,7 @@ pub fn exec_git(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: 
 }
 
 // The project, or "/" (no NUL: the caller terminates it).
-priv fn root_z(a: awl.app.App) -> Vec<u8> {
+priv fn root_z(a: bawl.app.App) -> Vec<u8> {
     if a.sandbox.root.len() > 0 { a.sandbox.root.clone() } else { std.bytes.of_str("/") }
 }
 
@@ -285,27 +285,27 @@ priv fn root_z(a: awl.app.App) -> Vec<u8> {
 pub fn env_ok(name: [u8]) -> bool {
     if secret_name(name) { return false }
     // mise's encoded record of what it set holds the values, tokens from [env] or _.file included
-    if awl.bytes.eql(name, "__MISE_DIFF") { return false }
-    for e in env_exact { if awl.bytes.eql(name, e) { return true } }
-    for p in env_prefix { if awl.bytes.starts_with(name, p) { return true } }
+    if bawl.bytes.eql(name, "__MISE_DIFF") { return false }
+    for e in env_exact { if bawl.bytes.eql(name, e) { return true } }
+    for p in env_prefix { if bawl.bytes.starts_with(name, p) { return true } }
     false
 }
 
 priv fn secret_name(name: [u8]) -> bool {
-    for d in env_deny { if awl.bytes.index_of_ignore_case(name, d).is_some() { return true } }
+    for d in env_deny { if bawl.bytes.index_of_ignore_case(name, d).is_some() { return true } }
     false
 }
 
 /// The model's commands get only allowlisted variables (see env_ok).
 // At most `max - 1` of `src`, PATH rewritten on WSL.
-pub fn envp(a: awl.app.App, src: [Vec<u8>], max: u64) -> awl.sys.Args {
-    let out = awl.sys.Args.new()
+pub fn envp(a: bawl.app.App, src: [Vec<u8>], max: u64) -> bawl.sys.Args {
+    let out = bawl.sys.Args.new()
     let n: u64 = 0
     for s in src {
         if n + 1 >= max { break }
-        let eq = awl.bytes.index_of_scalar(s, '=') ?? continue
+        let eq = bawl.bytes.index_of_scalar(s, '=') ?? continue
         if !env_ok(s[0..eq]) { continue }
-        if a.sandbox.wsl.len() > 0 && eq == 4 && awl.bytes.starts_with(s, "PATH=") { out.add(linux_path(a, s[5..])) } else { out.add(s) }
+        if a.sandbox.wsl.len() > 0 && eq == 4 && bawl.bytes.starts_with(s, "PATH=") { out.add(linux_path(a, s[5..])) } else { out.add(s) }
         n += 1
     }
     out
@@ -314,14 +314,14 @@ pub fn envp(a: awl.app.App, src: [Vec<u8>], max: u64) -> awl.sys.Args {
 /// WSL appends the Windows PATH (70 folders on a stock machine); in the sandbox they are empty.
 /// "PATH=" without the entries under a mask. An entry that does not fit is dropped.
 // 8192 bytes at most, a NUL included.
-priv fn linux_path(a: awl.app.App, path: [u8]) -> Vec<u8> {
+priv fn linux_path(a: bawl.app.App, path: [u8]) -> Vec<u8> {
     let b: Vec<u8> = std.bytes.of_str("PATH=")
-    let it = awl.bytes.split_scalar(':')
+    let it = bawl.bytes.split_scalar(':')
     while it.next(path) is .Some(r) {
         let e = path[r.a..r.b]
         if wsl_masked(a, e) || b.len() + e.len() + 2 > 8192 { continue }
         if b.len() > 5 { b.push(':') }
-        awl.bytes.append(mut b, e)
+        bawl.bytes.append(mut b, e)
     }
     b
 }
@@ -343,30 +343,30 @@ pub fn ZStrings.z(mut zs: ZStrings, s: [u8]) -> Vec<u8> {
 /// not the lexical "x"); the missing rest is appended with "." and ".." folded. A dangling symlink
 /// or an unreadable real path resolves to "/nonexistent" so nothing writes through it.
 // Into `out`; its length.
-pub fn resolve(abs: [u8], mut out: [u8]) -> u64 needs { awl.os.Os } {
+pub fn resolve(abs: [u8], mut out: [u8]) -> u64 needs { bawl.os.Os } {
     let cut = abs.len()
     loop {
         let head: [u8] = if cut == 0 { "/" } else { abs[0..cut] }
-        let fd = awl.sys.open(head, awl.os.O_PATH | awl.os.O_CLOEXEC, 0) ?? -1
+        let fd = bawl.sys.open(head, bawl.os.O_PATH | bawl.os.O_CLOEXEC, 0) ?? -1
         if fd >= 0 {
-            defer awl.sys.close(fd)
-            let link = awl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
+            defer bawl.sys.close(fd)
+            let link = bawl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
             let jb: [u8; 8192] = [0; 8192]
-            let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(link), mut jb)
+            let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(link), mut jb)
             if rc < 0 { return nonexistent(mut out) }
             let n = rc.to_u64()
             let rest = abs[cut..]
             if n == 1 && rest.len() > 0 { n = 0 } // "/" + "/rest"
             if n + rest.len() > jb.len() { return nonexistent(mut out) }
-            awl.bytes.copy(mut jb[n..n + rest.len()], rest)
+            bawl.bytes.copy(mut jb[n..n + rest.len()], rest)
             return normalize(jb[0..n + rest.len()], "/", mut out)
         }
         if cut == 0 { return normalize(abs, "/", mut out) }
         if cut == abs.len() { // the leaf is missing: is it a dangling symlink?
             let tb: [u8; 8] = [0; 8]
-            if awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(abs), mut tb) >= 0 { return nonexistent(mut out) }
+            if bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(abs), mut tb) >= 0 { return nonexistent(mut out) }
         }
-        cut = awl.bytes.last_index_of_scalar(abs[0..cut], '/') ?? 0
+        cut = bawl.bytes.last_index_of_scalar(abs[0..cut], '/') ?? 0
     }
 }
 
@@ -375,9 +375,9 @@ priv fn nonexistent(mut out: [u8]) -> u64 { normalize("/nonexistent", "/", mut o
 
 /// The real path of an open descriptor (what the kernel opened), or .None.
 // Into `out`; its length.
-pub fn fd_path(fd: i32, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
-    let link = awl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
-    let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(link), mut out)
+pub fn fd_path(fd: i32, mut out: [u8]) -> Option<u64> needs { bawl.os.Os } {
+    let link = bawl.buf.format("/proc/self/fd/{d}", [.I(fd.to_i64())])
+    let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(link), mut out)
     if rc < 0 || rc.to_u64() == out.len() { return .None }
     .Some(rc.to_u64())
 }
@@ -387,22 +387,22 @@ pub fn fd_path(fd: i32, mut out: [u8]) -> Option<u64> needs { awl.os.Os } {
 pub fn absolute(path: [u8], cwd: [u8], mut out: [u8]) -> u64 {
     if path.len() > 0 && path[0] == '/' {
         let n = std.num.min(path.len(), out.len())
-        awl.bytes.copy(mut out[0..n], path[0..n])
+        bawl.bytes.copy(mut out[0..n], path[0..n])
         return n
     }
-    awl.buf.buf_print(mut out, "{s}/{s}", [.S(cwd), .S(path)]) ?? 0
+    bawl.buf.buf_print(mut out, "{s}/{s}", [.S(cwd), .S(path)]) ?? 0
 }
 
 /// write/edit: may the model write this path? `abs` is absolute (see absolute); symlinks and ".."
 /// are resolved here, the kernel's way. Always yes when the sandbox is off.
-pub fn writable(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+pub fn writable(a: bawl.app.App, abs: [u8]) -> bool needs { bawl.os.Os } {
     if !a.sandbox.enforce { return true }
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(abs, mut rb)
     let p = rb[0..n]
     // Secrets and session files (this run's view too, and a background agent's approval file)
     // stay unwritable when a writable place contains them: a project that is the home folder,
-    // AWL_SANDBOX_WRITE=$HOME, a state folder under /tmp.
+    // BAWL_SANDBOX_WRITE=$HOME, a state folder under /tmp.
     if locked(a, p) { return false }
     for c in host_caches { // (commands see their own, or these read-only)
         if host_cache(a, c) is .Some(h) { if under(p, h.real) { return false } }
@@ -410,7 +410,7 @@ pub fn writable(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
     !in_secrets(a, p) && !in_sessions(a, p) && raw_writable(a, p)
 }
 
-priv fn raw_writable(a: awl.app.App, p: [u8]) -> bool {
+priv fn raw_writable(a: bawl.app.App, p: [u8]) -> bool {
     if under(p, a.sandbox.root) || under(p, "/tmp") { return true }
     for m in a.sandbox.mounts { if m.rw && under(p, m.real) { return true } }
     false
@@ -418,7 +418,7 @@ priv fn raw_writable(a: awl.app.App, p: [u8]) -> bool {
 
 /// Commands could write `p` or swap it for their own: it, or a folder it is in (along its path as
 /// given or resolved), is one they can write, secrets and session files not excepted.
-pub fn exposed(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+pub fn exposed(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
     if !a.sandbox.enforce { return false }
     if a.sandbox.lock_why.len() > 0 { return true } // (a link on the way that is neither: lock_settings saw it)
     if exposed_on(a, p) { return true }
@@ -426,7 +426,7 @@ pub fn exposed(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     let n = resolve(p, mut rb)
     exposed_on(a, rb[0..n])
 }
-priv fn exposed_on(a: awl.app.App, q: [u8]) -> bool needs { awl.os.Os } {
+priv fn exposed_on(a: bawl.app.App, q: [u8]) -> bool needs { bawl.os.Os } {
     let qb: [u8; 4096] = [0; 4096]
     let i: u64 = 1
     while i <= q.len() {
@@ -440,7 +440,7 @@ priv fn exposed_on(a: awl.app.App, q: [u8]) -> bool needs { awl.os.Os } {
 }
 
 /// write/edit to this path needs the user's yes every time: the git folder and the guarded paths.
-pub fn guarded_path(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+pub fn guarded_path(a: bawl.app.App, abs: [u8]) -> bool needs { bawl.os.Os } {
     if !a.sandbox.enforce || a.sandbox.root.len() == 0 { return false }
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(abs, mut rb)
@@ -450,18 +450,18 @@ pub fn guarded_path(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
     let lb: [u8; 4096] = [0; 4096]
     for g in guarded {
         let k = guarded_at(a, mut pb, g) ?? continue
-        if awl.bytes.eql(g, "/HEAD") { continue }
+        if bawl.bytes.eql(g, "/HEAD") { continue }
         if under(p, pb[0..k]) { return true }
         let m = resolve(pb[0..k], mut lb)
         if under(p, lb[0..m]) { return true } // (AGENTS.md can be a link to CLAUDE.md)
     }
     // a nested AGENTS.md (or GEMINI.md) is loaded by every session started in or below its folder
-    under(p, a.sandbox.root) && (awl.bytes.ends_with(p, "/AGENTS.md") || awl.bytes.ends_with(p, "/GEMINI.md"))
+    under(p, a.sandbox.root) && (bawl.bytes.ends_with(p, "/AGENTS.md") || bawl.bytes.ends_with(p, "/GEMINI.md"))
 }
 
 /// read: hidden from the model? The home folder but for what is mounted back, secrets, other processes (/proc), the user's sockets (/run/user),
 /// session files (except this run's view).
-pub fn hidden(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
+pub fn hidden(a: bawl.app.App, abs: [u8]) -> bool needs { bawl.os.Os } {
     if !a.sandbox.enforce && a.sandbox.hide.len() == 0 { return false }
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(abs, mut rb)
@@ -469,32 +469,32 @@ pub fn hidden(a: awl.app.App, abs: [u8]) -> bool needs { awl.os.Os } {
     in_hide(a, p) || (a.sandbox.enforce && rule_hidden(a, p))
 }
 
-/// hidden() but for AWL_SANDBOX_HIDE: `p` (resolved) is hidden from commands by the sandbox's own rules.
-priv fn rule_hidden(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+/// hidden() but for BAWL_SANDBOX_HIDE: `p` (resolved) is hidden from commands by the sandbox's own rules.
+priv fn rule_hidden(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
     if under(p, "/proc") || under(p, "/run/user") || wsl_masked(a, p) { return true }
     if in_sessions(a, p) {
         if a.session.view_path.len() == 0 { return true }
         let vb: [u8; 4096] = [0; 4096]
         let n = resolve(a.session.view_path, mut vb)
-        if !awl.bytes.eql(p, vb[0..n]) { return true }
+        if !bawl.bytes.eql(p, vb[0..n]) { return true }
     }
     if under(p, whole_dir(a)) { return true } // (backup and swap files of the config too)
     secret(a, p) || (a.sandbox.closed && under(p, a.sandbox.home) && !in_sessions(a, p) && !shown(a, p))
 }
 
-/// `p` (resolved) is one of `secrets` or in one, and AWL_SANDBOX_HOME does not name it.
-priv fn secret(a: awl.app.App, p: [u8]) -> bool {
+/// `p` (resolved) is one of `secrets` or in one, and BAWL_SANDBOX_HOME does not name it.
+priv fn secret(a: bawl.app.App, p: [u8]) -> bool {
     for m in a.sandbox.mounts { if m.named && under(p, m.real) && in_secrets(a, m.real) { return false } }
     in_secrets(a, p)
 }
 
-priv fn in_secrets(a: awl.app.App, p: [u8]) -> bool {
+priv fn in_secrets(a: bawl.app.App, p: [u8]) -> bool {
     for s in a.sandbox.secrets_at { if under(p, s) { return true } }
     false
 }
 
-/// `p` (resolved) is in awl's session folder.
-priv fn in_sessions(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+/// `p` (resolved) is in bawl's session folder.
+priv fn in_sessions(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
     if a.sandbox.sessions.len() == 0 { return false }
     let sb: [u8; 4096] = [0; 4096]
     let n = resolve(a.sandbox.sessions, mut sb)
@@ -502,34 +502,33 @@ priv fn in_sessions(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
 }
 
 /// $HOME + `sub` ("/.ssh"); a home of "/" gives "/.ssh", not "//.ssh". .None when it does not fit.
-// Into `buf`; its length.
-priv fn in_home(a: awl.app.App, mut buf: [u8], sub: [u8]) -> Option<u64> {
+priv fn in_home(a: bawl.app.App, mut buf: [u8], sub: [u8]) -> Option<u64> {
     let h: [u8] = if a.sandbox.home.len() == 1 { "" } else { a.sandbox.home }
-    let n = awl.buf.buf_print(mut buf, "{s}{s}", [.S(h), .S(sub)]) ?? return .None
+    let n = bawl.buf.buf_print(mut buf, "{s}{s}", [.S(h), .S(sub)]) ?? return .None
     .Some(n)
 }
 
-// NOT awl.docker.under: the last clause is "dir ends with /".
+// NOT bawl.docker.under: the last clause is "dir ends with /".
 priv fn under(p: [u8], dir: [u8]) -> bool {
-    if dir.len() == 0 || !awl.bytes.starts_with(p, dir) { return false }
-    p.len() == dir.len() || p[dir.len()] == '/' || awl.bytes.ends_with(dir, "/")
+    if dir.len() == 0 || !bawl.bytes.starts_with(p, dir) { return false }
+    p.len() == dir.len() || p[dir.len()] == '/' || bawl.bytes.ends_with(dir, "/")
 }
 
 /// `path` made absolute against `cwd`, with "." and ".." segments resolved (no symlinks followed).
 // Into `out`; its length. 256 segments. A segment is kept as its place
 // in `cwd` or in `path`.
 pub fn normalize(path: [u8], cwd: [u8], mut out: [u8]) -> u64 {
-    let stack: [awl.bytes.Span; 256] = [awl.bytes.Span { a: 0, b: 0 }; 256]
+    let stack: [bawl.bytes.Span; 256] = [bawl.bytes.Span { a: 0, b: 0 }; 256]
     let of_cwd: [bool; 256] = [false; 256]
     let n: u64 = 0
     let rooted = path.len() > 0 && path[0] == '/'
     for k in 0..2 {
         let part: [u8] = if k == 1 { path } else { if rooted { "" } else { cwd } }
-        let it = awl.bytes.split_scalar('/')
+        let it = bawl.bytes.split_scalar('/')
         while it.next(part) is .Some(r) {
             let s = part[r.a..r.b]
-            if s.len() == 0 || awl.bytes.eql(s, ".") { continue }
-            if awl.bytes.eql(s, "..") {
+            if s.len() == 0 || bawl.bytes.eql(s, ".") { continue }
+            if bawl.bytes.eql(s, "..") {
                 n = n.saturating_sub(1)
                 continue
             }
@@ -546,7 +545,7 @@ pub fn normalize(path: [u8], cwd: [u8], mut out: [u8]) -> u64 {
         let k = r.b - r.a
         if len + 1 + k > out.len() { break }
         out[len] = '/'
-        if of_cwd[i] { awl.bytes.copy(mut out[len + 1..len + 1 + k], cwd[r.a..r.b]) } else { awl.bytes.copy(mut out[len + 1..len + 1 + k], path[r.a..r.b]) }
+        if of_cwd[i] { bawl.bytes.copy(mut out[len + 1..len + 1 + k], cwd[r.a..r.b]) } else { bawl.bytes.copy(mut out[len + 1..len + 1 + k], path[r.a..r.b]) }
         len += 1 + k
     }
     if len == 0 && out.len() > 0 {

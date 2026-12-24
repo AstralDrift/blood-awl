@@ -8,11 +8,11 @@ trap 'rm -rf "$T"' EXIT
 rc=0
 tree() { # a small tree every rule passes on, cwd inside it
   rm -rf "$T/r" && mkdir -p "$T/r/src" "$T/r/docs" "$T/r/tests" && cd "$T/r" || exit 2
-  printf 'let k = getenv(a, "AWL_URL")\nlet n = num(a, "AWL_CTX", 0)\n' >src/main.blood
+  printf 'let k = getenv(a, "BAWL_URL")\nlet n = num(a, "BAWL_CTX", 0)\n' >src/main.blood
   printf 'case "$cmd" in\ncheck | e2e) build ;;\ntest) exec x ;;\nesac\n' >dev
   echo '- Commit or push only when the user asks.' >AGENTS.md
   # shellcheck disable=SC2016 # the backticks are markdown
-  printf 'Set `AWL_URL` and `AWL_CTX`, run `./dev test`. See `src/main.blood:1` and [the guide](docs/guide.md).\n' >README.md
+  printf 'Set `BAWL_URL` and `BAWL_CTX`, run `./dev test`. See `src/main.blood:1` and [the guide](docs/guide.md).\n' >README.md
   echo 'Back to [the README](../README.md#top).' >docs/guide.md
   printf 'o.add("{\\"version\\":1,\\"steps\\":");\n' >src/summary.blood
   # shellcheck disable=SC2016
@@ -52,8 +52,8 @@ expect fail "a relative link to nothing is rejected" "docs/guide.md links to set
 
 tree
 # shellcheck disable=SC2016
-echo 'Set `AWL_COMPACT=summary` for the old path.' >>docs/guide.md
-expect fail "a setting src/ does not read is rejected" "docs/guide.md names AWL_COMPACT, which src/ does not read"
+echo 'Set `BAWL_COMPACT=summary` for the old path.' >>docs/guide.md
+expect fail "a setting src/ does not read is rejected" "docs/guide.md names BAWL_COMPACT, which src/ does not read"
 
 tree
 # shellcheck disable=SC2016
@@ -95,23 +95,23 @@ expect pass "line and column numbers, anchors and globs are not part of a path"
 
 tree
 # shellcheck disable=SC2016
-echo 'Every `AWL_C*` setting. `HEARTH_AWL_CHECK` is not ours.' >>README.md
+echo 'Every `BAWL_C*` setting. `HEARTH_BAWL_CHECK` is not ours.' >>README.md
 expect pass "a prefix some setting has, and another program's variable, are not settings"
 
 tree
 # shellcheck disable=SC2016
-echo 'Every `AWL_GONE_*` setting.' >>README.md
-expect fail "a prefix no setting has is rejected" "README.md names AWL_GONE_, which src/ does not read"
+echo 'Every `BAWL_GONE_*` setting.' >>README.md
+expect fail "a prefix no setting has is rejected" "README.md names BAWL_GONE_, which src/ does not read"
 
 tree
 # shellcheck disable=SC2016
-echo 'Set `AWL_H2`.' >>README.md
-expect fail "a setting with a digit in its name is checked" "README.md names AWL_H2, which src/ does not read"
+echo 'Set `BAWL_H2`.' >>README.md
+expect fail "a setting with a digit in its name is checked" "README.md names BAWL_H2, which src/ does not read"
 
 tree
-echo 'let v = flag("AWL_H2")' >>src/main.blood
+echo 'let v = flag("BAWL_H2")' >>src/main.blood
 # shellcheck disable=SC2016
-echo 'Set `AWL_H2`.' >>README.md
+echo 'Set `BAWL_H2`.' >>README.md
 expect pass "a setting read through any helper counts as read"
 
 tree
@@ -142,7 +142,7 @@ expect fail "a summary writer in which no key is found is rejected" "no summary 
 
 tree
 echo 'const k = env.get(.url);' >src/main.blood
-expect fail "a src/ in which no setting is found is rejected" "no AWL_* setting found in src/"
+expect fail "a src/ in which no setting is found is rejected" "no BAWL_* setting found in src/"
 
 tree
 echo ':' >dev

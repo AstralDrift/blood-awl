@@ -1,7 +1,7 @@
 /// Tests of src/agent_request.blood, with the functions on the request's head and images.
 /// stream_retrying, request_record and count_usage run against a server in
 /// src/agent_run_golden_tests.blood.
-namespace awl.agent
+namespace bawl.agent
 
 test "imageLimit: vLLM's count of images per request" {
     assert image_limit("At most 2 image(s) may be provided in one request.") == .Some(2)
@@ -55,25 +55,25 @@ test "overLength: a 413, or a 400, 422 or in-stream error that says the request 
 }
 
 test "the request's head: max_tokens rewritten in place, reasoning_effort found and cut out" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
         set_cap(mut a.agent, 7) // no field: only noted
         assert a.agent.cap_now == 7 && a.agent.head.len() == 0
         a.agent.head.add("{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":     65536,\"tools\":[]")
         set_cap(mut a.agent, std.u64.MAX)
-        assert awl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":9999999999,\"tools\":[]")
-        fit_cap(mut a.agent, 3000) // AWL_MAX_TOKENS=0: no cap
+        assert bawl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":9999999999,\"tools\":[]")
+        fit_cap(mut a.agent, 3000) // BAWL_MAX_TOKENS=0: no cap
         assert a.agent.cap_now == std.u64.MAX
         a.agent.cap_max = 65536
         a.agent.ctx_limit = 8000
         fit_cap(mut a.agent, 3000)
         assert a.agent.cap_now == 8000 - 1000 - 256
         fit_cap(mut a.agent, 30000)
-        assert awl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":      1024,\"tools\":[]")
+        assert bawl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":      1024,\"tools\":[]")
         a.llm.detail = b"HTTP 400: Unknown FIELD Reasoning_effort".to_vec()
         assert about_thinking(a) && drop_reasoning(mut a)
-        assert awl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"max_tokens\":      1024,\"tools\":[]")
+        assert bawl.bytes.eql(a.agent.head.items(), "{\"model\":\"m\",\"max_tokens\":      1024,\"tools\":[]")
         assert !drop_reasoning(mut a) && effort_at(a.agent.head.items()) == .None // gone
         a.llm.detail = b"bad role".to_vec()
         assert !about_thinking(a)
@@ -86,8 +86,8 @@ test "the request's head: max_tokens rewritten in place, reasoning_effort found 
     }
 }
 
-test "AWL_VISION=0 holds whatever the model list says; the list's yes is kept for read" {
-    let a = awl.app.App.new()
+test "BAWL_VISION=0 holds whatever the model list says; the list's yes is kept for read" {
+    let a = bawl.app.App.new()
     listed_vision(mut a, .Some(true))
     assert a.image.vision && a.image.listed && a.agent.listed_vision == .Some(true)
     listed_vision(mut a, .None)
@@ -100,44 +100,44 @@ test "AWL_VISION=0 holds whatever the model list says; the list's yes is kept fo
 }
 
 /// A conversation: a user message, then `n` messages with an image of `size` bytes each, an answer after each.
-priv fn with_images(mut a: awl.app.App, n: u64, size: u64) needs { awl.os.Os } {
+priv fn with_images(mut a: bawl.app.App, n: u64, size: u64) needs { bawl.os.Os } {
     clear(mut a)
-    add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", awl.session.Rec { n: 1 })
+    add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", bawl.session.Rec { n: 1 })
     for i in 0..n {
-        let url = awl.bytes.concat(["{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:", awl.golden.rep("Q", size), "\"}}]}"])
-        add(mut a, url, awl.session.Rec { n: 2 + 2 * i.to_u32() })
-        add(mut a, "{\"role\":\"assistant\",\"content\":\"seen\"}", awl.session.Rec { n: 3 + 2 * i.to_u32() })
+        let url = bawl.bytes.concat(["{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:", bawl.golden.rep("Q", size), "\"}}]}"])
+        add(mut a, url, bawl.session.Rec { n: 2 + 2 * i.to_u32() })
+        add(mut a, "{\"role\":\"assistant\",\"content\":\"seen\"}", bawl.session.Rec { n: 3 + 2 * i.to_u32() })
     }
 }
 
 test "images become notes: all, the newest, the oldest down to a count; offsets and records keep their messages" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let gone: [u8] = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},{\"type\":\"text\",\"text\":\"[gone]\"}]}"
         with_images(mut a, 3, 100)
         assert a.agent.img_n == 3 && a.agent.n_msgs == 7
         assert strip_images(mut a.agent, .newest, "[gone]", 0) == 1
-        assert a.agent.img_n == 2 && awl.bytes.eql(message(a.agent, 5), gone) && !awl.bytes.eql(message(a.agent, 1), gone)
-        assert awl.bytes.eql(message(a.agent, 6), "{\"role\":\"assistant\",\"content\":\"seen\"}") && a.agent.recs[6].n == 7
+        assert a.agent.img_n == 2 && bawl.bytes.eql(message(a.agent, 5), gone) && !bawl.bytes.eql(message(a.agent, 1), gone)
+        assert bawl.bytes.eql(message(a.agent, 6), "{\"role\":\"assistant\",\"content\":\"seen\"}") && a.agent.recs[6].n == 7
         assert strip_images(mut a.agent, .count, "[gone]", 1) == 1
-        assert a.agent.img_n == 1 && awl.bytes.eql(message(a.agent, 1), gone) && !awl.bytes.eql(message(a.agent, 3), gone)
+        assert a.agent.img_n == 1 && bawl.bytes.eql(message(a.agent, 1), gone) && !bawl.bytes.eql(message(a.agent, 3), gone)
         assert strip_images(mut a.agent, .count, "[gone]", 0) == 0 // never the newest
         assert strip_images(mut a.agent, .all, "[gone]", 0) == 1
         assert a.agent.img_n == 0 && a.agent.img_bytes == 0 && strip_images(mut a.agent, .all, "[gone]", 0) == 0
-        assert awl.bytes.eql(message(a.agent, 0), "{\"role\":\"user\",\"content\":\"go\"}")
+        assert bawl.bytes.eql(message(a.agent, 0), "{\"role\":\"user\",\"content\":\"go\"}")
     }
 }
 
 test "over 20 MB of images: the oldest become markers until 12 MB are left" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
         with_images(mut a, 5, 4 << 20)
-        assert a.agent.img_bytes > awl.image.max_request_bytes
+        assert a.agent.img_bytes > bawl.image.max_request_bytes
         cap_images(mut a)
         assert a.agent.img_n == 2 && a.agent.img_bytes <= low_water // each is a little over 4 MB
-        assert awl.bytes.index_of(message(a.agent, 1), image_gone).is_some() && awl.bytes.index_of(message(a.agent, 5), image_gone).is_some()
-        assert awl.bytes.index_of(message(a.agent, 7), image_gone).is_none()
+        assert bawl.bytes.index_of(message(a.agent, 1), image_gone).is_some() && bawl.bytes.index_of(message(a.agent, 5), image_gone).is_some()
+        assert bawl.bytes.index_of(message(a.agent, 7), image_gone).is_none()
         cap_images(mut a)
         assert a.agent.img_n == 2
     }

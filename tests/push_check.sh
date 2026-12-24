@@ -16,22 +16,23 @@ set -u
 top=$(git rev-parse --show-toplevel) || exit 2
 common=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 hooks=$common/hooks
-own=$hooks/awl       # what the hooks run. An older branch's lint compares its own attribution.sh with
+own=$hooks/bawl       # what the hooks run. An older branch's lint compares its own attribution.sh with
                      # hooks/attribution.sh, so a copy there from the older installer stays as it is
-state=$common/awl-push # the cache and the throwaway clones; on this disk, since unit tests check locks on it
+state=$common/bawl-push # the cache and the throwaway clones; on this disk, since unit tests check locks on it
 
 # shellcheck disable=SC2016 # the hook's text
 body() { # the hook NAME as --install writes it
   case $1 in
-  commit-msg) printf '#!/bin/sh\nexec "$(dirname "$0")/awl/attribution.sh" --msg "$1"\n' ;;
-  pre-push) printf '#!/bin/sh\nexec "$(dirname "$0")/awl/push_check.sh" "$@"\n' ;;
+  commit-msg) printf '#!/bin/sh\nexec "$(dirname "$0")/bawl/attribution.sh" --msg "$1"\n' ;;
+  pre-push) printf '#!/bin/sh\nexec "$(dirname "$0")/bawl/push_check.sh" "$@"\n' ;;
   esac
 }
-ours() { # ours NAME: no hook is there, or one awl wrote
+ours() { # ours NAME: no hook is there, or one bawl wrote
   local f=$hooks/$1
   [ ! -L "$f" ] || return 1
   [ -e "$f" ] || return 0
   body "$1" | cmp -s - "$f" && return 0
+  body "$1" | sed 's,/bawl/,/awl/,' | cmp -s - "$f" && return 0 # from when bawl was called awl
   case $(sha256sum <"$f") in # as attribution.sh --install wrote them before this script had the installer
   a92fc9d49596e2f6569a8fb76aac5ace1d9c54f194318edfe60d47474a314331* | bbd19a24daa28de39833ab84d4de5aa9f26f62445bc9620d029f3b2ce51d3c08*) ;;
   *) return 1 ;;
@@ -48,7 +49,7 @@ case "${1:-}" in
     exit 1
   }
   for h in commit-msg pre-push; do
-    ours $h || { echo "push_check: nothing installed: $hooks/$h is not awl's. Move it away, then install again" >&2; exit 1; }
+    ours $h || { echo "push_check: nothing installed: $hooks/$h is not bawl's. Move it away, then install again" >&2; exit 1; }
   done
   mkdir -p "$own" || exit 1
   # the real files of the tools: a mise shim would read the mise.toml of wherever it is run
@@ -66,6 +67,7 @@ case "${1:-}" in
   for h in commit-msg pre-push; do
     { body $h >"$hooks/$h" && chmod +x "$hooks/$h"; } || exit 1
   done
+  rm -rf "${hooks:?}/awl" "${common:?}/awl-push"
   echo "push_check: commit-msg and pre-push hooks installed in $hooks; a push runs lint and the unit tests"
   grep -q '^blood	' "$own/tools" || echo "push_check: but the Blood that package.blood pins was not found: install it (docs/development.md), then this again"
   exit 0
@@ -74,9 +76,9 @@ case "${1:-}" in
   for h in commit-msg pre-push; do
     ! ours $h || rm -f "${hooks:?}/${h:?}"
   done
-  rm -rf "${hooks:?}/awl" "${common:?}/awl-push"
+  rm -rf "${hooks:?}/bawl" "${common:?}/bawl-push"
   if grep -qs "^OWN='AstralDrift " "$hooks/attribution.sh"; then rm -f "${hooks:?}/attribution.sh"; fi
-  echo "push_check: awl's hooks are gone from $hooks"
+  echo "push_check: bawl's hooks are gone from $hooks"
   exit 0
   ;;
 esac
@@ -128,7 +130,7 @@ tool() { awk -F'\t' -v t="$1" '$1 == t {print $2}' "$own/tools" 2>/dev/null; }
 tools=() # each tool's file, and Blood's own folder; none of the folders they are in
 [ ! -x "$(tool blood)/blood" ] || tools+=(--ro-bind "$(tool blood)" /opt/blood)
 for t in shellcheck ruff actionlint; do
-  [ ! -x "$(tool $t)" ] || tools+=(--ro-bind "$(tool $t)" "/awl-tools/$t")
+  [ ! -x "$(tool $t)" ] || tools+=(--ro-bind "$(tool $t)" "/bawl-tools/$t")
 done
 # env -i, not --clearenv: bubblewrap is process 1 in there, and the commit's code can read what it was started with
 box=(env -i "$(command -v bwrap)" --unshare-all --die-with-parent --new-session --ro-bind /usr /usr --ro-bind /etc /etc
@@ -144,10 +146,10 @@ else boxed=yes; fi
 # monitor), and none of a hook's GIT_DIR and the like, with which it would act on this clone
 clean() { env -i PATH="$PATH" HOME="$T" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 "$@"; }
 inside() { # inside COMMAND...: in the throwaway clone, in the sandbox
-  "${box[@]}" "${tools[@]}" "${borrowed[@]}" --bind "$T/awl" "$T/awl" --bind "$state/cache" "$state/cache" \
-    --chdir "$T/awl" --setenv HOME "$HOME" --setenv PATH "/opt/blood:/awl-tools:/usr/local/bin:/usr/bin:/bin" --setenv LANG C.UTF-8 \
+  "${box[@]}" "${tools[@]}" "${borrowed[@]}" --bind "$T/bawl" "$T/bawl" --bind "$state/cache" "$state/cache" \
+    --chdir "$T/bawl" --setenv HOME "$HOME" --setenv PATH "/opt/blood:/bawl-tools:/usr/local/bin:/usr/bin:/bin" --setenv LANG C.UTF-8 \
     --setenv BLOOD_DB "$state/cache/blood" \
-    --setenv AWL_LINT_TEST 1 "$@" # AWL_LINT_TEST: without the lint rules' own tests, which run in CI
+    --setenv BAWL_LINT_TEST 1 "$@" # BAWL_LINT_TEST: without the lint rules' own tests, which run in CI
 }
 # no terminal escapes from a commit
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177' <"$T/out" | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g'; }
@@ -177,7 +179,7 @@ for sha in $commits; do
   T=$(mktemp -d "$state/push.$$.XXXXXX") || stop "cannot write in $state"
   printf '[safe]\n\tdirectory = *\n' >"$T/.gitconfig" # this clone may belong to another user, as git push allowed
   (
-    clean git clone -q --shared --no-checkout --template= "$common" "$T/awl" && cd "$T/awl" || exit 1
+    clean git clone -q --shared --no-checkout --template= "$common" "$T/bawl" && cd "$T/bawl" || exit 1
     clean git config user.name "$name"
     clean git config user.email "$mail"
     [ -z "$main" ] || clean git update-ref refs/remotes/origin/main "$main" || exit 1 # what lint compares with, as in this clone
@@ -185,7 +187,7 @@ for sha in $commits; do
     clean git checkout -qf "$sha"
   ) || stop "cannot check out $at in $state"
   borrowed=() # the objects of this clone, and of any it borrows from
-  while read -r d; do borrowed+=(--ro-bind "$d" "$d"); done < <(clean git -C "$T/awl" count-objects -v | sed -n 's/^alternate: //p')
+  while read -r d; do borrowed+=(--ro-bind "$d" "$d"); done < <(clean git -C "$T/bawl" count-objects -v | sed -n 's/^alternate: //p')
 
   if [ "$boxed" != yes ]; then
     echo "pre-push: $boxed, so nothing of commit $at is run: lint and the unit tests are left to CI"

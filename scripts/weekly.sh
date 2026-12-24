@@ -6,19 +6,19 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 PATH="$PATH:$HOME/.blood/bin"
 rc=0
-[ -x blood-out/awl ] || scripts/build.sh >/dev/null || exit 2
+[ -x blood-out/bawl ] || scripts/build.sh >/dev/null || exit 2
 
 echo "## Dead code"
-dead=$(blood lint --dead 2>&1 | grep -E '^ +awl\.' || true)
+dead=$(blood lint --dead 2>&1 | grep -E '^ +bawl\.' || true)
 echo "$(echo "$dead" | grep -c .) definitions nothing uses:"
 echo "$dead" | head -60
 
 echo; echo "## Crashes"
-python3 tests/fuzz.py blood-out/awl --seconds "${1:-300}" || rc=1
+python3 tests/fuzz.py blood-out/bawl --seconds "${1:-300}" || rc=1
 
 echo; echo "## Experiments still behind a switch"
 grep -nE '^ +--no-[a-z]+\)' scripts/build.sh
-grep -niE '^\| `AWL_[A-Z_]+` .*(experiment|variant|for now|temporar)' docs/settings.md
+grep -niE '^\| `BAWL_[A-Z_]+` .*(experiment|variant|for now|temporar)' docs/settings.md
 
 echo; echo "## Flaky tests and CI speed, the last 7 days"
 repo=$(git config --get remote.origin.url | sed -E 's#(\.git)?$##; s#.*[:/]([^/]+/[^/]+)$#\1#')

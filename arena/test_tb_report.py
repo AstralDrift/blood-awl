@@ -24,7 +24,7 @@ def check(name, cond, detail=""):
 DATASET = {"t": ("tb21", "terminal-bench-2-1"), "s": ("deepswe", "deep-swe-1-1"), "o": ("tb2", "terminal-bench")}
 
 
-def trial(jobdir, task, i, mark, org=None, ds=None, root="/home/me/awl/arena/results/tb"):
+def trial(jobdir, task, i, mark, org=None, ds=None, root="/home/me/bawl/arena/results/tb"):
     d = os.path.join(jobdir, f"{task}__{i}")
     os.makedirs(d)
     folder, source = DATASET[ds or task[0]]
@@ -51,7 +51,7 @@ def trial(jobdir, task, i, mark, org=None, ds=None, root="/home/me/awl/arena/res
 
 with tempfile.TemporaryDirectory() as tb:
     plan = {
-        "awl-1219-000000": {"t1": ["pass"] * 3, "t2": ["pass", "-", "pass"], "t3": ["-", "T", "-"],
+        "bawl-1219-000000": {"t1": ["pass"] * 3, "t2": ["pass", "-", "pass"], "t3": ["-", "T", "-"],
                             "t4": ["pass", "E", "pass"], "t5": ["E"] * 3, "s1": ["pass", "pass", "-"], "s2": ["-"] * 3},
         "mini-swe-agent-1219-000000": {"t1": ["pass"] * 3, "t2": ["-"] * 3, "t3": ["-"] * 3,
                                        "t4": ["pass"] * 3, "s1": ["-"] * 3, "s2": ["-"] * 3},
@@ -61,9 +61,9 @@ with tempfile.TemporaryDirectory() as tb:
         for t, marks in tasks.items():
             for i, m in enumerate(marks):
                 # Hub packages name tasks "org/name" in task.toml; the dataset still tells the benchmarks apart
-                # awl's checkout sits under a folder named tb21: the dataset name decides, not that folder
-                trial(jd, t, i, m, org=("terminal-bench" if t[0] == "t" else "datacurve") if job.startswith("awl") else None,
-                      root="/srv/tb21/awl/arena/results/tb")
+                # bawl's checkout sits under a folder named tb21: the dataset name decides, not that folder
+                trial(jd, t, i, m, org=("terminal-bench" if t[0] == "t" else "datacurve") if job.startswith("bawl") else None,
+                      root="/srv/tb21/bawl/arena/results/tb")
     # an old single-attempt TB 2.0 job sharing task names with TB 2.1, one from before Harbor wrote the dataset
     old = {"t1": "pass", "t2": "-", "o1": "pass", "t9": "old"}
     for t, m in old.items():
@@ -76,21 +76,21 @@ with tempfile.TemporaryDirectory() as tb:
     check("a cell counts every attempt", "2/3" in row, row)
     row = next((ln for ln in out.splitlines() if ln.startswith("t4 ")), "")
     check("an error is left out of a cell's attempts and named", "2/2 1E" in row, row)
-    line = next((ln for ln in out.splitlines() if ln.startswith("awl-1219")), "")
+    line = next((ln for ln in out.splitlines() if ln.startswith("bawl-1219")), "")
     check("the pass line counts all attempts, errors apart", "9/17 pass" in line and "1 timeouts" in line and "4 errors left out" in line, line)
     board = out.split("leaderboard does")[-1] if "leaderboard does" in out else ""
-    awl = next((ln for ln in board.splitlines() if ln.startswith("awl ")), "")
+    bawl = next((ln for ln in board.splitlines() if ln.startswith("bawl ")), "")
     # TB 2.1: (1 + 2/3 + 0 + 1) / 4 = 66.7%; DeepSWE: (2/3 + 0) / 2 = 33.3%; macro 50.0%
-    check("per-benchmark resolve rates and their macro average", "50.0%" in awl and "TB 2.1 66.7% (4 tasks)" in awl and "DeepSWE 33.3% (2 tasks)" in awl, awl)
+    check("per-benchmark resolve rates and their macro average", "50.0%" in bawl and "TB 2.1 66.7% (4 tasks)" in bawl and "DeepSWE 33.3% (2 tasks)" in bawl, bawl)
     check("org/ is dropped from task names", "\nt1 " in out and "terminal-bench/" not in out, out[:200])
     check("a task whose attempts all errored is named, not scored", "not scored: t5" in board, board)
     mini = next((ln for ln in board.splitlines() if ln.startswith("mini-swe-agent ")), "")
     check("the second run name is compared with the first, paired, over the shared tasks",
-          "vs awl:" in mini and "points" in mini and "over 6 shared tasks" in mini, mini)
+          "vs bawl:" in mini and "points" in mini and "over 6 shared tasks" in mini, mini)
     out2 = subprocess.run([sys.executable, os.path.join(HERE, "tb_report.py"), "--ref", "mini-swe-agent", *plan],
                           capture_output=True, text=True, env={**os.environ, "TB_RESULTS": tb}).stdout
-    awl2 = next((ln for ln in out2.split("leaderboard does")[-1].splitlines() if ln.startswith("awl ")), "")
-    check("--ref picks the run name to compare with", "vs mini-swe-agent:" in awl2, awl2)
+    bawl2 = next((ln for ln in out2.split("leaderboard does")[-1].splitlines() if ln.startswith("bawl ")), "")
+    check("--ref picks the run name to compare with", "vs mini-swe-agent:" in bawl2, bawl2)
 
     def run(*a):
         return subprocess.run([sys.executable, os.path.join(HERE, "tb_report.py"), *a], capture_output=True, text=True,

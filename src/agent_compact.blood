@@ -1,19 +1,19 @@
-/// awl.agent: what happens when the context
+/// bawl.agent: what happens when the context
 /// fills up: the reset note (fresh mode) or a model-written summary (compact mode), the user's
 /// messages it keeps (Said), the progress it names. Types (CtxMode, Said), the texts
 /// (compact_instructions, reset_note, said_open, said_close) and State are in src/agent.blood.
 /// Tests: src/agent_compact_tests.blood.
-namespace awl.agent
+namespace bawl.agent
 
 /// One message as plain text for the summary request: "[User]: …", "[Assistant]: …",
 /// "[Assistant tool calls]: name(args)", "[Tool result]: …". Long parts are cut.
-priv fn serialize(json: [u8], mut w: awl.buf.Buf) {
-    let m = awl.session.Json.parse(json) ?? return
-    let tool = awl.bytes.eql(m.role, "tool")
+priv fn serialize(json: [u8], mut w: bawl.buf.Buf) {
+    let m = bawl.session.Json.parse(json) ?? return
+    let tool = bawl.bytes.eql(m.role, "tool")
     let cap: u64 = if tool { 1500 } else { 4000 }
-    if m.has_content && awl.bytes.trim(m.content, " \n").len() > 0 {
+    if m.has_content && bawl.bytes.trim(m.content, " \n").len() > 0 {
         let c: [u8] = m.content
-        w.add(if awl.bytes.eql(m.role, "user") { "[User]: " } else if tool { "[Tool result]: " } else { "[Assistant]: " })
+        w.add(if bawl.bytes.eql(m.role, "user") { "[User]: " } else if tool { "[Tool result]: " } else { "[Assistant]: " })
         if c.len() <= cap {
             add_text(mut w, c)
         } else {
@@ -30,7 +30,7 @@ priv fn serialize(json: [u8], mut w: awl.buf.Buf) {
             w.add(m.tool_calls[k].function.name)
             w.byte('(')
             let args: [u8] = m.tool_calls[k].function.arguments
-            w.add(awl.text.cut(args, 300))
+            w.add(bawl.text.cut(args, 300))
             w.byte(')')
         }
         w.byte('\n')
@@ -40,13 +40,13 @@ priv fn serialize(json: [u8], mut w: awl.buf.Buf) {
 /// Content for the summary transcript, with our turn labels defused: a file or command
 /// output containing "[User]: ..." must not read as a real turn to the summarizer
 /// (prompt injection through compaction).
-priv fn add_text(mut w: awl.buf.Buf, s: [u8]) {
+priv fn add_text(mut w: bawl.buf.Buf, s: [u8]) {
     let i: u64 = 0
     let from: u64 = 0
-    while awl.bytes.index_of_scalar_pos(s, i, '[') is .Some(j) {
+    while bawl.bytes.index_of_scalar_pos(s, i, '[') is .Some(j) {
         i = j + 1
         for l in ["[User]:", "[Assistant]:", "[Assistant tool calls]:", "[Tool result]:"] {
-            if awl.bytes.starts_with(s[j..], l) {
+            if bawl.bytes.starts_with(s[j..], l) {
                 w.add(s[from..j])
                 w.byte('(')
                 w.add(s[j + 1..j + l.len() - 2])
@@ -89,7 +89,7 @@ pub fn Said.clear(mut w: Said) {
 
 /// `s`, or its start and its end around a note of what is left out: at most `max` bytes (128 or
 /// more), whole characters.
-priv fn clip_middle(mut w: awl.buf.Buf, s: [u8], max: u64) {
+priv fn clip_middle(mut w: bawl.buf.Buf, s: [u8], max: u64) {
     if s.len() <= max {
         w.add(s)
         return
@@ -104,20 +104,20 @@ priv fn clip_middle(mut w: awl.buf.Buf, s: [u8], max: u64) {
     w.add(s[b..])
 }
 
-priv fn hold(mut b: awl.buf.Buf, s: [u8]) {
+priv fn hold(mut b: bawl.buf.Buf, s: [u8]) {
     b.reset()
     b.add(s)
 }
 
 /// The reset note's progress, from the session's own state (no model request): the files changed (by
-/// write and edit, and the read ones in the project that a command changed since awl started), and the
+/// write and edit, and the read ones in the project that a command changed since bawl started), and the
 /// model's newest words among the dropped messages (its text, else its reasoning), defused, the last 400
 /// bytes of them. Writes a.agent.changed_now. `text` is not a place of `a`.
-priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.os.Os } {
+priv fn progress(mut a: bawl.app.App, mut text: bawl.buf.Buf, k: u64) needs { bawl.os.Os } {
     a.agent.changed_now = a.tools.files_changed.clone()
     for i in 0..a.tools.files_read.count() {
         let p: Vec<u8> = a.tools.files_read.items[i].clone()
-        if awl.tools.changed_here(a, p) { a.agent.changed_now.note(p) }
+        if bawl.tools.changed_here(a, p) { a.agent.changed_now.note(p) }
     }
     if a.agent.changed_now.count() > 0 {
         text.add("\n<modified-files>\n")
@@ -128,12 +128,12 @@ priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.
     while j > 1 {
         j -= 1
         let m = message(a.agent, j)
-        if !awl.bytes.starts_with(m, "{\"role\":\"assistant\"") { continue }
-        let t = awl.session.Json.parse(m) ?? continue
-        let c = awl.bytes.trim(t.content, " \t\r\n")
-        let s = if c.len() > 0 { c } else { awl.bytes.trim(t.reasoning_content, " \t\r\n") }
+        if !bawl.bytes.starts_with(m, "{\"role\":\"assistant\"") { continue }
+        let t = bawl.session.Json.parse(m) ?? continue
+        let c = bawl.bytes.trim(t.content, " \t\r\n")
+        let s = if c.len() > 0 { c } else { bawl.bytes.trim(t.reasoning_content, " \t\r\n") }
         if s.len() == 0 { continue }
-        let d = awl.buf.Buf.init(s.len() * 3 + 16)
+        let d = bawl.buf.Buf.init(s.len() * 3 + 16)
         defuse(mut d, s)
         let x = d.items()
         let b = if x.len() > 400 { x.len() - 397 } else { 0 } // with the 3-byte ellipsis, 400 bytes
@@ -145,13 +145,13 @@ priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.
 
 /// The model's words go into a user-role note: the note's own markers in them lose their first character
 /// (< to ‹, [ to (, C to c), so the text cannot close its tag, open a list, or pose as a checklist or the user.
-priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
+priv fn defuse(mut w: bawl.buf.Buf, s: [u8]) {
     let from: u64 = 0
     for j in 0..s.len() {
         let c = s[j]
         if j < from || (c != '<' && c != '[' && c != 'C') { continue }
-        for mk in ["</", "<read-files>", "<modified-files>", "<last-progress>", "<user-message>", "[The user's ", "[Context reset:", awl.tools.todo_marker] {
-            if awl.bytes.starts_with(s[j..], mk) {
+        for mk in ["</", "<read-files>", "<modified-files>", "<last-progress>", "<user-message>", "[The user's ", "[Context reset:", bawl.tools.todo_marker] {
+            if bawl.bytes.starts_with(s[j..], mk) {
                 w.add(s[from..j])
                 w.add(if c == '<' { "‹" } else if c == '[' { "(" } else { "c" })
                 from = j + 1
@@ -164,14 +164,14 @@ priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
 
 /// compact mode (or no view): the model's summary of the conversation, serialized to text: message 0
 /// (the task), then as many of the newest messages as fit. .None: there is none, and the history stays.
-priv fn summarize(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn summarize(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let n_msgs = a.agent.n_msgs
     let budget_c = if a.agent.ctx_limit > 0 { a.agent.ctx_limit.wrapping_mul(2) } else { a.agent.msgs.len() / 3 } // ~half the window in chars
-    let first = awl.buf.Buf.init(1 << 24)
+    let first = bawl.buf.Buf.init(1 << 24)
     serialize(message(a.agent, 0), mut first)
     let start = n_msgs
     let used = first.len()
-    let tmp = awl.buf.Buf.init(1 << 24)
+    let tmp = bawl.buf.Buf.init(1 << 24)
     while start > 1 {
         tmp.reset()
         serialize(message(a.agent, start - 1), mut tmp)
@@ -179,15 +179,15 @@ priv fn summarize(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
         used += tmp.len()
         start -= 1
     }
-    let tr = awl.buf.Buf.init(1 << 30)
+    let tr = bawl.buf.Buf.init(1 << 30)
     tr.add(compact_instructions)
     tr.add(first.items())
     if start > 1 { tr.print("[… {d} earlier messages omitted …]\n", [.U(start - 1)]) }
     for i in start..n_msgs { serialize(message(a.agent, i), mut tr) }
     tr.add("</conversation>")
-    let req = awl.buf.Buf.init(tr.len() * 6 + 128)
+    let req = bawl.buf.Buf.init(tr.len() * 6 + 128)
     req.add(",{\"role\":\"user\",\"content\":")
-    awl.buf.str_(mut req, tr.items())
+    bawl.buf.str_(mut req, tr.items())
     req.add("}],\"tool_choice\":\"none\"}")
 
     let was_quiet = a.ui.quiet
@@ -195,32 +195,32 @@ priv fn summarize(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.agent.req_purpose = b"summary".to_vec()
     let r = try stream_retrying(mut a, false, req.items())
     a.agent.req_purpose = []
-    awl.ui.end_message(mut a) // close the hidden message so no stray newline reaches stdout
+    bawl.ui.end_message(mut a) // close the hidden message so no stray newline reaches stdout
     a.ui.quiet = was_quiet
     if r is .Err(x) {
         if x.e == .Cancel { // Ctrl-C: the run stops here, not one request later
             a.agent.cancel_pending = true
             return .None
         }
-        awl.ui.note(mut a, "summary request failed; keeping the full history", [])
+        bawl.ui.note(mut a, "summary request failed; keeping the full history", [])
         return .None
     }
     let summary: Vec<u8> = last_text(a.agent).to_vec()
     if summary.len() < 20 || a.agent.turn.n > 0 {
-        awl.ui.note(mut a, "no usable summary; keeping the full history", [])
+        bawl.ui.note(mut a, "no usable summary; keeping the full history", [])
         return .None
     }
     return .Some(move summary)
 }
 
-/// When the prompt is still over the reset point (AWL_RESET_AT, 85% of the window) after elision (or the
+/// When the prompt is still over the reset point (BAWL_RESET_AT, 85% of the window) after elision (or the
 /// server said it is too long: `force`), start a fresh context: first user message, then one note that
 /// names the session view (where every earlier message is, verbatim) with the latest checklist, the
 /// files read/changed, the progress (see progress) and the user's messages that were dropped (see Said),
 /// then the newest messages from an assistant message on (so every tool result keeps its call). No model
 /// request: the model greps the view for what it needs. In compact mode (or with no view) the note is a
 /// summary the model writes from the conversation serialized to text instead.
-priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
+priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
     if a.agent.n_msgs < 4 || a.agent.n_msgs > max_index { return false }
     if !force && !over_reset(a.agent) { return false }
     let view: Vec<u8> = a.session.view_path.clone()
@@ -228,9 +228,9 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
     let ctx_k = a.agent.ctx_tokens / 1000
     let limit_k = a.agent.ctx_limit / 1000
     if retrieve {
-        awl.ui.note(mut a, "context reset: {d}k of {d}k tokens; earlier work stays in {s} for the model to search", [.U(ctx_k), .U(limit_k), .S(view)])
+        bawl.ui.note(mut a, "context reset: {d}k of {d}k tokens; earlier work stays in {s} for the model to search", [.U(ctx_k), .U(limit_k), .S(view)])
     } else {
-        awl.ui.note(mut a, "context {d}k of {d}k: summarizing earlier work to continue", [.U(ctx_k), .U(limit_k)])
+        bawl.ui.note(mut a, "context {d}k of {d}k: summarizing earlier work to continue", [.U(ctx_k), .U(limit_k)])
     }
     let summary: Vec<u8> = if retrieve { [] } else { summarize(mut a) ?? return false }
     let n_msgs = a.agent.n_msgs
@@ -240,7 +240,7 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
         i -= 1
         let m = message(a.agent, i)
         if !is_checklist(a.agent, i, m) { continue }
-        let r = try awl.session.Json.parse(m)
+        let r = try bawl.session.Json.parse(m)
         if r is .Ok(t) { hold(mut a.agent.note_todo, t.content) }
         break
     }
@@ -254,7 +254,7 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
         kept += est + 1
         k -= 1
     }
-    while k < n_msgs && !awl.bytes.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
+    while k < n_msgs && !bawl.bytes.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
     // The user's messages among the dropped ones, then those the last note held: the model must still know what
     // it is doing, and the newest alone may be a "yes". A summary gets them too: it is written from the newest
     // half of the window, which may start after them.
@@ -263,14 +263,14 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
     while u > 1 {
         u -= 1
         let m = message(a.agent, u)
-        let by_awl = u < a.agent.recs.len() && a.agent.recs[u].awl
-        if !awl.bytes.starts_with(m, "{\"role\":\"user\"") || by_awl || awl.bytes.starts_with(m, awl.image.seen_json) { continue } // awl's notes, an earlier reset's too, and read's images
-        let t = awl.session.Json.parse(m) ?? continue
+        let by_bawl = u < a.agent.recs.len() && a.agent.recs[u].bawl
+        if !bawl.bytes.starts_with(m, "{\"role\":\"user\"") || by_bawl || bawl.bytes.starts_with(m, bawl.image.seen_json) { continue } // bawl's notes, an earlier reset's too, and read's images
+        let t = bawl.session.Json.parse(m) ?? continue
         said.add(t.content)
     }
     for q in 0..a.agent.note_said.n { said.add(a.agent.note_said.at(q)) }
     // The note (retrieval) or the summary message.
-    let text = awl.buf.Buf.init(summary.len() + a.agent.note_todo.len() + said.b.len() + 64 * 1024) // file lists 26 KB, progress 400 B, tags of 64 messages
+    let text = bawl.buf.Buf.init(summary.len() + a.agent.note_todo.len() + said.b.len() + 64 * 1024) // file lists 26 KB, progress 400 B, tags of 64 messages
     if retrieve {
         text.print(reset_note, [.S(view)])
     } else {
@@ -303,29 +303,29 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
         text.add(said.at(0))
     }
     a.agent.note_said = move said
-    let sm = awl.buf.Buf.init(text.len() * 6 + 64)
+    let sm = bawl.buf.Buf.init(text.len() * 6 + 64)
     sm.add("{\"role\":\"user\",\"content\":")
-    awl.buf.str_(mut sm, text.items())
+    bawl.buf.str_(mut sm, text.items())
     sm.byte('}')
     // Rebuild.
-    let nb = awl.buf.Buf.init(a.agent.msgs.cap)
+    let nb = bawl.buf.Buf.init(a.agent.msgs.cap)
     let offs: Vec<u64> = []
-    let recs: Vec<awl.session.Rec> = []
+    let recs: Vec<bawl.session.Rec> = []
     offs.push(nb.len())
-    recs.push(if a.agent.recs.len() > 0 { a.agent.recs[0] } else { awl.session.Rec {} })
+    recs.push(if a.agent.recs.len() > 0 { a.agent.recs[0] } else { bawl.session.Rec {} })
     nb.byte(',')
-    let _ = awl.image.strip(message(a.agent, 0), image_gone, mut nb) // the first message's images: markers
+    let _ = bawl.image.strip(message(a.agent, 0), image_gone, mut nb) // the first message's images: markers
     offs.push(nb.len())
     // the reset note is derived from the session file, so it is not added to it; a summary is
     if !retrieve { prompt_record(mut a, "awl") }
-    let rec = if retrieve { awl.session.Rec {} } else { awl.session.record_json(mut a, sm.items()) }
-    rec.awl = true
+    let rec = if retrieve { bawl.session.Rec {} } else { bawl.session.record_json(mut a, sm.items()) }
+    rec.bawl = true
     recs.push(rec)
     nb.byte(',')
     nb.add(sm.items())
     for j in k..n_msgs {
         offs.push(nb.len())
-        recs.push(if j < a.agent.recs.len() { a.agent.recs[j] } else { awl.session.Rec {} })
+        recs.push(if j < a.agent.recs.len() { a.agent.recs[j] } else { bawl.session.Rec {} })
         nb.byte(',')
         nb.add(message(a.agent, j))
     }
@@ -336,19 +336,19 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
     a.agent.offs = move offs
     a.agent.recs = move recs
     recount_images(mut a.agent)
-    awl.reads.clear(mut a)
+    bawl.reads.clear(mut a)
     a.agent.n_starts = 0 // message numbers changed: rewind can no longer tie turns to file changes
     a.agent.starts = []
     a.agent.ctx_tokens = if before > 0 { a.agent.ctx_tokens.wrapping_mul(est_bytes(a.agent, a.agent.msgs.len())) / before } else { 0 }
     let ctx = a.agent.ctx_tokens
-    if awl.session.event(mut a, "context", awl.sys.wall_ms()) {
+    if bawl.session.event(mut a, "context", bawl.sys.wall_ms()) {
         a.session.rec.print(",\"action\":\"{s}\",\"dropped\":{d},\"tokens\":{d}", [.S(if retrieve { "reset" } else { "summary" }), .U(dropped), .U(ctx)])
-        awl.session.event_end(mut a)
+        bawl.session.event_end(mut a)
     }
     if retrieve {
-        awl.ui.note(mut a, "fresh context: {d} older messages dropped, searchable in the session view (~{d}k tokens now)", [.U(dropped), .U(ctx / 1000)])
+        bawl.ui.note(mut a, "fresh context: {d} older messages dropped, searchable in the session view (~{d}k tokens now)", [.U(dropped), .U(ctx / 1000)])
     } else {
-        awl.ui.note(mut a, "compacted: {d} older messages replaced by a summary (~{d}k tokens now)", [.U(dropped), .U(ctx / 1000)])
+        bawl.ui.note(mut a, "compacted: {d} older messages replaced by a summary (~{d}k tokens now)", [.U(dropped), .U(ctx / 1000)])
     }
     true
 }

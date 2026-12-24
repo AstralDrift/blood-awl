@@ -1,11 +1,11 @@
-/// awl.js: awl's JSON reader. Which texts are accepted and the error names are what every module
+/// bawl.js: bawl's JSON reader. Which texts are accepted and the error names are what every module
 /// relies on.
 ///
 /// It is a hand-written scanner, not Blood's `std.json.Cursor`. The cursor is lazy (it reads a
 /// field of a document that is broken further on), turns a lone surrogate into U+FFFD and has
 /// its own error type; this scanner validates every byte it passes, refuses `\ud800` alone and
 /// a low half alone (SyntaxError), refuses invalid UTF-8 inside strings, keeps `\u0000` as a NUL
-/// byte, and awl's messages depend on which of SyntaxError / UnexpectedEndOfInput /
+/// byte, and bawl's messages depend on which of SyntaxError / UnexpectedEndOfInput /
 /// UnexpectedToken / UnknownField / MissingField / DuplicateField came back.
 ///
 /// `Scanner` takes complete input only. The pieces of a string matter (`partial_string*`):
@@ -15,7 +15,7 @@
 /// by an intended change of behaviour.
 ///
 ///  - The scanner does not hold the text. Every call takes it (`sc.next(s)`), and tokens carry
-///    `awl.bytes.Span`s into it, not slices: a view returned by a method of a `mut` scanner would
+///    `bawl.bytes.Span`s into it, not slices: a view returned by a method of a `mut` scanner would
 ///    freeze the scanner. `s` must be the same text at each call.
 ///  - `true`, `false`, `null` are `true_`, `false_`, `null_` (keywords).
 ///  - `partial_string_escaped(Esc)` has its length in `Esc.n`.
@@ -26,33 +26,33 @@
 ///    what a parse as f128 would make of `12.0` / `1e2` with decimal arithmetic, f128's rounding
 ///    included, and makes no float. Two limits: a hex float in a JSON STRING (`"0x10.0"`, `"0xe"`)
 ///    is InvalidCharacter; and a number between 10^-4966 and 10^-4965 is compared with 2^-16495
-///    by its first 60 digits only. awl's own integers go through awl.jint and never reach this.
-///  - `skip_value` asked to skip a `}` or `]` fails with SyntaxError: awl's own loops reach it
+///    by its first 60 digits only. bawl's own integers go through bawl.jint and never reach this.
+///  - `skip_value` asked to skip a `}` or `]` fails with SyntaxError: bawl's own loops reach it
 ///    on `[1}` (mcp's `J.item`, llm's `Says`).
-///  - No float is parsed or written (awl.jint exists to avoid it).
+///  - No float is parsed or written (bawl.jint exists to avoid it).
 ///
 /// How a typed parse is written, here of the fields path (a string), offset (an optional
 /// integer) and all (a bool), ignoring unknown fields:
 ///
-///     let sc = awl.js.Scanner.init_complete_input()
+///     let sc = bawl.js.Scanner.init_complete_input()
 ///     let key: Vec<u8> = []
 ///     let seen: u64 = 0
 ///     let path: Vec<u8> = []; let offset: Option<u64> = .None; let all = false
-///     awl.js.object_begin(mut sc, args)?
-///     while awl.js.next_field(mut sc, args, mut key)? {
-///         if key.eq(b"path") { awl.js.once(mut seen, 0)?; path = awl.jint.Str.json_parse(mut sc, args)?.v }
+///     bawl.js.object_begin(mut sc, args)?
+///     while bawl.js.next_field(mut sc, args, mut key)? {
+///         if key.eq(b"path") { bawl.js.once(mut seen, 0)?; path = bawl.jint.Str.json_parse(mut sc, args)?.v }
 ///         else if key.eq(b"offset") {
-///             awl.js.once(mut seen, 1)?
-///             offset = if awl.js.parse_null(mut sc, args)? { .None } else { .Some(awl.jint.Int.json_parse(mut sc, args, std.u64.MAX)?.v) }
-///         } else if key.eq(b"all") { awl.js.once(mut seen, 2)?; all = awl.js.parse_bool(mut sc, args)? }
+///             bawl.js.once(mut seen, 1)?
+///             offset = if bawl.js.parse_null(mut sc, args)? { .None } else { .Some(bawl.jint.Int.json_parse(mut sc, args, std.u64.MAX)?.v) }
+///         } else if key.eq(b"all") { bawl.js.once(mut seen, 2)?; all = bawl.js.parse_bool(mut sc, args)? }
 ///         else { sc.skip_value(args)? }                       // ignore_unknown_fields; else: fail UnknownField
 ///     }
-///     if seen & 1 == 0 { fail awl.err.Err { e: .MissingField } }  // a field with no default
-///     awl.js.end_of_document(mut sc, args)?                       // nothing may follow
+///     if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } }  // a field with no default
+///     bawl.js.end_of_document(mut sc, args)?                       // nothing may follow
 ///
 /// The order matters: a duplicate is refused before its value is read, a missing field is
 /// found when the object closes, text after the value is refused last.
-namespace awl.js
+namespace bawl.js
 
 // ---- tokens ---------------------------------------------------------------------------------------
 
@@ -89,13 +89,13 @@ pub enum Token {
     false_
     null_
     /// A whole number, as written.
-    number(awl.bytes.Span)
+    number(bawl.bytes.Span)
     /// `next_alloc_max` only: the number's text is in its `val`. (Never made for complete input.)
     allocated_number
     /// The last piece of a string (all of it when no piece came before): no escapes in it.
-    string(awl.bytes.Span)
+    string(bawl.bytes.Span)
     /// A piece of a string up to an escape.
-    partial_string(awl.bytes.Span)
+    partial_string(bawl.bytes.Span)
     /// One escape, decoded.
     partial_string_escaped(Esc)
     /// `next_alloc_max` only: the string had escapes and its decoded text is in `val`.
@@ -162,9 +162,9 @@ priv const ARRAY_MODE: u8 = 1
 /// What `next_alloc` allows a decoded value.
 pub const default_max_value_len: u64 = 4 * 1024 * 1024
 
-priv fn syntax() -> awl.err.Err { awl.err.Err { e: .SyntaxError } }
-priv fn ended() -> awl.err.Err { awl.err.Err { e: .UnexpectedEndOfInput } }
-priv fn unexpected() -> awl.err.Err { awl.err.Err { e: .UnexpectedToken } }
+priv fn syntax() -> bawl.err.Err { bawl.err.Err { e: .SyntaxError } }
+priv fn ended() -> bawl.err.Err { bawl.err.Err { e: .UnexpectedEndOfInput } }
+priv fn unexpected() -> bawl.err.Err { bawl.err.Err { e: .UnexpectedToken } }
 
 // ---- the scanner ----------------------------------------------------------------------------------
 
@@ -209,7 +209,7 @@ priv fn stack_pop(mut sc: Scanner) -> u8 {
 /// The depth of `{}` or `[]` nesting at the current position.
 pub fn Scanner.stack_height(sc: Scanner) -> u64 { sc.bit_len }
 
-priv fn expect_byte(sc: Scanner, s: [u8]) -> u8 fails { awl.err.Err } {
+priv fn expect_byte(sc: Scanner, s: [u8]) -> u8 fails { bawl.err.Err } {
     if sc.cursor < s.len() { return s[sc.cursor] }
     fail ended()
 }
@@ -221,12 +221,12 @@ priv fn skip_whitespace(mut sc: Scanner, s: [u8]) {
     }
 }
 
-priv fn skip_whitespace_expect_byte(mut sc: Scanner, s: [u8]) -> u8 fails { awl.err.Err } {
+priv fn skip_whitespace_expect_byte(mut sc: Scanner, s: [u8]) -> u8 fails { bawl.err.Err } {
     skip_whitespace(mut sc, s)
     expect_byte(sc, s)?
 }
 
-priv fn skip_whitespace_check_end(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
+priv fn skip_whitespace_check_end(mut sc: Scanner, s: [u8]) -> bool fails { bawl.err.Err } {
     skip_whitespace(mut sc, s)
     if sc.cursor >= s.len() {
         if sc.bit_len == 0 { return true }
@@ -236,13 +236,13 @@ priv fn skip_whitespace_check_end(mut sc: Scanner, s: [u8]) -> bool fails { awl.
     false
 }
 
-priv fn take_value_slice(mut sc: Scanner) -> awl.bytes.Span {
-    let r = awl.bytes.Span { a: sc.value_start, b: sc.cursor }
+priv fn take_value_slice(mut sc: Scanner) -> bawl.bytes.Span {
+    let r = bawl.bytes.Span { a: sc.value_start, b: sc.cursor }
     sc.value_start = sc.cursor
     r
 }
 
-priv fn end_of_buffer_in_number(mut sc: Scanner, allow_end: bool) -> Option<Token> fails { awl.err.Err } {
+priv fn end_of_buffer_in_number(mut sc: Scanner, allow_end: bool) -> Option<Token> fails { bawl.err.Err } {
     let slice = take_value_slice(mut sc)
     if !allow_end { fail ended() }
     sc.state = .post_value
@@ -284,7 +284,7 @@ priv fn partial_string_codepoint(cp: u32) -> Token {
 }
 
 /// One byte of a literal (`true`, `false`, `null`): on to `then`.
-priv fn literal(mut sc: Scanner, s: [u8], want: u8, then: State) -> Option<Token> fails { awl.err.Err } {
+priv fn literal(mut sc: Scanner, s: [u8], want: u8, then: State) -> Option<Token> fails { bawl.err.Err } {
     if expect_byte(sc, s)? != want { fail syntax() }
     sc.cursor += 1
     sc.state = then
@@ -292,7 +292,7 @@ priv fn literal(mut sc: Scanner, s: [u8], want: u8, then: State) -> Option<Token
 }
 
 /// One hex digit of `\uXXXX` into code unit `unit`, shifted; on to `then`.
-priv fn hex_digit(mut sc: Scanner, s: [u8], unit: u64, shift: u16, then: State) -> Option<Token> fails { awl.err.Err } {
+priv fn hex_digit(mut sc: Scanner, s: [u8], unit: u64, shift: u16, then: State) -> Option<Token> fails { bawl.err.Err } {
     if sc.cursor >= s.len() { fail ended() }
     let v = hex_value(s[sc.cursor]) ?? fail syntax()
     if shift == 12 { sc.utf16_code_units[unit] = v << 12 } else { sc.utf16_code_units[unit] = sc.utf16_code_units[unit] | (v << shift) }
@@ -302,7 +302,7 @@ priv fn hex_digit(mut sc: Scanner, s: [u8], unit: u64, shift: u16, then: State) 
 }
 
 /// One continuation byte of a UTF-8 sequence, which must lie in lo..=hi; on to `then`.
-priv fn utf8_byte(mut sc: Scanner, s: [u8], lo: u8, hi: u8, then: State) -> Option<Token> fails { awl.err.Err } {
+priv fn utf8_byte(mut sc: Scanner, s: [u8], lo: u8, hi: u8, then: State) -> Option<Token> fails { bawl.err.Err } {
     if sc.cursor >= s.len() { fail ended() }
     let c = s[sc.cursor]
     if c < lo || c > hi { fail syntax() } // Invalid UTF-8.
@@ -321,7 +321,7 @@ priv fn string_begin(mut sc: Scanner, key: bool) -> Option<Token> {
 }
 
 /// One turn of the state loop: `.Some(token)` where there is one, `.None` to go round again.
-priv fn step(mut sc: Scanner, s: [u8]) -> Option<Token> fails { awl.err.Err } {
+priv fn step(mut sc: Scanner, s: [u8]) -> Option<Token> fails { bawl.err.Err } {
     match sc.state {
         .value => {
             let c = skip_whitespace_expect_byte(mut sc, s)?
@@ -719,7 +719,7 @@ priv fn step(mut sc: Scanner, s: [u8]) -> Option<Token> fails { awl.err.Err } {
 }
 
 /// The next token of `s`; a string comes in pieces (see `Token`).
-pub fn Scanner.next(mut sc: Scanner, s: [u8]) -> Token fails { awl.err.Err } {
+pub fn Scanner.next(mut sc: Scanner, s: [u8]) -> Token fails { bawl.err.Err } {
     loop {
         if step(mut sc, s)? is .Some(t) { return t }
     }
@@ -727,7 +727,7 @@ pub fn Scanner.next(mut sc: Scanner, s: [u8]) -> Token fails { awl.err.Err } {
 
 /// Seeks ahead until the first byte of the next token says
 /// what it will be. Idempotent; moves only past commas, colons and white space.
-pub fn Scanner.peek_next_token_type(mut sc: Scanner, s: [u8]) -> TokenType fails { awl.err.Err } {
+pub fn Scanner.peek_next_token_type(mut sc: Scanner, s: [u8]) -> TokenType fails { bawl.err.Err } {
     loop {
         match sc.state {
             .value => {
@@ -795,8 +795,8 @@ pub fn Scanner.peek_next_token_type(mut sc: Scanner, s: [u8]) -> TokenType fails
     }
 }
 
-priv fn append_slice(mut list: Vec<u8>, buf: [u8], max_value_len: u64) fails { awl.err.Err } {
-    if list.len() + buf.len() > max_value_len { fail awl.err.Err { e: .ValueTooLong } }
+priv fn append_slice(mut list: Vec<u8>, buf: [u8], max_value_len: u64) fails { bawl.err.Err } {
+    if list.len() + buf.len() > max_value_len { fail bawl.err.Err { e: .ValueTooLong } }
     for c in buf { list.push(c) }
 }
 
@@ -804,7 +804,7 @@ priv fn append_slice(mut list: Vec<u8>, buf: [u8], max_value_len: u64) fails { a
 /// (the next token must be one: ask `peek_next_token_type` first). `.Some(span)`: the value is
 /// that part of `s` as it stands, and `value_list` was not touched. `.None`: the value, escapes
 /// undone, was appended to `value_list`.
-pub fn Scanner.alloc_next_into_array_list_max(mut sc: Scanner, s: [u8], mut value_list: Vec<u8>, max_value_len: u64) -> Option<awl.bytes.Span> fails { awl.err.Err } {
+pub fn Scanner.alloc_next_into_array_list_max(mut sc: Scanner, s: [u8], mut value_list: Vec<u8>, max_value_len: u64) -> Option<bawl.bytes.Span> fails { bawl.err.Err } {
     loop {
         let token = sc.next(s)?
         match token {
@@ -833,7 +833,7 @@ pub fn Scanner.alloc_next_into_array_list_max(mut sc: Scanner, s: [u8], mut valu
 /// a string in one piece: `.number(span)` / `.string(span)` when it is a plain part of `s`
 /// (and `val` is left empty), `.allocated_number` / `.allocated_string` when its text had to be
 /// built, in `val` (emptied first). `text(s, tok, val)` reads either.
-pub fn Scanner.next_alloc_max(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max_value_len: u64) -> Token fails { awl.err.Err } {
+pub fn Scanner.next_alloc_max(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max_value_len: u64) -> Token fails { bawl.err.Err } {
     let token_type = sc.peek_next_token_type(s)?
     if token_type == .number || token_type == .string {
         val.truncate(0)
@@ -849,7 +849,7 @@ pub fn Scanner.next_alloc_max(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max_va
 }
 
 /// `next_alloc_max` with `default_max_value_len`.
-pub fn Scanner.next_alloc(mut sc: Scanner, s: [u8], mut val: Vec<u8>) -> Token fails { awl.err.Err } {
+pub fn Scanner.next_alloc(mut sc: Scanner, s: [u8], mut val: Vec<u8>) -> Token fails { bawl.err.Err } {
     sc.next_alloc_max(s, mut val, default_max_value_len)?
 }
 
@@ -865,7 +865,7 @@ pub fn text(s: [u8], tok: Token, val: [u8]) -> [u8] {
 
 /// Skips one whole value: an object or array to its end, a number or
 /// string in all its pieces, a literal. The next token must not be `}`, `]` or the end.
-pub fn Scanner.skip_value(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
+pub fn Scanner.skip_value(mut sc: Scanner, s: [u8]) fails { bawl.err.Err } {
     match sc.peek_next_token_type(s)? {
         .object_begin | .array_begin => sc.skip_until_stack_height(s, sc.stack_height())?,
         .number | .string => {
@@ -880,7 +880,7 @@ pub fn Scanner.skip_value(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
         .true_ | .false_ | .null_ => {
             let _ = sc.next(s)?
         },
-        // Attempt to skip a non-value token: awl's J.item and Says reach this on `[1}` (peek says
+        // Attempt to skip a non-value token: bawl's J.item and Says reach this on `[1}` (peek says
         // `}` where they only look for `]`). It is the SyntaxError the next `next` would give;
         // skipping at the end of the text stays a bug.
         .object_end | .array_end => fail syntax(),
@@ -890,7 +890,7 @@ pub fn Scanner.skip_value(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
 
 /// Skips tokens until a `}` or `]` leaves the nesting at
 /// `terminal_stack_height`.
-pub fn Scanner.skip_until_stack_height(mut sc: Scanner, s: [u8], terminal_stack_height: u64) fails { awl.err.Err } {
+pub fn Scanner.skip_until_stack_height(mut sc: Scanner, s: [u8], terminal_stack_height: u64) fails { bawl.err.Err } {
     loop {
         match sc.next(s)? {
             .object_end | .array_end => {
@@ -916,7 +916,7 @@ pub fn validate(s: [u8]) -> bool {
 // ---- the typed parser's steps ------------------------------------------------------------------
 
 /// innerParse(bool): `true` or `false`; anything else is UnexpectedToken.
-pub fn parse_bool(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
+pub fn parse_bool(mut sc: Scanner, s: [u8]) -> bool fails { bawl.err.Err } {
     match sc.next(s)? {
         .true_ => true,
         .false_ => false,
@@ -926,7 +926,7 @@ pub fn parse_bool(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
 
 /// The first half of innerParse(?T): when the next value is `null` it is taken and the answer
 /// is true (the field is null); otherwise nothing is taken and the caller parses a T.
-pub fn parse_null(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
+pub fn parse_null(mut sc: Scanner, s: [u8]) -> bool fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? != .null_ { return false }
     let _ = sc.next(s)?
     true
@@ -934,14 +934,14 @@ pub fn parse_null(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
 
 /// innerParse(struct), its opening: `if (.object_begin != try source.next()) return
 /// error.UnexpectedToken`.
-pub fn object_begin(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
+pub fn object_begin(mut sc: Scanner, s: [u8]) fails { bawl.err.Err } {
     if sc.next(s)? != .object_begin { fail unexpected() }
 }
 
 /// innerParse(struct), one turn of its loop: the next field's name into `name` (escapes
 /// undone) and true, or false at the `}` (which is taken). The caller then reads or skips the
 /// value. A known field met twice is DuplicateField (`once`), before its value is read.
-pub fn next_field(mut sc: Scanner, s: [u8], mut name: Vec<u8>) -> bool fails { awl.err.Err } {
+pub fn next_field(mut sc: Scanner, s: [u8], mut name: Vec<u8>) -> bool fails { bawl.err.Err } {
     let tok = sc.next_alloc_max(s, mut name, s.len())?
     match tok {
         .string(r) => {
@@ -957,22 +957,22 @@ pub fn next_field(mut sc: Scanner, s: [u8], mut name: Vec<u8>) -> bool fails { a
 
 /// The fields seen in an object, one bit a field (at most 64): DuplicateField when
 /// field `i` was met before.
-pub fn once(mut seen: u64, i: u64) fails { awl.err.Err } {
+pub fn once(mut seen: u64, i: u64) fails { bawl.err.Err } {
     let m: u64 = 1u64 << i.to_u8()
-    if seen & m != 0 { fail awl.err.Err { e: .DuplicateField } }
+    if seen & m != 0 { fail bawl.err.Err { e: .DuplicateField } }
     seen = seen | m
 }
 
 /// The opening of a list: an array must begin (`[` is taken), else UnexpectedToken.
 /// (A list of bytes may also be a string: `parse_string`.)
-pub fn array_begin(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
+pub fn array_begin(mut sc: Scanner, s: [u8]) fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? != .array_begin { fail unexpected() }
     let _ = sc.next(s)?
 }
 
 /// One turn over a list: true when an item follows (the caller parses
 /// it), false at the `]` (which is taken).
-pub fn array_next(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
+pub fn array_next(mut sc: Scanner, s: [u8]) -> bool fails { bawl.err.Err } {
     if sc.peek_next_token_type(s)? == .array_end {
         let _ = sc.next(s)?
         return false
@@ -981,14 +981,14 @@ pub fn array_next(mut sc: Scanner, s: [u8]) -> bool fails { awl.err.Err } {
 }
 
 /// parseFromTokenSourceLeaky's last step: after the value only white space may follow.
-pub fn end_of_document(mut sc: Scanner, s: [u8]) fails { awl.err.Err } {
+pub fn end_of_document(mut sc: Scanner, s: [u8]) fails { bawl.err.Err } {
     let tok = sc.next(s)?
     assert tok == .end_of_document
 }
 
-/// A string read as plain bytes (not awl.jint.Str): a JSON string, or an
-/// array of numbers 0..255, one a byte. awl reads one in awl.summary and in tests.
-pub fn parse_string(mut sc: Scanner, s: [u8]) -> Vec<u8> fails { awl.err.Err } {
+/// A string read as plain bytes (not bawl.jint.Str): a JSON string, or an
+/// array of numbers 0..255, one a byte. bawl reads one in bawl.summary and in tests.
+pub fn parse_string(mut sc: Scanner, s: [u8]) -> Vec<u8> fails { bawl.err.Err } {
     let out: Vec<u8> = []
     match sc.peek_next_token_type(s)? {
         .array_begin => {
@@ -1008,7 +1008,7 @@ pub fn parse_string(mut sc: Scanner, s: [u8]) -> Vec<u8> fails { awl.err.Err } {
 
 /// innerParse(uN) for an unsigned integer of at most `max`: a number or a string token, read
 /// by `slice_to_int`. `val` is scratch.
-pub fn parse_int(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max: u64) -> u64 fails { awl.err.Err } {
+pub fn parse_int(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max: u64) -> u64 fails { bawl.err.Err } {
     let tok = sc.next_alloc_max(s, mut val, s.len())?
     match tok {
         .number(_) | .allocated_number | .string(_) | .allocated_string => slice_to_int(text(s, tok, val), max)?,
@@ -1018,8 +1018,8 @@ pub fn parse_int(mut sc: Scanner, s: [u8], mut val: Vec<u8>, max: u64) -> u64 fa
 
 /// Whether a number is written like an integer.
 pub fn is_number_formatted_like_an_integer(value: [u8]) -> bool {
-    if awl.bytes.eql(value, "-0") { return false }
-    awl.bytes.index_of_any(value, ".eE").is_none()
+    if bawl.bytes.eql(value, "-0") { return false }
+    bawl.bytes.index_of_any(value, ".eE").is_none()
 }
 
 /// The text of a number as a uN: a plain integer by `parse_uint`; anything else is what
@@ -1027,20 +1027,20 @@ pub fn is_number_formatted_like_an_integer(value: [u8]) -> bool {
 /// 0..max (Overflow). No float is made here: the text is read as an exact decimal, and "whole
 /// as an f128" is decided by comparing its fraction with half the gap between f128 values at
 /// that size (2^-m, as decimal digits). See the file header for the two limits.
-pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
-    if is_number_formatted_like_an_integer(slice) { return awl.bytes.parse_uint(slice, 10, max)? }
+pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { bawl.err.Err } {
+    if is_number_formatted_like_an_integer(slice) { return bawl.bytes.parse_uint(slice, 10, max)? }
     let i: u64 = 0
     let neg = slice[0] == '-'
     if slice[0] == '-' || slice[0] == '+' { i = 1 }
-    if i == slice.len() { fail awl.err.Err { e: .InvalidCharacter } }
+    if i == slice.len() { fail bawl.err.Err { e: .InvalidCharacter } }
     let body = slice[i..]
-    if !valid_underscores(body) { fail awl.err.Err { e: .InvalidCharacter } }
+    if !valid_underscores(body) { fail bawl.err.Err { e: .InvalidCharacter } }
     // digits [. digits] [(e|E) [+-] digits], '_' between digits skipped
     let all: Vec<u8> = [] // every digit's value, the integer part then the fraction
     let j = scan_digits(body, 0, mut all)
     let int_len = all.len()
     if j < body.len() && body[j] == '.' { j = scan_digits(body, j + 1, mut all) }
-    if all.len() == 0 { fail awl.err.Err { e: .InvalidCharacter } }
+    if all.len() == 0 { fail bawl.err.Err { e: .InvalidCharacter } }
     let exp: i64 = 0
     if j < body.len() && (body[j] | 0x20) == 'e' {
         j += 1
@@ -1049,21 +1049,21 @@ pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
             eneg = body[j] == '-'
             j += 1
         }
-        if !(j < body.len() && is_digit(body[j])) { fail awl.err.Err { e: .InvalidCharacter } }
+        if !(j < body.len() && is_digit(body[j])) { fail bawl.err.Err { e: .InvalidCharacter } }
         while j < body.len() && (is_digit(body[j]) || body[j] == '_') {
             if body[j] != '_' && exp < 0x10000000 { exp = exp * 10 + (body[j] - '0').to_i64() }
             j += 1
         }
         if eneg { exp = 0 - exp }
     }
-    if j != body.len() { fail awl.err.Err { e: .InvalidCharacter } }
+    if j != body.len() { fail bawl.err.Err { e: .InvalidCharacter } }
 
     let first: u64 = 0
     while first < all.len() && all[first] == 0 { first += 1 }
     if first == all.len() { return 0 } // 0.0, -0, 0e9
     // the value v is in [10^(e10-1), 10^e10)
     let e10: i64 = int_len.to_i64() - first.to_i64() + exp
-    if e10 > 40 { fail awl.err.Err { e: .Overflow } } // past 2^113 every f128 is whole (or it is inf)
+    if e10 > 40 { fail bawl.err.Err { e: .Overflow } } // past 2^113 every f128 is whole (or it is inf)
     if e10 < -4965 { return 0 } // below 10^-4966 it rounds to (-)0.0
     if e10 == -4965 {
         // [10^-4966, 10^-4965): 0.0 up to 2^-16495 (half the smallest f128), else a fraction
@@ -1072,7 +1072,7 @@ pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
             if d < HALF_MIN_F128[n] - '0' { return 0 }
             if d > HALF_MIN_F128[n] - '0' { break }
         }
-        fail awl.err.Err { e: .InvalidNumber }
+        fail bawl.err.Err { e: .InvalidNumber }
     }
     // v = k + 0.f
     let k: Vec<u8> = []
@@ -1092,7 +1092,7 @@ pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
     while f.len() > 0 && f[f.len() - 1] == 0 { f.truncate(f.len() - 1) }
     if f.len() > 0 {
         let bits = bit_len(k)
-        if bits >= 113 { fail awl.err.Err { e: .Overflow } } // from 2^112 on the gap is 1: whole, and too big
+        if bits >= 113 { fail bawl.err.Err { e: .Overflow } } // from 2^112 on the gap is 1: whole, and too big
         let half_gap = pow2_neg(114 - bits)
         if bits > 0 && frac_cmp(f, half_gap) <= 0 {
             // rounds down to k (a tie goes to the even one, and k is)
@@ -1100,7 +1100,7 @@ pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
             // 1 - 0.f
             for n in 0..f.len() { f[n] = 9 - f[n] }
             f[f.len() - 1] += 1
-            if frac_cmp(f, half_gap) > 0 { fail awl.err.Err { e: .InvalidNumber } }
+            if frac_cmp(f, half_gap) > 0 { fail bawl.err.Err { e: .InvalidNumber } }
             // rounds up to k + 1
             let n = k.len()
             let carry = true
@@ -1119,13 +1119,13 @@ pub fn slice_to_int(slice: [u8], max: u64) -> u64 fails { awl.err.Err } {
         }
     }
     if k.len() == 0 { return 0 } // -0.0 too
-    if neg || k.len() > 20 { fail awl.err.Err { e: .Overflow } }
+    if neg || k.len() > 20 { fail bawl.err.Err { e: .Overflow } }
     let v: u64 = 0
     for d in k {
-        if v > (std.u64.MAX - d.to_u64()) / 10 { fail awl.err.Err { e: .Overflow } }
+        if v > (std.u64.MAX - d.to_u64()) / 10 { fail bawl.err.Err { e: .Overflow } }
         v = v * 10 + d.to_u64()
     }
-    if v > max { fail awl.err.Err { e: .Overflow } }
+    if v > max { fail bawl.err.Err { e: .Overflow } }
     v
 }
 
@@ -1221,7 +1221,7 @@ pub struct J {
 /// One entry of an object: its key, escapes undone, and where its value's text is.
 pub struct Entry {
     pub k: Vec<u8>
-    pub v: awl.bytes.Span
+    pub v: bawl.bytes.Span
 }
 
 /// `text` as an object (or, `array`, an array); `.None` when it is not one.
@@ -1246,19 +1246,19 @@ pub fn J.entry(mut j: J, text: [u8]) -> Option<Entry> {
 }
 
 /// The next item as text; `.None` at the end.
-pub fn J.item(mut j: J, text: [u8]) -> Option<awl.bytes.Span> {
+pub fn J.item(mut j: J, text: [u8]) -> Option<bawl.bytes.Span> {
     if (j.sc.peek_next_token_type(text) ?? return .None) == .array_end { return .None }
     j.value(text)
 }
 
-priv fn J.value(mut j: J, text: [u8]) -> Option<awl.bytes.Span> {
+priv fn J.value(mut j: J, text: [u8]) -> Option<bawl.bytes.Span> {
     let at = j.sc.cursor
     j.sc.skip_value(text) ?? return .None
     let a = at
     let b = j.sc.cursor
-    while a < b && awl.bytes.contains_byte(" \t\r\n:,", text[a]) { a += 1 }
-    while b > a && awl.bytes.contains_byte(" \t\r\n:,", text[b - 1]) { b -= 1 }
-    .Some(awl.bytes.Span { a, b })
+    while a < b && bawl.bytes.contains_byte(" \t\r\n:,", text[a]) { a += 1 }
+    while b > a && bawl.bytes.contains_byte(" \t\r\n:,", text[b - 1]) { b -= 1 }
+    .Some(bawl.bytes.Span { a, b })
 }
 
 /// The value of `key` in object `obj`, as text (the first such key).
@@ -1266,7 +1266,7 @@ priv fn J.value(mut j: J, text: [u8]) -> Option<awl.bytes.Span> {
 pub fn get(obj: [u8], key: [u8]) -> Option<[u8]> {
     let j = J.open(obj, false) ?? return .None
     while j.entry(obj) is .Some(e) {
-        if awl.bytes.eql(e.k, key) { return .Some(obj[e.v.a..e.v.b]) }
+        if bawl.bytes.eql(e.k, key) { return .Some(obj[e.v.a..e.v.b]) }
     }
     return .None
 }

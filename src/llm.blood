@@ -1,19 +1,19 @@
-/// awl.llm: OpenAI-compatible chat streaming: SSE events -> content, reasoning, tool calls.
+/// bawl.llm: OpenAI-compatible chat streaming: SSE events -> content, reasoning, tool calls.
 ///
-/// Two parts, both `namespace awl.llm`:
+/// Two parts, both `namespace bawl.llm`:
 ///   src/llm.blood       types, said, the kept connection, stream, event, the repeat guards,
 ///                       looping
 ///   src/llm_text.blood  the model listing, a tool call written as text, quota_gone, hint_ms
 ///
 /// In `State`: `detail` holds at most detail_cap bytes and `kept_host` at most 256; `key` is a
 /// copy of cfg.key.
-namespace awl.llm
+namespace bawl.llm
 
 pub struct State {
-    /// AWL_THINK_MAX (tokens, kept as bytes at ~4 per token): stop a reply whose thinking runs
+    /// BAWL_THINK_MAX (tokens, kept as bytes at ~4 per token): stop a reply whose thinking runs
     /// past this before it acts. 0 = off.
     pub think_max: u64 = 0
-    /// AWL_REPEAT (on unless "off"): stop a reply whose reasoning, text or call arguments are
+    /// BAWL_REPEAT (on unless "off"): stop a reply whose reasoning, text or call arguments are
     /// stuck repeating (looping()).
     pub repeat_on: bool = true
     /// Status/error detail for the last failure (for messages); at most detail_cap bytes.
@@ -48,11 +48,11 @@ pub fn new_state() -> State { State { detail: [], key: [], kept_host: [] } }
 pub const detail_cap: u64 = 512
 
 pub struct Cfg {
-    pub url: awl.http.Url
+    pub url: bawl.http.Url
     pub key: Option<Vec<u8>> = .None
     pub model: Vec<u8>
 }
-pub fn Cfg.init(move url: awl.http.Url) -> Cfg { Cfg { url: move url, model: [] } }
+pub fn Cfg.init(move url: bawl.http.Url) -> Cfg { Cfg { url: move url, model: [] } }
 
 /// The longest id or name kept. A longer one fails the reply (it was cut silently at the buffer's end).
 pub const max_id: u64 = 1 << 20
@@ -60,11 +60,11 @@ pub const max_calls: u64 = 16
 
 /// A tool call's id or name, whole up to max_id bytes.
 pub struct Small {
-    pub m: awl.buf.Buf
+    pub m: bawl.buf.Buf
     /// m.len(), for the callers that read it as a field.
     pub n: u64 = 0
 }
-pub fn Small.init() -> Small { Small { m: awl.buf.Buf.init(max_id) } }
+pub fn Small.init() -> Small { Small { m: bawl.buf.Buf.init(max_id) } }
 pub fn Small.get(s: Small) -> [u8] { s.m.items() }
 /// False, and nothing added, when it would pass max_id.
 pub fn Small.add(mut s: Small, x: [u8]) -> bool {
@@ -81,15 +81,15 @@ pub fn Small.clear(mut s: Small) {
 pub struct Call {
     pub id: Small
     pub name: Small
-    pub args: awl.buf.Buf
+    pub args: bawl.buf.Buf
     /// The arguments' length at their next look (stuck_call).
     pub rep_next: u64 = 0
     /// Gemini's thought signature (tool_calls[i].extra_content.google.thought_signature): sent
     /// back with the call exactly as it came, or the next request is refused (400).
-    pub sig: awl.buf.Buf
+    pub sig: bawl.buf.Buf
 }
 pub fn Call.init() -> Call {
-    Call { id: Small.init(), name: Small.init(), args: awl.buf.Buf.init(32 << 20), sig: awl.buf.Buf.init(1 << 20) }
+    Call { id: Small.init(), name: Small.init(), args: bawl.buf.Buf.init(32 << 20), sig: bawl.buf.Buf.init(1 << 20) }
 }
 
 @derive(Copy, Eq)
@@ -104,9 +104,9 @@ pub fn Where.tag_name(w: Where) -> str {
 }
 
 pub struct Turn {
-    pub content: awl.buf.Buf
-    /// Sent back with the turn (AWL_KEEP_REASONING).
-    pub reasoning: awl.buf.Buf
+    pub content: bawl.buf.Buf
+    /// Sent back with the turn (BAWL_KEEP_REASONING).
+    pub reasoning: bawl.buf.Buf
     pub calls: [Call; 16]
     pub n: u64 = 0
     pub prompt_tokens: u64 = 0
@@ -118,9 +118,9 @@ pub struct Turn {
     /// The reply started a call past max_calls: the stream was stopped there, and only the first
     /// max_calls run.
     pub overflow: bool = false
-    /// Reasoning passed think_max before any content or call (AWL_THINK_MAX): the stream was stopped there.
+    /// Reasoning passed think_max before any content or call (BAWL_THINK_MAX): the stream was stopped there.
     pub think_cut: bool = false
-    /// The reasoning or the text was stuck repeating one block (AWL_REPEAT, looping()) before any
+    /// The reasoning or the text was stuck repeating one block (BAWL_REPEAT, looping()) before any
     /// call: the stream was stopped there, and that buffer cut after the block's first copy. Or a
     /// call's arguments were (stuck_call), and nothing is cut. repeat_block: the block's length.
     pub repeat: Where = .none
@@ -129,7 +129,7 @@ pub struct Turn {
     pub repeat_cut: u64 = 0
     /// The reasoning's and the text's length at their next look.
     pub rep_next: [u64; 2] = [4096, 4096]
-    /// When the first reasoning, text or call arrived (awl.sys.now_ns), 0 before.
+    /// When the first reasoning, text or call arrived (bawl.sys.now_ns), 0 before.
     pub first_ns: u64 = 0
     /// When the last one arrived: the end of generating, before the usage event and the body's end.
     pub last_ns: u64 = 0
@@ -138,8 +138,8 @@ pub struct Turn {
 }
 pub fn Turn.init() -> Turn {
     Turn {
-        content: awl.buf.Buf.init(32 << 20)
-        reasoning: awl.buf.Buf.init(32 << 20)
+        content: bawl.buf.Buf.init(32 << 20)
+        reasoning: bawl.buf.Buf.init(32 << 20)
         calls: [
             Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(),
             Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(), Call.init(),
@@ -173,59 +173,59 @@ pub fn Turn.reset(mut t: Turn) {
     t.reasoning_tokens = 0
 }
 
-/// What to do about a 401 when no key was sent: the gateway key goes to this machine only (awl.auth).
-pub const need_key: str = "the server wants a key: export AWL_KEY=YOUR_KEY"
+/// What to do about a 401 when no key was sent: the gateway key goes to this machine only (bawl.auth).
+pub const need_key: str = "the server wants a key: export BAWL_KEY=YOUR_KEY"
 
 /// The last failure as a person reads it: the message out of the server's JSON when `detail`
 /// holds one, else `detail` as it is.
-pub fn said(a: awl.app.App) -> Vec<u8> {
+pub fn said(a: bawl.app.App) -> Vec<u8> {
     let d: [u8] = a.llm.detail
-    let at = awl.bytes.index_of(d, "\"message\"") ?? return d.to_vec()
-    let body = awl.bytes.index_of_scalar(d, '{') ?? return d.to_vec()
+    let at = bawl.bytes.index_of(d, "\"message\"") ?? return d.to_vec()
+    let body = bawl.bytes.index_of_scalar(d, '{') ?? return d.to_vec()
     if body > at { return d.to_vec() }
     let i = at + "\"message\"".len()
     while i < d.len() && (d[i] == ' ' || d[i] == ':') { i += 1 }
     if i >= d.len() || d[i] != '"' { return d.to_vec() }
     let m: [u8; 512] = [0; 512]
-    let mn = awl.agents.unquote(d[i + 1..], mut m)
-    let text = awl.bytes.trim(m[0..mn], " \r\n")
+    let mn = bawl.agents.unquote(d[i + 1..], mut m)
+    let text = bawl.bytes.trim(m[0..mn], " \r\n")
     if text.len() == 0 { return d.to_vec() }
-    let b = awl.buf.Buf.init(4096)
-    let _ = awl.fit.add_row(mut b, d[0..body], std.u64.MAX)
-    let _ = awl.fit.add_row(mut b, text, std.u64.MAX)
-    awl.redact.scan_buf(mut b, a.redact.on)
+    let b = bawl.buf.Buf.init(4096)
+    let _ = bawl.fit.add_row(mut b, d[0..body], std.u64.MAX)
+    let _ = bawl.fit.add_row(mut b, text, std.u64.MAX)
+    bawl.redact.scan_buf(mut b, a.redact.on)
     return b.items().to_vec()
 }
 
 /// Keep `s`, what the server said, for the screen and the session's records. Servers quote the
 /// key they refuse: it is withheld whatever its shape (8 bytes or more: a stand-in such as "none"
-/// is no secret), and so are the shapes awl.redact knows, before the text is cut (at detail_cap).
-priv fn set_detail(mut a: awl.app.App, s: [u8]) {
-    let b = awl.buf.Buf.init(s.len() * 2)
+/// is no secret), and so are the shapes bawl.redact knows, before the text is cut (at detail_cap).
+priv fn set_detail(mut a: bawl.app.App, s: [u8]) {
+    let b = bawl.buf.Buf.init(s.len() * 2)
     let rest: [u8] = s
     if a.llm.key.len() >= 8 {
-        while awl.bytes.index_of(rest, a.llm.key) is .Some(i) {
+        while bawl.bytes.index_of(rest, a.llm.key) is .Some(i) {
             b.add(rest[0..i])
-            b.add(awl.redact.marker)
+            b.add(bawl.redact.marker)
             rest = rest[i + a.llm.key.len()..]
         }
     }
     b.add(rest)
-    awl.redact.scan_buf(mut b, a.redact.on)
-    a.llm.detail = awl.text.cut(b.items(), detail_cap).to_vec()
+    bawl.redact.scan_buf(mut b, a.redact.on)
+    a.llm.detail = bawl.text.cut(b.items(), detail_cap).to_vec()
 }
 
 /// A connection idle longer is not reused: one a NAT, a network change or a suspend killed
-/// silently looks idle to poll, and a request on it would wait out AWL_TIMEOUT instead of the 15 s
+/// silently looks idle to poll, and a request on it would wait out BAWL_TIMEOUT instead of the 15 s
 /// a new connect is allowed. Within an agent's loop turns come far faster; llama.cpp closes idle
 /// connections after 5 s anyway.
 priv const max_idle_ns: u64 = 30000000000
 
 /// CLOCK_BOOTTIME in ns.
-priv fn boot_ns() -> u64 needs { awl.os.Os } {
-    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
-    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_BOOTTIME, mut ts)
-    return ts.sec.to_u64() * awl.sys.ns_per_s + ts.nsec.to_u64()
+priv fn boot_ns() -> u64 needs { bawl.os.Os } {
+    let ts = bawl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = bawl.os.L.clock_gettime(bawl.os.CLOCK_BOOTTIME, mut ts)
+    return ts.sec.to_u64() * bawl.sys.ns_per_s + ts.nsec.to_u64()
 }
 
 @derive(Copy)
@@ -235,59 +235,59 @@ pub struct Opened {
 }
 
 /// A socket to the model server and whether it was kept from an earlier request.
-priv fn open(mut a: awl.app.App, u: awl.http.Url) -> Opened needs { awl.os.Os } fails { awl.err.Err } {
+priv fn open(mut a: bawl.app.App, u: bawl.http.Url) -> Opened needs { bawl.os.Os } fails { bawl.err.Err } {
     if a.llm.kept_fd >= 0 {
-        if a.llm.kept_tls == u.tls && a.llm.kept_port == u.port && awl.bytes.eql(a.llm.kept_host, u.host) &&
+        if a.llm.kept_tls == u.tls && a.llm.kept_port == u.port && bawl.bytes.eql(a.llm.kept_host, u.host) &&
             (!u.tls || a.tls.epoch == a.llm.kept_epoch) && boot_ns().saturating_sub(a.llm.kept_at) < max_idle_ns && idle(a.llm.kept_fd) { return Opened { fd: a.llm.kept_fd, reused: true } }
         drop(mut a)
     }
-    let fd = awl.http.connect(mut a, u)?
+    let fd = bawl.http.connect(mut a, u)?
     a.llm.kept_fd = fd
     a.llm.kept_epoch = a.tls.epoch
     a.llm.kept_tls = u.tls
     a.llm.kept_port = u.port
-    a.llm.kept_host = awl.bytes.first(u.host, 256).to_vec()
+    a.llm.kept_host = bawl.bytes.first(u.host, 256).to_vec()
     return Opened { fd, reused: false }
 }
 
 /// Nothing to read on a kept socket: the server has not closed it (a server ends idle connections
 /// after its own timeout, llama.cpp's after 5 s) and sent nothing out of turn.
-priv fn idle(fd: i32) -> bool needs { awl.os.Os } {
-    let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(fd)]
-    let n = awl.sys.check32(awl.os.L.poll(mut p, 0)) ?? return false
+priv fn idle(fd: i32) -> bool needs { bawl.os.Os } {
+    let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(fd)]
+    let n = bawl.sys.check32(bawl.os.L.poll(mut p, 0)) ?? return false
     return n == 0
 }
 
-priv fn drop(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn drop(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.llm.kept_fd >= 0 { shut(a.llm.kept_fd) }
     a.llm.kept_fd = -1
 }
 
-/// End the connection for the server too: a forked waiter (awl.sandbox.exec_in, a background job's
+/// End the connection for the server too: a forked waiter (bawl.sandbox.exec_in, a background job's
 /// drainer) holds a copy of the socket, and a close alone would leave the server generating (and
 /// billing) the reply nobody reads.
-priv fn shut(fd: i32) needs { awl.os.Os } {
-    let _ = awl.os.L.shutdown(fd, awl.os.SHUT_RDWR)
-    awl.sys.close(fd)
+priv fn shut(fd: i32) needs { bawl.os.Os } {
+    let _ = bawl.os.L.shutdown(fd, bawl.os.SHUT_RDWR)
+    bawl.sys.close(fd)
 }
 
 /// After a request: keep the socket when the response was read to its end, else close it.
-priv fn release(mut a: awl.app.App, mut r: awl.http.Response) needs { awl.os.Os } {
+priv fn release(mut a: bawl.app.App, mut r: bawl.http.Response) needs { bawl.os.Os } {
     if r.fd == a.llm.kept_fd && r.reusable(a) {
         r.fd = -1
         a.llm.kept_at = boot_ns()
     } else if r.fd >= 0 {
         if r.fd == a.llm.kept_fd { a.llm.kept_fd = -1 }
-        let _ = awl.os.L.shutdown(r.fd, awl.os.SHUT_RDWR) // r.deinit closes it
+        let _ = bawl.os.L.shutdown(r.fd, bawl.os.SHUT_RDWR) // r.deinit closes it
     }
     r.deinit()
 }
 
 /// Send the request and read the response head. A kept connection the server closed in the
 /// meantime fails before any byte of a response: the request goes again on a new connection, at once.
-priv fn request(mut a: awl.app.App, cfg: Cfg, method: [u8], path: [u8], body: [[u8]]) -> awl.http.Response needs { awl.os.Os } fails { awl.err.Err } {
+priv fn request(mut a: bawl.app.App, cfg: Cfg, method: [u8], path: [u8], body: [[u8]]) -> bawl.http.Response needs { bawl.os.Os } fails { bawl.err.Err } {
     let c = open(mut a, cfg.url)?
-    let r = awl.http.Response.init(c.fd)
+    let r = bawl.http.Response.init(c.fd)
     r.tls = cfg.url.tls
     let got = try send_head(mut a, cfg, mut r, method, path, body)
     if got is .Err(x) {
@@ -297,7 +297,7 @@ priv fn request(mut a: awl.app.App, cfg: Cfg, method: [u8], path: [u8], body: [[
         if !stale { fail x }
     } else { return move r }
     let c2 = open(mut a, cfg.url)?
-    let r2 = awl.http.Response.init(c2.fd)
+    let r2 = bawl.http.Response.init(c2.fd)
     r2.tls = cfg.url.tls
     let again = try send_head(mut a, cfg, mut r2, method, path, body)
     if again is .Err(x) {
@@ -307,15 +307,15 @@ priv fn request(mut a: awl.app.App, cfg: Cfg, method: [u8], path: [u8], body: [[
     return move r2
 }
 
-priv fn send_head(mut a: awl.app.App, cfg: Cfg, mut r: awl.http.Response, method: [u8], path: [u8], body: [[u8]]) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn send_head(mut a: bawl.app.App, cfg: Cfg, mut r: bawl.http.Response, method: [u8], path: [u8], body: [[u8]]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let key: Option<[u8]> = if cfg.key is .Some(k) { .Some(k) } else { .None }
-    awl.http.send(mut a, r.fd, cfg.url, method, path, key, body, true)?
+    bawl.http.send(mut a, r.fd, cfg.url, method, path, key, body, true)?
     r.read_head(mut a)?
 }
 
 /// One chat request: `body` is the request's JSON in pieces; the reply streams into `t`.
 /// `cfg`, `body` and `t` are not places of `a` (the agent takes them out).
-pub fn stream(mut a: awl.app.App, cfg: Cfg, body: [[u8]], mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+pub fn stream(mut a: bawl.app.App, cfg: Cfg, body: [[u8]], mut t: Turn) needs { bawl.os.Os } fails { bawl.err.Err } {
     a.llm.last_status = 0
     a.llm.retry_ms = .None
     a.llm.spent = false
@@ -329,9 +329,9 @@ pub fn stream(mut a: awl.app.App, cfg: Cfg, body: [[u8]], mut t: Turn) needs { a
     got?
 }
 /// The part of `stream` that ends before release(r).
-priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn stream_reply(mut a: bawl.app.App, mut r: bawl.http.Response, mut t: Turn) needs { bawl.os.Os } fails { bawl.err.Err } {
     if r.status != 200 {
-        let eb = awl.buf.Buf.init(4096)
+        let eb = bawl.buf.Buf.init(4096)
         eb.print("HTTP {d}: ", [.U(r.status.to_u64())])
         while r.body(mut a)? is .Some(b) {
             eb.add(b)
@@ -341,17 +341,17 @@ priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) 
         a.llm.last_status = r.status
         a.llm.retry_ms = if r.retry_ms is .Some(ms) { .Some(ms) } else { hint_ms(eb.items()) }
         a.llm.spent = quota_gone(eb.items()) // the whole body read: detail keeps 512 bytes, the code may come after
-        a.llm.template_err = awl.bytes.index_of(eb.items(), "Jinja Exception").is_some()
-        fail awl.err.Err { e: .Status }
+        a.llm.template_err = bawl.bytes.index_of(eb.items(), "Jinja Exception").is_some()
+        fail bawl.err.Err { e: .Status }
     }
     let events: u64 = 0
     let first: Vec<u8> = [] // the first line's start
     while r.next_line(mut a)? is .Some(line) {
-        if first.len() == 0 && line.len() > 0 { first = awl.bytes.first(line, 8192).to_vec() }
-        if !awl.bytes.starts_with(line, "data:") { continue }
+        if first.len() == 0 && line.len() > 0 { first = bawl.bytes.first(line, 8192).to_vec() }
+        if !bawl.bytes.starts_with(line, "data:") { continue }
         events += 1
-        let data: Vec<u8> = awl.bytes.trim(line[5..], " ").to_vec() // no view of `r` across the calls below
-        if awl.bytes.eql(data, "[DONE]") {
+        let data: Vec<u8> = bawl.bytes.trim(line[5..], " ").to_vec() // no view of `r` across the calls below
+        if bawl.bytes.eql(data, "[DONE]") {
             // the body's end (a chunked stream's last chunk), so the connection can be kept; a body that ends
             // only when the server closes is never kept, so it is not waited for
             // A server that holds the stream open after [DONE] costs at most 250 ms: then the connection is
@@ -369,20 +369,20 @@ priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) 
         if t.overflow || t.think_cut || t.repeat != .none { break } // closing the connection makes the server stop generating
     }
     if events == 0 { // a 200 that is not an event stream (stream: true ignored, a proxy's page): not an empty reply
-        set_detail(mut a, first) // awl's own key and the known shapes withheld
-        let said = awl.text.cut(a.llm.detail, 200).to_vec()
-        a.llm.detail = awl.buf.format("the server sent no event stream (not SSE): {s}", [.S(said)])
-        fail awl.err.Err { e: .Server }
+        set_detail(mut a, first) // bawl's own key and the known shapes withheld
+        let said = bawl.text.cut(a.llm.detail, 200).to_vec()
+        a.llm.detail = bawl.buf.format("the server sent no event stream (not SSE): {s}", [.S(said)])
+        fail bawl.err.Err { e: .Server }
     }
 }
 /// The rest of a body, unread.
-priv fn drain(mut a: awl.app.App, mut r: awl.http.Response) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn drain(mut a: bawl.app.App, mut r: bawl.http.Response) needs { bawl.os.Os } fails { bawl.err.Err } {
     while r.body_span(mut a)?.is_some() {}
 }
 
 /// A token count as the server gave it, 32 bits at most: every sum and product made of counts (the
 /// budget, the meter, the context's share) stays far inside 64.
-priv fn token_count(n: awl.jint.Int) -> u64 {
+priv fn token_count(n: bawl.jint.Int) -> u64 {
     std.num.min(n.v, 4294967295)
 }
 
@@ -409,11 +409,11 @@ priv struct Choice {
 }
 /// `Chunk.usage`; the two details structs are their one field, null at either level.
 priv struct Usage {
-    pub prompt_tokens: awl.jint.Int
-    pub completion_tokens: awl.jint.Int
-    pub reasoning_tokens: Option<awl.jint.Int> = .None
-    pub cached_tokens: Option<awl.jint.Int> = .None
-    pub prompt_cache_hit_tokens: Option<awl.jint.Int> = .None
+    pub prompt_tokens: bawl.jint.Int
+    pub completion_tokens: bawl.jint.Int
+    pub reasoning_tokens: Option<bawl.jint.Int> = .None
+    pub cached_tokens: Option<bawl.jint.Int> = .None
+    pub prompt_cache_hit_tokens: Option<bawl.jint.Int> = .None
 }
 /// One SSE event. Its `error` object is `has_error` + `message`.
 priv struct Chunk {
@@ -422,84 +422,84 @@ priv struct Chunk {
     pub has_error: bool = false
     pub message: Option<Vec<u8>> = .None
 }
-priv fn opt_str(mut sc: awl.js.Scanner, s: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
-    let x = awl.jint.Str.json_parse(mut sc, s)?
+priv fn opt_str(mut sc: bawl.js.Scanner, s: [u8]) -> Option<Vec<u8>> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
+    let x = bawl.jint.Str.json_parse(mut sc, s)?
     return .Some(move x.v)
 }
-priv fn opt_int(mut sc: awl.js.Scanner, s: [u8]) -> Option<awl.jint.Int> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
-    return .Some(awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?)
+priv fn opt_int(mut sc: bawl.js.Scanner, s: [u8]) -> Option<bawl.jint.Int> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
+    return .Some(bawl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?)
 }
 /// An object that may be null, with one string FIELD: its text, null at either level.
-priv fn opt_in_str(mut sc: awl.js.Scanner, s: [u8], name: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
+priv fn opt_in_str(mut sc: bawl.js.Scanner, s: [u8], name: [u8]) -> Option<Vec<u8>> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
     let key: Vec<u8> = []
     let seen: u64 = 0
     let out: Option<Vec<u8>> = .None
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, name) {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, name) {
+            bawl.js.once(mut seen, 0)?
             out = opt_str(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     return move out
 }
 /// An object that may be null, with one number FIELD: its number, null at either level.
-priv fn opt_in_int(mut sc: awl.js.Scanner, s: [u8], name: [u8]) -> Option<awl.jint.Int> fails { awl.err.Err } {
-    if awl.js.parse_null(mut sc, s)? { return .None }
+priv fn opt_in_int(mut sc: bawl.js.Scanner, s: [u8], name: [u8]) -> Option<bawl.jint.Int> fails { bawl.err.Err } {
+    if bawl.js.parse_null(mut sc, s)? { return .None }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    let out: Option<awl.jint.Int> = .None
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, name) {
-            awl.js.once(mut seen, 0)?
+    let out: Option<bawl.jint.Int> = .None
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, name) {
+            bawl.js.once(mut seen, 0)?
             out = opt_int(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     return out
 }
-priv fn parse_call_delta(mut sc: awl.js.Scanner, s: [u8]) -> CallDelta fails { awl.err.Err } {
+priv fn parse_call_delta(mut sc: bawl.js.Scanner, s: [u8]) -> CallDelta fails { bawl.err.Err } {
     let c = CallDelta {}
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "index") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "index") {
+            bawl.js.once(mut seen, 0)?
             let n = opt_int(mut sc, s)?
             c.index = if n is .Some(x) { .Some(x.v) } else { .None }
-        } else if awl.bytes.eql(key, "id") {
-            awl.js.once(mut seen, 1)?
+        } else if bawl.bytes.eql(key, "id") {
+            bawl.js.once(mut seen, 1)?
             c.id = opt_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "function") {
-            awl.js.once(mut seen, 2)?
-            if !awl.js.parse_null(mut sc, s)? {
+        } else if bawl.bytes.eql(key, "function") {
+            bawl.js.once(mut seen, 2)?
+            if !bawl.js.parse_null(mut sc, s)? {
                 c.has_function = true
                 let k: Vec<u8> = []
                 let fseen: u64 = 0
-                awl.js.object_begin(mut sc, s)?
-                while awl.js.next_field(mut sc, s, mut k)? {
-                    if awl.bytes.eql(k, "name") {
-                        awl.js.once(mut fseen, 0)?
+                bawl.js.object_begin(mut sc, s)?
+                while bawl.js.next_field(mut sc, s, mut k)? {
+                    if bawl.bytes.eql(k, "name") {
+                        bawl.js.once(mut fseen, 0)?
                         c.name = opt_str(mut sc, s)?
-                    } else if awl.bytes.eql(k, "arguments") {
-                        awl.js.once(mut fseen, 1)?
+                    } else if bawl.bytes.eql(k, "arguments") {
+                        bawl.js.once(mut fseen, 1)?
                         c.arguments = opt_str(mut sc, s)?
                     } else { sc.skip_value(s)? }
                 }
             }
-        } else if awl.bytes.eql(key, "extra_content") {
-            awl.js.once(mut seen, 3)?
-            if !awl.js.parse_null(mut sc, s)? {
+        } else if bawl.bytes.eql(key, "extra_content") {
+            bawl.js.once(mut seen, 3)?
+            if !bawl.js.parse_null(mut sc, s)? {
                 let k: Vec<u8> = []
                 let xseen: u64 = 0
-                awl.js.object_begin(mut sc, s)?
-                while awl.js.next_field(mut sc, s, mut k)? {
-                    if awl.bytes.eql(k, "google") {
-                        awl.js.once(mut xseen, 0)?
+                bawl.js.object_begin(mut sc, s)?
+                while bawl.js.next_field(mut sc, s, mut k)? {
+                    if bawl.bytes.eql(k, "google") {
+                        bawl.js.once(mut xseen, 0)?
                         c.sig = opt_in_str(mut sc, s, "thought_signature")?
                     } else { sc.skip_value(s)? }
                 }
@@ -508,26 +508,26 @@ priv fn parse_call_delta(mut sc: awl.js.Scanner, s: [u8]) -> CallDelta fails { a
     }
     return move c
 }
-priv fn parse_delta(mut sc: awl.js.Scanner, s: [u8]) -> Delta fails { awl.err.Err } {
+priv fn parse_delta(mut sc: bawl.js.Scanner, s: [u8]) -> Delta fails { bawl.err.Err } {
     let d = Delta { tool_calls: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "content") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "content") {
+            bawl.js.once(mut seen, 0)?
             d.content = opt_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "reasoning_content") {
-            awl.js.once(mut seen, 1)?
+        } else if bawl.bytes.eql(key, "reasoning_content") {
+            bawl.js.once(mut seen, 1)?
             d.reasoning_content = opt_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "reasoning") {
-            awl.js.once(mut seen, 2)?
+        } else if bawl.bytes.eql(key, "reasoning") {
+            bawl.js.once(mut seen, 2)?
             d.reasoning = opt_str(mut sc, s)?
-        } else if awl.bytes.eql(key, "tool_calls") {
-            awl.js.once(mut seen, 3)?
-            if !awl.js.parse_null(mut sc, s)? {
-                awl.js.array_begin(mut sc, s)?
-                while awl.js.array_next(mut sc, s)? {
+        } else if bawl.bytes.eql(key, "tool_calls") {
+            bawl.js.once(mut seen, 3)?
+            if !bawl.js.parse_null(mut sc, s)? {
+                bawl.js.array_begin(mut sc, s)?
+                while bawl.js.array_next(mut sc, s)? {
                     let c = parse_call_delta(mut sc, s)?
                     d.tool_calls.push(move c)
                 }
@@ -536,81 +536,81 @@ priv fn parse_delta(mut sc: awl.js.Scanner, s: [u8]) -> Delta fails { awl.err.Er
     }
     return move d
 }
-priv fn parse_choice(mut sc: awl.js.Scanner, s: [u8]) -> Choice fails { awl.err.Err } {
+priv fn parse_choice(mut sc: bawl.js.Scanner, s: [u8]) -> Choice fails { bawl.err.Err } {
     let c = Choice { delta: Delta { tool_calls: [] } }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "delta") {
-            awl.js.once(mut seen, 0)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "delta") {
+            bawl.js.once(mut seen, 0)?
             c.delta = parse_delta(mut sc, s)?
-        } else if awl.bytes.eql(key, "finish_reason") {
-            awl.js.once(mut seen, 1)?
+        } else if bawl.bytes.eql(key, "finish_reason") {
+            bawl.js.once(mut seen, 1)?
             c.finish_reason = opt_str(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     return move c
 }
-priv fn parse_usage(mut sc: awl.js.Scanner, s: [u8]) -> Usage fails { awl.err.Err } {
-    let u = Usage { prompt_tokens: awl.jint.Int { v: 0 }, completion_tokens: awl.jint.Int { v: 0 } }
+priv fn parse_usage(mut sc: bawl.js.Scanner, s: [u8]) -> Usage fails { bawl.err.Err } {
+    let u = Usage { prompt_tokens: bawl.jint.Int { v: 0 }, completion_tokens: bawl.jint.Int { v: 0 } }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "prompt_tokens") {
-            awl.js.once(mut seen, 0)?
-            u.prompt_tokens = awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
-        } else if awl.bytes.eql(key, "completion_tokens") {
-            awl.js.once(mut seen, 1)?
-            u.completion_tokens = awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
-        } else if awl.bytes.eql(key, "completion_tokens_details") {
-            awl.js.once(mut seen, 2)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "prompt_tokens") {
+            bawl.js.once(mut seen, 0)?
+            u.prompt_tokens = bawl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
+        } else if bawl.bytes.eql(key, "completion_tokens") {
+            bawl.js.once(mut seen, 1)?
+            u.completion_tokens = bawl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
+        } else if bawl.bytes.eql(key, "completion_tokens_details") {
+            bawl.js.once(mut seen, 2)?
             u.reasoning_tokens = opt_in_int(mut sc, s, "reasoning_tokens")?
-        } else if awl.bytes.eql(key, "prompt_tokens_details") { // OpenAI, OpenRouter, vLLM
-            awl.js.once(mut seen, 3)?
+        } else if bawl.bytes.eql(key, "prompt_tokens_details") { // OpenAI, OpenRouter, vLLM
+            bawl.js.once(mut seen, 3)?
             u.cached_tokens = opt_in_int(mut sc, s, "cached_tokens")?
-        } else if awl.bytes.eql(key, "prompt_cache_hit_tokens") { // DeepSeek
-            awl.js.once(mut seen, 4)?
+        } else if bawl.bytes.eql(key, "prompt_cache_hit_tokens") { // DeepSeek
+            bawl.js.once(mut seen, 4)?
             u.prompt_cache_hit_tokens = opt_int(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     return u
 }
 /// One SSE event parsed from `data`; unknown fields are ignored.
-priv fn parse_chunk(s: [u8]) -> Chunk fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn parse_chunk(s: [u8]) -> Chunk fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let c = Chunk { choices: [] }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "choices") {
-            awl.js.once(mut seen, 0)?
-            awl.js.array_begin(mut sc, s)?
-            while awl.js.array_next(mut sc, s)? {
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "choices") {
+            bawl.js.once(mut seen, 0)?
+            bawl.js.array_begin(mut sc, s)?
+            while bawl.js.array_next(mut sc, s)? {
                 let ch = parse_choice(mut sc, s)?
                 c.choices.push(move ch)
             }
-        } else if awl.bytes.eql(key, "usage") {
-            awl.js.once(mut seen, 1)?
-            if !awl.js.parse_null(mut sc, s)? { c.usage = .Some(parse_usage(mut sc, s)?) }
-        } else if awl.bytes.eql(key, "error") {
-            awl.js.once(mut seen, 2)?
-            if awl.js.parse_null(mut sc, s)? { continue }
+        } else if bawl.bytes.eql(key, "usage") {
+            bawl.js.once(mut seen, 1)?
+            if !bawl.js.parse_null(mut sc, s)? { c.usage = .Some(parse_usage(mut sc, s)?) }
+        } else if bawl.bytes.eql(key, "error") {
+            bawl.js.once(mut seen, 2)?
+            if bawl.js.parse_null(mut sc, s)? { continue }
             c.has_error = true
             let k: Vec<u8> = []
             let eseen: u64 = 0
-            awl.js.object_begin(mut sc, s)?
-            while awl.js.next_field(mut sc, s, mut k)? {
-                if awl.bytes.eql(k, "message") {
-                    awl.js.once(mut eseen, 0)?
+            bawl.js.object_begin(mut sc, s)?
+            while bawl.js.next_field(mut sc, s, mut k)? {
+                if bawl.bytes.eql(k, "message") {
+                    bawl.js.once(mut eseen, 0)?
                     c.message = opt_str(mut sc, s)?
                 } else { sc.skip_value(s)? }
             }
         } else { sc.skip_value(s)? }
     }
-    awl.js.end_of_document(mut sc, s)?
+    bawl.js.end_of_document(mut sc, s)?
     return move c
 }
 priv fn has_text(x: Option<Vec<u8>>) -> bool {
@@ -619,18 +619,18 @@ priv fn has_text(x: Option<Vec<u8>>) -> bool {
 }
 
 /// One SSE event's data into `t`.
-priv fn event(mut a: awl.app.App, data: [u8], mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.agents.beat(mut a)
+priv fn event(mut a: bawl.app.App, data: [u8], mut t: Turn) needs { bawl.os.Os } fails { bawl.err.Err } {
+    bawl.agents.beat(mut a)
     let c = parse_chunk(data) ?? {
         set_detail(mut a, data)
-        fail awl.err.Err { e: .Server }
+        fail bawl.err.Err { e: .Server }
     }
     if c.has_error {
         if c.message is .Some(x) { set_detail(mut a, x) } else { set_detail(mut a, data) }
         a.llm.err_event = true
         a.llm.retry_ms = hint_ms(data)
         a.llm.spent = quota_gone(data)
-        fail awl.err.Err { e: .Server }
+        fail bawl.err.Err { e: .Server }
     }
     if c.usage is .Some(u) {
         t.prompt_tokens = token_count(u.prompt_tokens)
@@ -646,21 +646,21 @@ priv fn event(mut a: awl.app.App, data: [u8], mut t: Turn) needs { awl.os.Os } f
 }
 /// One choice of an event. A `return` that ends the event is always one that has set
 /// `overflow`, `think_cut` or `repeat`.
-priv fn choice(mut a: awl.app.App, ch: Choice, mut t: Turn) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn choice(mut a: bawl.app.App, ch: Choice, mut t: Turn) needs { bawl.os.Os } fails { bawl.err.Err } {
     let on = a.llm.repeat_on
     // reasoning_content, else reasoning
     let has_rs = ch.delta.reasoning_content.is_some() || ch.delta.reasoning.is_some()
     let rs_text = if ch.delta.reasoning_content.is_some() { has_text(ch.delta.reasoning_content) } else { has_text(ch.delta.reasoning) }
     // A role-only or empty delta comes before the server has generated anything: not the first token.
     if ch.delta.tool_calls.len() > 0 || rs_text || has_text(ch.delta.content) {
-        t.last_ns = awl.sys.now_ns()
+        t.last_ns = bawl.sys.now_ns()
         if t.first_ns == 0 { t.first_ns = t.last_ns }
     }
     if has_rs {
         let s: Vec<u8> = (if ch.delta.reasoning_content.is_some() { ch.delta.reasoning_content.clone() } else { ch.delta.reasoning.clone() }) ?? []
         t.reasoning_bytes += s.len()
         t.reasoning.add(s)
-        awl.ui.reasoning(mut a, s)
+        bawl.ui.reasoning(mut a, s)
         if a.llm.think_max > 0 && t.reasoning_bytes > a.llm.think_max && t.n == 0 && t.content.len() == 0 {
             t.think_cut = true
             return
@@ -670,7 +670,7 @@ priv fn choice(mut a: awl.app.App, ch: Choice, mut t: Turn) needs { awl.os.Os } 
     if ch.delta.content is .Some(s) {
         if s.len() > 0 {
             t.content.add(s)
-            awl.ui.content(mut a, s)
+            bawl.ui.content(mut a, s)
             if stuck(on, mut t, .content) { return }
         }
     }
@@ -680,7 +680,7 @@ priv fn choice(mut a: awl.app.App, ch: Choice, mut t: Turn) needs { awl.os.Os } 
         // rest continue the last one.
         // An id for a last call that has none yet is that call's id, arriving after its name.
         let new_id = false
-        if tc.id is .Some(id) { new_id = id.len() > 0 && t.n > 0 && t.calls[t.n - 1].id.n > 0 && !awl.bytes.eql(t.calls[t.n - 1].id.get(), id) }
+        if tc.id is .Some(id) { new_id = id.len() > 0 && t.n > 0 && t.calls[t.n - 1].id.n > 0 && !bawl.bytes.eql(t.calls[t.n - 1].id.get(), id) }
         let named = has_text(tc.name)
         let new_name = named && t.n > 0 && t.calls[t.n - 1].name.n > 0
         let i: u64 = if tc.index is .Some(x) { x } else if t.n == 0 { 0 } else if new_id || new_name { t.n } else { t.n - 1 }
@@ -698,15 +698,15 @@ priv fn choice(mut a: awl.app.App, ch: Choice, mut t: Turn) needs { awl.os.Os } 
                 t.calls[i].args.add(x)
                 if fits && stuck_call(on, mut t, i) { return }
             }
-            awl.ui.forming(mut a, t.calls[i].name.get(), t.calls[i].args.len())
+            bawl.ui.forming(mut a, t.calls[i].name.get(), t.calls[i].args.len())
         }
         if !fits { // nothing a tool call needs is this long: a broken or hostile server
             set_detail(mut a, "a tool call id or name longer than 1 MB")
             a.llm.lasting = true
-            fail awl.err.Err { e: .Server }
+            fail bawl.err.Err { e: .Server }
         }
     }
-    if ch.finish_reason is .Some(f) { if awl.bytes.eql(f, "length") { t.length_cut = true } }
+    if ch.finish_reason is .Some(f) { if bawl.bytes.eql(f, "length") { t.length_cut = true } }
 }
 
 /// A call's arguments loop for this many bytes, whatever the tool: the reply is stopped. High on
@@ -718,9 +718,9 @@ pub const rep_args: u64 = 262144
 /// After the arguments of call `ci` of `t` grew: stop the stream when they are stuck repeating,
 /// before any call of the reply runs. Either the repeated run is rep_args long, or a bash command
 /// ends in a loop and is already too long to start. `on`: a.llm.repeat_on.
-priv fn stuck_call(on: bool, mut t: Turn, ci: u64) -> bool needs { awl.os.Os } {
-    let argv_max = 32 * awl.os.L.page_size().to_u64()
-    let bash = awl.bytes.eql(t.calls[ci].name.get(), "bash")
+priv fn stuck_call(on: bool, mut t: Turn, ci: u64) -> bool needs { bawl.os.Os } {
+    let argv_max = 32 * bawl.os.L.page_size().to_u64()
+    let bash = bawl.bytes.eql(t.calls[ci].name.get(), "bash")
     let len = t.calls[ci].args.len()
     let floor: u64 = if bash { std.num.min(argv_max, rep_args) } else { rep_args }
     if !on || len < std.num.max(floor, t.calls[ci].rep_next) { return false }
@@ -737,23 +737,23 @@ priv fn stuck_call(on: bool, mut t: Turn, ci: u64) -> bool needs { awl.os.Os } {
 /// fixture can still run.
 priv fn too_large(args: [u8], limit: u64) -> bool {
     let ws = " \t\n\r"
-    let rest: [u8] = awl.bytes.trim_left(args, ws)
+    let rest: [u8] = bawl.bytes.trim_left(args, ws)
     if rest.len() == 0 || rest[0] != '{' { return false }
     loop {
-        rest = awl.bytes.trim_left(rest[1..], ws)
+        rest = bawl.bytes.trim_left(rest[1..], ws)
         if rest.len() == 0 || rest[0] != '"' { return false }
         let end = value_end(rest, 0) ?? return false
-        let command = awl.bytes.eql(rest[0..end], "\"command\"")
-        rest = awl.bytes.trim_left(rest[end..], ws)
+        let command = bawl.bytes.eql(rest[0..end], "\"command\"")
+        rest = bawl.bytes.trim_left(rest[end..], ws)
         if rest.len() == 0 || rest[0] != ':' { return false }
-        rest = awl.bytes.trim_left(rest[1..], ws)
+        rest = bawl.bytes.trim_left(rest[1..], ws)
         if command {
             if rest.len() == 0 || rest[0] != '"' { return false }
             rest = rest[1..]
             break
         }
         let ve = value_end(rest, 0) ?? return false
-        rest = awl.bytes.trim_left(rest[ve..], ws)
+        rest = bawl.bytes.trim_left(rest[ve..], ws)
         if rest.len() == 0 || rest[0] != ',' { return false }
     }
     let count: u64 = 0
@@ -768,7 +768,7 @@ priv fn too_large(args: [u8], limit: u64) -> bool {
     return false
 }
 
-// A reply stuck in a loop (AWL_REPEAT): the tail of its reasoning or text is one block of at least
+// A reply stuck in a loop (BAWL_REPEAT): the tail of its reasoning or text is one block of at least
 // rep_block bytes back to back, rep_copies times or more, over at least rep_span bytes. Prose, tables
 // and code repeat lines, not kilobytes of the same passage word for word; a loop runs on to the token
 // cap (a Qwen reply ran 69K tokens). The span's floor keeps a short line said many times (a log's
@@ -806,11 +806,11 @@ priv fn stuck(on: bool, mut t: Turn, w: Where) -> bool {
 priv fn cut_at(x: [u8], l: Loop) -> u64 {
     let keep = l.start + l.block
     let m: u64 = 0
-    while keep < x.len() && m < 64 && !awl.bytes.is_whitespace(x[keep - 1]) {
+    while keep < x.len() && m < 64 && !bawl.bytes.is_whitespace(x[keep - 1]) {
         keep += 1
         m += 1
     }
-    if m == 64 && !awl.bytes.is_whitespace(x[keep - 1]) { keep -= 64 }
+    if m == 64 && !bawl.bytes.is_whitespace(x[keep - 1]) { keep -= 64 }
     while keep < x.len() && x[keep] & 0xC0 == 0x80 { keep += 1 }
     return keep
 }
@@ -833,16 +833,16 @@ pub fn looping(b: [u8]) -> Option<Loop> {
     let lo = end.saturating_sub(rep_max)
     let at = n - rep_block // an earlier copy must start rep_block or more before `end`
     for _ in 0..256 {
-        let i = lo + (awl.bytes.last_index_of(b[lo..at], needle) ?? return .None)
+        let i = lo + (bawl.bytes.last_index_of(b[lo..at], needle) ?? return .None)
         let p = end - i
         let span = std.num.max(rep_copies * p, rep_span)
         if span > n { return .None } // a longer block needs a longer span still
-        if awl.bytes.eql(b[n - span + p..], b[n - span..n - p]) {
+        if bawl.bytes.eql(b[n - span + p..], b[n - span..n - p]) {
             // A block whose own period is under rep_block (one byte, "ab", a JSON object or a grid row said over
             // and over) is what a table, a fixture or ASCII art is made of: a loop only past rep_span_short.
             let q: u64 = 1
-            while q < rep_block && !awl.bytes.eql(b[n - span + q..], b[n - span..n - q]) { q += 1 }
-            if q < rep_block && (n < rep_span_short || !awl.bytes.eql(b[n - rep_span_short + q..], b[n - rep_span_short..n - q])) { return .None }
+            while q < rep_block && !bawl.bytes.eql(b[n - span + q..], b[n - span..n - q]) { q += 1 }
+            if q < rep_block && (n < rep_span_short || !bawl.bytes.eql(b[n - rep_span_short + q..], b[n - rep_span_short..n - q])) { return .None }
             let s = n - span
             while s > 0 && b[s - 1] == b[s - 1 + p] { s -= 1 }
             return .Some(Loop { block: p, start: s })

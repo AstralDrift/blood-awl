@@ -1,4 +1,4 @@
-/// awl.tools: agy, subagents (the agent and advisor tools), background agents. Types and State:
+/// bawl.tools: agy, subagents (the agent and advisor tools), background agents. Types and State:
 /// the header of src/tools.blood.
 ///
 /// - `Sub` is not Copy: a `subs[i]` / `b.sub` is cloned out, used, and stored back or dropped.
@@ -6,24 +6,24 @@
 /// - `run_agy` sets up and puts back, `agy_answer` is its body. agy's answer is parsed once.
 /// - `start_sub` makes the child's argv and environment before the fork, with `budget_tokens` set
 ///   to the child's share for that moment.
-namespace awl.tools
+namespace bawl.tools
 
-// ---- agy (Antigravity's CLI as a subagent; awl.agy finds it and reads its result) ----
+// ---- agy (Antigravity's CLI as a subagent; bawl.agy finds it and reads its result) ----
 
 /// Run agy (`av`) in this folder as the user, up to sub_ms; its result, or why none, into `out`.
-priv fn run_agy(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    let m = awl.os.L.memfd_create(awl.sys.zs("awl-agy-stderr"), awl.os.MFD_CLOEXEC)
-    a.tools.agy_err_fd = if awl.os.e32(m) == 0 { m } else { -1 }
-    let agy_out = std.mem.replace(mut a.tools.agy_out, awl.buf.Buf.init(0))
+priv fn run_agy(mut a: bawl.app.App, av: bawl.sys.Args, model: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
+    let m = bawl.os.L.memfd_create(bawl.sys.zs("bawl-agy-stderr"), bawl.os.MFD_CLOEXEC)
+    a.tools.agy_err_fd = if bawl.os.e32(m) == 0 { m } else { -1 }
+    let agy_out = std.mem.replace(mut a.tools.agy_out, bawl.buf.Buf.init(0))
     let r = try agy_answer(mut a, av, model, mut agy_out, mut out)
     agy_out.reset()
     a.tools.agy_out = move agy_out
-    if a.tools.agy_err_fd >= 0 { awl.sys.close(a.tools.agy_err_fd) }
+    if a.tools.agy_err_fd >= 0 { bawl.sys.close(a.tools.agy_err_fd) }
     a.tools.agy_err_fd = -1
     r?
 }
 /// run_agy between its set-up and its `defer`s. `agy_out`: a.tools.agy_out, taken out by run_agy.
-priv fn agy_answer(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut agy_out: awl.buf.Buf, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn agy_answer(mut a: bawl.app.App, av: bawl.sys.Args, model: [u8], mut agy_out: bawl.buf.Buf, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     a.tools.last_exit = 0
     let ran = try spawn(mut a, av, sub_ms, mut agy_out, .agy, false, .None)
     if ran.is_err() { out.add("[interrupted by user]") }
@@ -31,20 +31,20 @@ priv fn agy_answer(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut agy_ou
     let eb: [u8; 4096] = [0; 4096]
     let en: u64 = 0
     if a.tools.agy_err_fd >= 0 {
-        let _ = awl.os.L.lseek(a.tools.agy_err_fd, 0, awl.os.SEEK_SET)
-        en = awl.sys.read(a.tools.agy_err_fd, mut eb) ?? 0
+        let _ = bawl.os.L.lseek(a.tools.agy_err_fd, 0, bawl.os.SEEK_SET)
+        en = bawl.sys.read(a.tools.agy_err_fd, mut eb) ?? 0
     }
     let stdout = agy_out.items()
-    let parsed = awl.agy.parse(stdout)
+    let parsed = bawl.agy.parse(stdout)
     let base = out.len()
-    let ok = awl.agy.report(parsed, model, stdout, eb[0..en], a.tools.last_exit, mut out)
+    let ok = bawl.agy.report(parsed, model, stdout, eb[0..en], a.tools.last_exit, mut out)
     if a.tools.last_exit == 3 && a.quota.have_gcp && !a.sandbox.no_net { // a quota error: how close to the limit
         out.add("\n[quota] ")
-        let _ = try awl.quota.brief(mut a, mut out)
+        let _ = try bawl.quota.brief(mut a, mut out)
     }
     if out.len() >= out.cap { // Buf stops at its capacity
         out.set_len(std.num.min(out.len(), base + out_cap - 400))
-        let h = awl.redact.edge(a.redact.on, out.items()[base..])
+        let h = bawl.redact.edge(a.redact.on, out.items()[base..])
         out.set_len(out.len() - h) // a key cut in two goes with the cut
         out.add("\n[… agy's answer was cut here; ask it for the rest in a follow-up (its conversation) …]")
     }
@@ -52,15 +52,15 @@ priv fn agy_answer(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut agy_ou
 }
 
 /// /agy: which agy, its model, whether it is signed in, and its quota.
-pub fn agy_info(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } {
+pub fn agy_info(mut a: bawl.app.App, mut out: bawl.buf.Buf) needs { bawl.os.Os } {
     if a.agy.path.len() == 0 {
-        out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.bytes.b("Antigravity's agy CLI is not in ~/.local/bin, /usr/local/bin or /usr/bin (AWL_AGY=path names another)") })])
+        out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { bawl.bytes.b("Antigravity's agy CLI is not in ~/.local/bin, /usr/local/bin or /usr/bin (BAWL_AGY=path names another)") })])
         return
     }
     out.print("agy: {s}{s}\n", [.S(a.agy.path), .S(if a.tools.subagent { " (not offered to a subagent)" } else { "" })])
     agy_model_line(a, mut out)
     for i in 0..2u64 {
-        let av = awl.sys.Args.new()
+        let av = bawl.sys.Args.new()
         av.add(a.agy.path)
         if i == 0 {
             av.add("login")
@@ -75,30 +75,30 @@ pub fn agy_info(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } {
     }
     if a.quota.have_gcp && !a.sandbox.no_net {
         out.add("quota: ")
-        let _ = try awl.quota.brief(mut a, mut out)
+        let _ = try bawl.quota.brief(mut a, mut out)
     }
 }
 
-priv fn agy_model_line(a: awl.app.App, mut out: awl.buf.Buf) {
-    let d = awl.agy.default_model(a)
-    if !awl.agy.models_set(a) {
+priv fn agy_model_line(a: bawl.app.App, mut out: bawl.buf.Buf) {
+    let d = bawl.agy.default_model(a)
+    if !bawl.agy.models_set(a) {
         out.print("model: {s} (a call can name one; /agy model NAME sets one)\n", [.S(d.from)])
         return
     }
     out.print("model: {s}{s}{s}; a call may run on: ", [.S(d.name), .S(if d.name.len() > 0 { ", by " } else { "" }), .S(d.from)])
-    awl.agy.add_allowed(a, mut out)
+    bawl.agy.add_allowed(a, mut out)
     out.byte('\n')
 }
 
 /// /agy model [NAME]: the model agy runs a call on when the call names none, for this session.
-pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
+pub fn agy_model(mut a: bawl.app.App, arg: [u8], mut out: bawl.buf.Buf) needs { bawl.os.Os } {
     if arg.len() == 0 {
         agy_model_line(a, mut out)
         if a.agy.path.len() == 0 {
-            out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.bytes.b("Antigravity's agy CLI is not installed") })])
+            out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { bawl.bytes.b("Antigravity's agy CLI is not installed") })])
             return
         }
-        let models = awl.sys.Args.new()
+        let models = bawl.sys.Args.new()
         models.add(a.agy.path)
         models.add("models")
         let base = out.len()
@@ -109,14 +109,14 @@ pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { aw
             if a.tools.last_exit == 0 { out.add("(agy models listed none)") } else { out.print("agy models failed (exit {d}; /agy shows whether it is signed in)", [.U(a.tools.last_exit.to_u64())]) }
         }
         if out.items()[out.len() - 1] != '\n' { out.byte('\n') }
-        out.add("/agy model NAME sets one for this session; /agy model none uses agy's own; /agy model default goes back to AWL_AGY_MODEL")
+        out.add("/agy model NAME sets one for this session; /agy model none uses agy's own; /agy model default goes back to BAWL_AGY_MODEL")
         return
     }
-    if awl.bytes.eql(arg, "default") {
-        let _ = awl.agy.set_model(mut a, .None)
-    } else if awl.bytes.eql(arg, "none") {
-        let _ = awl.agy.set_model(mut a, .Some(awl.bytes.b("")))
-    } else if !awl.agy.set_model(mut a, .Some(arg)) {
+    if bawl.bytes.eql(arg, "default") {
+        let _ = bawl.agy.set_model(mut a, .None)
+    } else if bawl.bytes.eql(arg, "none") {
+        let _ = bawl.agy.set_model(mut a, .Some(bawl.bytes.b("")))
+    } else if !bawl.agy.set_model(mut a, .Some(arg)) {
         out.print("not a model name: {s} (letters, digits, - _ . : /, not starting with -; /agy model lists them)", [.S(arg)])
         return
     }
@@ -126,7 +126,7 @@ pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { aw
 // ---- subagents (the agent tool) ----
 
 /// The subagents under way, in the order they started; at most `max`.
-pub fn children(a: awl.app.App, max: u64) -> Vec<Child> {
+pub fn children(a: bawl.app.App, max: u64) -> Vec<Child> {
     let out: Vec<Child> = []
     if a.tools.have_sub_now { child_add(mut out, max, a.tools.sub_now) }
     for s in a.tools.subs { child_add(mut out, max, s) }
@@ -145,18 +145,18 @@ priv fn child_add(mut o: Vec<Child>, max: u64, s: Sub) {
     o[i] = Child { path: s.file.clone(), pid: s.pid, t0: s.t0 }
 }
 
-/// Whether `name` is a tool this awl offers (as run() takes it) or a connected MCP server's.
-pub fn is_tool(a: awl.app.App, name: [u8]) -> bool {
-    for o in ["read", "write", "edit", "bash", "fetch"] { if awl.bytes.eql(o, name) { return true } }
-    if awl.bytes.eql(name, "todo") { return with_todo }
-    if awl.bytes.eql(name, "agent") { return !a.tools.subagent }
-    if awl.bytes.eql(name, "advisor") { return advisor_on(a) }
-    if awl.bytes.eql(name, "agy") { return !a.tools.subagent && a.agy.path.len() > 0 }
-    awl.mcp.tool(a, name) != .None
+/// Whether `name` is a tool this bawl offers (as run() takes it) or a connected MCP server's.
+pub fn is_tool(a: bawl.app.App, name: [u8]) -> bool {
+    for o in ["read", "write", "edit", "bash", "fetch"] { if bawl.bytes.eql(o, name) { return true } }
+    if bawl.bytes.eql(name, "todo") { return with_todo }
+    if bawl.bytes.eql(name, "agent") { return !a.tools.subagent }
+    if bawl.bytes.eql(name, "advisor") { return advisor_on(a) }
+    if bawl.bytes.eql(name, "agy") { return !a.tools.subagent && a.agy.path.len() > 0 }
+    bawl.mcp.tool(a, name) != .None
 }
 
-/// The tools this awl offers, as an unknown tool's result names them.
-priv fn tool_list(a: awl.app.App, sub: bool) -> str {
+/// The tools this bawl offers, as an unknown tool's result names them.
+priv fn tool_list(a: bawl.app.App, sub: bool) -> str {
     if !sub && advisor_on(a) {
         return if with_todo { ". The tools are read, write, edit, bash, fetch, todo, agent and advisor." } else { ". The tools are read, write, edit, bash, fetch, agent and advisor." }
     }
@@ -168,12 +168,12 @@ priv fn tool_list(a: awl.app.App, sub: bool) -> str {
 }
 
 /// The advisor's prompt: the preamble, the question, then each of `files` as read shows it.
-priv fn advisor_prompt(mut a: awl.app.App, question: [u8], files: [Vec<u8>], mut out: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn advisor_prompt(mut a: bawl.app.App, question: [u8], files: [Vec<u8>], mut out: bawl.buf.Buf) needs { bawl.os.Os } fails { bawl.err.Err } {
     out.add(advisor_preamble)
     out.add("\n\n<question>\n")
     out.add(question)
     out.add("\n</question>")
-    let tb = awl.buf.Buf.init(1 << 20)
+    let tb = bawl.buf.Buf.init(1 << 20)
     for i in 0..std.num.min(files.len(), 8) {
         tb.reset()
         let _ = read(mut a, files[i], 1, .None, mut tb, false)? // a failure says why, and that goes along too
@@ -184,10 +184,10 @@ priv fn advisor_prompt(mut a: awl.app.App, question: [u8], files: [Vec<u8>], mut
         out.add("\n</file>")
     }
     if files.len() > 8 { out.print("\n\n({d} more files were named; only the first 8 are attached)", [.U(files.len() - 8)]) }
-    awl.redact.scan_buf(mut out, a.redact.on)
+    bawl.redact.scan_buf(mut out, a.redact.on)
 }
 
-priv fn xml_attr(mut out: awl.buf.Buf, s: [u8]) {
+priv fn xml_attr(mut out: bawl.buf.Buf, s: [u8]) {
     for c in s {
         match c {
             '&' => out.add("&amp;"),
@@ -199,21 +199,21 @@ priv fn xml_attr(mut out: awl.buf.Buf, s: [u8]) {
 }
 
 /// Why an agent call cannot run (into `out`), or false.
-priv fn agent_invalid(a: awl.app.App, prompt: [u8], sess: Option<[u8]>, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
-    if awl.bytes.trim(prompt, " \t\r\n").len() == 0 {
+priv fn agent_invalid(a: bawl.app.App, prompt: [u8], sess: Option<[u8]>, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    if bawl.bytes.trim(prompt, " \t\r\n").len() == 0 {
         out.add("not run: the prompt is empty; put the task and everything it needs in it")
         return true
     }
     let sp = sess ?? return false
-    if awl.session.is_child(a, sp, a.session.path) { return false }
+    if bawl.session.is_child(a, sp, a.session.path) { return false }
     out.print("not run: {s} is not a subagent of this session; pass the session an agent result here named, or leave session out", [.S(sp)])
     true
 }
 
 /// Fork the subagent for one agent call. `.None` when it cannot start; why is in `out`.
-priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8]>, mut out: awl.buf.Buf, adv: bool, k: u64) -> Option<Sub> needs { awl.os.Os } {
-    awl.sandbox.acting(mut a)
-    let s = Sub { args: args.to_vec(), t0: awl.sys.now_ns(), file: [] }
+priv fn start_sub(mut a: bawl.app.App, args: [u8], prompt: [u8], sess: Option<[u8]>, mut out: bawl.buf.Buf, adv: bool, k: u64) -> Option<Sub> needs { bawl.os.Os } {
+    bawl.sandbox.acting(mut a)
+    let s = Sub { args: args.to_vec(), t0: bawl.sys.now_ns(), file: [] }
     let has_cmd = false
     let cmd: Vec<u8> = []
     if adv {
@@ -228,57 +228,57 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         s.file = x.to_vec()
     } else {
         let parent = a.session.path.clone()
-        s.file = awl.session.new_child(mut a, parent) ?? {
+        s.file = bawl.session.new_child(mut a, parent) ?? {
             out.add("not run: the subagent's session file could not be made (set HOME or XDG_STATE_HOME)")
             return .None
         }
     }
     if has_cmd && cmd.len() >= 4200 {
-        out.add("not run: AWL_ADVISOR_CMD is too long")
+        out.add("not run: BAWL_ADVISOR_CMD is too long")
         return .None
     }
     // Two runs at once would interleave its turns (user, user, assistant, assistant). The subagent locks
     // its file as it loads it, so the parent holds no lock of its own (the child would be refused): a run
     // under way holds it, and one started by this reply may not have taken it yet.
-    let busy = !has_cmd && awl.session.locked(s.file)
+    let busy = !has_cmd && bawl.session.locked(s.file)
     if !has_cmd {
-        for o in a.tools.subs { busy = busy || awl.bytes.eql(o.file, s.file) }
-        for o in a.tools.bg { busy = busy || (o.id != 0 && awl.bytes.eql(o.sub.file, s.file)) }
+        for o in a.tools.subs { busy = busy || bawl.bytes.eql(o.file, s.file) }
+        for o in a.tools.bg { busy = busy || (o.id != 0 && bawl.bytes.eql(o.sub.file, s.file)) }
     }
     if busy {
         out.add("not run: that subagent is answering another call; ask it again once that result is back")
         return .None
     }
-    s.from = if has_cmd { 0 } else { awl.session.size(s.file) }
-    let m = awl.os.L.memfd_create(awl.sys.zs("awl-prompt"), awl.os.MFD_CLOEXEC)
-    let p = awl.os.Pipe.none()
-    if m < 0 || awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 {
-        if m >= 0 { awl.sys.close(m) }
+    s.from = if has_cmd { 0 } else { bawl.session.size(s.file) }
+    let m = bawl.os.L.memfd_create(bawl.sys.zs("bawl-prompt"), bawl.os.MFD_CLOEXEC)
+    let p = bawl.os.Pipe.none()
+    if m < 0 || bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 {
+        if m >= 0 { bawl.sys.close(m) }
         out.add("not run: no memfd or pipe for the subagent")
         return .None
     }
-    defer awl.sys.close(m)
-    // AWL_ADVISOR_CMD's stderr: kept aside, and shown only when the command fails (a CLI's notices,
+    defer bawl.sys.close(m)
+    // BAWL_ADVISOR_CMD's stderr: kept aside, and shown only when the command fails (a CLI's notices,
     // such as a login that expires soon, are not advice).
     if has_cmd {
-        let e = awl.os.L.memfd_create(awl.sys.zs("awl-advisor-err"), awl.os.MFD_CLOEXEC)
+        let e = bawl.os.L.memfd_create(bawl.sys.zs("bawl-advisor-err"), bawl.os.MFD_CLOEXEC)
         if e >= 0 { s.err = e }
     }
-    let _ = try awl.sys.write_all(m, prompt)
-    let _ = awl.os.L.lseek(m, 0, awl.os.SEEK_SET)
-    if !has_cmd { s.share = awl.agent.sub_share(a, k) } // a command's tokens are not known
+    let _ = try bawl.sys.write_all(m, prompt)
+    let _ = bawl.os.L.lseek(m, 0, bawl.os.SEEK_SET)
+    if !has_cmd { s.share = bawl.agent.sub_share(a, k) } // a command's tokens are not known
     // What the child execs.
-    let av = awl.sys.Args.new()
-    let env: Option<awl.sys.Args> = .None
+    let av = bawl.sys.Args.new()
+    let env: Option<bawl.sys.Args> = .None
     if has_cmd {
-        // The user's own command (AWL_ADVISOR_CMD), run as they would run it: their environment
-        // without awl's settings, outside the sandbox. The model's text reaches it on stdin only.
-        av = awl.sys.Args.of(["/bin/sh", "-c"])
+        // The user's own command (BAWL_ADVISOR_CMD), run as they would run it: their environment
+        // without bawl's settings, outside the sandbox. The model's text reaches it on stdin only.
+        av = bawl.sys.Args.of(["/bin/sh", "-c"])
         av.add(cmd)
-        env = .Some(awl.sys.child_envp(a.sys.envp, 1024))
+        env = .Some(bawl.sys.child_envp(a.sys.envp, 1024))
     } else {
-        // trusted as this awl is: it gets the project's AGENTS.md and skills only when this one did
-        av = awl.sys.Args.of(["/proc/self/exe", "--sub", "-r"])
+        // trusted as this bawl is: it gets the project's AGENTS.md and skills only when this one did
+        av = bawl.sys.Args.of(["/proc/self/exe", "--sub", "-r"])
         av.add(s.file)
         if a.skills.project_trusted { av.add("--trust") }
         let budget = a.agent.budget_tokens
@@ -286,36 +286,36 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         let me = a.agent.cfg.model.clone()
         if adv {
             let model = if a.tools.advisor.model is .Some(x) { x.clone() } else { me.clone() }
-            env = awl.agents.child_env_at(a, model, "plan", true, .Some(a.tools.advisor.server.clone()))
+            env = bawl.agents.child_env_at(a, model, "plan", true, .Some(a.tools.advisor.server.clone()))
         } else {
-            env = awl.agents.child_env(a, me, "plan", true)
+            env = bawl.agents.child_env(a, me, "plan", true)
         }
         a.agent.budget_tokens = budget
     }
-    let me = awl.os.L.getpid()
-    let pid = awl.os.L.fork()
-    if awl.os.e32(pid) != 0 {
-        awl.sys.close(p.r)
-        awl.sys.close(p.w)
-        if s.err >= 0 { awl.sys.close(s.err) }
+    let me = bawl.os.L.getpid()
+    let pid = bawl.os.L.fork()
+    if bawl.os.e32(pid) != 0 {
+        bawl.sys.close(p.r)
+        bawl.sys.close(p.w)
+        if s.err >= 0 { bawl.sys.close(s.err) }
         out.add("not run: fork failed")
         return .None
     }
     if pid == 0 {
-        let _ = awl.os.L.setsid() // own session and process group: no terminal, one kill stops it all
-        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDONLY, 0)
-        let _ = awl.os.L.dup2(m, 0)
-        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = bawl.os.L.setsid() // own session and process group: no terminal, one kill stops it all
+        let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDONLY, 0)
+        let _ = bawl.os.L.dup2(m, 0)
+        let _ = bawl.os.L.dup2(p.w, 1)
         // its progress; stdout is its final answer or its error
-        let _ = awl.os.L.dup2(if s.err >= 0 { s.err } else { devnull }, 2)
-        // A subagent whose parent awl dies (even by SIGKILL) gets SIGINT: it stops its command and exits.
-        awl.sys.die_with(me, awl.os.SIGINT)
-        awl.sys.unblock_all()
-        if env is .Some(e) { let _ = awl.sys.execve(av.get(0), av, e) }
-        awl.sys.give(1, if has_cmd { "AWL_ADVISOR_CMD could not start: /bin/sh is missing" } else { "the subagent could not start (its environment or the model name is too large)" })
-        awl.os.L.exit_now(127)
+        let _ = bawl.os.L.dup2(if s.err >= 0 { s.err } else { devnull }, 2)
+        // A subagent whose parent bawl dies (even by SIGKILL) gets SIGINT: it stops its command and exits.
+        bawl.sys.die_with(me, bawl.os.SIGINT)
+        bawl.sys.unblock_all()
+        if env is .Some(e) { let _ = bawl.sys.execve(av.get(0), av, e) }
+        bawl.sys.give(1, if has_cmd { "BAWL_ADVISOR_CMD could not start: /bin/sh is missing" } else { "the subagent could not start (its environment or the model name is too large)" })
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(p.w)
+    bawl.sys.close(p.w)
     s.pid = pid
     s.fd = p.r
     a.agent.granted = a.agent.granted.wrapping_add(s.share)
@@ -324,22 +324,22 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
 
 /// A started subagent's run is over: count its tokens as this run's. With `have_out`, the
 /// result names the session.
-priv fn end_sub(mut a: awl.app.App, mut s: Sub, mut out: awl.buf.Buf, have_out: bool) needs { awl.os.Os } {
+priv fn end_sub(mut a: bawl.app.App, mut s: Sub, mut out: bawl.buf.Buf, have_out: bool) needs { bawl.os.Os } {
     a.agent.granted = a.agent.granted.wrapping_sub(s.share) // what it used is counted instead
     s.share = 0
-    if s.file.len() == 0 { return } // AWL_ADVISOR_CMD: no session, no count
-    let u = awl.session.usage_since(s.file, s.from)
-    awl.agent.count_sub(mut a, u.in_, u.out, u.cached, u.requests)
+    if s.file.len() == 0 { return } // BAWL_ADVISOR_CMD: no session, no count
+    let u = bawl.session.usage_since(s.file, s.from)
+    bawl.agent.count_sub(mut a, u.in_, u.out, u.cached, u.requests)
     if !have_out { return }
     if u.requests == 0 { return } // it never reached the model: nothing to follow up
     out.print("\n[subagent: {d} requests, {d} tokens in, {d} out; session (pass it as session for a follow-up): {s}]", [.U(u.requests), .U(u.in_), .U(u.out), .S(s.file)])
 }
 
 /// The subagent start_agents started for the call with these arguments (matched by content).
-priv fn take_sub(mut a: awl.app.App, args: [u8]) -> Option<Sub> {
+priv fn take_sub(mut a: bawl.app.App, args: [u8]) -> Option<Sub> {
     let n = a.tools.subs.len()
     for i in 0..n {
-        if !awl.bytes.eql(a.tools.subs[i].args, args) { continue }
+        if !bawl.bytes.eql(a.tools.subs[i].args, args) { continue }
         let x = a.tools.subs[i].clone()
         a.tools.subs[i] = a.tools.subs[n - 1].clone()
         a.tools.subs.truncate(n - 1)
@@ -349,29 +349,29 @@ priv fn take_sub(mut a: awl.app.App, args: [u8]) -> Option<Sub> {
 }
 
 /// SIGINT, then up to a second for the exit. True once it is reaped (`status`: wait4's).
-priv fn interrupt(pid: i32, mut status: i32) -> bool needs { awl.os.Os } {
-    let _ = awl.os.L.kill(pid, awl.os.SIGINT)
+priv fn interrupt(pid: i32, mut status: i32) -> bool needs { bawl.os.Os } {
+    let _ = bawl.os.L.kill(pid, bawl.os.SIGINT)
     for _t in 0..40u64 {
-        let rc = awl.os.L.wait4(pid, mut status, awl.os.WNOHANG, 0)
-        if awl.os.e32(rc) == 0 && rc == pid { return true }
-        awl.sys.sleep_ns(25 * awl.sys.ns_per_ms)
+        let rc = bawl.os.L.wait4(pid, mut status, bawl.os.WNOHANG, 0)
+        if bawl.os.e32(rc) == 0 && rc == pid { return true }
+        bawl.sys.sleep_ns(25 * bawl.sys.ns_per_ms)
     }
     false
 }
 
 /// Agent calls at the head of `calls` (the rest of a reply, from an agent call on).
 pub fn agent_run(calls: [Call]) -> u64 {
-    for i in 0..calls.len() { if !awl.bytes.eql(calls[i].name, "agent") { return i } }
+    for i in 0..calls.len() { if !bawl.bytes.eql(calls[i].name, "agent") { return i } }
     calls.len()
 }
 
 /// When a reply's calls reach an agent call: start it and the agent calls right after it.
-pub fn start_agents(mut a: awl.app.App, rest: [Call]) needs { awl.os.Os } {
+pub fn start_agents(mut a: bawl.app.App, rest: [Call]) needs { bawl.os.Os } {
     if a.tools.subagent { return }
     let calls = rest[0..agent_run(rest)]
     // gate() lets an agent call pass without a question: auto and full, or plan with nobody to ask
     if calls.len() < 2 || (mode_asks(a.tools.mode, false) && !(a.tools.mode == .plan && a.tools.ask == .None)) { return }
-    let scratch = awl.buf.Buf.init(64 << 10)
+    let scratch = bawl.buf.Buf.init(64 << 10)
     for i in 0..calls.len() {
         if a.tools.subs.len() == subs_max { break }
         let p = agent_args(calls[i].args) ?? continue
@@ -384,36 +384,36 @@ pub fn start_agents(mut a: awl.app.App, rest: [Call]) needs { awl.os.Os } {
 }
 /// What start_agents parses a call's arguments into.
 priv struct AgentArgs { prompt: Vec<u8>, session: Vec<u8>, has_session: bool }
-priv fn agent_args(s: [u8]) -> AgentArgs fails { awl.err.Err } {
-    let sc = awl.js.Scanner.init_complete_input()
+priv fn agent_args(s: [u8]) -> AgentArgs fails { bawl.err.Err } {
+    let sc = bawl.js.Scanner.init_complete_input()
     let r = AgentArgs { prompt: [], session: [], has_session: false }
     let key: Vec<u8> = []
     let seen: u64 = 0
-    awl.js.object_begin(mut sc, s)?
-    while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.bytes.eql(key, "prompt") {
-            awl.js.once(mut seen, 0)?
-            let v = awl.jint.Str.json_parse(mut sc, s)?
+    bawl.js.object_begin(mut sc, s)?
+    while bawl.js.next_field(mut sc, s, mut key)? {
+        if bawl.bytes.eql(key, "prompt") {
+            bawl.js.once(mut seen, 0)?
+            let v = bawl.jint.Str.json_parse(mut sc, s)?
             r.prompt = move v.v
-        } else if awl.bytes.eql(key, "session") {
-            awl.js.once(mut seen, 1)?
-            r.has_session = !awl.js.parse_null(mut sc, s)?
+        } else if bawl.bytes.eql(key, "session") {
+            bawl.js.once(mut seen, 1)?
+            r.has_session = !bawl.js.parse_null(mut sc, s)?
             if r.has_session {
-                let v = awl.jint.Str.json_parse(mut sc, s)?
+                let v = bawl.jint.Str.json_parse(mut sc, s)?
                 r.session = move v.v
             }
         } else {
             sc.skip_value(s)?
         }
     }
-    if seen & 1 == 0 { fail awl.err.Err { e: .MissingField } }
-    awl.js.end_of_document(mut sc, s)?
+    if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } }
+    bawl.js.end_of_document(mut sc, s)?
     r
 }
 
 /// Stop the subagents started for calls that never ran, and count their tokens.
-pub fn stop_agents(mut a: awl.app.App) needs { awl.os.Os } {
-    let none = awl.buf.Buf.init(0)
+pub fn stop_agents(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let none = bawl.buf.Buf.init(0)
     while a.tools.subs.len() > 0 {
         let n = a.tools.subs.len() - 1
         let s = a.tools.subs[n].clone()
@@ -424,40 +424,40 @@ pub fn stop_agents(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Stop a started subagent (SIGINT, then SIGKILL) and reap it. Reads `s.pid` and `s.fd` only.
-priv fn halt(s: Sub) needs { awl.os.Os } {
+priv fn halt(s: Sub) needs { bawl.os.Os } {
     let status: i32 = 0
     if !interrupt(s.pid, mut status) {
-        let _ = awl.os.L.kill(0 - s.pid, awl.os.SIGKILL)
-        let _ = awl.os.L.kill(s.pid, awl.os.SIGKILL)
-        while awl.os.e32(awl.os.L.wait4(s.pid, mut status, 0, 0)) == awl.os.EINTR {}
+        let _ = bawl.os.L.kill(0 - s.pid, bawl.os.SIGKILL)
+        let _ = bawl.os.L.kill(s.pid, bawl.os.SIGKILL)
+        while bawl.os.e32(bawl.os.L.wait4(s.pid, mut status, 0, 0)) == bawl.os.EINTR {}
     }
-    let _ = awl.os.L.kill(0 - s.pid, awl.os.SIGKILL)
-    awl.sys.close(s.fd)
+    let _ = bawl.os.L.kill(0 - s.pid, bawl.os.SIGKILL)
+    bawl.sys.close(s.fd)
 }
 
 // ---- background agents ----
 
-priv fn keep_bg(mut a: awl.app.App, mut s: Sub, prompt: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn keep_bg(mut a: bawl.app.App, mut s: Sub, prompt: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let slot: u64 = 0
     while slot < a.tools.bg.len() && a.tools.bg[slot].id != 0 { slot += 1 }
     if slot == bg_max {
         halt(s)
-        let none = awl.buf.Buf.init(0)
+        let none = bawl.buf.Buf.init(0)
         end_sub(mut a, mut s, mut none, false)
         out.print("not run: too many background agents ({d}); stop one with agent stop first", [.U(bg_max)])
-        refuse(mut a, .awl)
+        refuse(mut a, .bawl)
         return false
     }
     a.tools.job_seq += 1
     s.args = [] // the call's arguments are gone after the call; take_sub must never match it
-    let what = awl.text.brief(a.redact.on, prompt, 60)
+    let what = bawl.text.brief(a.redact.on, prompt, 60)
     for c in mut what { if c == '\n' { c = ' ' } }
-    awl.bytes.put_at(mut a.tools.bg, slot, Bg { sub: s.clone(), id: a.tools.job_seq, what }, Bg.init())
+    bawl.bytes.put_at(mut a.tools.bg, slot, Bg { sub: s.clone(), id: a.tools.job_seq, what }, Bg.init())
     out.print("started background agent {d}; its answer comes as a message when it is done: do not wait or poll for it. Stop it with agent stop={d}.", [.U(a.tools.job_seq), .U(a.tools.job_seq)])
     true
 }
 
-priv fn stop_bg(mut a: awl.app.App, id: u64, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn stop_bg(mut a: bawl.app.App, id: u64, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     for i in 0..a.tools.bg.len() {
         if a.tools.bg[i].id != id || id == 0 { continue }
         let s = a.tools.bg[i].sub.clone()
@@ -473,8 +473,8 @@ priv fn stop_bg(mut a: awl.app.App, id: u64, mut out: awl.buf.Buf) -> bool needs
 }
 
 /// Stop every background agent and count its tokens.
-pub fn stop_bg_all(mut a: awl.app.App) needs { awl.os.Os } {
-    let none = awl.buf.Buf.init(0)
+pub fn stop_bg_all(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let none = bawl.buf.Buf.init(0)
     for i in 0..a.tools.bg.len() {
         if a.tools.bg[i].id == 0 { continue }
         let s = a.tools.bg[i].sub.clone()
@@ -486,11 +486,11 @@ pub fn stop_bg_all(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// A background agent whose answer is ready: read it into `out`. `bi`: its index in `a.tools.bg`.
-priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl.os.Os } {
+priv fn finish_bg(mut a: bawl.app.App, bi: u64, mut out: bawl.buf.Buf) needs { bawl.os.Os } {
     let s = a.tools.bg[bi].sub.clone()
-    s.t0 = awl.sys.now_ns() // spawn's deadline counts from here: the answer is already written
-    let done = awl.bytes.b("is done; its answer:")
-    let failed = awl.bytes.b("has failed; it said:") // as long as `done`: it takes its place once the exit is known
+    s.t0 = bawl.sys.now_ns() // spawn's deadline counts from here: the answer is already written
+    let done = bawl.bytes.b("is done; its answer:")
+    let failed = bawl.bytes.b("has failed; it said:") // as long as `done`: it takes its place once the exit is known
     assert done.len() == failed.len()
     let id = a.tools.bg[bi].id
     let what = a.tools.bg[bi].what.clone()
@@ -498,10 +498,10 @@ priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl
     let at = out.len()
     out.add(done)
     out.add("]\n")
-    let ok = spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone())) ?? false
+    let ok = spawn(mut a, bawl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone())) ?? false
     if !ok && out.len() >= at + failed.len() {
         let all = out.items_mut()
-        awl.bytes.copy(mut all[at..at + failed.len()], failed)
+        bawl.bytes.copy(mut all[at..at + failed.len()], failed)
     }
     let how: EndHow = if ok { .done } else { .failed }
     add_end(mut a, End { id, agent: true, how }, what)
@@ -510,7 +510,7 @@ priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl
     a.tools.bg[bi].id = 0
 }
 
-priv fn bg_ready(b: Bg) -> bool needs { awl.os.Os } {
-    let f: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(b.sub.fd)]
-    (awl.sys.check32(awl.os.L.poll(mut f, 0)) ?? 0) > 0
+priv fn bg_ready(b: Bg) -> bool needs { bawl.os.Os } {
+    let f: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(b.sub.fd)]
+    (bawl.sys.check32(bawl.os.L.poll(mut f, 0)) ?? 0) > 0
 }

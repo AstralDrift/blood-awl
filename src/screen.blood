@@ -1,8 +1,8 @@
-/// awl.screen: Full-screen mode (awl --full, /full): the alternate screen
+/// bawl.screen: Full-screen mode (bawl --full, /full): the alternate screen
 /// holds the conversation in a view that scrolls, with the live area, the input and the status
 /// line pinned at the bottom. ui's output stream is kept as a transcript of lines and drawn from
 /// there.
-namespace awl.screen
+namespace bawl.screen
 
 @derive(Copy, Eq)
 pub enum Esc { none, esc, csi, osc }
@@ -16,7 +16,7 @@ pub struct Hang { pub cols: u64 = 0, pub bar: bool = false }
 
 /// One screen row of a line: bytes [a, b) and the last color set before a (a Span of the line).
 @derive(Copy)
-pub struct Row { pub a: u64 = 0, pub b: u64 = 0, pub sgr: awl.bytes.Span = awl.bytes.Span { a: 0, b: 0 } }
+pub struct Row { pub a: u64 = 0, pub b: u64 = 0, pub sgr: bawl.bytes.Span = bawl.bytes.Span { a: 0, b: 0 } }
 
 @derive(Copy)
 pub struct Slot { pub l: u64 = 0, pub r: Row = Row {} }
@@ -31,9 +31,9 @@ pub const shown_cap: u64 = 512
 pub struct State {
     pub on: bool = false
     /// The transcript: lines separated by '\n', SGR codes kept.
-    pub text: awl.buf.Buf
+    pub text: bawl.buf.Buf
     /// u32 (little endian) offset of each line's start; bit 31: prose.
-    pub starts: awl.buf.Buf
+    pub starts: bawl.buf.Buf
     pub esc: Esc = .none
     pub seq: [u8; 96] = [0; 96]
     pub seq_n: u64 = 0
@@ -60,17 +60,17 @@ pub struct State {
     pub shown_view: u64 = 0
 }
 pub fn new_state() -> State {
-    State { text: awl.buf.Buf.init(1 << 30), starts: awl.buf.Buf.init(64 << 20), shown: Vec.new() }
+    State { text: bawl.buf.Buf.init(1 << 30), starts: bawl.buf.Buf.init(64 << 20), shown: Vec.new() }
 }
 
 priv fn set_color(mut s: State, m: [u8]) { // the parameters and the "m"
     if m[0] == 'm' || m[0] == '0' { s.color_n = 0 }
-    if m[0] == 'm' || awl.bytes.eql(m, "0m") { return }
+    if m[0] == 'm' || bawl.bytes.eql(m, "0m") { return }
     if s.color_n + 2 + m.len() > s.color.len() { s.color_n = 0 } // the newest one counts most
     let n = s.color_n
     s.color[n] = 0x1b
     s.color[n + 1] = '['
-    awl.bytes.copy(mut s.color[n + 2..n + 2 + m.len()], m)
+    bawl.bytes.copy(mut s.color[n + 2..n + 2 + m.len()], m)
     s.color_n = n + 2 + m.len()
 }
 
@@ -95,7 +95,7 @@ priv fn line(s: State, i: u64) -> [u8] {
 priv fn new_line(mut s: State) {
     if line_count(s) > 0 { s.text.byte('\n') }
     let b: [u8; 4] = [0; 4]
-    awl.bytes.put_u32_le(mut b, 0, s.text.len().to_u32())
+    bawl.bytes.put_u32_le(mut b, 0, s.text.len().to_u32())
     s.starts.add(b)
     s.text.add(s.color[0..s.color_n])
     if s.scroll > 0 { s.unseen += 1 }
@@ -138,19 +138,19 @@ priv fn hang_of(l: [u8], w: u64) -> Hang {
         if l[i] & 0xC0 != 0x80 { n += 1 }
         i += 1
     }
-    let m: awl.wrap.Mark = if have_word { awl.wrap.marker(l[word..i]) } else { .none }
+    let m: bawl.wrap.Mark = if have_word { bawl.wrap.marker(l[word..i]) } else { .none }
     let cols = if m == .none { indent } else { n + 1 }
     if cols * 2 < std.num.min(w, prose_cols) { Hang { cols, bar: m == .bar } } else { Hang { cols: if w < 20 { 0 } else { std.num.min(cols, 5) } } }
 }
 
-priv fn before(s: State, x: Slot) -> Hang needs { awl.os.Os } {
+priv fn before(s: State, x: Slot) -> Hang needs { bawl.os.Os } {
     if x.r.a == 0 { return Hang {} }
-    if is_prose(s, x.l) { return hang_of(line(s, x.l), awl.sys.term_cols().to_u64()) }
-    Hang { cols: indent_of(s, x.l, awl.sys.term_cols().to_u64()) }
+    if is_prose(s, x.l) { return hang_of(line(s, x.l), bawl.sys.term_cols().to_u64()) }
+    Hang { cols: indent_of(s, x.l, bawl.sys.term_cols().to_u64()) }
 }
 
 priv fn indent_of(s: State, i: u64, w: u64) -> u64 {
-    if w < 20 { 0 } else { std.num.min(5, awl.bytes.index_of_none(line(s, i), " ") ?? 0) }
+    if w < 20 { 0 } else { std.num.min(5, bawl.bytes.index_of_none(line(s, i), " ") ?? 0) }
 }
 
 /// Empty the current line (a "\r\x1b[K" rewrite).
@@ -244,7 +244,7 @@ priv fn line_cols(l: [u8]) -> u64 {
             i = esc_end(l, i)
             continue
         }
-        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), l.len() - i)
+        let k = std.num.min(bawl.utf8.seq_len_or(l[i], 1), l.len() - i)
         n += cells(l[i..i + k])
         i += k
     }
@@ -285,7 +285,7 @@ pub fn to_end(mut s: State) {
     s.moved = 0
 }
 
-pub fn cells(c: [u8]) -> u64 { awl.width.cells(c) }
+pub fn cells(c: [u8]) -> u64 { bawl.width.cells(c) }
 
 // Returns the number of rows put into `out`; `Row.sgr` is a Span of `l`
 /// Split `l` into rows of at most `w` columns, after a space where the row has one.
@@ -293,7 +293,7 @@ priv fn wrap(l: [u8], w: u64, hang: u64, mut out: [Row]) -> u64 {
     let n: u64 = 0
     let a: u64 = 0
     let cols: u64 = 0
-    let none = awl.bytes.Span { a: 0, b: 0 }
+    let none = bawl.bytes.Span { a: 0, b: 0 }
     let sgr = none
     let row_sgr = none
     let sp: u64 = 0 // just after the last space seen, its column, and the color there
@@ -305,11 +305,11 @@ priv fn wrap(l: [u8], w: u64, hang: u64, mut out: [Row]) -> u64 {
             let j = i + 2
             while j < l.len() && (l[j] < 0x40 || l[j] > 0x7e) { j += 1 }
             j = std.num.min(j + 1, l.len())
-            sgr = awl.bytes.Span { a: i, b: j }
+            sgr = bawl.bytes.Span { a: i, b: j }
             i = j
             continue
         }
-        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), l.len() - i)
+        let k = std.num.min(bawl.utf8.seq_len_or(l[i], 1), l.len() - i)
         let cw = cells(l[i..i + k])
         if cols + cw > (if a > 0 { w - hang } else { w }) && cols > 0 {
             if n == out.len() { return n }
@@ -398,14 +398,14 @@ priv fn rows_from(s: State, p: [u64; 2], w: u64) -> u64 {
     n
 }
 
-// `quiet`: awl.ui.sty(a, .quiet)
+// `quiet`: bawl.ui.sty(a, .quiet)
 /// Draw the screen: the transcript in the top rows, then `bottom` at the foot.
-pub fn draw(mut s: State, quiet: [u8], bottom: [[u8]], cursor: Option<[u64; 2]>) needs { awl.os.Os } {
-    let h = awl.sys.term_rows().to_u64()
-    let w = awl.sys.term_cols().to_u64()
+pub fn draw(mut s: State, quiet: [u8], bottom: [[u8]], cursor: Option<[u64; 2]>) needs { bawl.os.Os } {
+    let h = bawl.sys.term_rows().to_u64()
+    let w = bawl.sys.term_cols().to_u64()
     let foot = std.num.min(bottom.len(), h.saturating_sub(1))
     let view = h - foot
-    let b = awl.buf.Buf.init(1 << 20)
+    let b = bawl.buf.Buf.init(1 << 20)
     b.add("\x1b[?2026h\x1b[?25l") // draw in one frame; cursor hidden while drawing
     let rows = std.mem.take(mut s.shown)
     if rows.len() < shown_cap { rows = Vec.filled(shown_cap, Slot {}) }
@@ -428,8 +428,8 @@ pub fn draw(mut s: State, quiet: [u8], bottom: [[u8]], cursor: Option<[u64; 2]>)
         b.add("\x1b[0m\x1b[K")
     }
     if s.scroll > 0 && view > 0 { // where we are, top right
-        let t = if s.unseen > 0 { awl.buf.format(" ↓ {d} new · PgDn ", [.U(s.unseen)]) } else { awl.buf.format(" ↑ {d} rows · PgDn ", [.U(s.scroll)]) }
-        let tw = awl.utf8.count_or_len(t)
+        let t = if s.unseen > 0 { bawl.buf.format(" ↓ {d} new · PgDn ", [.U(s.unseen)]) } else { bawl.buf.format(" ↑ {d} rows · PgDn ", [.U(s.scroll)]) }
+        let tw = bawl.utf8.count_or_len(t)
         b.print("\x1b[1;{d}H\x1b[7m{s}\x1b[0m", [.U(w.saturating_sub(tw) + 1), .S(t)])
     }
     for k in 0..foot {
@@ -440,13 +440,13 @@ pub fn draw(mut s: State, quiet: [u8], bottom: [[u8]], cursor: Option<[u64; 2]>)
         b.print("\x1b[{d};{d}H\x1b[?25h", [.U(view + cr_row + 1), .U(c[1] + 1)])
     }
     b.add("\x1b[?2026l")
-    awl.sys.give(awl.sys.stdout, b.items())
+    bawl.sys.give(bawl.sys.stdout, b.items())
 }
 
 /// The cell at screen row `y`, column `x` (1-based) of the last frame; a column past the text
 /// is the row's end. A row below the view (the input, the status line) is None, or the view's
 /// last row when `clamp` (a drag that went there). None over blank rows.
-priv fn at(s: State, x: u64, y: u64, clamp: bool) -> Option<Point> needs { awl.os.Os } {
+priv fn at(s: State, x: u64, y: u64, clamp: bool) -> Option<Point> needs { bawl.os.Os } {
     if s.shown_view == 0 || (y > s.shown_view && !clamp) { return .None }
     let from_top = s.shown_view - std.num.min(std.num.max(y, 1), s.shown_view)
     if from_top >= s.shown_fill || from_top >= s.shown.len() { return .None }
@@ -461,7 +461,7 @@ priv fn at(s: State, x: u64, y: u64, clamp: bool) -> Option<Point> needs { awl.o
             i = esc_end(l, i)
             continue
         }
-        let k = std.num.min(awl.utf8.seq_len_or(l[i], 1), end - i)
+        let k = std.num.min(bawl.utf8.seq_len_or(l[i], 1), end - i)
         let cw = cells(l[i..i + k])
         if x < col + cw { return .Some(Point { l: sl.l, a: i, b: i + k }) } // either half of a wide one
         col += cw
@@ -471,15 +471,15 @@ priv fn at(s: State, x: u64, y: u64, clamp: bool) -> Option<Point> needs { awl.o
 }
 
 /// Just past the CSI sequence that starts at `i`.
-priv fn esc_end(l: [u8], i: u64) -> u64 { awl.width.esc_end(l, i) }
+priv fn esc_end(l: [u8], i: u64) -> u64 { bawl.width.esc_end(l, i) }
 
 /// Mouse: a press starts a selection (and clears the last one), a drag moves its end.
-pub fn press(mut s: State, x: u64, y: u64) needs { awl.os.Os } {
+pub fn press(mut s: State, x: u64, y: u64) needs { bawl.os.Os } {
     s.anchor = at(s, x, y, false)
     if s.anchor is .Some(p) { s.head = p }
 }
 
-pub fn drag(mut s: State, x: u64, y: u64) needs { awl.os.Os } {
+pub fn drag(mut s: State, x: u64, y: u64) needs { bawl.os.Os } {
     if s.anchor.is_some() { s.head = at(s, x, y, true) ?? return }
 }
 
@@ -504,7 +504,7 @@ priv fn part(s: State, l: u64, a: u64, b: u64) -> [u64; 2] {
 }
 
 /// Bytes [a, e) of line `li`, the selected part in reverse video (kept through color changes).
-priv fn draw_row(s: State, mut b: awl.buf.Buf, li: u64, a: u64, e: u64) {
+priv fn draw_row(s: State, mut b: bawl.buf.Buf, li: u64, a: u64, e: u64) {
     let l = line(s, li)
     let p = part(s, li, a, std.num.min(e, l.len()))
     if p[0] == p[1] {
@@ -530,7 +530,7 @@ priv fn draw_row(s: State, mut b: awl.buf.Buf, li: u64, a: u64, e: u64) {
 }
 
 /// The selected text, without colors; lines joined by '\n'.
-pub fn selection(s: State, mut out: awl.buf.Buf) {
+pub fn selection(s: State, mut out: bawl.buf.Buf) {
     let r = range(s) ?? return
     let li = r[0][0]
     while li <= r[1][0] && li < line_count(s) {

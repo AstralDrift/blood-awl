@@ -9,7 +9,7 @@ must reject. Five rules, each one a failure agents and people met as stale prose
            A rule a check can hold goes in tests/lint.sh, not here.
   paths    a repository path in backticks (alone or as a word of a command), or a relative
            markdown link, leads to a file.
-  settings an AWL_* name is one src/ holds as a string (a setting that was renamed or removed).
+  settings an BAWL_* name is one src/ holds as a string (a setting that was renamed or removed).
   steps    `./dev X` names a command of ./dev.
   summary  docs/embedding.md's "Run summary" names every key src/summary.blood writes, and no other
            field: the table is the contract embedders read, and a field added in one place only
@@ -31,8 +31,8 @@ FILES = ["AGENTS.md", "PLAN.md", "README.md", "arena/adapters/README.md"] + sort
 ROOTS = ("src/", "tests/", "scripts/", "arena/", "docs/", ".github/")
 OUTPUT = ("arena/results", "arena/recordings")  # written by runs, named in .gitignore
 # Named in a design that is not built: the file says so itself.
-PROPOSED = {"AWL_EXEC"}  # docs/nested-sandbox.md, option C
-ELSEWHERE = {"docs/awl.md"}  # a file of another project (Hearth), named in docs/nested-sandbox.md
+PROPOSED = {"BAWL_EXEC"}  # docs/nested-sandbox.md, option C
+ELSEWHERE = {"docs/bawl.md"}  # a file of another project (Hearth), named in docs/nested-sandbox.md
 
 bad = []
 if os.path.exists("AGENTS.md"):
@@ -46,10 +46,10 @@ def read(f):
 
 
 # Any helper may read a setting: what counts is the name as a string.
-settings = set(re.findall(r'"(AWL_[A-Z0-9_]+)"', "".join(read(f) for f in glob.glob("src/*.blood"))))
+settings = set(re.findall(r'"(BAWL_[A-Z0-9_]+)"', "".join(read(f) for f in glob.glob("src/*.blood"))))
 steps = {s for line in re.findall(r"^([a-z0-9_ |-]+)\)", read("dev"), re.M) for s in line.split(" | ")}
 if not settings:
-    bad.append('no AWL_* setting found in src/ (this check looks for "AWL_NAME" strings in src/*.blood)')
+    bad.append('no BAWL_* setting found in src/ (this check looks for "BAWL_NAME" strings in src/*.blood)')
 if not steps:
     bad.append("no command found in ./dev (this check looks for `name)` at the start of a line)")
 settings |= PROPOSED
@@ -69,8 +69,8 @@ for f in FILES:
     for p in sorted(set(re.findall(r"\]\(([^)#\s]+)", t))):
         if "://" not in p and not p.startswith("mailto:") and not os.path.exists(os.path.normpath(os.path.join(here, p))):
             bad.append("%s links to %s, which does not exist" % (f, p))
-    for v in sorted(set(re.findall(r"\bAWL_[A-Z0-9_]+\*?", t)) - settings):
-        if v.endswith("*") and any(s.startswith(v[:-1]) for s in settings):  # `AWL_SANDBOX_*`: a family
+    for v in sorted(set(re.findall(r"\bBAWL_[A-Z0-9_]+\*?", t)) - settings):
+        if v.endswith("*") and any(s.startswith(v[:-1]) for s in settings):  # `BAWL_SANDBOX_*`: a family
             continue
         bad.append("%s names %s, which src/ does not read" % (f, v.rstrip("*")))
     for s in sorted(set(re.findall(r"\./dev ([a-z0-9_][a-z0-9_-]*)", t)) - steps):

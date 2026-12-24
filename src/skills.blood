@@ -1,8 +1,8 @@
-/// awl.skills: Agent Skills: list each SKILL.md's name and description in
+/// bawl.skills: Agent Skills: list each SKILL.md's name and description in
 /// the system prompt; the model reads the full file with the read tool only when a task matches.
 /// Folders: ~/.agents/skills/<name>/SKILL.md and <project>/.agents/skills/<name>/SKILL.md.
 /// Tests in src/skills_tests.blood.
-namespace awl.skills
+namespace bawl.skills
 
 priv const max_skills: u64 = 32
 priv const max_desc: u64 = 160
@@ -14,7 +14,7 @@ priv const note_room: u64 = 4032
 pub struct Meta { pub name: Vec<u8>, pub desc: Vec<u8>, pub model: bool }
 
 /// Every skill found at startup, the project's first: a name the project has hides the home one.
-/// `/skill:NAME` (awl.prompts) and the command picker read this, not the disk.
+/// `/skill:NAME` (bawl.prompts) and the command picker read this, not the disk.
 /// `id`: the SKILL.md's (device, inode), so one file reached by two links is one skill.
 pub struct Skill { pub name: Vec<u8>, pub desc: Vec<u8>, pub path: Vec<u8>, pub id: [u64; 2] }
 
@@ -38,52 +38,52 @@ pub struct State {
 pub fn new_state() -> State { State { table: [], note_b: [] } }
 
 // A view of a.skills.table.
-pub fn all(a: awl.app.App) -> [Skill] { a.skills.table[0..] }
+pub fn all(a: bawl.app.App) -> [Skill] { a.skills.table[0..] }
 
-pub fn find(a: awl.app.App, name: [u8]) -> Option<Skill> {
+pub fn find(a: bawl.app.App, name: [u8]) -> Option<Skill> {
     for i in 0..a.skills.table.len() {
-        if awl.bytes.eql(a.skills.table[i].name, name) { return .Some(a.skills.table[i].clone()) }
+        if bawl.bytes.eql(a.skills.table[i].name, name) { return .Some(a.skills.table[i].clone()) }
     }
     return .None
 }
 
 // The owned copy; `.None` when a.skills.stored + s.len() passes store_cap.
-priv fn keep(mut a: awl.app.App, s: [u8]) -> Option<Vec<u8>> {
+priv fn keep(mut a: bawl.app.App, s: [u8]) -> Option<Vec<u8>> {
     if a.skills.stored + s.len() > store_cap { return .None }
     a.skills.stored += s.len()
     return .Some(s.to_vec())
 }
 
 /// Parse `name` ("" when absent) and `description` from YAML frontmatter. `model` is false for a skill marked
-/// `disable-model-invocation: true`: only the user invokes it (/skill:NAME, awl.prompts). Handles inline values (quoted or
+/// `disable-model-invocation: true`: only the user invokes it (/skill:NAME, bawl.prompts). Handles inline values (quoted or
 /// not) and folded/literal blocks (`>`, `>-`, `|`) whose lines are indented. The folded
 /// description is joined into `out` with single spaces.
 // The folded description is joined into `out` (cut at its length).
 pub fn parse(text: [u8], mut out: [u8]) -> Option<Meta> {
-    if !awl.bytes.starts_with(text, "---") { return .None }
+    if !bawl.bytes.starts_with(text, "---") { return .None }
     let rest = text[3..]
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     let _ = it.next(rest) // rest of the opening --- line
     let name: Vec<u8> = []
     let n: u64 = 0
     let in_block = false
     let model = true
     while it.next(rest) is .Some(raw) {
-        let line = awl.bytes.trim_right(rest[raw.a..raw.b], " \t\r")
-        if awl.bytes.eql(line, "---") { break }
+        let line = bawl.bytes.trim_right(rest[raw.a..raw.b], " \t\r")
+        if bawl.bytes.eql(line, "---") { break }
         if in_block {
             if line.len() > 0 && (line[0] == ' ' || line[0] == '\t') {
-                n = join(mut out, n, awl.bytes.trim(line, " \t"))
+                n = join(mut out, n, bawl.bytes.trim(line, " \t"))
                 continue
             }
             in_block = false
         }
-        if awl.bytes.starts_with(line, "disable-model-invocation:") {
-            if awl.bytes.eql(awl.bytes.trim(line[25..], " \t\"'"), "true") { model = false }
-        } else if awl.bytes.starts_with(line, "name:") {
-            name = unquote(awl.bytes.trim(line[5..], " \t")).to_vec()
-        } else if awl.bytes.starts_with(line, "description:") {
-            let v = awl.bytes.trim(line[12..], " \t")
+        if bawl.bytes.starts_with(line, "disable-model-invocation:") {
+            if bawl.bytes.eql(bawl.bytes.trim(line[25..], " \t\"'"), "true") { model = false }
+        } else if bawl.bytes.starts_with(line, "name:") {
+            name = unquote(bawl.bytes.trim(line[5..], " \t")).to_vec()
+        } else if bawl.bytes.starts_with(line, "description:") {
+            let v = bawl.bytes.trim(line[12..], " \t")
             if v.len() == 0 || v[0] == '>' || v[0] == '|' {
                 in_block = true
             } else {
@@ -107,7 +107,7 @@ priv fn join(mut out: [u8], n0: u64, s: [u8]) -> u64 {
         n += 1
     }
     let k = std.num.min(s.len(), out.len() - n)
-    awl.bytes.copy(mut out[n..n + k], s[0..k])
+    bawl.bytes.copy(mut out[n..n + k], s[0..k])
     n + k
 }
 
@@ -144,15 +144,15 @@ pub fn clean(mut dst: [u8], s: [u8]) -> u64 {
 
 /// Problems found while loading (an invalid name, a hidden duplicate), one line each, control
 /// bytes made visible. The TUI notes them at start; -p writes them to stderr.
-pub fn notes(a: awl.app.App) -> Vec<u8> {
+pub fn notes(a: bawl.app.App) -> Vec<u8> {
     let v = a.skills.note_b.clone()
     if a.skills.note_lost == 0 { return v }
-    awl.bytes.append(mut v, awl.buf.format("skills: {d} more note{s} not shown\n", [.U(a.skills.note_lost), .S(if a.skills.note_lost == 1 { awl.bytes.b("") } else { awl.bytes.b("s") })]))
+    bawl.bytes.append(mut v, bawl.buf.format("skills: {d} more note{s} not shown\n", [.U(a.skills.note_lost), .S(if a.skills.note_lost == 1 { bawl.bytes.b("") } else { bawl.bytes.b("s") })]))
     v
 }
 
-priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
-    let l = awl.buf.format(f, args)
+priv fn note(mut a: bawl.app.App, f: [u8], args: [bawl.buf.Arg]) {
+    let l = bawl.buf.format(f, args)
     l.push('\n')
     if l.len() > 1200 { return }
     if a.skills.note_b.len() + l.len() > note_room {
@@ -162,12 +162,11 @@ priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
     let c: [u8; 1200] = [0; 1200]
     let n = clean(mut c, l)
     c[n - 1] = '\n'
-    awl.bytes.append(mut a.skills.note_b, c[0..n])
+    bawl.bytes.append(mut a.skills.note_b, c[0..n])
 }
 
 /// "2 skills, 1 prompt file and 1 AGENTS.md file": what an untrusted folder holds, for the
 /// question and the notices. Only the kinds it has are named.
-// Into `buf`; the length.
 pub fn off_text(mut buf: [u8], n: u64, np: u64, na: u64) -> u64 {
     let counts: [u64; 3] = [n, np, na]
     let kinds: u64 = 0
@@ -178,32 +177,32 @@ pub fn off_text(mut buf: [u8], n: u64, np: u64, na: u64) -> u64 {
         let c = counts[i]
         if c == 0 { continue }
         seen += 1
-        let name: [u8] = if i == 0 { awl.bytes.b("skill") } else if i == 1 { awl.bytes.b("prompt file") } else { awl.bytes.b("AGENTS.md file") }
-        let between: [u8] = if seen == 1 { awl.bytes.b("") } else if seen == kinds { awl.bytes.b(" and ") } else { awl.bytes.b(", ") }
-        let plural: [u8] = if c == 1 { awl.bytes.b("") } else { awl.bytes.b("s") }
-        len += awl.buf.buf_print(mut buf[len..], "{s}{d} {s}{s}", [.S(between), .U(c), .S(name), .S(plural)]) ?? return len
+        let name: [u8] = if i == 0 { bawl.bytes.b("skill") } else if i == 1 { bawl.bytes.b("prompt file") } else { bawl.bytes.b("AGENTS.md file") }
+        let between: [u8] = if seen == 1 { bawl.bytes.b("") } else if seen == kinds { bawl.bytes.b(" and ") } else { bawl.bytes.b(", ") }
+        let plural: [u8] = if c == 1 { bawl.bytes.b("") } else { bawl.bytes.b("s") }
+        len += bawl.buf.buf_print(mut buf[len..], "{s}{d} {s}{s}", [.S(between), .U(c), .S(name), .S(plural)]) ?? return len
     }
     len
 }
 
 /// Whether `trust_file` (one project root per line) names `root`.
 pub fn trusts(trust_file: [u8], root: [u8]) -> bool {
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(trust_file) is .Some(l) {
-        if awl.bytes.eql(awl.bytes.trim_right(trust_file[l.a..l.b], "\r"), root) { return true }
+        if bawl.bytes.eql(bawl.bytes.trim_right(trust_file[l.a..l.b], "\r"), root) { return true }
     }
     false
 }
 
 /// Whether the trust file at `path` names `root`. Read whole, so a line is never cut; a file of
 /// 64 MiB or more trusts nothing and says so.
-pub fn trusted_in(mut a: awl.app.App, path: [u8], root: [u8]) -> bool needs { awl.os.Os } {
+pub fn trusted_in(mut a: bawl.app.App, path: [u8], root: [u8]) -> bool needs { bawl.os.Os } {
     if path.len() == 0 { return false }
-    let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(fd)
-    let b = awl.buf.Buf.init(64 << 20)
+    let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(fd)
+    let b = bawl.buf.Buf.init(64 << 20)
     while !b.full() {
-        let got = awl.sys.read_into(mut b, fd, 1 << 16) ?? 0
+        let got = bawl.sys.read_into(mut b, fd, 1 << 16) ?? 0
         if got == 0 { return trusts(b.items(), root) }
     }
     note(mut a, "{s}: 64 MiB or more, not read: no folder is trusted", [.S(path)])
@@ -211,13 +210,13 @@ pub fn trusted_in(mut a: awl.app.App, path: [u8], root: [u8]) -> bool needs { aw
 }
 
 // Into `buf`; the length (0 when neither folder is known).
-pub fn trust_path(a: awl.app.App, mut buf: [u8]) -> u64 { awl.sys.config_path(a, mut buf, "awl/trusted") }
+pub fn trust_path(a: bawl.app.App, mut buf: [u8]) -> u64 { bawl.sys.config_path(a, mut buf, "bawl/trusted") }
 
 /// How many skills in `dir` would load: those add() keeps (a usable name, the first of each
 /// name). Nothing is noted, shown to the sandbox or kept.
-pub fn count(mut a: awl.app.App, dir: [u8]) -> u64 needs { awl.os.Os } {
+pub fn count(mut a: bawl.app.App, dir: [u8]) -> u64 needs { bawl.os.Os } {
     forget(mut a.skills)
-    let head = awl.buf.Buf.init(0)
+    let head = bawl.buf.Buf.init(0)
     let listed: [u64; 2] = [0, 0]
     scan(mut a, mut head, true, dir, mut listed)
     let n = a.skills.table.len() + a.skills.dropped
@@ -235,47 +234,47 @@ priv fn forget(mut s: State) {
 /// fill the table all() returns. The first name wins; a later skill of that name is noted, unless
 /// it is the same file reached by another link. At most max_skills are listed for the model; the
 /// list says how many more there are, and so does a note.
-pub fn add(mut a: awl.app.App, mut head: awl.buf.Buf, dirs: [[u8]]) -> u64 needs { awl.os.Os } {
+pub fn add(mut a: bawl.app.App, mut head: bawl.buf.Buf, dirs: [[u8]]) -> u64 needs { bawl.os.Os } {
     forget(mut a.skills)
     let listed: [u64; 2] = [0, 0] // listed, and left out of the list
     for i in 0..dirs.len() { if dirs[i].len() > 0 { scan(mut a, mut head, false, dirs[i], mut listed) } }
     if listed[1] > 0 {
-        awl.buf.escape(mut head, awl.buf.format("\n({d} more skill{s} not listed here.)", [.U(listed[1]), .S(if listed[1] == 1 { awl.bytes.b("") } else { awl.bytes.b("s") })]))
-        note(mut a, "skills: {d} of {d} listed for the model (awl lists {d}); /skill:NAME runs any of them", [.U(listed[0]), .U(listed[0] + listed[1]), .U(max_skills)])
+        bawl.buf.escape(mut head, bawl.buf.format("\n({d} more skill{s} not listed here.)", [.U(listed[1]), .S(if listed[1] == 1 { bawl.bytes.b("") } else { bawl.bytes.b("s") })]))
+        note(mut a, "skills: {d} of {d} listed for the model (bawl lists {d}); /skill:NAME runs any of them", [.U(listed[0]), .U(listed[0] + listed[1]), .U(max_skills)])
     }
     listed[0]
 }
 
 /// One folder of add(); with `quiet` (count()) nothing is listed, noted or shown.
 // `quiet`: nothing listed, noted or shown to the sandbox.
-priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], mut listed: [u64; 2]) needs { awl.os.Os } {
-    let dfd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
-    defer awl.sys.close(dfd)
+priv fn scan(mut a: bawl.app.App, mut head: bawl.buf.Buf, quiet: bool, dir: [u8], mut listed: [u64; 2]) needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(dir, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
+    defer bawl.sys.close(dfd)
     let b: [u8; 8192] = [0; 8192]
     let listed_dir = false
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let folder = awl.os.dirent_name(b, at)
+            off += bawl.os.dirent_reclen(b, at)
+            let folder = bawl.os.dirent_name(b, at)
             if folder.len() == 0 || folder[0] == '.' { continue }
             let pb: [u8; 1024] = [0; 1024]
-            let pn = awl.buf.buf_print(mut pb, "{s}/{s}/SKILL.md", [.S(dir), .S(folder)]) ?? continue
+            let pn = bawl.buf.buf_print(mut pb, "{s}/{s}/SKILL.md", [.S(dir), .S(folder)]) ?? continue
             let path = pb[0..pn]
-            if awl.sandbox.user_hidden(a, path) { continue } // AWL_SANDBOX_HIDE: not listed, not read
+            if bawl.sandbox.user_hidden(a, path) { continue } // BAWL_SANDBOX_HIDE: not listed, not read
             let fb: [u8; 4096] = [0; 4096] // the frontmatter sits at the top
-            let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? continue
-            let st = awl.os.Statx.zero()
+            let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? continue
+            let st = bawl.os.Statx.zero()
             let id: [u64; 2] = [0, 0]
-            if awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_INO, mut st) == 0 {
+            if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_INO, mut st) == 0 {
                 id = [(st.dev_major.to_u64() << 32) | st.dev_minor.to_u64(), st.ino]
             }
-            let tn = awl.sys.read(fd, mut fb) ?? 0
-            awl.sys.close(fd)
-            if !quiet { awl.sandbox.show_skill(mut a, path[0..path.len() - 9]) } // less "/SKILL.md"
+            let tn = bawl.sys.read(fd, mut fb) ?? 0
+            bawl.sys.close(fd)
+            if !quiet { bawl.sandbox.show_skill(mut a, path[0..path.len() - 9]) } // less "/SKILL.md"
             let db: [u8; 1024] = [0; 1024]
             let m = parse(fb[0..tn], mut db) ?? continue
             if m.name.len() == 0 { m.name = folder.to_vec() } // the Agent Skills layout: the folder names it
@@ -284,7 +283,7 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
                 let typable = m.name.len() <= 64
                 if typable { for c in m.name { if c <= ' ' || c >= 0x7f { typable = false } } }
                 if !quiet {
-                    note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(awl.bytes.first(m.name, 80)), .S(if typable { awl.bytes.b("") } else { awl.bytes.b("; not loaded") })])
+                    note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(bawl.bytes.first(m.name, 80)), .S(if typable { bawl.bytes.b("") } else { bawl.bytes.b("; not loaded") })])
                 }
                 if !typable { continue }
             }
@@ -292,7 +291,7 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
             m.desc = db[0..dn].to_vec()
             let won: Option<u64> = .None
             for i in 0..a.skills.table.len() {
-                if awl.bytes.eql(a.skills.table[i].name, m.name) {
+                if bawl.bytes.eql(a.skills.table[i].name, m.name) {
                     won = .Some(i)
                     break
                 }
@@ -307,12 +306,12 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
             let room = a.skills.table.len() < table_cap && a.skills.stored + m.name.len() + m.desc.len() + path.len() <= store_cap
             if !room {
                 a.skills.dropped += 1
-                if !quiet { note(mut a, "skill {s}: not loaded, awl keeps {d} skills", [.S(path), .U(table_cap)]) }
+                if !quiet { note(mut a, "skill {s}: not loaded, bawl keeps {d} skills", [.S(path), .U(table_cap)]) }
                 continue
             }
-            let k_name = keep(mut a, m.name) ?? awl.bytes.never()
-            let k_desc = keep(mut a, m.desc) ?? awl.bytes.never()
-            let k_path = keep(mut a, path) ?? awl.bytes.never()
+            let k_name = keep(mut a, m.name) ?? bawl.bytes.never()
+            let k_desc = keep(mut a, m.desc) ?? bawl.bytes.never()
+            let k_path = keep(mut a, path) ?? bawl.bytes.never()
             a.skills.table.push(Skill { name: move k_name, desc: move k_desc, path: move k_path, id })
             if quiet { continue }
             if !m.model { continue }
@@ -320,16 +319,16 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
                 listed[1] += 1
                 continue
             }
-            if listed[0] == 0 { awl.buf.escape(mut head, "\n\n# Skills\nWhen a task matches a skill below, read its SKILL.md with the read tool (limit 2000) before you start, then follow it.") }
+            if listed[0] == 0 { bawl.buf.escape(mut head, "\n\n# Skills\nWhen a task matches a skill below, read its SKILL.md with the read tool (limit 2000) before you start, then follow it.") }
             // `dir` and `folder` are inside a path of at most 1024 bytes, so the two lines below always fit.
             if !listed_dir {
-                awl.buf.escape(mut head, awl.buf.format("\nIn {s}/<name>/SKILL.md:", [.S(dir)]))
+                bawl.buf.escape(mut head, bawl.buf.format("\nIn {s}/<name>/SKILL.md:", [.S(dir)]))
                 listed_dir = true
             }
             let desc = cut(m.desc, max_desc)
             // The model reads <dir>/<name>/SKILL.md: a folder named otherwise is given.
-            let named: Vec<u8> = if awl.bytes.eql(folder, m.name) { [] } else { awl.buf.format(" (folder {s})", [.S(folder)]) }
-            awl.buf.escape(mut head, awl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { awl.bytes.b("…") } else { awl.bytes.b("") })]))
+            let named: Vec<u8> = if bawl.bytes.eql(folder, m.name) { [] } else { bawl.buf.format(" (folder {s})", [.S(folder)]) }
+            bawl.buf.escape(mut head, bawl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { bawl.bytes.b("…") } else { bawl.bytes.b("") })]))
             listed[0] += 1
         }
     }

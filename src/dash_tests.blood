@@ -1,72 +1,72 @@
-/// Tests of awl.dash (src/dash.blood). The whole view is pinned in src/dash_golden_tests.blood.
-namespace awl.dash
+/// Tests of bawl.dash (src/dash.blood). The whole view is pinned in src/dash_golden_tests.blood.
+namespace bawl.dash
 
 /// The session folder of a test, with `n` sessions of one prompt each in it ("p0", "p1" ...), started in /w.
-priv fn sessions(mut a: awl.app.App, d: [u8], n: u64) needs { awl.os.Os } {
-    a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", d])]
+priv fn sessions(mut a: bawl.app.App, d: [u8], n: u64) needs { bawl.os.Os } {
+    a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", d])]
     a.session.start_cwd = b"/w".to_vec()
-    awl.session.mkdirs(awl.testing.join(d, "awl/sessions"))
+    bawl.session.mkdirs(bawl.testing.join(d, "bawl/sessions"))
     for i in 0..n {
-        awl.testing.write_file(awl.buf.format("{s}/awl/sessions/2026010{d}-000000-7.jsonl", [.S(d), .U(i)]), awl.buf.format("{{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"/w\"}}\n{{\"role\":\"user\",\"content\":\"p{d}\"}}\n", [.U(i)]))
+        bawl.testing.write_file(bawl.buf.format("{s}/bawl/sessions/2026010{d}-000000-7.jsonl", [.S(d), .U(i)]), bawl.buf.format("{{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"/w\"}}\n{{\"role\":\"user\",\"content\":\"p{d}\"}}\n", [.U(i)]))
     }
 }
 /// What `f` writes to stdout, in a child of its own.
-priv fn written(f: () -> ()) -> Vec<u8> needs { awl.os.Os } {
-    let p = awl.sys.pipe(awl.os.O_CLOEXEC) ?? awl.sys.panic_as("pipe")
-    let pid = awl.os.L.fork()
+priv fn written(f: () -> ()) -> Vec<u8> needs { bawl.os.Os } {
+    let p = bawl.sys.pipe(bawl.os.O_CLOEXEC) ?? bawl.sys.panic_as("pipe")
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let _ = awl.os.L.dup2(p.w, 1)
-        awl.sys.close(p.r)
-        awl.sys.close(p.w)
+        let _ = bawl.os.L.dup2(p.w, 1)
+        bawl.sys.close(p.r)
+        bawl.sys.close(p.w)
         f()
-        awl.os.L.exit_now(0)
+        bawl.os.L.exit_now(0)
     }
-    awl.sys.close(p.w)
-    let b = awl.buf.Buf.init(1 << 24)
-    while (awl.sys.read_into(mut b, p.r, 65536) ?? 0) > 0 {}
-    awl.sys.close(p.r)
-    assert awl.sys.wait_pid(pid) == 0
+    bawl.sys.close(p.w)
+    let b = bawl.buf.Buf.init(1 << 24)
+    while (bawl.sys.read_into(mut b, p.r, 65536) ?? 0) > 0 {}
+    bawl.sys.close(p.r)
+    assert bawl.sys.wait_pid(pid) == 0
     b.items().to_vec()
 }
 
 test "a status file seen before its first line is read again once it has one" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let root = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(root)
-        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", root])]
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", root])]
         let cwd = a.session.start_cwd.clone()
-        awl.session.set_meta(mut a, "m", cwd)
+        bawl.session.set_meta(mut a, "m", cwd)
         let meta = a.session.start_meta.clone()
-        awl.session.create(mut a, meta)
-        awl.session.append(mut a, "{\"role\":\"user\",\"content\":\"look around\"}\n")
+        bawl.session.create(mut a, meta)
+        bawl.session.append(mut a, "{\"role\":\"user\",\"content\":\"look around\"}\n")
         let lb: [u8; 600] = [0; 600]
-        let ln = awl.agents.sidecar(a.session.path, ".live", mut lb)
+        let ln = bawl.agents.sidecar(a.session.path, ".live", mut lb)
         start_watch(mut a)
         assert wait_fd(a) >= 0
-        let f = awl.sys.open(lb[0..ln], awl.os.O_RDWR | awl.os.O_CREAT, 384)?
-        assert awl.os.L.flock(f, 2) == 0
-        a.dash.last_scan = awl.sys.now_ns()
+        let f = bawl.sys.open(lb[0..ln], bawl.os.O_RDWR | bawl.os.O_CREAT, 384)?
+        assert bawl.os.L.flock(f, 2) == 0
+        a.dash.last_scan = bawl.sys.now_ns()
         a.dash.last_live = a.dash.last_scan
         refresh(mut a)
         assert a.dash.rows.len() == 1
         assert !a.dash.rows[0].has_live
-        awl.sys.write_all(f, "{\"pid\":1,\"kind\":\"sub\",\"state\":\"running\",\"step\":1,\"doing\":\"\"}\n")?
+        bawl.sys.write_all(f, "{\"pid\":1,\"kind\":\"sub\",\"state\":\"running\",\"step\":1,\"doing\":\"\"}\n")?
         refresh(mut a)
         assert a.dash.rows[0].has_live && watchable(a.dash.rows[0])
-        awl.sys.close(f)
+        bawl.sys.close(f)
         stop_watch(mut a)
         assert wait_fd(a) == -1
-        awl.session.close(mut a)
+        bawl.session.close(mut a)
     }
 }
 
 test "the view runs until a key closes it or opens a session, and gives the screen back" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
         let got = written() { =>
-            let a = awl.app.App.new()
+            let a = bawl.app.App.new()
             sessions(mut a, d, 3)
             let n: u64 = 0
             let r = run(mut a) { mut x, ms =>
@@ -76,62 +76,62 @@ test "the view runs until a key closes it or opens a session, and gives the scre
             }
             assert n == 3 && !a.dash.on && a.dash.ino == -1 && a.dash.rows.len() == 0
             let p: Vec<u8> = match r { .open(p) => p, .close => Vec.new() }
-            assert awl.bytes.eql(p, awl.testing.join(d, "awl/sessions/20260101-000000-7.jsonl"))
-            assert awl.bytes.eql(a.dash.sel_name, "20260101-000000-7.jsonl")
+            assert bawl.bytes.eql(p, bawl.testing.join(d, "bawl/sessions/20260101-000000-7.jsonl"))
+            assert bawl.bytes.eql(a.dash.sel_name, "20260101-000000-7.jsonl")
             // it opens at the session it was opened from; the end of the keys closes it
-            a.session.path = awl.testing.join(d, "awl/sessions/20260100-000000-7.jsonl")
+            a.session.path = bawl.testing.join(d, "bawl/sessions/20260100-000000-7.jsonl")
             let e = run(mut a) { mut x, _ms => assert x.dash.sel == 1; .eof }
             assert match e { .close => true, .open(_) => false }
         }
-        assert awl.bytes.starts_with(got, "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[?2026h\x1b[1;1H ◆ awl  agents & sessions ")
-        assert awl.bytes.ends_with(got, "\x1b[?25l\x1b[?2026l\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l")
+        assert bawl.bytes.starts_with(got, "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[?2026h\x1b[1;1H ◆ bawl  agents & sessions ")
+        assert bawl.bytes.ends_with(got, "\x1b[?25l\x1b[?2026l\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l")
         // the frame after .none was the same: not written again
-        assert awl.bytes.count(got, "\x1b[?2026h") == 3
+        assert bawl.bytes.count(got, "\x1b[?2026h") == 3
     }
 }
 
 test "a trap while the view is up leaves the alternate screen" {
-    provide { awl.os.Os } {
-        let m = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+    provide { bawl.os.Os } {
+        let m = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
         if m < 0 { return } // no ptys here
         let far = far_end(m)
-        let pid = awl.os.L.fork()
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            let _ = awl.os.L.dup2(far, 0)
-            let _ = awl.os.L.dup2(far, 1)
-            let _ = awl.os.L.dup2(far, 2)
-            assert awl.sys.term_guard("INVERSE")
-            let a = awl.app.App.new()
+            let _ = bawl.os.L.dup2(far, 0)
+            let _ = bawl.os.L.dup2(far, 1)
+            let _ = bawl.os.L.dup2(far, 2)
+            assert bawl.sys.term_guard("INVERSE")
+            let a = bawl.app.App.new()
             open(mut a)
-            awl.sys.panic("over")
+            bawl.sys.panic("over")
         }
-        awl.sys.close(far)
-        let b = awl.buf.Buf.init(1 << 16)
-        while (awl.sys.read_into(mut b, m, 4096) ?? 0) > 0 {}
-        awl.sys.close(m)
-        assert awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)) == 134
-        assert awl.bytes.eql(b.items(), "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[0m\x1b[?25h\x1b[?1049lINVERSEawl: panic: over\n")
+        bawl.sys.close(far)
+        let b = bawl.buf.Buf.init(1 << 16)
+        while (bawl.sys.read_into(mut b, m, 4096) ?? 0) > 0 {}
+        bawl.sys.close(m)
+        assert bawl.os.WEXITSTATUS(bawl.sys.wait_pid(pid)) == 134
+        assert bawl.bytes.eql(b.items(), "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[0m\x1b[?25h\x1b[?1049lINVERSEbawl: panic: over\n")
     }
 }
 
 test "the watch: a session made, changed and removed, and the folder itself replaced" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
         sessions(mut a, d, 1)
         start_watch(mut a)
-        a.dash.last_scan = awl.sys.now_ns()
+        a.dash.last_scan = bawl.sys.now_ns()
         a.dash.last_live = a.dash.last_scan
         drain_watch(mut a)
         assert !a.dash.watch_list && !a.dash.watch_live
-        let dir = awl.testing.join(d, "awl/sessions")
-        let one = awl.testing.join(dir, "20260100-000000-7.jsonl")
-        awl.testing.write_file(awl.testing.join(dir, "notes.txt"), "x")
+        let dir = bawl.testing.join(d, "bawl/sessions")
+        let one = bawl.testing.join(dir, "20260100-000000-7.jsonl")
+        bawl.testing.write_file(bawl.testing.join(dir, "notes.txt"), "x")
         drain_watch(mut a)
         assert a.dash.watch_list && !a.dash.watch_live // made
         a.dash.watch_list = false
-        awl.testing.write_file(awl.testing.join(dir, "notes.txt"), "y")
+        bawl.testing.write_file(bawl.testing.join(dir, "notes.txt"), "y")
         drain_watch(mut a)
         assert !a.dash.watch_list // changed, and none of ours
         rescan(mut a)
@@ -140,11 +140,11 @@ test "the watch: a session made, changed and removed, and the folder itself repl
         a.dash.rows[0].has_live = true
         assert !listed_without_live(a, "20260100-000000-7.live")
         // the folder goes and comes back: the new one is watched
-        awl.testing.remove_tree(dir)
-        awl.session.mkdirs(dir)
+        bawl.testing.remove_tree(dir)
+        bawl.session.mkdirs(dir)
         drain_watch(mut a)
         assert a.dash.ino >= 0 && !a.dash.watch_list && !a.dash.watch_live // start_watch clears both
-        awl.testing.write_file(one, "x")
+        bawl.testing.write_file(one, "x")
         drain_watch(mut a)
         assert a.dash.watch_list
         stop_watch(mut a)
@@ -156,17 +156,17 @@ test "the watch: a session made, changed and removed, and the folder itself repl
 }
 
 test "how long a key wait sleeps; the intervals read again what the watch missed" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
         assert wait_ms(a) == 400
         a.dash.ino = 99
         assert wait_ms(a) == 2000
         a.dash.all_folders = true
         assert wait_ms(a) == 4000
         a.dash.pending = b"x".to_vec()
-        a.dash.pending_until = awl.sys.now_ns() + awl.sys.ns_per_s
+        a.dash.pending_until = bawl.sys.now_ns() + bawl.sys.ns_per_s
         assert wait_ms(a) == 300
         a.dash.pending_until = 1
         assert wait_ms(a) == 4000
@@ -178,7 +178,7 @@ test "how long a key wait sleeps; the intervals read again what the watch missed
         sessions(mut a, d, 2)
         a.dash.all_folders = false
         a.dash.pending = Vec.new()
-        a.dash.last_scan = awl.sys.now_ns()
+        a.dash.last_scan = bawl.sys.now_ns()
         a.dash.last_live = a.dash.last_scan
         refresh(mut a)
         assert a.dash.rows.len() == 0
@@ -187,10 +187,10 @@ test "how long a key wait sleeps; the intervals read again what the watch missed
         assert a.dash.rows.len() == 2 && a.dash.last_scan > 0
         // the agent just started shows up: it is selected, by the start of its prompt
         a.dash.pending = b"p0".to_vec()
-        a.dash.pending_until = awl.sys.now_ns() + awl.sys.ns_per_s
+        a.dash.pending_until = bawl.sys.now_ns() + bawl.sys.ns_per_s
         a.dash.last_scan = 0
         refresh(mut a)
-        assert a.dash.pending.len() == 0 && awl.bytes.eql(a.dash.sel_name, "20260100-000000-7.jsonl")
+        assert a.dash.pending.len() == 0 && bawl.bytes.eql(a.dash.sel_name, "20260100-000000-7.jsonl")
         assert selected(a) == .Some(1)
         // one that does not in time is forgotten
         a.dash.pending = b"nope".to_vec()
@@ -201,17 +201,17 @@ test "how long a key wait sleeps; the intervals read again what the watch missed
 }
 
 test "a flash that does not fit its 300 bytes is empty" {
-    let a = awl.app.App.new()
-    flash(mut a, true, "{s}", [.S(awl.golden.rep("x", 300))])
+    let a = bawl.app.App.new()
+    flash(mut a, true, "{s}", [.S(bawl.golden.rep("x", 300))])
     assert a.dash.flash.len() == 300 && a.dash.flash_bad
-    flash(mut a, false, "{s}", [.S(awl.golden.rep("x", 301))])
+    flash(mut a, false, "{s}", [.S(bawl.golden.rep("x", 301))])
     assert a.dash.flash.len() == 0 && !a.dash.flash_bad
 }
 
 test "the input line and the filter are cut at their sizes" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        start_input(mut a, .search, awl.golden.rep("ab", 5000))
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        start_input(mut a, .search, bawl.golden.rep("ab", 5000))
         assert a.dash.line.len() == line_max && a.dash.mode == .search
         let _ = feed(mut a, .char('c'))
         assert a.dash.line.len() == line_max && a.dash.filter.len() == filter_max
@@ -227,18 +227,18 @@ test "the input line and the filter are cut at their sizes" {
 }
 
 test "stopping a job: one that runs, one that ended, one whose group is not all ours" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let pid = awl.os.L.fork()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            let _ = awl.os.L.setpgid(0, 0)
-            awl.sys.sleep_ns(20 * awl.sys.ns_per_s)
-            awl.os.L.exit_now(0)
+            let _ = bawl.os.L.setpgid(0, 0)
+            bawl.sys.sleep_ns(20 * bawl.sys.ns_per_s)
+            bawl.os.L.exit_now(0)
         }
-        let _ = awl.os.L.setpgid(pid, pid)
-        let j = awl.tools.Job { id: 3, pid }
-        j.t0 = awl.sys.now_ns()
-        awl.bytes.copy(mut j.line[0..8], "sleep 20")
+        let _ = bawl.os.L.setpgid(pid, pid)
+        let j = bawl.tools.Job { id: 3, pid }
+        j.t0 = bawl.sys.now_ns()
+        bawl.bytes.copy(mut j.line[0..8], "sleep 20")
         j.line_n = 8
         a.tools.jobs = [j]
         rescan(mut a)
@@ -248,19 +248,19 @@ test "stopping a job: one that runs, one that ended, one whose group is not all 
         a.tools.jobs[0].grp = pid
         a.dash.stop_id = 3
         stop_selected(mut a)
-        assert a.dash.flash_bad && awl.bytes.eql(a.dash.flash, "job 3: not all of it has ended yet; it may have started something in a process group of its own")
+        assert a.dash.flash_bad && bawl.bytes.eql(a.dash.flash, "job 3: not all of it has ended yet; it may have started something in a process group of its own")
         a.tools.jobs[0].grp = 0
         let _ = feed(mut a, .char('x'))
         assert a.dash.mode == .confirm_stop && a.dash.stop_id == 3
         let _ = feed(mut a, .char('y'))
         assert a.dash.mode == .list && !a.dash.flash_bad
-        assert awl.bytes.eql(a.dash.flash, "job 3 stopped · the model is told with its next tool result or your next prompt")
+        assert bawl.bytes.eql(a.dash.flash, "job 3 stopped · the model is told with its next tool result or your next prompt")
         assert a.dash.jobs[0].end != 0 && a.dash.jobs[0].stopped && !spinning(a)
-        assert awl.bytes.starts_with(job_look(a.dash.jobs[0]).detail, "you stopped it after ")
+        assert bawl.bytes.starts_with(job_look(a.dash.jobs[0]).detail, "you stopped it after ")
         let _ = feed(mut a, .char('x'))
-        assert awl.bytes.eql(a.dash.flash, "it has ended")
+        assert bawl.bytes.eql(a.dash.flash, "it has ended")
         stop_selected(mut a)
-        assert a.dash.flash_bad && awl.bytes.eql(a.dash.flash, "job 3 had already ended")
-        let _ = awl.sys.wait_pid(pid)
+        assert a.dash.flash_bad && bawl.bytes.eql(a.dash.flash, "job 3 had already ended")
+        let _ = bawl.sys.wait_pid(pid)
     }
 }

@@ -1,8 +1,8 @@
-/// Golden tests of awl.agents. `pure`, `torn`: the length and FNV-1a of the output; the others: the
+/// Golden tests of bawl.agents. `pure`, `torn`: the length and FNV-1a of the output; the others: the
 /// text itself, with what changes from run to run replaced (the folder @D, the
 /// number after "pid", "since", "at", "secs" @, a DEL @7).
 /// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
-namespace awl.agents
+namespace bawl.agents
 
 priv fn owned(t: [[u8]]) -> Vec<Vec<u8>> {
     let o: Vec<Vec<u8>> = []
@@ -18,17 +18,17 @@ priv fn jbits_t() -> Vec<Vec<u8>> {
 priv fn heads_t() -> Vec<Vec<u8>> {
     owned(["{\"role\":\"user\",\"content\":\"", "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"", "{\"role\":\"assistant\",\"content\":\"", ""])
 }
-priv fn text_of(mut g: awl.golden.Lcg, from: [Vec<u8>], max: u64) -> Vec<u8> {
+priv fn text_of(mut g: bawl.golden.Lcg, from: [Vec<u8>], max: u64) -> Vec<u8> {
     let o: Vec<u8> = []
     let times = g.rnd() % (max + 1)
-    for _ in 0..times { awl.bytes.append(mut o, from[g.rnd() % from.len()]) }
+    for _ in 0..times { bawl.bytes.append(mut o, from[g.rnd() % from.len()]) }
     o
 }
 priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-priv fn pure_out() -> awl.buf.Buf {
-    let w = awl.buf.Buf.init(1 << 28)
-    let g = awl.golden.Lcg { x: 11 }
+priv fn pure_out() -> bawl.buf.Buf {
+    let w = bawl.buf.Buf.init(1 << 28)
+    let g = bawl.golden.Lcg { x: 11 }
     let toks = toks_t()
     let jbits = jbits_t()
     let heads = heads_t()
@@ -41,7 +41,7 @@ priv fn pure_out() -> awl.buf.Buf {
     }
     for _ in 0..10000 {
         let s = text_of(mut g, toks, 10)
-        w.print("{s}|", [.S(awl.text.cut(s, g.rnd() % 20))])
+        w.print("{s}|", [.S(bawl.text.cut(s, g.rnd() % 20))])
     }
     for _ in 0..10000 {
         let s = text_of(mut g, toks, 12)
@@ -59,8 +59,8 @@ priv fn pure_out() -> awl.buf.Buf {
         let t: Vec<u8> = []
         let times = 1 + g.rnd() % 3
         for _ in 0..times {
-            awl.bytes.append(mut t, heads[g.rnd() % heads.len()])
-            awl.bytes.append(mut t, text_of(mut g, toks, 9))
+            bawl.bytes.append(mut t, heads[g.rnd() % heads.len()])
+            bawl.bytes.append(mut t, text_of(mut g, toks, 9))
             t.push('\n')
         }
         let cap = 1 + g.rnd() % 40
@@ -75,48 +75,48 @@ priv fn pure_out() -> awl.buf.Buf {
 test "golden: unquote, field, num, first_prompt, one_line, cut_utf8 on made-up texts" {
     let w = pure_out()
     assert w.len() == 684168
-    assert awl.golden.fnv1a(w.items()) == 13421218801481272377
+    assert bawl.golden.fnv1a(w.items()) == 13421218801481272377
 }
 
 /// A folder of our own as the sessions' home, with a stand-in notify-send in it.
-priv fn in_dir(mut a: awl.app.App, d: [u8]) {
-    a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), awl.buf.format("HOME={s}", [.S(d)]), awl.buf.format("AWL_TOOL_DIR={s}", [.S(d)]), std.bytes.of_str("PATH=/usr/bin:/bin")]
+priv fn in_dir(mut a: bawl.app.App, d: [u8]) {
+    a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), bawl.buf.format("HOME={s}", [.S(d)]), bawl.buf.format("BAWL_TOOL_DIR={s}", [.S(d)]), std.bytes.of_str("PATH=/usr/bin:/bin")]
 }
 /// `s` with what changes from run to run replaced.
-priv fn put(mut w: awl.buf.Buf, d: [u8], s: [u8]) {
+priv fn put(mut w: bawl.buf.Buf, d: [u8], s: [u8]) {
     let i: u64 = 0
     while i < s.len() {
-        if d.len() > 0 && awl.bytes.starts_with(s[i..], d) {
+        if d.len() > 0 && bawl.bytes.starts_with(s[i..], d) {
             w.add("@D")
             i += d.len()
             continue
         }
         let key: u64 = 0
         for k in ["\"pid\":", "\"since\":", "\"at\":", "\"secs\":"] {
-            if awl.bytes.starts_with(s[i..], k) { key = k.len() }
+            if bawl.bytes.starts_with(s[i..], k) { key = k.len() }
         }
         if key > 0 {
             w.add(s[i..i + key])
             w.byte('@')
             i += key
-            while i < s.len() && awl.bytes.is_digit(s[i]) { i += 1 }
+            while i < s.len() && bawl.bytes.is_digit(s[i]) { i += 1 }
             continue
         }
         if s[i] == 0x7f { w.add("@7") } else { w.byte(s[i]) }
         i += 1
     }
 }
-priv fn side(a: awl.app.App, ext: [u8]) -> Vec<u8> {
+priv fn side(a: bawl.app.App, ext: [u8]) -> Vec<u8> {
     let b: [u8; 600] = [0; 600]
     let n = sidecar(a.session.path, ext, mut b)
     b[0..n].to_vec()
 }
-priv fn dump(mut w: awl.buf.Buf, a: awl.app.App, title: [u8], ext: [u8]) needs { awl.os.Os } {
+priv fn dump(mut w: bawl.buf.Buf, a: bawl.app.App, title: [u8], ext: [u8]) needs { bawl.os.Os } {
     w.print("{s}: ", [.S(title)])
     let p = side(a, ext)
-    if awl.sys.exists(p) { put(mut w, "", awl.testing.read_file(p)) } else { w.add("none\n") }
+    if bawl.sys.exists(p) { put(mut w, "", bawl.testing.read_file(p)) } else { w.add("none\n") }
 }
-priv fn put_info(mut w: awl.buf.Buf, i: Info) {
+priv fn put_info(mut w: bawl.buf.Buf, i: Info) {
     w.print("{d} {s} {s} {d} {d} {d} {d} {d} {d} {d} {d} {d} [{s}] [{s}]\n", [
         .U(bit(i.alive)), .S(i.kind.tag_name()), .S(i.state.tag_name()), .I(i.pid.to_i64()), .U(i.step.to_u64()), .I(i.since), .I(i.at),
         .U(i.secs.to_u64()), .U(i.changed.to_u64()), .U(i.tin), .U(i.tout), .U(bit(i.focused)), .S(i.doing), .S(i.ask),
@@ -126,7 +126,7 @@ priv fn put_info(mut w: awl.buf.Buf, i: Info) {
 priv const live_line: str = "{\"pid\":4321,\"kind\":\"bg\",\"state\":\"waiting\",\"step\":12,\"since\":1792682774,\"at\":1792682775,\"secs\":77,\"changed\":3,\"tin\":123456,\"tout\":789,\"focused\":0,\"doing\":\"bash ls é\",\"ask\":\"network: bash curl \\\"x\\\" \\u001b\\n✓\"}\n"
 priv const short_line: str = "{\"pid\":4321,\"kind\":\"bg\",\"state\":\"running\",\"step\":13,\"since\":1792682776,\"at\":1792682776,\"secs\":78,\"changed\":3,\"tin\":123456,\"tout\":789,\"focused\":0,\"doing\":\"\",\"ask\":\"\"}\n"
 priv fn odd_t() -> Vec<Vec<u8>> {
-    let long = awl.golden.rep("0123456789abcdef", 400)
+    let long = bawl.golden.rep("0123456789abcdef", 400)
     [
         Vec.new(),
         b"{".to_vec(),
@@ -136,14 +136,14 @@ priv fn odd_t() -> Vec<Vec<u8>> {
         b"{\"pid\":-7,\"kind\":\"x\",\"state\":\"\",\"step\":-1,\"since\":-5,\"at\":x,\"secs\":-9,\"changed\":\"3\",\"tin\":-1,\"tout\":99999999999999999999,\"focused\":2,\"doing\":7,\"ask\":null}\n".to_vec(),
         b"{\"pid\":9223372036854775807,\"kind\":\"sub\",\"state\":\"timed_out\",\"step\":4294967297,\"since\":9223372036854775807,\"at\":-9223372036854775808,\"secs\":8589934593,\"changed\":4294967295,\"tin\":9223372036854775807,\"tout\":1,\"focused\":1}\n".to_vec(),
         b"{\"ask\":\"\\\"state\\\":\\\"done\\\"\",\"state\":\"idle\",\"kind\":\"tui\",\"doing\":\"\"}\n".to_vec(),
-        awl.bytes.concat(["{\"kind\":\"bg\",\"state\":\"running\",\"doing\":\"", awl.golden.rep("é", 100), "\",\"ask\":\"", awl.golden.rep("ab✓", 100), "\"}\n"]),
-        awl.bytes.concat(["{\"kind\":\"bg\",\"state\":\"waiting\",\"doing\":\"\",\"ask\":\"", long, "\"}\n"]),
-        awl.bytes.concat(["{\"kind\":\"bg\",\"doing\":\"", long, "\",\"state\":\"waiting\"}\n"]),
+        bawl.bytes.concat(["{\"kind\":\"bg\",\"state\":\"running\",\"doing\":\"", bawl.golden.rep("é", 100), "\",\"ask\":\"", bawl.golden.rep("ab✓", 100), "\"}\n"]),
+        bawl.bytes.concat(["{\"kind\":\"bg\",\"state\":\"waiting\",\"doing\":\"\",\"ask\":\"", long, "\"}\n"]),
+        bawl.bytes.concat(["{\"kind\":\"bg\",\"doing\":\"", long, "\",\"state\":\"waiting\"}\n"]),
         b"{\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec(),
     ]
 }
-priv fn look_at(mut w: awl.buf.Buf, jsonl: [u8], live: [u8], s: [u8], mut i: Info, mut q: awl.buf.Buf) needs { awl.os.Os } {
-    awl.testing.write_file(live, s)
+priv fn look_at(mut w: bawl.buf.Buf, jsonl: [u8], live: [u8], s: [u8], mut i: Info, mut q: bawl.buf.Buf) needs { bawl.os.Os } {
+    bawl.testing.write_file(live, s)
     w.print("{d} ", [.U(bit(read_live(jsonl, mut i)))]) // `i` keeps the last good one
     put_info(mut w, i)
     read_question(jsonl, mut q)
@@ -151,51 +151,51 @@ priv fn look_at(mut w: awl.buf.Buf, jsonl: [u8], live: [u8], s: [u8], mut i: Inf
 }
 
 test "golden: status files cut at every byte, half written over a longer one, and damaged" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let w = awl.buf.Buf.init(1 << 20)
-        let jsonl = awl.testing.join(d, "t.jsonl")
-        let live = awl.testing.join(d, "t.live")
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let w = bawl.buf.Buf.init(1 << 20)
+        let jsonl = bawl.testing.join(d, "t.jsonl")
+        let live = bawl.testing.join(d, "t.live")
         let i = Info.init()
-        let q = awl.buf.Buf.init(4096)
+        let q = bawl.buf.Buf.init(4096)
         w.print("{d}\n", [.U(bit(read_live(jsonl, mut i)))])
         read_question(jsonl, mut q)
         w.print("[{s}]\n", [.S(q.items())])
-        let long = awl.bytes.b(live_line)
-        let short = awl.bytes.b(short_line)
+        let long = bawl.bytes.b(live_line)
+        let short = bawl.bytes.b(short_line)
         for n in 0..long.len() + 1 { look_at(mut w, jsonl, live, long[0..n], mut i, mut q) }
-        for n in 0..short.len() + 1 { look_at(mut w, jsonl, live, awl.bytes.concat([short[0..n], long[n..]]), mut i, mut q) }
+        for n in 0..short.len() + 1 { look_at(mut w, jsonl, live, bawl.bytes.concat([short[0..n], long[n..]]), mut i, mut q) }
         for s in odd_t() {
             look_at(mut w, jsonl, live, s, mut i, mut q)
             let _ = i.elapsed() + i.quiet() // no damaged time stops the reader
         }
         remove(jsonl)
-        w.print("{d}\n", [.U(bit(awl.sys.exists(live)))])
+        w.print("{d}\n", [.U(bit(bawl.sys.exists(live)))])
         assert w.len() == 45876
-        assert awl.golden.fnv1a(w.items()) == 8023474815272318781
+        assert bawl.golden.fnv1a(w.items()) == 8023474815272318781
     }
 }
 
 /// What the stand-in for notify-send was given.
-priv fn said(mut w: awl.buf.Buf, d: [u8]) needs { awl.os.Os } {
-    let p = awl.testing.join(d, "note")
+priv fn said(mut w: bawl.buf.Buf, d: [u8]) needs { bawl.os.Os } {
+    let p = bawl.testing.join(d, "note")
     for _ in 0..400 {
-        if awl.sys.exists(p) { break }
-        awl.sys.sleep_ns(5 * awl.sys.ns_per_ms)
+        if bawl.sys.exists(p) { break }
+        bawl.sys.sleep_ns(5 * bawl.sys.ns_per_ms)
     }
-    if awl.sys.exists(p) { put(mut w, d, awl.testing.read_file(p)) } else { w.add("nothing\n") }
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0)
+    if bawl.sys.exists(p) { put(mut w, d, bawl.testing.read_file(p)) } else { w.add("nothing\n") }
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0)
 }
 
-priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
-    let w = awl.buf.Buf.init(1 << 20)
-    let a = awl.app.App.new()
+priv fn files_out(d: [u8]) -> Vec<u8> needs { bawl.os.Os } {
+    let w = bawl.buf.Buf.init(1 << 20)
+    let a = bawl.app.App.new()
     in_dir(mut a, d)
     a.agents.enabled = true
-    awl.session.set_meta(mut a, "m", "/w")
-    let out1 = awl.os.L.dup(1)
-    let out2 = awl.os.L.dup(2)
+    bawl.session.set_meta(mut a, "m", "/w")
+    let out1 = bawl.os.L.dup(1)
+    let out2 = bawl.os.L.dup(2)
     for k in [Kind.tui, Kind.bg, Kind.sub] {
         w.print("== {s}\n", [.S(k.tag_name())])
         a.agents.kind = k
@@ -204,17 +204,17 @@ priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
         a.agents.run_t0 = 0
         tokens(mut a, 0, 0)
         let meta = a.session.start_meta.clone()
-        awl.session.create(mut a, meta)
+        bawl.session.create(mut a, meta)
         dump(mut w, a, "begin", ".live")
         progress(mut a, 3)
         dump(mut w, a, "progress", ".live")
         activity(mut a, "bash", "ls -la \"x\"\n\\ é")
         dump(mut w, a, "activity", ".live")
-        activity(mut a, "read", awl.golden.rep("y", 200))
+        activity(mut a, "read", bawl.golden.rep("y", 200))
         dump(mut w, a, "long", ".live")
-        activity(mut a, "edit", awl.golden.rep("é", 100))
+        activity(mut a, "edit", bawl.golden.rep("é", 100))
         dump(mut w, a, "cut", ".live")
-        activity(mut a, awl.golden.rep("n", 170), "s")
+        activity(mut a, bawl.golden.rep("n", 170), "s")
         dump(mut w, a, "name", ".live")
         tokens(mut a, 123456, 789)
         a.tools.files_changed.items = [b"a".to_vec()]
@@ -233,11 +233,11 @@ priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
             dump(mut w, a, s.tag_name(), ".live")
         }
         if k == .bg {
-            awl.sys.give(1, "what it prints\n")
-            awl.sys.give(2, "and its errors\n")
+            bawl.sys.give(1, "what it prints\n")
+            bawl.sys.give(2, "and its errors\n")
         }
-        let _ = awl.os.L.dup2(out1, 1)
-        let _ = awl.os.L.dup2(out2, 2)
+        let _ = bawl.os.L.dup2(out1, 1)
+        let _ = bawl.os.L.dup2(out2, 2)
         end(mut a)
         dump(mut w, a, "end", ".live")
         dump(mut w, a, "log", ".log")
@@ -254,32 +254,32 @@ priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
         dump(mut w, a, "inbox", ".inbox")
         w.print("steer [{s}]\n", [.S(bg_steer(mut a) ?? b"none".to_vec())])
         remove(a.session.path)
-        awl.session.close(mut a)
+        bawl.session.close(mut a)
     }
-    awl.sys.close(out1)
-    awl.sys.close(out2)
+    bawl.sys.close(out1)
+    bawl.sys.close(out2)
     // the notifications: a stand-in for notify-send writes what it is given
     a.agents.enabled = false
-    let tool = awl.testing.join(d, "notify-send")
-    awl.testing.write_file(tool, "#!/bin/sh\nprintf '%s\\n' \"$@\" \"AWL=$${AWL_NOTIFY-none}\" > \"$$HOME/tmp\"\nmv \"$$HOME/tmp\" \"$$HOME/note\"\n")
-    let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(tool), 448, 0)
+    let tool = bawl.testing.join(d, "notify-send")
+    bawl.testing.write_file(tool, "#!/bin/sh\nprintf '%s\\n' \"$@\" \"BAWL=$${BAWL_NOTIFY-none}\" > \"$$HOME/tmp\"\nmv \"$$HOME/tmp\" \"$$HOME/note\"\n")
+    let _ = bawl.os.L.fchmodat(bawl.os.AT_FDCWD, bawl.sys.zs(tool), 448, 0)
     let meta = a.session.start_meta.clone()
-    awl.session.create(mut a, meta)
-    awl.session.append(mut a, awl.bytes.concat(["{\"role\":\"user\",\"content\":\"[n]\\n\\n port the\\nparser ", awl.golden.rep("é", 70), "\"}"]))
+    bawl.session.create(mut a, meta)
+    bawl.session.append(mut a, bawl.bytes.concat(["{\"role\":\"user\",\"content\":\"[n]\\n\\n port the\\nparser ", bawl.golden.rep("é", 70), "\"}"]))
     a.agents.run_t0 = 0
     bg_ended(a, .done)
     said(mut w, d)
     bg_ended(a, .failed)
     said(mut w, d)
-    a.tools.ask_reason = awl.bytes.concat(["the network ", awl.golden.rep("r", 90)])
+    a.tools.ask_reason = bawl.bytes.concat(["the network ", bawl.golden.rep("r", 90)])
     a.tools.ask_tool = b"bash".to_vec()
-    a.tools.ask_text = awl.bytes.concat(["curl a\nb\x7f ", awl.golden.rep("✓", 80)])
+    a.tools.ask_text = bawl.bytes.concat(["curl a\nb\x7f ", bawl.golden.rep("✓", 80)])
     let lb: [u8; 300] = [0; 300]
     let n = ask_line(a, mut lb)
     w.add("line ")
     put(mut w, d, lb[0..n])
     w.byte('\n')
-    bg_notify(a, "awl agent asks", awl.buf.format("wants to {s} · answer with ← in awl", [.S(lb[0..n])]))
+    bg_notify(a, "bawl agent asks", bawl.buf.format("wants to {s} · answer with ← in bawl", [.S(lb[0..n])]))
     said(mut w, d)
     a.tools.ask_reason = b"ask".to_vec()
     a.tools.ask_text = b"ls".to_vec()
@@ -287,34 +287,34 @@ priv fn files_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
     w.print("line [{s}]", [.S(lb[0..n])])
     n = ask_line(a, mut lb[0..8])
     w.print(" [{s}]\n", [.S(lb[0..n])])
-    bg_notify(a, "awl agent asks", "wants to ls")
+    bg_notify(a, "bawl agent asks", "wants to ls")
     said(mut w, d)
     remove(a.session.path)
-    awl.session.close(mut a)
+    bawl.session.close(mut a)
     w.items().to_vec()
 }
 
 test "golden: the status file, its sidecars and the notifications, byte for byte" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        assert awl.bytes.eql(files_out(d), files_want)
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        assert bawl.bytes.eql(files_out(d), files_want)
     }
 }
 
 pub struct Seed { pub name: Vec<u8>, pub text: Vec<u8>, pub live: Vec<u8>, pub title: Vec<u8>, pub held: bool = false }
 priv fn seed(name: [u8], text: [[u8]], live: [u8], title: [u8], held: bool) -> Seed {
-    Seed { name: name.to_vec(), text: awl.bytes.concat(text), live: live.to_vec(), title: title.to_vec(), held }
+    Seed { name: name.to_vec(), text: bawl.bytes.concat(text), live: live.to_vec(), title: title.to_vec(), held }
 }
-priv fn put_row(mut w: awl.buf.Buf, r: Row) {
+priv fn put_row(mut w: bawl.buf.Buf, r: Row) {
     w.print("{s} [{s}] {s} {s} [{s}] {d} live {d} ", [.S(r.name), .S(r.title()), .S(r.cwd), .S(r.model), .S(r.parent), .U(r.size), .U(bit(r.has_live))])
     put_info(mut w, r.live)
     w.print("  final {s} {d} [{s}]\n", [.S(r.final.state.tag_name()), .U(r.final.ms), .S(r.final.why)])
 }
-priv fn polled(mut w: awl.buf.Buf, mut a: awl.app.App, max: Option<u64>) needs { awl.os.Os } {
+priv fn polled(mut w: bawl.buf.Buf, mut a: bawl.app.App, max: Option<u64>) needs { bawl.os.Os } {
     let steps: u64 = 0
     let r = poll(mut a, max) { mut _, p, i =>
-        assert awl.bytes.ends_with(p, ".jsonl")
+        assert bawl.bytes.ends_with(p, ".jsonl")
         steps += i.step.to_u64()
     }
     w.print("running {d} waiting {d} each {d}", [.U(r.sum.running), .U(r.sum.waiting), .U(steps)])
@@ -324,13 +324,13 @@ priv fn polled(mut w: awl.buf.Buf, mut a: awl.app.App, max: Option<u64>) needs {
     w.byte('\n')
 }
 
-priv fn rows_out(home: [u8]) -> Vec<u8> needs { awl.os.Os } {
-    let w = awl.buf.Buf.init(1 << 20)
-    let a = awl.app.App.new()
+priv fn rows_out(home: [u8]) -> Vec<u8> needs { bawl.os.Os } {
+    let w = bawl.buf.Buf.init(1 << 20)
+    let a = bawl.app.App.new()
     in_dir(mut a, home)
     a.redact.on = true
-    let d = awl.bytes.concat([home, "/awl/sessions"])
-    awl.session.mkdirs(d)
+    let d = bawl.bytes.concat([home, "/bawl/sessions"])
+    bawl.session.mkdirs(d)
     let meta = "{\"awl\":\"0.1\",\"model\":\"m\",\"cwd\":\"/w\"}\n"
     let start = "{\"awl\":\"start\",\"t\":\"x\"}\n"
     let go = "{\"role\":\"user\",\"content\":\"go\"}\n"
@@ -343,22 +343,22 @@ priv fn rows_out(home: [u8]) -> Vec<u8> needs { awl.os.Os } {
         seed("20260106-000000-1", [meta], "{\"pid\":1,\"kind\":\"tui\",\"state\":\"idle\",\"step\":16,\"focused\":0,\"doing\":\"\",\"ask\":\"\"}\n", "", true),
         seed("20260107-000000-1", ["{\"awl\":\"0.1\",\"model\":\"m\",\"parent\":\"/s/20260101-000000-1.jsonl\",\"cwd\":\"/w\"}\n", start, go], "{\"pid\":1,\"kind\":\"sub\",\"state\":\"running\",\"step\":32,\"doing\":\"\",\"ask\":\"\"}\n", "", false),
         seed("20260108-000000-1", ["{\"awl\":\"0.1\",\"model\":\"m\",\"parent\":\"20260101-000000-1.jsonl\",\"cwd\":\"/w\"}\n", go], "", "", false),
-        seed("20260109-000000-1", ["{\"awl\":\"0.1\",\"model\":\"", awl.golden.rep("q", 90), "\",\"cwd\":\"/other\"}\n{\"role\":\"user\",\"content\":\"  spaces first", awl.golden.rep("é", 90), "\"}\n"], "", "", false),
-        seed("20260110-000000-1", ["{\"awl\":\"0.1\",\"cwd\":\"/", awl.golden.rep("d", 320), "\"}\n{\"role\":\"user\",\"content\":\"  two before\"}\n"], "", "", false),
-        seed("20260111-000000-1", [meta, go], "", awl.golden.rep("é", 90), false),
-        seed(awl.golden.rep("2", 67), [meta, go], "", "", false), // 73 bytes with its ending: not listed
-        seed(awl.golden.rep("1", 66), [meta, go], "", "", false),
+        seed("20260109-000000-1", ["{\"awl\":\"0.1\",\"model\":\"", bawl.golden.rep("q", 90), "\",\"cwd\":\"/other\"}\n{\"role\":\"user\",\"content\":\"  spaces first", bawl.golden.rep("é", 90), "\"}\n"], "", "", false),
+        seed("20260110-000000-1", ["{\"awl\":\"0.1\",\"cwd\":\"/", bawl.golden.rep("d", 320), "\"}\n{\"role\":\"user\",\"content\":\"  two before\"}\n"], "", "", false),
+        seed("20260111-000000-1", [meta, go], "", bawl.golden.rep("é", 90), false),
+        seed(bawl.golden.rep("2", 67), [meta, go], "", "", false), // 73 bytes with its ending: not listed
+        seed(bawl.golden.rep("1", 66), [meta, go], "", "", false),
     ]
     let held: Vec<i32> = []
     for s in all {
-        let p = awl.buf.format("{s}/{s}.jsonl", [.S(d), .S(s.name)])
-        awl.testing.write_file(p, s.text)
+        let p = bawl.buf.format("{s}/{s}.jsonl", [.S(d), .S(s.name)])
+        bawl.testing.write_file(p, s.text)
         if s.title.len() > 0 { let _ = put_sidecar(p, ".title", s.title) }
-        let l = awl.buf.format("{s}/{s}.live", [.S(d), .S(s.name)])
-        if s.live.len() > 0 { awl.testing.write_file(l, s.live) }
+        let l = bawl.buf.format("{s}/{s}.live", [.S(d), .S(s.name)])
+        if s.live.len() > 0 { bawl.testing.write_file(l, s.live) }
         if s.held {
-            let f = awl.sys.open(l, awl.os.O_RDWR | awl.os.O_CLOEXEC, 0) ?? -1
-            assert awl.os.L.flock(f, LOCK_EX) == 0
+            let f = bawl.sys.open(l, bawl.os.O_RDWR | bawl.os.O_CLOEXEC, 0) ?? -1
+            assert bawl.os.L.flock(f, LOCK_EX) == 0
             held.push(f)
         }
     }
@@ -368,7 +368,7 @@ priv fn rows_out(home: [u8]) -> Vec<u8> needs { awl.os.Os } {
     for r in three { put_row(mut w, r) }
     let pb: [u8; 600] = [0; 600]
     let pn = three[1].path(a, mut pb)
-    assert awl.bytes.eql(pb[0..pn], awl.bytes.concat([d, "/20260108-000000-1.jsonl"]))
+    assert bawl.bytes.eql(pb[0..pn], bawl.bytes.concat([d, "/20260108-000000-1.jsonl"]))
     three[1].refresh_live(a.redact.on, d)
     put_row(mut w, three[1])
     w.print("focused {d}\n", [.U(bit(tui_focused(a)))])
@@ -377,26 +377,26 @@ priv fn rows_out(home: [u8]) -> Vec<u8> needs { awl.os.Os } {
     polled(mut w, mut a, .Some(4)) // the first: only recorded
     assert a.agents.seen_n == 4 && a.agents.seen_names.len() == 4 && a.agents.seen_state.len() == 4 && a.agents.baselined
     polled(mut w, mut a, .Some(4))
-    awl.sys.close(held[0]) // 02 dies, 03 is answered and ends, 06 gets the focus, 12 shows up already finished
-    awl.testing.write_file(awl.testing.join(d, "20260103-000000-1.live"), "{\"pid\":1,\"kind\":\"bg\",\"state\":\"stopped\",\"step\":4}\n")
-    awl.testing.write_file(awl.testing.join(d, "20260106-000000-1.live"), "{\"pid\":1,\"kind\":\"tui\",\"state\":\"idle\",\"focused\":1}\n")
-    awl.testing.write_file(awl.testing.join(d, "20260112-000000-1.live"), "{\"pid\":1,\"kind\":\"bg\",\"state\":\"timed_out\",\"step\":64}\n")
+    bawl.sys.close(held[0]) // 02 dies, 03 is answered and ends, 06 gets the focus, 12 shows up already finished
+    bawl.testing.write_file(bawl.testing.join(d, "20260103-000000-1.live"), "{\"pid\":1,\"kind\":\"bg\",\"state\":\"stopped\",\"step\":4}\n")
+    bawl.testing.write_file(bawl.testing.join(d, "20260106-000000-1.live"), "{\"pid\":1,\"kind\":\"tui\",\"state\":\"idle\",\"focused\":1}\n")
+    bawl.testing.write_file(bawl.testing.join(d, "20260112-000000-1.live"), "{\"pid\":1,\"kind\":\"bg\",\"state\":\"timed_out\",\"step\":64}\n")
     polled(mut w, mut a, .None)
     polled(mut w, mut a, .Some(4))
     polled(mut w, mut a, .Some(4))
     w.print("focused {d}\n", [.U(bit(tui_focused(a)))])
-    w.print("busy {d}", [.U(bit(busy_elsewhere(a, awl.testing.join(d, "20260102-000000-1.jsonl")) is .Some(_)))])
-    w.print(" {d}\n", [.U(bit(busy_elsewhere(a, awl.testing.join(d, "20260106-000000-1.jsonl")) is .Some(_)))])
-    awl.sys.close(held[1])
-    awl.sys.close(held[2])
+    w.print("busy {d}", [.U(bit(busy_elsewhere(a, bawl.testing.join(d, "20260102-000000-1.jsonl")) is .Some(_)))])
+    w.print(" {d}\n", [.U(bit(busy_elsewhere(a, bawl.testing.join(d, "20260106-000000-1.jsonl")) is .Some(_)))])
+    bawl.sys.close(held[1])
+    bawl.sys.close(held[2])
     w.items().to_vec()
 }
 
 test "golden: the list of sessions and what a poll tells" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        assert awl.bytes.eql(rows_out(d), rows_want)
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        assert bawl.bytes.eql(rows_out(d), rows_want)
     }
 }
 
@@ -405,21 +405,21 @@ priv fn srvs_t() -> Vec<Option<Server>> {
     [
         .None, .Some(Server {}), .Some(Server { url: some("u") }), .Some(Server { key: some("k") }), .Some(Server { key_cmd: some("c") }),
         .Some(Server { url: some("u"), key: some("k"), key_cmd: some("c") }),
-        .Some(Server { url: some(awl.golden.rep("u", 4192)) }), .Some(Server { url: some(awl.golden.rep("u", 4191)) }), .Some(Server { key: some(awl.golden.rep("k", 8192)) }),
-        .Some(Server { key_cmd: some(awl.golden.rep("c", 4188)) }), .Some(Server { key_cmd: some(awl.golden.rep("c", 4187)) }),
+        .Some(Server { url: some(bawl.golden.rep("u", 4192)) }), .Some(Server { url: some(bawl.golden.rep("u", 4191)) }), .Some(Server { key: some(bawl.golden.rep("k", 8192)) }),
+        .Some(Server { key_cmd: some(bawl.golden.rep("c", 4188)) }), .Some(Server { key_cmd: some(bawl.golden.rep("c", 4187)) }),
     ]
 }
 
-priv fn env_out() -> Vec<u8> needs { awl.os.Os } {
-    let w = awl.buf.Buf.init(1 << 20)
-    let a = awl.app.App.new()
-    awl.sys.set_envp(mut a, ["AWL_MODEL=old", "AWL_MODE=plan", "AWL_FULL=1", "AWL_URL=http://small:1", "HOME=/h", "AWL_KEY=parent-key", "AWL_KEY_CMD=echo p", "AWL_AUTH=google", "AWL_CTX=32768", "AWL_REASONING=low", "AWL_NETWORK=ask", "AWL_AGY_MODEL=a-b", "AWL_DEADLINE=@5", "AWL_BUDGET_TOKENS=77", "ODD", "AWL_MODELS=x"])
+priv fn env_out() -> Vec<u8> needs { bawl.os.Os } {
+    let w = bawl.buf.Buf.init(1 << 20)
+    let a = bawl.app.App.new()
+    bawl.sys.set_envp(mut a, ["BAWL_MODEL=old", "BAWL_MODE=plan", "BAWL_FULL=1", "BAWL_URL=http://small:1", "HOME=/h", "BAWL_KEY=parent-key", "BAWL_KEY_CMD=echo p", "BAWL_AUTH=google", "BAWL_CTX=32768", "BAWL_REASONING=low", "BAWL_NETWORK=ask", "BAWL_AGY_MODEL=a-b", "BAWL_DEADLINE=@5", "BAWL_BUDGET_TOKENS=77", "ODD", "BAWL_MODELS=x"])
     for i in 0..4u64 {
         let on = i % 2 == 1
         a.agent.has_effort = on
         a.agent.effort = b"high".to_vec()
         a.agent.budget_tokens = if on { 12345 } else { 0 }
-        assert awl.agy.set_model(mut a, if on { .Some("g-m") } else { .None })
+        assert bawl.agy.set_model(mut a, if on { .Some("g-m") } else { .None })
         let srvs = srvs_t()
         for k in 0..srvs.len() {
             w.print("{d} {d}:", [.U(i), .U(k)])
@@ -436,21 +436,21 @@ priv fn env_out() -> Vec<u8> needs { awl.os.Os } {
         }
     }
     a.agent.has_effort = true
-    a.agent.effort = awl.golden.rep("e", 60)
-    w.print("long: {d}", [.U(bit(child_env(a, awl.golden.rep("m", 289), "x", false) is .Some(_)))])
-    w.print(" {d}", [.U(bit(child_env(a, awl.golden.rep("m", 290), "x", false) is .Some(_)))])
-    w.print(" {d}", [.U(bit(child_env(a, "m", awl.golden.rep("x", 22), false) is .Some(_)))])
-    w.print(" {d}", [.U(bit(child_env(a, "m", awl.golden.rep("x", 23), false) is .Some(_)))])
+    a.agent.effort = bawl.golden.rep("e", 60)
+    w.print("long: {d}", [.U(bit(child_env(a, bawl.golden.rep("m", 289), "x", false) is .Some(_)))])
+    w.print(" {d}", [.U(bit(child_env(a, bawl.golden.rep("m", 290), "x", false) is .Some(_)))])
+    w.print(" {d}", [.U(bit(child_env(a, "m", bawl.golden.rep("x", 22), false) is .Some(_)))])
+    w.print(" {d}", [.U(bit(child_env(a, "m", bawl.golden.rep("x", 23), false) is .Some(_)))])
     let many: Vec<Vec<u8>> = []
     for _ in 0..1100 { many.push(b"A=b".to_vec()) }
     a.sys.envp = move many
-    let env = child_env(a, "m", "x", true) ?? awl.sys.Args.new()
+    let env = child_env(a, "m", "x", true) ?? bawl.sys.Args.new()
     w.print(" many {d} last {s}\n", [.U(env.n), .S(env.get(env.n - 1))])
     w.items().to_vec()
 }
 
 test "golden: a child's environment, for every server, effort, budget and agy model" {
-    provide { awl.os.Os } { assert awl.bytes.eql(env_out(), env_want) }
+    provide { bawl.os.Os } { assert bawl.bytes.eql(env_out(), env_want) }
 }
 
 priv const files_want: str = r##"== tui
@@ -563,28 +563,28 @@ two]
 inbox: none
 steer [none]
 -a
-awl
-awl agent finished
-“port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” is done · ← in awl to see it
-AWL=none
+bawl
+bawl agent finished
+“port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” is done · ← in bawl to see it
+BAWL=none
 -a
-awl
-awl agent failed
-“port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” failed · ← in awl to see it
-AWL=none
+bawl
+bawl agent failed
+“port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” failed · ← in bawl to see it
+BAWL=none
 line the network rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr: bash curl a
 b@7 ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓…
 -a
-awl
-awl agent asks
+bawl
+bawl agent asks
 “port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” wants to the network rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr: bash curl a b  ✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓✓…
-AWL=none
+BAWL=none
 line [ask: bash ls] []
 -a
-awl
-awl agent asks
+bawl
+bawl agent asks
 “port the parser ééééééééééééééééééééééééééééééééééééééééééééééééééé” wants to ls
-AWL=none
+BAWL=none
 "##
 
 priv const rows_want: str = r##"20260111-000000-1.jsonl [éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé] /w m [] 68 live 0 0 tui idle 0 0 0 0 0 0 0 0 0 [] []
@@ -629,49 +629,49 @@ focused 1
 busy 0 1
 "##
 
-priv const env_want: str = r##"0 0: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto
-0 1: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto
-0 2: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u
-0 3: AWL_URL=http://small:1 HOME=/h AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY=k
-0 4: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY_CMD=c
-0 5: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_KEY=k AWL_KEY_CMD=c
+priv const env_want: str = r##"0 0: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto
+0 1: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto
+0 2: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u
+0 3: BAWL_URL=http://small:1 HOME=/h BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY=k
+0 4: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY_CMD=c
+0 5: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_KEY=k BAWL_KEY_CMD=c
 0 6: none
-0 7: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4199
+0 7: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4200
 0 8: none
 0 9: none
-0 10: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY_CMD=cccccccccccccccccccccccccccc+4199
-1 0: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_REASONING=high AWL_AGY_MODEL=g-m
-1 1: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_AGY_MODEL=g-m
-1 2: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_AGY_MODEL=g-m
-1 3: AWL_URL=http://small:1 HOME=/h AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY=k AWL_AGY_MODEL=g-m
-1 4: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY_CMD=c AWL_AGY_MODEL=g-m
-1 5: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_KEY=k AWL_KEY_CMD=c AWL_AGY_MODEL=g-m
+0 10: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY_CMD=ccccccccccccccccccccccccccc+4200
+1 0: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_REASONING=high BAWL_AGY_MODEL=g-m
+1 1: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_AGY_MODEL=g-m
+1 2: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_AGY_MODEL=g-m
+1 3: BAWL_URL=http://small:1 HOME=/h BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY=k BAWL_AGY_MODEL=g-m
+1 4: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY_CMD=c BAWL_AGY_MODEL=g-m
+1 5: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_KEY=k BAWL_KEY_CMD=c BAWL_AGY_MODEL=g-m
 1 6: none
-1 7: HOME=/h AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4199 AWL_AGY_MODEL=g-m
+1 7: HOME=/h BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4200 BAWL_AGY_MODEL=g-m
 1 8: none
 1 9: none
-1 10: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_NETWORK=ask AWL_DEADLINE=@5 AWL_BUDGET_TOKENS=77 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_KEY_CMD=cccccccccccccccccccccccccccc+4199 AWL_AGY_MODEL=g-m
-2 0: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off
-2 1: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off
-2 2: HOME=/h AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_NETWORK=off
-2 3: AWL_URL=http://small:1 HOME=/h AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY=k
-2 4: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY_CMD=c
-2 5: HOME=/h AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_NETWORK=off AWL_KEY=k AWL_KEY_CMD=c
+1 10: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_NETWORK=ask BAWL_DEADLINE=@5 BAWL_BUDGET_TOKENS=77 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_KEY_CMD=ccccccccccccccccccccccccccc+4200 BAWL_AGY_MODEL=g-m
+2 0: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off
+2 1: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off
+2 2: HOME=/h BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_NETWORK=off
+2 3: BAWL_URL=http://small:1 HOME=/h BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY=k
+2 4: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY_CMD=c
+2 5: HOME=/h BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_NETWORK=off BAWL_KEY=k BAWL_KEY_CMD=c
 2 6: none
-2 7: HOME=/h AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4199 AWL_NETWORK=off
+2 7: HOME=/h BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4200 BAWL_NETWORK=off
 2 8: none
 2 9: none
-2 10: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_AGY_MODEL=a-b AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY_CMD=cccccccccccccccccccccccccccc+4199
-3 0: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_REASONING=high AWL_NETWORK=off AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-3 1: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-3 2: HOME=/h AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_NETWORK=off AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-3 3: AWL_URL=http://small:1 HOME=/h AWL_KEY_CMD=echo p AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY=k AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-3 4: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY_CMD=c AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-3 5: HOME=/h AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=u AWL_NETWORK=off AWL_KEY=k AWL_KEY_CMD=c AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
+2 10: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_AGY_MODEL=a-b BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY_CMD=ccccccccccccccccccccccccccc+4200
+3 0: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_REASONING=high BAWL_NETWORK=off BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+3 1: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+3 2: HOME=/h BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_NETWORK=off BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+3 3: BAWL_URL=http://small:1 HOME=/h BAWL_KEY_CMD=echo p BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY=k BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+3 4: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY_CMD=c BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+3 5: HOME=/h BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=u BAWL_NETWORK=off BAWL_KEY=k BAWL_KEY_CMD=c BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
 3 6: none
-3 7: HOME=/h AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4199 AWL_NETWORK=off AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
+3 7: HOME=/h BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_URL=uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu+4200 BAWL_NETWORK=off BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
 3 8: none
 3 9: none
-3 10: AWL_URL=http://small:1 HOME=/h AWL_KEY=parent-key AWL_AUTH=google AWL_CTX=32768 AWL_REASONING=low AWL_DEADLINE=@5 ODD AWL_MODELS=x AWL_MODEL=mo del AWL_MODE=auto AWL_NETWORK=off AWL_KEY_CMD=cccccccccccccccccccccccccccc+4199 AWL_AGY_MODEL=g-m AWL_BUDGET_TOKENS=12345
-long: 1 0 1 0 many 1018 last AWL_BUDGET_TOKENS=12345
+3 10: BAWL_URL=http://small:1 HOME=/h BAWL_KEY=parent-key BAWL_AUTH=google BAWL_CTX=32768 BAWL_REASONING=low BAWL_DEADLINE=@5 ODD BAWL_MODELS=x BAWL_MODEL=mo del BAWL_MODE=auto BAWL_NETWORK=off BAWL_KEY_CMD=ccccccccccccccccccccccccccc+4200 BAWL_AGY_MODEL=g-m BAWL_BUDGET_TOKENS=12345
+long: 1 0 1 0 many 1018 last BAWL_BUDGET_TOKENS=12345
 "##

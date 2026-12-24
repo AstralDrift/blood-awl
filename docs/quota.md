@@ -1,9 +1,9 @@
 # quota: what your accounts have used, and how much is left
 
-`/quota` (and `awl quota` in a script) shows, in one place, what the model accounts you work through
+`/quota` (and `bawl quota` in a script) shows, in one place, what the model accounts you work through
 have used and how close they are to their limits. It reads the account owner's own usage APIs with
-your own login. awl never borrows another tool's sign-in. Nothing is fetched until you ask:
-startup, memory and the requests awl sends are unchanged when no account is set up.
+your own login. bawl never borrows another tool's sign-in. Nothing is fetched until you ask:
+startup, memory and the requests bawl sends are unchanged when no account is set up.
 
 The first source is **Google Cloud**: a project's Vertex AI traffic, which is also where a Gemini
 Enterprise seat's agy traffic is logged when your organization routes it to a project. More sources
@@ -11,8 +11,8 @@ Enterprise seat's agy traffic is logged when your organization routes it to a pr
 
 ## Set up
 
-Write `~/.config/awl/accounts.json` (`$XDG_CONFIG_HOME/awl/accounts.json`; `AWL_ACCOUNTS=FILE`
-reads another file, `AWL_ACCOUNTS=off` reads none). Only `project` is needed:
+Write `~/.config/bawl/accounts.json` (`$XDG_CONFIG_HOME/bawl/accounts.json`; `BAWL_ACCOUNTS=FILE`
+reads another file, `BAWL_ACCOUNTS=off` reads none). Only `project` is needed:
 
 ```json
 {
@@ -29,14 +29,14 @@ reads another file, `AWL_ACCOUNTS=off` reads none). Only `project` is needed:
 |---|---|---|
 | `project` | (needed) | the Google Cloud project whose usage and quotas are read |
 | `region` | `us-east4` | the region quota limits are shown for (`global` for global limits) |
-| `location` | `global` | the Vertex AI location `AWL_URL=gcp` sends requests to |
+| `location` | `global` | the Vertex AI location `BAWL_URL=gcp` sends requests to |
 | `usage_table` | none | `DATASET.TABLE` of a BigQuery view of the project's Vertex AI request-response logs, for your own tokens by day and by model. Without it the panel shows only the project's quotas and throttling |
 | `user` | you | whose tokens the BigQuery view is read for (an email); empty: the identity of the token |
 | `token_cmd` | `gcloud auth print-access-token` | a command that prints an OAuth access token for your Google account. It runs as you, outside the sandbox, and is run again after 30 minutes |
-| `endpoint` | Google's hosts | one base URL for BigQuery, Cloud Monitoring, Service Usage and `AWL_URL=gcp`'s Vertex AI (a proxy, a private endpoint, a test server) |
+| `endpoint` | Google's hosts | one base URL for BigQuery, Cloud Monitoring, Service Usage and `BAWL_URL=gcp`'s Vertex AI (a proxy, a private endpoint, a test server) |
 
 Your Google account needs read access in the project: BigQuery Data Viewer and Job User on the view's
-dataset, Monitoring Viewer, and Service Usage Consumer. awl sends the project as the quota project
+dataset, Monitoring Viewer, and Service Usage Consumer. bawl sends the project as the quota project
 (`X-Goog-User-Project`), so the calls count against that project, not gcloud's own.
 
 The account file holds no secret: the token comes from `token_cmd` each time. The project name is
@@ -86,9 +86,9 @@ A refusal from VPC Service Controls is named as one: the fix is your organizatio
 
 ## In a script
 
-    awl quota [doctor] [--window 24h|7d|30d] [--user EMAIL] [--json]
+    bawl quota [doctor] [--window 24h|7d|30d] [--user EMAIL] [--json]
 
-Run it in a folder that does not hold the accounts file: in your home folder, `~/.config/awl/accounts.json` counts
+Run it in a folder that does not hold the accounts file: in your home folder, `~/.config/bawl/accounts.json` counts
 as part of the project, where commands could write, and is not read ([safety.md](safety.md)).
 
 `--json` prints one JSON object (`{"gcp":{"project":…,"window":…,"tokens":{…},"days":[…],
@@ -101,18 +101,18 @@ When an account is set up, the model gets a read-only `quota` tool that returns 
 as text, so it can check how much is left before handing a big job to agy, pick a faster model when
 the project is being throttled, or answer "how much have I used this week?". It runs without asking:
 it only reads, and changes nothing. Its result, which names the project and its usage, goes to the
-model's server like any tool result: leave the account out (`AWL_ACCOUNTS=off`) when that server should
-not see it. `AWL_NETWORK=off` turns the tool off.
+model's server like any tool result: leave the account out (`BAWL_ACCOUNTS=off`) when that server should
+not see it. `BAWL_NETWORK=off` turns the tool off.
 
 When agy stops with a quota error, its result to the model carries the project's throttle count
 and the busiest quota, so the model can say how close to the limit you are instead of only "check
 `agy usage`". `/agy` shows the same lines under agy's own `agy usage`.
 
-## Vertex AI as awl's own model server
+## Vertex AI as bawl's own model server
 
-`AWL_URL=gcp` sends awl's own requests to Vertex AI in the account file's project and `location`
+`BAWL_URL=gcp` sends bawl's own requests to Vertex AI in the account file's project and `location`
 (`https://aiplatform.googleapis.com/v1/projects/PROJECT/locations/LOCATION/endpoints/openapi`), with a
-token from `token_cmd` unless `AWL_KEY` or `AWL_KEY_CMD` is set. Model ids are Vertex's, such as
+token from `token_cmd` unless `BAWL_KEY` or `BAWL_KEY_CMD` is set. Model ids are Vertex's, such as
 `google/gemini-3-pro`.
 
 This is per-token Vertex AI usage, billed to the project. It is not a Gemini Enterprise seat: the

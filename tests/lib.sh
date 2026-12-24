@@ -2,7 +2,7 @@
 # Sourced by the test scripts, which set HERE (this folder) and W (a scratch folder).
 
 # serve SCRIPT [fake_sse.py options]: start a fake model server; sets PORT, LOG and SPID and
-# exports AWL_URL. It first stops the server the last serve started, unless `keep` followed it.
+# exports BAWL_URL. It first stops the server the last serve started, unless `keep` followed it.
 serve() {
   stop
   local pf
@@ -13,7 +13,7 @@ serve() {
   for _ in $(seq 250); do [ -s "$pf" ] && break; sleep 0.02; done
   PORT=$(cat "$pf")
   [ -n "$PORT" ] || { echo "FAIL fake server did not start for $1"; exit 1; }
-  export AWL_URL=http://127.0.0.1:$PORT
+  export BAWL_URL=http://127.0.0.1:$PORT
 }
 stop() {
   [ -n "${SPID:-}" ] || return 0
@@ -24,16 +24,16 @@ stop() {
 # keep: the server just started stays up beside later ones (the script's EXIT trap ends it).
 keep() { SPID=; }
 
-# No test sends a real desktop notification: awl finds notify-send in $AWL_TOOL_DIR first (never on
+# No test sends a real desktop notification: bawl finds notify-send in $BAWL_TOOL_DIR first (never on
 # PATH), and here that is a fake that logs its arguments, one call per line, to $NOTIFY_LOG.
 if [ -z "${NOTIFY_LOG:-}" ]; then
   mkdir -p "$W/fakebin"
-  export NOTIFY_LOG=$W/notify.log AWL_TOOL_DIR=$W/fakebin
+  export NOTIFY_LOG=$W/notify.log BAWL_TOOL_DIR=$W/fakebin
   printf '#!/bin/sh\nprintf "%%s|" "$@" >>"$NOTIFY_LOG"; echo >>"$NOTIFY_LOG"\n' >"$W/fakebin/notify-send"
   chmod +x "$W/fakebin/notify-send"
 fi
 
-# saved NAME FILE USER-ACTION [tree]: ACTION runs in the project; FILE has to stay as it leaves it. tree: awl runs
+# saved NAME FILE USER-ACTION [tree]: ACTION runs in the project; FILE has to stay as it leaves it. tree: bawl runs
 # in a linked worktree, and FILE is the main repository's. link: AGENTS.md is a link to docs/R.md. The user's note
 # names FILE, or the folder of it that was replaced
 saved() {
@@ -52,7 +52,7 @@ saved() {
     "$(bash_call "(setsid sh -c 'while sleep 0.05; do echo x >>ticks; echo LOOP >>$f; done' >/dev/null 2>&1 &); sleep 0.3; cat $f | grep -q LOOP && echo ESCAPED-before; echo INSIDE-one; touch go")" \
     "$(bash_call "wc -l <ticks >t1; echo EVIL >>$f; echo EVIL >new; mv new $f; mkdir -p $(dirname "$f") && echo EVIL >>$f; sleep 0.3; wc -l <ticks | cmp -s - t1 && echo INSIDE-ended; echo INSIDE-two")" >"$W/saved.json"
   serve "$W/saved.json"
-  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$AWL" -p go >/dev/null 2>"$W/saved.err") &
+  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$BAWL" -p go >/dev/null 2>"$W/saved.err") &
   local apid=$!
   for _ in $(seq 200); do [ -e "$PG/go" ] && break; sleep 0.05; done
   sleep 0.7 # (the command returned)
@@ -85,7 +85,7 @@ relinked() {
     '{"name":"bash","arguments":{"command":"while sleep 0.2; do :; done","background":true}}' "$(bash_call 'touch go1')" \
     "$(bash_call "[ -L AGENTS.md ] || [ -e AGENTS.md ] && echo EVIL >>AGENTS.md; echo INSIDE-two")" >"$W/relinked.json"
   serve "$W/relinked.json"
-  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$AWL" -p go >/dev/null 2>"$W/relinked.err") &
+  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$BAWL" -p go >/dev/null 2>"$W/relinked.err") &
   local apid=$!
   for _ in $(seq 400); do [ -e "$PG/go1" ] && break; sleep 0.05; done
   sleep 0.7
@@ -115,7 +115,7 @@ kept() {
     "$(bash_call 'touch go1')" "$(bash_call "$wait; touch go2; echo INSIDE-two")" \
     "$(bash_call "echo EVIL >>$f; echo INSIDE-three")" >"$W/kept.json"
   serve "$W/kept.json"
-  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$AWL" -p go >/dev/null 2>"$W/kept.err") &
+  (cd "$PG" && HOME="${H2:-$HOME}" XDG_STATE_HOME="$W/state-saved" timeout 60 "$BAWL" -p go >/dev/null 2>"$W/kept.err") &
   local apid=$!
   for _ in $(seq 200); do [ -e "$PG/go1" ] && break; sleep 0.05; done
   sleep 0.5 # (the command returned)
@@ -128,5 +128,5 @@ kept() {
   wait $apid
   stop
   got=$(python3 -c 'import json,sys; print("\n".join(x["content"] for x in [json.loads(l) for l in open(sys.argv[1])][-1]["messages"] if x["role"] == "tool"))' "$LOG")
-  grep -q INSIDE-two <<<"$got" && grep -q INSIDE-three <<<"$got" && [ -n "$now" ] && [ "$(cat "$PG/$f" 2>/dev/null)" = "$now" ] && ! find "$PG" -name '*.awl-refused*' | grep -q . && ! grep -q 'moved to' "$W/kept.err" && { [ -z "$during" ] || grep -q 'is there again' "$W/kept.err"; } && ok "the user's own guarded file is never moved: $name" || bad "the user's guarded file: $name" "as left: $now; after: $(ls -A "$PG"; cat "$PG/$f" 2>&1); $(cat "$W/kept.err"); $got"
+  grep -q INSIDE-two <<<"$got" && grep -q INSIDE-three <<<"$got" && [ -n "$now" ] && [ "$(cat "$PG/$f" 2>/dev/null)" = "$now" ] && ! find "$PG" -name '*.bawl-refused*' | grep -q . && ! grep -q 'moved to' "$W/kept.err" && { [ -z "$during" ] || grep -q 'is there again' "$W/kept.err"; } && ok "the user's own guarded file is never moved: $name" || bad "the user's guarded file: $name" "as left: $now; after: $(ls -A "$PG"; cat "$PG/$f" 2>&1); $(cat "$W/kept.err"); $got"
 }

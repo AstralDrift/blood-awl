@@ -1,54 +1,54 @@
-/// Tests of awl.agy. Expected bytes are pinned ("golden") outputs: a change to one must be
+/// Tests of bawl.agy. Expected bytes are pinned ("golden") outputs: a change to one must be
 /// explained by an intended change of behaviour.
-namespace awl.agy
+namespace bawl.agy
 
-priv fn s_(v: [u8]) -> Option<awl.jint.Str> { return .Some(awl.jint.Str { v: v.to_vec() }) }
-priv fn i_(v: u64) -> Option<awl.jint.Int> { return .Some(awl.jint.Int { v }) }
-priv fn bad(a: awl.app.App, prompt: [u8], conversation: Option<[u8]>, model: [u8]) -> bool {
+priv fn s_(v: [u8]) -> Option<bawl.jint.Str> { return .Some(bawl.jint.Str { v: v.to_vec() }) }
+priv fn i_(v: u64) -> Option<bawl.jint.Int> { return .Some(bawl.jint.Int { v }) }
+priv fn bad(a: bawl.app.App, prompt: [u8], conversation: Option<[u8]>, model: [u8]) -> bool {
     let r = try argv(a, prompt, conversation, .Some(model), false)
     match r { .Ok(_) => false, .Err(x) => x.e == .BadModel }
 }
 
 test "parse: agy's JSON result, after any line before it" {
     let json = "{\"conversation_id\":\"c-1\",\"status\":\"SUCCESS\",\"response\":\"done: 3 files\",\"duration_seconds\":4.2,\"num_turns\":2,\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"thinking_tokens\":5,\"total_tokens\":155}}"
-    let r = parse(json) ?? awl.bytes.never()
+    let r = parse(json) ?? bawl.bytes.never()
     assert sv(r.conversation_id).eq(b"c-1")
     assert sv(r.response).eq(b"done: 3 files")
     assert (match r.usage { .Some(u) => iv(u.input_tokens) == 120, .None => false })
-    assert parse(awl.bytes.concat(["update available\n", json, "\n"])) is .Some(_)
+    assert parse(bawl.bytes.concat(["update available\n", json, "\n"])) is .Some(_)
     assert parse("Error: authentication required") is .None
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     assert report(.Some(move r), "", "", "", 0, mut o)
     assert o.items().eq(b"done: 3 files\n[agy: 2 turns, 120 tokens in, 35 out; conversation (pass it as conversation for a follow-up): c-1]")
 }
 
 test "report: signed out, quota, and a failed run say what to do" {
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     assert !report(.None, "", "", "Error: authentication required\n", 1, mut o)
-    assert awl.bytes.index_of(o.items(), "signs in") != .None
+    assert bawl.bytes.index_of(o.items(), "signs in") != .None
     o.reset()
     assert !report(.None, "", "", "", 3, mut o)
-    assert awl.bytes.index_of(o.items(), "quota") != .None
+    assert bawl.bytes.index_of(o.items(), "quota") != .None
     o.reset()
     let r = Result { status: s_("ERROR"), error: s_("tool failed"), conversation_id: s_("c-2") }
     assert !report(.Some(move r), "", "", "", 1, mut o)
-    assert awl.bytes.starts_with(o.items(), "agy ended with ERROR: tool failed")
-    assert awl.bytes.index_of(o.items(), "c-2") != .None
+    assert bawl.bytes.starts_with(o.items(), "agy ended with ERROR: tool failed")
+    assert bawl.bytes.index_of(o.items(), "c-2") != .None
 }
 
 test "report: SUCCESS with no answer (headless agy declined a tool call) is not a success" {
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     let r = Result { status: s_("SUCCESS"), response: s_(" \n"), conversation_id: s_("c-3"), num_turns: i_(2) }
     assert !report(.Some(move r), "", "", "", 0, mut o)
     assert o.items().eq(b"agy ended without an answer. Headless agy declines a tool call its permissions do not allow (permissions.allow in ~/.gemini/antigravity-cli/settings.json) and can end that way: follow up in its conversation saying what to do instead, or do that step yourself.\n[agy: 2 turns; conversation (pass it as conversation for a follow-up): c-3]")
 }
 
 test "argv: headless JSON, sandboxed, plan only in plan mode, follow-up and model" {
-    let a = awl.app.App.new()
-    awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-x"])
+    let a = bawl.app.App.new()
+    bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL=gemini-x"])
     a.agy.path = b"/opt/agy".to_vec()
-    let av = argv(a, "fix it", .Some(awl.bytes.b("c-9")), .None, false)?
-    let got = awl.buf.Buf.init(4096)
+    let av = argv(a, "fix it", .Some(bawl.bytes.b("c-9")), .None, false)?
+    let got = bawl.buf.Buf.init(4096)
     for i in 0..av.n { got.print("{s} ", [.S(av.get(i))]) }
     assert got.items().eq(b"/opt/agy -p fix it --output-format json --sandbox --mode accept-edits --conversation c-9 --model gemini-x ")
     let pv = argv(a, "look", .None, .None, true)?
@@ -60,182 +60,182 @@ test "argv: headless JSON, sandboxed, plan only in plan mode, follow-up and mode
     assert !valid_conversation("--dangerously-skip-permissions") && !valid_conversation("a b") && !valid_conversation("")
 }
 
-priv fn joined(av: awl.sys.Args) -> Vec<u8> {
-    let b = awl.buf.Buf.init(4096)
+priv fn joined(av: bawl.sys.Args) -> Vec<u8> {
+    let b = bawl.buf.Buf.init(4096)
     for i in 0..av.n { b.print("{s} ", [.S(av.get(i))]) }
     b.items().to_vec()
 }
 
 test "argv: a call's model runs only if the user set it or set none" {
-    let a = awl.app.App.new()
-    awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-4-neon-medium"])
+    let a = bawl.app.App.new()
+    bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL=gemini-4-neon-medium"])
     a.agy.path = b"/opt/agy".to_vec()
     let base = "/opt/agy -p review it --output-format json --sandbox --mode accept-edits "
     assert bad(a, "review it", .None, "gemini-4-carbon-high")
-    assert bad(a, "review it", .Some(awl.bytes.b("c-9")), "gemini-4-neon") // part of the name is not the name
-    let neon = awl.bytes.concat([base, "--model gemini-4-neon-medium "])
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .Some(awl.bytes.b("gemini-4-neon-medium")), false)?), neon)
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), neon)
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .Some(awl.bytes.b("")), false)?), neon)
-    // No AWL_AGY_MODEL: no --model at all (agy's own default), unless the call names one.
+    assert bad(a, "review it", .Some(bawl.bytes.b("c-9")), "gemini-4-neon") // part of the name is not the name
+    let neon = bawl.bytes.concat([base, "--model gemini-4-neon-medium "])
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .Some(bawl.bytes.b("gemini-4-neon-medium")), false)?), neon)
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), neon)
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .Some(bawl.bytes.b("")), false)?), neon)
+    // No BAWL_AGY_MODEL: no --model at all (agy's own default), unless the call names one.
     a.sys.envp = []
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), base)
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .Some(awl.bytes.b("gemini-4-flash")), false)?), awl.bytes.concat([base, "--model gemini-4-flash "]))
-    // AWL_AGY_MODELS: a call may name any in the list; one that names none still runs on the default.
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), base)
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .Some(bawl.bytes.b("gemini-4-flash")), false)?), bawl.bytes.concat([base, "--model gemini-4-flash "]))
+    // BAWL_AGY_MODELS: a call may name any in the list; one that names none still runs on the default.
     for n in [2u64, 1u64] {
         if n == 2 {
-            awl.sys.set_envp(mut a, ["AWL_AGY_MODELS=gemini-4-flash, models/pro:latest", "AWL_AGY_MODEL=gemini-4-neon-medium"])
+            bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS=gemini-4-flash, models/pro:latest", "BAWL_AGY_MODEL=gemini-4-neon-medium"])
         } else {
-            awl.sys.set_envp(mut a, ["AWL_AGY_MODELS=gemini-4-flash, models/pro:latest"])
+            bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS=gemini-4-flash, models/pro:latest"])
         }
         for m in ["gemini-4-flash", "models/pro:latest"] { assert may_run(a, m) }
         for m in ["gemini-4-carbon-high", "models/pro", "latest"] { assert !may_run(a, m) }
         assert may_run(a, "gemini-4-neon-medium") == (n == 2)
     }
-    assert awl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), base)
-    // An empty list is no list; AWL_AGY_MODEL set but empty is agy's own default, and holds.
-    awl.sys.set_envp(mut a, ["AWL_AGY_MODELS= ,"])
+    assert bawl.bytes.eql(joined(argv(a, "review it", .None, .None, false)?), base)
+    // An empty list is no list; BAWL_AGY_MODEL set but empty is agy's own default, and holds.
+    bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS= ,"])
     assert !models_set(a) && may_run(a, "gemini-4-flash")
-    awl.sys.set_envp(mut a, ["AWL_AGY_MODEL="])
+    bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL="])
     assert models_set(a) && !may_run(a, "gemini-4-flash")
 }
 
 test "argv: a flag-like or two-word model is refused, never passed to agy" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.agy.path = b"/opt/agy".to_vec()
     for m in ["--dangerously-skip-permissions", "-m", "gemini x", "gemini\t", " gemini", "gemini\n--mode=auto", "a=b", "gemini;rm", "-"] {
         assert !valid_model(m)
         assert bad(a, "x", .None, m)
     }
-    assert !valid_model("") && !valid_model(awl.golden.rep("a", 201))
+    assert !valid_model("") && !valid_model(bawl.golden.rep("a", 201))
     for m in ["gemini-4-carbon-high", "gemini-4.5-flash", "models/gemini_pro:latest"] { assert valid_model(m) }
-    assert valid_model(awl.golden.rep("a", 200))
+    assert valid_model(bawl.golden.rep("a", 200))
 }
 
 test "setModel: /agy model is the session's default until reset; a bad name changes nothing" {
-    let a = awl.app.App.new()
-    awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-4-neon-medium"])
-    assert default_model(a).from == "AWL_AGY_MODEL"
-    assert set_model(mut a, .Some(awl.bytes.b("gemini-4-flash")))
-    assert awl.bytes.eql(default_model(a).name, "gemini-4-flash")
+    let a = bawl.app.App.new()
+    bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL=gemini-4-neon-medium"])
+    assert default_model(a).from == "BAWL_AGY_MODEL"
+    assert set_model(mut a, .Some(bawl.bytes.b("gemini-4-flash")))
+    assert bawl.bytes.eql(default_model(a).name, "gemini-4-flash")
     assert default_model(a).from == "/agy model"
     a.agy.path = b"/opt/agy".to_vec()
-    assert awl.bytes.ends_with(joined(argv(a, "x", .None, .None, false)?), "--model gemini-4-flash ")
-    // The session's model is the rule: neither another model nor the AWL_AGY_MODEL it replaced runs.
+    assert bawl.bytes.ends_with(joined(argv(a, "x", .None, .None, false)?), "--model gemini-4-flash ")
+    // The session's model is the rule: neither another model nor the BAWL_AGY_MODEL it replaced runs.
     for m in ["gemini-4-carbon-high", "gemini-4-neon-medium"] { assert bad(a, "x", .None, m) }
-    assert !set_model(mut a, .Some(awl.bytes.b("--dangerously-skip-permissions")))
-    assert awl.bytes.eql(default_model(a).name, "gemini-4-flash")
+    assert !set_model(mut a, .Some(bawl.bytes.b("--dangerously-skip-permissions")))
+    assert bawl.bytes.eql(default_model(a).name, "gemini-4-flash")
     let cb: [u8; 230] = [0; 230]
-    let n = child_env(a, mut cb) ?? awl.bytes.never()
-    assert cb[0..n].eq(b"AWL_AGY_MODEL=gemini-4-flash") && cb[n] == 0
-    assert set_model(mut a, .Some(awl.bytes.b(""))) // /agy model none: agy's own default, over AWL_AGY_MODEL
+    let n = child_env(a, mut cb) ?? bawl.bytes.never()
+    assert cb[0..n].eq(b"BAWL_AGY_MODEL=gemini-4-flash") && cb[n] == 0
+    assert set_model(mut a, .Some(bawl.bytes.b(""))) // /agy model none: agy's own default, over BAWL_AGY_MODEL
     assert default_model(a).name.len() == 0
-    assert awl.bytes.ends_with(joined(argv(a, "x", .None, .None, false)?), "--mode accept-edits ")
+    assert bawl.bytes.ends_with(joined(argv(a, "x", .None, .None, false)?), "--mode accept-edits ")
     assert !may_run(a, "gemini-4-neon-medium")
-    let k = child_env(a, mut cb) ?? awl.bytes.never()
-    assert cb[0..k].eq(b"AWL_AGY_MODEL=")
+    let k = child_env(a, mut cb) ?? bawl.bytes.never()
+    assert cb[0..k].eq(b"BAWL_AGY_MODEL=")
     assert set_model(mut a, .None)
     assert child_env(a, mut cb) == .None
-    assert awl.bytes.eql(default_model(a).name, "gemini-4-neon-medium")
+    assert bawl.bytes.eql(default_model(a).name, "gemini-4-neon-medium")
     a.sys.envp = []
     assert default_model(a).name.len() == 0
     assert default_model(a).from == "agy's own default"
 }
 
 test "report: names the model a call ran on" {
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     let r = Result { status: s_("SUCCESS"), response: s_("ok"), num_turns: i_(1) }
     assert report(.Some(move r), "gemini-4-flash", "", "", 0, mut o)
     assert o.items().eq(b"ok\n[agy on gemini-4-flash: 1 turns]")
 }
 
-test "find: AWL_AGY off, relative, missing; never awl itself" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        awl.sys.set_envp(mut a, ["AWL_AGY=off"])
+test "find: BAWL_AGY off, relative, missing; never bawl itself" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=off"])
         find(mut a)
         assert a.agy.path.len() == 0
-        assert awl.bytes.eql(a.agy.why_not, "AWL_AGY=off")
-        awl.sys.set_envp(mut a, ["AWL_AGY=bin/agy"])
+        assert bawl.bytes.eql(a.agy.why_not, "BAWL_AGY=off")
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=bin/agy"])
         find(mut a)
-        assert a.agy.path.len() == 0 && awl.bytes.index_of(a.agy.why_not, "absolute") != .None
-        awl.sys.set_envp(mut a, ["AWL_AGY=/nonexistent/agy"])
+        assert a.agy.path.len() == 0 && bawl.bytes.index_of(a.agy.why_not, "absolute") != .None
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=/nonexistent/agy"])
         find(mut a)
-        assert a.agy.path.len() == 0 && awl.bytes.index_of(a.agy.why_not, "no such program") != .None
+        assert a.agy.path.len() == 0 && bawl.bytes.index_of(a.agy.why_not, "no such program") != .None
         let sb: [u8; 4096] = [0; 4096]
-        let rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs("/proc/self/exe"), mut sb[0..4095])
+        let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs("/proc/self/exe"), mut sb[0..4095])
         assert rc >= 0
-        a.sys.envp = [awl.bytes.concat(["AWL_AGY=", sb[0..rc.to_u64()]])]
+        a.sys.envp = [bawl.bytes.concat(["BAWL_AGY=", sb[0..rc.to_u64()]])]
         find(mut a)
-        assert a.agy.path.len() == 0 && awl.bytes.index_of(a.agy.why_not, "awl itself") != .None
-        awl.sys.set_envp(mut a, ["AWL_AGY=/bin/sh"])
+        assert a.agy.path.len() == 0 && bawl.bytes.index_of(a.agy.why_not, "bawl itself") != .None
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=/bin/sh"])
         find(mut a)
-        assert awl.bytes.eql(a.agy.path, "/bin/sh")
+        assert bawl.bytes.eql(a.agy.path, "/bin/sh")
     }
 }
 
 test "find: an agy the model's commands can write (under /tmp, the project) is skipped" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         // the folder is removed at the end
-        let dir = awl.buf.format("/tmp/awl-agy-{d}", [.U(awl.os.L.getpid().to_u64())])
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(dir), 493)
-        defer awl.testing.remove_tree(dir)
-        let file = awl.testing.join(dir, "agy")
-        let fd = awl.sys.open(file, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 493)?
-        awl.sys.close(fd)
-        a.sys.envp = [awl.bytes.concat(["AWL_AGY=", file])]
+        let dir = bawl.buf.format("/tmp/bawl-agy-{d}", [.U(bawl.os.L.getpid().to_u64())])
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(dir), 493)
+        defer bawl.testing.remove_tree(dir)
+        let file = bawl.testing.join(dir, "agy")
+        let fd = bawl.sys.open(file, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_CLOEXEC, 493)?
+        bawl.sys.close(fd)
+        a.sys.envp = [bawl.bytes.concat(["BAWL_AGY=", file])]
         a.sandbox.enforce = true
         find(mut a)
-        assert a.agy.path.len() == 0 && awl.bytes.index_of(a.agy.why_not, "the model's commands can write") != .None
-        a.sandbox.enforce = false // AWL_SANDBOX=off: the model's commands are not held anywhere, so nothing is skipped for it
+        assert a.agy.path.len() == 0 && bawl.bytes.index_of(a.agy.why_not, "the model's commands can write") != .None
+        a.sandbox.enforce = false // BAWL_SANDBOX=off: the model's commands are not held anywhere, so nothing is skipped for it
         find(mut a)
-        assert awl.bytes.eql(a.agy.path, file)
+        assert bawl.bytes.eql(a.agy.path, file)
     }
 }
 
 // ---- further tests ----
 
-test "find: what AWL_AGY may be, and the whole reason; a reason too long for its buffer" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        awl.sys.set_envp(mut a, ["AWL_AGY=off"])
+test "find: what BAWL_AGY may be, and the whole reason; a reason too long for its buffer" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=off"])
         find(mut a)
-        assert awl.bytes.eql(a.agy.why_not, "AWL_AGY=off")
-        awl.sys.set_envp(mut a, ["AWL_AGY=bin/agy"])
+        assert bawl.bytes.eql(a.agy.why_not, "BAWL_AGY=off")
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=bin/agy"])
         find(mut a)
-        assert awl.bytes.eql(a.agy.why_not, "AWL_AGY must be an absolute path or off, not \"bin/agy\"")
-        awl.sys.set_envp(mut a, ["AWL_AGY="])
+        assert bawl.bytes.eql(a.agy.why_not, "BAWL_AGY must be an absolute path or off, not \"bin/agy\"")
+        bawl.sys.set_envp(mut a, ["BAWL_AGY="])
         find(mut a)
-        assert awl.bytes.eql(a.agy.why_not, "AWL_AGY must be an absolute path or off, not \"\"")
-        awl.sys.set_envp(mut a, ["AWL_AGY=/nonexistent/agy"])
+        assert bawl.bytes.eql(a.agy.why_not, "BAWL_AGY must be an absolute path or off, not \"\"")
+        bawl.sys.set_envp(mut a, ["BAWL_AGY=/nonexistent/agy"])
         find(mut a)
-        assert awl.bytes.eql(a.agy.why_not, "AWL_AGY=/nonexistent/agy: no such program")
-        a.sys.envp = [awl.bytes.concat(["AWL_AGY=x", awl.golden.rep("y", 700)])]
+        assert bawl.bytes.eql(a.agy.why_not, "BAWL_AGY=/nonexistent/agy: no such program")
+        a.sys.envp = [bawl.bytes.concat(["BAWL_AGY=x", bawl.golden.rep("y", 700)])]
         find(mut a)
-        assert awl.bytes.eql(a.agy.why_not, "agy was skipped") && a.agy.path.len() == 0
+        assert bawl.bytes.eql(a.agy.why_not, "agy was skipped") && a.agy.path.len() == 0
     }
 }
 
 test "find: ~/.local/bin/agy comes first" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let home = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(home)
-        for d in ["/.local", "/.local/bin"] { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([home, d])), 493) }
-        let file = awl.bytes.concat([home, "/.local/bin/agy"])
-        awl.testing.write_file(file, "#!/bin/sh\n")
-        a.sys.envp = [awl.bytes.concat(["HOME=", home])]
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let home = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(home)
+        for d in ["/.local", "/.local/bin"] { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([home, d])), 493) }
+        let file = bawl.bytes.concat([home, "/.local/bin/agy"])
+        bawl.testing.write_file(file, "#!/bin/sh\n")
+        a.sys.envp = [bawl.bytes.concat(["HOME=", home])]
         find(mut a) // not executable
-        assert !awl.bytes.eql(a.agy.path, file)
-        let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(file), 493, 0)
+        assert !bawl.bytes.eql(a.agy.path, file)
+        let _ = bawl.os.L.fchmodat(bawl.os.AT_FDCWD, bawl.sys.zs(file), 493, 0)
         find(mut a)
-        assert awl.bytes.eql(a.agy.path, file) && a.agy.why_not.len() == 0
+        assert bawl.bytes.eql(a.agy.path, file) && a.agy.why_not.len() == 0
     }
 }
 
-priv fn one(mut g: awl.golden.Lcg, xs: [str]) -> str { xs[g.rnd() % xs.len()].clone() }
-priv fn bit(b: bool) -> awl.buf.Arg { return .U(if b { 1 } else { 0 }) }
+priv fn one(mut g: bawl.golden.Lcg, xs: [str]) -> str { xs[g.rnd() % xs.len()].clone() }
+priv fn bit(b: bool) -> bawl.buf.Arg { return .U(if b { 1 } else { 0 }) }
 
 test "golden: parse and report on made-up results; the model rules under six environments" {
     let frag = [
@@ -249,9 +249,9 @@ test "golden: parse and report on made-up results; the model rules under six env
     let said = ["", "", " \n", " Not Logged In\n", "Error: authentication required", "boom", "agy: not signed in"]
     let codes: [u32; 6] = [0, 1, 3, 124, 127, 255]
     let models = ["", "gemini-4", "gemini-4-flash", "a/b:c", "-m", "a b", "models/x", "9", "a=b", "_a", ".a"]
-    let o = awl.buf.Buf.init(64 << 20)
-    let s = awl.buf.Buf.init(1 << 16)
-    let g = awl.golden.Lcg { x: 12 }
+    let o = bawl.buf.Buf.init(64 << 20)
+    let s = bawl.buf.Buf.init(1 << 16)
+    let g = bawl.golden.Lcg { x: 12 }
     for _ in 0..6000 {
         s.reset()
         s.add(one(mut g, before))
@@ -275,17 +275,17 @@ test "golden: parse and report on made-up results; the model rules under six env
     while s.len() < 2500 { s.add("0123456789abcdef") }
     let cut = report(.None, "", s.items(), "", 0, mut o)
     o.print("\n{d}\n", [bit(cut)])
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.agy.path = b"/opt/agy".to_vec()
     for env in 0..6 {
         if env == 0 { a.sys.envp = [] }
-        if env == 1 { awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-4"]) }
-        if env == 2 { awl.sys.set_envp(mut a, ["AWL_AGY_MODEL="]) }
-        if env == 3 { awl.sys.set_envp(mut a, ["AWL_AGY_MODELS=gemini-4-flash, a/b:c"]) }
-        if env == 4 { awl.sys.set_envp(mut a, ["AWL_AGY_MODELS= ,\t\r\n"]) }
-        if env == 5 { awl.sys.set_envp(mut a, ["AWL_AGY_MODELS=9,gemini-4\tmodels/x", "AWL_AGY_MODEL=gemini-4"]) }
+        if env == 1 { bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL=gemini-4"]) }
+        if env == 2 { bawl.sys.set_envp(mut a, ["BAWL_AGY_MODEL="]) }
+        if env == 3 { bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS=gemini-4-flash, a/b:c"]) }
+        if env == 4 { bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS= ,\t\r\n"]) }
+        if env == 5 { bawl.sys.set_envp(mut a, ["BAWL_AGY_MODELS=9,gemini-4\tmodels/x", "BAWL_AGY_MODEL=gemini-4"]) }
         for i in 0..models.len() + 1 {
-            let ok = if i == models.len() { set_model(mut a, .None) } else { set_model(mut a, .Some(awl.bytes.b(models[i]))) }
+            let ok = if i == models.len() { set_model(mut a, .None) } else { set_model(mut a, .Some(bawl.bytes.b(models[i]))) }
             let d = default_model(a)
             let cb: [u8; 230] = [0; 230]
             let ce = match child_env(a, mut cb) { .Some(n) => cb[0..n].to_vec(), .None => b"-".to_vec() }
@@ -293,25 +293,25 @@ test "golden: parse and report on made-up results; the model rules under six env
             add_allowed(a, mut o)
             for m in models {
                 o.print("\n{s} {d}{d}{d} ", [.S(m), bit(valid_model(m)), bit(valid_conversation(m)), bit(may_run(a, m))])
-                let c: Option<[u8]> = if m.len() % 3 == 0 { .Some(awl.bytes.b("c-1")) } else { .None }
-                let r = try argv(a, if m.len() % 2 == 0 { "-x\ny" } else { "do" }, c, .Some(awl.bytes.b(m)), m.len() % 4 == 0)
+                let c: Option<[u8]> = if m.len() % 3 == 0 { .Some(bawl.bytes.b("c-1")) } else { .None }
+                let r = try argv(a, if m.len() % 2 == 0 { "-x\ny" } else { "do" }, c, .Some(bawl.bytes.b(m)), m.len() % 4 == 0)
                 match r {
                     .Ok(av) => { for n in 0..av.n { o.print("<{s}>", [.S(av.get(n))]) } },
-                    .Err(x) => o.add(awl.err.name(x.e)),
+                    .Err(x) => o.add(bawl.err.name(x.e)),
                 }
             }
             o.byte('\n')
         }
         let _ = set_model(mut a, .None)
     }
-    assert o.len() == 894059
-    assert awl.golden.fnv1a(o.items()) == 8660169888615777554
+    assert o.len() == 894908
+    assert bawl.golden.fnv1a(o.items()) == 16150899329617997436
 }
 
-// a sum past u64 wraps; it must not end awl
+// a sum past u64 wraps; it must not end bawl
 test "report: token counts past u64 wrap" {
     let s: [u8] = "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"response\":\"ok\",\"num_turns\":1,\"usage\":{\"input_tokens\":18446744073709551615,\"output_tokens\":18446744073709551615,\"thinking_tokens\":7}}"
-    let out = awl.buf.Buf.init(4096)
+    let out = bawl.buf.Buf.init(4096)
     let _ = report(parse(s), "m", s, "", 0, mut out)
-    assert awl.bytes.index_of(out.items(), "18446744073709551615 tokens in, 6 out").is_some()
+    assert bawl.bytes.index_of(out.items(), "18446744073709551615 tokens in, 6 out").is_some()
 }

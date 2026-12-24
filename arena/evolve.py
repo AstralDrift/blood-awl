@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Self-improvement loop for awl's harness (after Harness2's propose / probe / compose, with ground truth).
+"""Self-improvement loop for bawl's harness (after Harness2's propose / probe / compose, with ground truth).
 
-    arena/evolve.py init  NAME [--objective wall|tokens] [--env AWL_X=V ...]  (fixed for this state)
+    arena/evolve.py init  NAME [--objective wall|tokens] [--env BAWL_X=V ...]  (fixed for this state)
     arena/evolve.py step  NAME [--steps N] [--tasks a,b] [--upstream URL] [--timeout S] [--k K] [--simple]
     arena/evolve.py heldout NAME [--upstream URL]       held-out tier (t5): best vs the starting prompt, never shown to the proposer
     arena/evolve.py show  NAME
-    arena/evolve.py profile NAME                        write the adopted lines as NAME/profile.txt, for AWL_PROFILE
+    arena/evolve.py profile NAME                        write the adopted lines as NAME/profile.txt, for BAWL_PROFILE
 
-What evolves: the system prompt (AWL_SYSTEM). One step:
+What evolves: the system prompt (BAWL_SYSTEM). One step:
   1. Evidence: the best prompt's latest arena results on the TUNE tasks. Each run's log (pass and fail) is written
      to NAME/ctx/STEP/ with the current prompt, lessons.md and the result rows. A log over 50,000 characters keeps
      its head and tail with a marker; the cap is never under 10,000.
-  2. Propose: by default awl runs in Plan mode (AWL_MODE=plan, read-only) in that folder, with the proposer prompt
+  2. Propose: by default bawl runs in Plan mode (BAWL_MODE=plan, read-only) in that folder, with the proposer prompt
      as its task, and the <rationale> / <prompt> answer is parsed from its final reply. --simple keeps the old
      single-message path (result lines plus a short tail of each log) for small windows. Proposals that name a
      task or a task file are rejected (lessons must be general).
@@ -42,11 +42,11 @@ counts and the same tasks), and neither arm may have no tokens recorded (an upst
 adopt anything). A step whose --tasks differ from the best prompt's last measure measures it again.
 A failure that gives up early is cheap: equal passes compare tokens over every run, failures included.
 A step keeps the objective it was started with: init records it, and step refuses another (the lessons' numbers
-would mix). --env AWL_X=V (repeatable) runs every arm with that setting, to tune the prompt for a feature such as
-AWL_THINKING=off; init records it the same way. AWL_* settings in your own shell reach every arm too, unrecorded.
+would mix). --env BAWL_X=V (repeatable) runs every arm with that setting, to tune the prompt for a feature such as
+BAWL_THINKING=off; init records it the same way. BAWL_* settings in your own shell reach every arm too, unrecorded.
 
 profile: an evolved prompt is tuned on one model. When the best prompt is the starting prompt with lines added at
-the end, those lines can ship as that model's profile (AWL_PROFILE=FILE, or an entry in src/prompts.blood after its
+the end, those lines can ship as that model's profile (BAWL_PROFILE=FILE, or an entry in src/prompts.blood after its
 own A/B) instead of changing the prompt every model gets. An edit inside the starting prompt cannot be a suffix.
 """
 import difflib
@@ -63,7 +63,7 @@ import mine
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(ROOT)
-ARENA_SESSIONS = os.path.expanduser("~/.local/state/awl-arena/awl/awl/sessions")
+ARENA_SESSIONS = os.path.expanduser("~/.local/state/bawl-arena/bawl/bawl/sessions")
 TUNE = "flaky feature-cli refactor multifile server wrongfix".split()   # from t3/t4
 HELD_OUT_TIER = "t5"
 MAX_PROMPT = 2000
@@ -93,16 +93,16 @@ def args(name):
     return [sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == name]
 
 
-OWNED = {"AWL_SYSTEM", "AWL_URL", "AWL_MODEL", "AWL_KEY", "AWL_BIN"}  # evolve's prompt, the adapter's endpoint, the binary
+OWNED = {"BAWL_SYSTEM", "BAWL_URL", "BAWL_MODEL", "BAWL_KEY", "BAWL_BIN"}  # evolve's prompt, the adapter's endpoint, the binary
 
 
 def env_pairs(pairs):
-    """K=V strings to a dict of AWL_* settings; anything else is refused (an arm must differ only by awl's settings)."""
+    """K=V strings to a dict of BAWL_* settings; anything else is refused (an arm must differ only by bawl's settings)."""
     out = {}
     for p in pairs:
         k, eq, v = p.partition("=")
-        if not eq or not re.fullmatch(r"AWL_[A-Z0-9_]+", k) or k in OWNED:
-            sys.exit(f"--env takes AWL_NAME=VALUE, not {', '.join(sorted(OWNED))} (evolve or the arena set those): {p!r}")
+        if not eq or not re.fullmatch(r"BAWL_[A-Z0-9_]+", k) or k in OWNED:
+            sys.exit(f"--env takes BAWL_NAME=VALUE, not {', '.join(sorted(OWNED))} (evolve or the arena set those): {p!r}")
         if k in out:
             sys.exit(f"--env names {k} twice")
         out[k] = v
@@ -134,10 +134,10 @@ def save_prompt(d, text):
 
 
 def arena(prompt_file, tasks, tier, upstream, timeout, repeat=1, extra=None):
-    """Run awl on `tasks` with this system prompt (and `extra` settings); return the result rows and the run directory."""
+    """Run bawl on `tasks` with this system prompt (and `extra` settings); return the result rows and the run directory."""
     before = set(os.listdir(os.path.join(ROOT, "results")))
-    env = dict(os.environ, **(extra or {}), AWL_SYSTEM=prompt_file)
-    cmd = [sys.executable, os.path.join(ROOT, "run.py"), tier, "--h", "awl", "--tasks", ",".join(tasks),
+    env = dict(os.environ, **(extra or {}), BAWL_SYSTEM=prompt_file)
+    cmd = [sys.executable, os.path.join(ROOT, "run.py"), tier, "--h", "bawl", "--tasks", ",".join(tasks),
            "--repeat", str(repeat), "--upstream", upstream, "--timeout", str(timeout)]
     subprocess.run(cmd, env=env, check=False)
     new = sorted(f for f in set(os.listdir(os.path.join(ROOT, "results"))) - before if f.endswith(".jsonl"))
@@ -175,7 +175,7 @@ def clip_log(text, cap=LOG_CAP):
 
 
 def run_log_path(rundir, r):
-    return os.path.join(rundir, "logs", f"awl-{r['task']}-{r.get('rep', 0)}.log")
+    return os.path.join(rundir, "logs", f"bawl-{r['task']}-{r.get('rep', 0)}.log")
 
 
 def next_ctx_step(d):
@@ -194,7 +194,7 @@ def write_ctx(d, step, best, rows, rundir, cap=LOG_CAP):
     open(os.path.join(folder, "lessons.md"), "w").write(lessons_text(d))
     json.dump(rows, open(os.path.join(folder, "results.json"), "w"), indent=1)
     for r in rows:
-        dest = os.path.join(folder, f"awl-{r['task']}-{r.get('rep', 0)}.log")
+        dest = os.path.join(folder, f"bawl-{r['task']}-{r.get('rep', 0)}.log")
         src = run_log_path(rundir, r)
         if os.path.exists(src):
             open(dest, "w").write(clip_log(open(src, errors="replace").read(), cap))
@@ -301,7 +301,7 @@ def first_model(upstream):
         return json.load(f)["data"][0]["id"]
 
 
-PROPOSER = """You improve the system prompt of awl, a terminal coding agent. The prompt below is sent to a coding model (you) at the start of every task; awl adds the date, the working directory and project notes after it.
+PROPOSER = """You improve the system prompt of bawl, a terminal coding agent. The prompt below is sent to a coding model (you) at the start of every task; bawl adds the date, the working directory and project notes after it.
 Goal: {goal} Shorter prompts are better: every line costs tokens on every request.
 
 Current prompt:
@@ -322,14 +322,14 @@ Answer with exactly:
 <prompt>the complete new prompt</prompt>"""
 
 
-PROPOSER_PLAN = """You improve the system prompt of awl, a terminal coding agent. The prompt below is sent to a coding model at the start of every task; awl adds the date, the working directory and project notes after it.
+PROPOSER_PLAN = """You improve the system prompt of bawl, a terminal coding agent. The prompt below is sent to a coding model at the start of every task; bawl adds the date, the working directory and project notes after it.
 Goal: {goal} Shorter prompts are better: every line costs tokens on every request.
 
 This folder is the evidence for one evolve step. Read every file:
 - prompt.txt: the current system prompt
 - lessons.md: adopted and rejected edits, with measured results
 - results.json: pass or fail, wall time, turns and tokens for each tune run
-- awl-TASK-REP.log: the log of that run (a long log keeps its head and its tail)
+- bawl-TASK-REP.log: the log of that run (a long log keeps its head and its tail)
 
 Read passing runs and failing runs. Contrast a pass with a fail on the same shape of work.
 Cite a real step from a log in the rationale.
@@ -347,8 +347,8 @@ Answer with exactly:
 <prompt>the complete new prompt</prompt>"""
 
 
-def awl_bin():
-    return os.environ.get("AWL_BIN") or os.path.join(REPO, "blood-out", "awl")
+def bawl_bin():
+    return os.environ.get("BAWL_BIN") or os.path.join(REPO, "blood-out", "bawl")
 
 
 def reply_text(stdout):
@@ -363,14 +363,14 @@ def reply_text(stdout):
 
 
 def ask_plan(ctx, upstream, model, task, timeout):
-    """Run awl in Plan mode in the context folder; return (final reply, error)."""
-    binary = awl_bin()
+    """Run bawl in Plan mode in the context folder; return (final reply, error)."""
+    binary = bawl_bin()
     if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
-        return "", f"no awl binary at {binary}: ./dev build, or set AWL_BIN"
+        return "", f"no bawl binary at {binary}: ./dev build, or set BAWL_BIN"
     env = dict(os.environ)
-    env.pop("AWL_SYSTEM", None)  # the proposer is not the coding prompt under test
-    env.update(AWL_MODE="plan", AWL_URL=upstream, AWL_MODEL=model)
-    state = os.path.join(ctx, ".awl-state")
+    env.pop("BAWL_SYSTEM", None)  # the proposer is not the coding prompt under test
+    env.update(BAWL_MODE="plan", BAWL_URL=upstream, BAWL_MODEL=model)
+    state = os.path.join(ctx, ".bawl-state")
     os.makedirs(state, exist_ok=True)
     env["XDG_STATE_HOME"] = state
     try:
@@ -436,16 +436,16 @@ def accept_proposal(text, best):
 
 
 ROLE = {
-    "general": """You own how awl works: tools, checking, finishing. You do not own what this model gets wrong;
+    "general": """You own how bawl works: tools, checking, finishing. You do not own what this model gets wrong;
 the model role owns that, and those lines go only into this model's profile.
 A general edit may later go into the shared prompt, after its own A/B on a second model.
 Do not add model-specific quirks.""",
     "model": """You own what this model gets wrong. Your edit goes only into this model's profile: keep the
-starting prompt, and add or rewrite lines at the end. You do not own how awl works (tools, checking, finishing);
+starting prompt, and add or rewrite lines at the end. You do not own how bawl works (tools, checking, finishing);
 the general role owns that. Do not change those lines.""",
 }
 
-ROLE_PROPOSER = """You improve the system prompt of awl, a terminal coding agent. The prompt below is sent to a coding model (you) at the start of every task; awl adds the date, the working directory and project notes after it.
+ROLE_PROPOSER = """You improve the system prompt of bawl, a terminal coding agent. The prompt below is sent to a coding model (you) at the start of every task; bawl adds the date, the working directory and project notes after it.
 Goal: {goal} Shorter prompts are better: every line costs tokens on every request.
 
 Your role: {role}
@@ -468,7 +468,7 @@ Answer with exactly:
 <rationale>one or two sentences</rationale>
 <prompt>the complete new prompt</prompt>"""
 
-COMPOSER = """You compose one system prompt for awl from this step's candidates and their probe results.
+COMPOSER = """You compose one system prompt for bawl from this step's candidates and their probe results.
 Goal: {goal} Shorter prompts are better: every line costs tokens on every request.
 
 Current prompt:
@@ -1050,9 +1050,9 @@ def sessions_for(rows, rundir):
     ts = os.path.basename(rundir.rstrip("/"))
     want = {}
     for r in rows:
-        if r.get("harness", "awl") != "awl" and not str(r.get("harness", "awl")).startswith("awl"):
+        if r.get("harness", "bawl") != "bawl" and not str(r.get("harness", "bawl")).startswith("bawl"):
             continue
-        want[f"{r.get('harness', 'awl')}-{r['task']}-{int(r.get('rep', 0))}"] = r
+        want[f"{r.get('harness', 'bawl')}-{r['task']}-{int(r.get('rep', 0))}"] = r
     found = []
     folders = [ARENA_SESSIONS, os.path.join(rundir, "sessions")]
     seen = set()
@@ -1109,11 +1109,11 @@ def profile_text(start, best, out, env=None):
     if best.strip() == start.strip():
         return "no adopted edit: the best prompt is the starting prompt"
     if not best.startswith(start.rstrip()):
-        return "the adopted edits change the starting prompt itself, so they cannot be a profile suffix; use AWL_SYSTEM"
+        return "the adopted edits change the starting prompt itself, so they cannot be a profile suffix; use BAWL_SYSTEM"
     extra = best[len(start.rstrip()):].strip()
     open(out, "w").write(extra + "\n")
     tuned = f", tuned with {' '.join(f'{k}={v}' for k, v in env.items())}" if env else ""
-    return f"wrote {out} ({len(extra)} bytes): AWL_PROFILE={out} adds it for this model alone{tuned}"
+    return f"wrote {out} ({len(extra)} bytes): BAWL_PROFILE={out} adds it for this model alone{tuned}"
 
 
 def main():

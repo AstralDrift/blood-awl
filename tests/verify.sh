@@ -35,7 +35,7 @@ run() { # run NAME COMMAND...: one line saying how it went; the full output stay
 }
 
 if [ "${1:-}" = --all ]; then
-  run lint env AWL_LINT_TEST=1 ./dev lint # without its self-test, which is the next line
+  run lint env BAWL_LINT_TEST=1 ./dev lint # without its self-test, which is the next line
   run lintself bash tests/lint_test.sh
 else
   run lint ./dev lint # runs the self-test when the lint files changed
@@ -43,7 +43,7 @@ fi
 code='^(src/|package\.blood|scripts/(build\.sh|no-unwind\.c))'
 if touched "$code"; then
   run test ./dev test
-  run build ./dev build # the suites below run blood-out/awl
+  run build ./dev build # the suites below run blood-out/bawl
 fi
 if touched "$code" || touched '^tests/(check|peak)\.sh'; then
   run check ./dev check

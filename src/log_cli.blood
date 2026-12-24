@@ -1,4 +1,4 @@
-/// awl.log: session files on disk, search, the output buffer, days,
+/// bawl.log: session files on disk, search, the output buffer, days,
 /// the approvals report, and the command itself (`main`, `show`).
 /// `File`, `Filter`, `Group`, `Refuse`, `Pending`, `GroupKey`, `Approvals`, every other type and
 /// the header notes are in src/log.blood.
@@ -10,47 +10,47 @@
 /// The groups of the approvals report can tie: `Approvals.group` stores an empty key as "?" but
 /// looks for the empty one, so every approval without a key gets a group of its own, all equal for
 /// `less_group`. `sort_groups` is pattern-defeating quicksort, which is not stable over 24 items.
-namespace awl.log
+namespace bawl.log
 
 // ---- sessions on disk ----
 
 // `redact_on`: `a.redact.on` (the text is scanned in place when set).
-pub fn File.read(mut f: File, p: [u8], redact_on: bool) -> bool needs { awl.os.Os } {
+pub fn File.read(mut f: File, p: [u8], redact_on: bool) -> bool needs { bawl.os.Os } {
     f.text.reset()
-    let fd = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(fd)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(fd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_MTIME, mut st) == 0 { f.mtime_ms = st.mtime_sec.wrapping_mul(1000) }
+    let fd = bawl.sys.open(p, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(fd)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_MTIME, mut st) == 0 { f.mtime_ms = st.mtime_sec.wrapping_mul(1000) }
     loop {
-        let n = awl.sys.read_into(mut f.text, fd, 65536) ?? 0
+        let n = bawl.sys.read_into(mut f.text, fd, 65536) ?? 0
         if n == 0 { break }
     }
     // a session from before redaction, or written with it off: its keys do not go to the screen
-    awl.redact.scan_buf(mut f.text, redact_on)
+    bawl.redact.scan_buf(mut f.text, redact_on)
     true
 }
 
 // Every session file's name (without .jsonl), newest first, each ending
 // in 0; how many.
-priv fn names(d: [u8], mut into: awl.buf.Buf) -> u64 needs { awl.os.Os } {
-    let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return 0
-    defer awl.sys.close(dfd)
+priv fn names(d: [u8], mut into: bawl.buf.Buf) -> u64 needs { bawl.os.Os } {
+    let dfd = bawl.sys.open(d, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return 0
+    defer bawl.sys.close(dfd)
     let all: Vec<Vec<u8>> = Vec.new()
     let b: [u8; 8192] = [0; 8192]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let nm = awl.os.dirent_name(b, at)
-            if !awl.bytes.ends_with(nm, ".jsonl") || nm.len() > 72 { continue }
+            off += bawl.os.dirent_reclen(b, at)
+            let nm = bawl.os.dirent_name(b, at)
+            if !bawl.bytes.ends_with(nm, ".jsonl") || nm.len() > 72 { continue }
             all.push(nm[0..nm.len() - 6].to_vec())
         }
     }
     all.sort_by { x, y =>
-        match awl.bytes.order(y, x) {
+        match bawl.bytes.order(y, x) {
             .lt => std.Ordering.Less,
             .eq => std.Ordering.Equal,
             .gt => std.Ordering.Greater,
@@ -65,7 +65,7 @@ priv fn names(d: [u8], mut into: awl.buf.Buf) -> u64 needs { awl.os.Os } {
 
 // ---- search ----
 
-priv fn lower(c: u8) -> u8 { awl.bytes.to_lower(c) }
+priv fn lower(c: u8) -> u8 { bawl.bytes.to_lower(c) }
 
 // Where `needle` (lowercase) is in `hay`, letter case ignored.
 priv fn find(hay: [u8], needle: [u8]) -> Option<u64> {
@@ -84,12 +84,12 @@ priv fn find(hay: [u8], needle: [u8]) -> Option<u64> {
 
 // The lines of `text` that hold `needle`, each as
 // "       HH:MM:SS  what: line" (at most five shown in all).
-priv fn matches(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, what: [u8], text: [u8], needle: [u8], mut shown: u64, mut total: u64) {
+priv fn matches(mut o: bawl.buf.Buf, opts: Opts, t: Option<i64>, what: [u8], text: [u8], needle: [u8], mut shown: u64, mut total: u64) {
     let base: u64 = 0
     while find(text[base..], needle) is .Some(i) {
         let at = base + i
-        let from: u64 = if awl.bytes.last_index_of_scalar(text[0..at], '\n') is .Some(k) { k + 1 } else { 0 }
-        let to = awl.bytes.index_of_scalar_pos(text, at, '\n') ?? text.len()
+        let from: u64 = if bawl.bytes.last_index_of_scalar(text[0..at], '\n') is .Some(k) { k + 1 } else { 0 }
+        let to = bawl.bytes.index_of_scalar_pos(text, at, '\n') ?? text.len()
         total += 1
         if shown < 5 {
             shown += 1
@@ -114,26 +114,26 @@ priv fn matches(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, what: [u8], text
 
 // Writes `o` to stdout when it holds 64 KiB or `force`; scrubs it first
 // when `s.out_scrub`; exits 0 when the reader went away. Called `flush(mut a.log, mut o, force)`.
-priv fn flush(mut s: State, mut o: awl.buf.Buf, force: bool) needs { awl.os.Os } {
+priv fn flush(mut s: State, mut o: bawl.buf.Buf, force: bool) needs { bawl.os.Os } {
     if !force && o.len() < 65536 { return }
     if s.out_scrub && o.len() > 0 {
         let all = o.items_mut()
         scrub(mut all, s.out_color, s.out_c2)
         s.out_c2 = o.items()[o.len() - 1] == 0xc2
     }
-    let r = try awl.sys.write_all(awl.sys.stdout, o.items())
-    if r.is_err() { awl.sys.exit(0) } // the reader went away (| head)
+    let r = try bawl.sys.write_all(bawl.sys.stdout, o.items())
+    if r.is_err() { bawl.sys.exit(0) } // the reader went away (| head)
     o.reset()
 }
 
-// "awl log: <message>\n" on stderr ("awl log: error\n" for one over 1024
+// "bawl log: <message>\n" on stderr ("bawl log: error\n" for one over 1024
 // bytes); returns 2.
-priv fn fail_(f: [u8], args: [awl.buf.Arg]) -> u8 needs { awl.os.Os } {
-    let line = awl.buf.format("awl log: ", [])
-    awl.bytes.append(mut line, awl.buf.format(f, args))
+priv fn fail_(f: [u8], args: [bawl.buf.Arg]) -> u8 needs { bawl.os.Os } {
+    let line = bawl.buf.format("bawl log: ", [])
+    bawl.bytes.append(mut line, bawl.buf.format(f, args))
     line.push('\n')
-    if line.len() > 1024 { line = b"awl log: error\n".to_vec() }
-    awl.sys.show(.err, line)
+    if line.len() > 1024 { line = b"bawl log: error\n".to_vec() }
+    bawl.sys.show(.err, line)
     2
 }
 
@@ -141,13 +141,13 @@ priv fn fail_(f: [u8], args: [awl.buf.Arg]) -> u8 needs { awl.os.Os } {
 // local day starts and ends.
 priv fn day_range(z: Zone, w: [u8], now: i64) -> Option<[i64; 2]> {
     let c = civil(now.wrapping_add(z.offset(now)))
-    if awl.bytes.eql(w, "yesterday") {
+    if bawl.bytes.eql(w, "yesterday") {
         c = civil(days_from_civil(c.y, c.mo, c.d).wrapping_mul(86400).wrapping_sub(86400))
-    } else if !awl.bytes.eql(w, "today") {
+    } else if !bawl.bytes.eql(w, "today") {
         if w.len() != 10 || w[4] != '-' || w[7] != '-' { return .None }
-        c.y = awl.bytes.parse_i64(w[0..4], 10) ?? return .None
-        c.mo = awl.bytes.parse_i64(w[5..7], 10) ?? return .None
-        c.d = awl.bytes.parse_i64(w[8..10], 10) ?? return .None
+        c.y = bawl.bytes.parse_i64(w[0..4], 10) ?? return .None
+        c.mo = bawl.bytes.parse_i64(w[5..7], 10) ?? return .None
+        c.d = bawl.bytes.parse_i64(w[8..10], 10) ?? return .None
         let back = civil(days_from_civil(c.y, c.mo, c.d).wrapping_mul(86400)) // 02-31 is no day: it would read as March 3
         if back.mo != c.mo || back.d != c.d { return .None }
     }
@@ -161,7 +161,7 @@ priv fn day_range(z: Zone, w: [u8], now: i64) -> Option<[i64; 2]> {
 // and never found again.
 pub fn Approvals.group(mut r: Approvals, kind: [u8], key: [u8]) -> Option<u64> {
     for i in 0..r.groups.len() {
-        if awl.bytes.eql(r.groups[i].kind, kind) && awl.bytes.eql(r.groups[i].key, key) { return .Some(i) }
+        if bawl.bytes.eql(r.groups[i].kind, kind) && bawl.bytes.eql(r.groups[i].key, key) { return .Some(i) }
     }
     r.groups.push(Group { kind: kind.to_vec(), key: if key.len() > 0 { key.to_vec() } else { b"?".to_vec() }, waits: Vec.new() })
     return .Some(r.groups.len() - 1)
@@ -179,7 +179,7 @@ pub fn Approvals.add(mut r: Approvals, text: [u8]) {
     let wait_next: Option<u64> = .None // last -p refusal still looking for the next call
     while rd.next(text) is .Some(e) {
         match e.kind {
-            .start => { print_ui = awl.bytes.eql(e.rec.str_("ui"), "print") },
+            .start => { print_ui = bawl.bytes.eql(e.rec.str_("ui"), "print") },
             .approval => {
                 if have_pending { r.take(pending, false, "", "") }
                 have_pending = true
@@ -194,9 +194,9 @@ pub fn Approvals.add(mut r: Approvals, text: [u8]) {
                     r.take(pending, true, e.name, e.args)
                     have_pending = false
                 }
-                if print_ui && awl.bytes.eql(e.status, "refused") {
+                if print_ui && bawl.bytes.eql(e.status, "refused") {
                     let by = e.rec.str_("by")
-                    if awl.bytes.eql(by, "no_terminal") || awl.bytes.eql(by, "mode") || awl.bytes.eql(by, "sandbox") || awl.bytes.eql(by, "env") {
+                    if bawl.bytes.eql(by, "no_terminal") || bawl.bytes.eql(by, "mode") || bawl.bytes.eql(by, "sandbox") || bawl.bytes.eql(by, "env") {
                         r.refuses.push(Refuse { by: move by, call: call_line(e), next: Vec.new() })
                         wait_next = .Some(r.refuses.len() - 1)
                     }
@@ -214,7 +214,7 @@ pub fn Approvals.take(mut r: Approvals, p: Pending, has_tool: bool, tool_name: [
     let g = r.group(k.kind, k.key) ?? return
     r.groups[g].n += 1
     r.n += 1
-    if awl.bytes.eql(p.answer, "no") { r.groups[g].no += 1 } else if !awl.bytes.eql(p.answer, "stop") { r.groups[g].yes += 1 }
+    if bawl.bytes.eql(p.answer, "no") { r.groups[g].no += 1 } else if !bawl.bytes.eql(p.answer, "stop") { r.groups[g].yes += 1 }
     if p.ms is .Some(ms) {
         r.groups[g].waits.push(ms)
         r.wait_ms = r.wait_ms.wrapping_add(ms)
@@ -225,24 +225,24 @@ pub fn Approvals.take(mut r: Approvals, p: Pending, has_tool: bool, tool_name: [
 // network host.
 priv fn group_key(p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) -> GroupKey {
     let what: [u8] = p.what
-    if awl.bytes.eql(what, "command") || (what.len() == 0 && has_tool && awl.bytes.eql(tool_name, "bash")) {
+    if bawl.bytes.eql(what, "command") || (what.len() == 0 && has_tool && bawl.bytes.eql(tool_name, "bash")) {
         if p.prefix.len() > 0 { return GroupKey { kind: b"command".to_vec(), key: p.prefix.clone() } }
         let cmd: Vec<u8> = if has_tool { arg(tool_args, "command") ?? tool_args.to_vec() } else { Vec.new() }
-        return GroupKey { kind: b"command".to_vec(), key: awl.tools.command_prefix(cmd).to_vec() }
+        return GroupKey { kind: b"command".to_vec(), key: bawl.tools.command_prefix(cmd).to_vec() }
     }
-    if awl.bytes.eql(what, "file") || awl.bytes.eql(what, "guarded") {
+    if bawl.bytes.eql(what, "file") || bawl.bytes.eql(what, "guarded") {
         let path: Vec<u8> = if has_tool { arg(tool_args, "path") ?? Vec.new() } else { Vec.new() }
         return GroupKey { kind: b"file".to_vec(), key: path_pattern(path) }
     }
-    if awl.bytes.eql(what, "network") {
+    if bawl.bytes.eql(what, "network") {
         let text: Vec<u8> = Vec.new()
         if has_tool {
-            text = if awl.bytes.eql(tool_name, "fetch") { arg(tool_args, "url") ?? Vec.new() } else { arg(tool_args, "command") ?? tool_args.to_vec() }
+            text = if bawl.bytes.eql(tool_name, "fetch") { arg(tool_args, "url") ?? Vec.new() } else { arg(tool_args, "command") ?? tool_args.to_vec() }
         }
-        let host = url_host(text) ?? awl.tools.command_prefix(text)
+        let host = url_host(text) ?? bawl.tools.command_prefix(text)
         return GroupKey { kind: b"network".to_vec(), key: host.to_vec() }
     }
-    if awl.bytes.eql(what, "mcp") { return GroupKey { kind: b"mcp".to_vec(), key: if has_tool { tool_name.to_vec() } else { b"mcp".to_vec() } } }
+    if bawl.bytes.eql(what, "mcp") { return GroupKey { kind: b"mcp".to_vec(), key: if has_tool { tool_name.to_vec() } else { b"mcp".to_vec() } } }
     GroupKey { kind: if what.len() > 0 { what.to_vec() } else { b"other".to_vec() }, key: b"?".to_vec() }
 }
 
@@ -250,28 +250,28 @@ priv fn group_key(p: Pending, has_tool: bool, tool_name: [u8], tool_args: [u8]) 
 // -> `*`; an owner. (A pattern over 512 bytes, the path itself.)
 priv fn path_pattern(path: [u8]) -> Vec<u8> {
     if path.len() == 0 { return b"?".to_vec() }
-    let base_i: u64 = if awl.bytes.last_index_of_scalar(path, '/') is .Some(k) { k + 1 } else { 0 }
+    let base_i: u64 = if bawl.bytes.last_index_of_scalar(path, '/') is .Some(k) { k + 1 } else { 0 }
     let base = path[base_i..]
     let ext_i = base.len()
-    if awl.bytes.last_index_of_scalar(base, '.') is .Some(k) { if k > 0 { ext_i = k } }
-    let out = awl.buf.format("{s}*{s}", [.S(path[0..base_i]), .S(base[ext_i..])])
+    if bawl.bytes.last_index_of_scalar(base, '.') is .Some(k) { if k > 0 { ext_i = k } }
+    let out = bawl.buf.format("{s}*{s}", [.S(path[0..base_i]), .S(base[ext_i..])])
     if out.len() > 512 { path.to_vec() } else { out }
 }
 
 priv fn url_host(s: [u8]) -> Option<[u8]> {
-    let i = awl.bytes.index_of(s, "://") ?? return .None
+    let i = bawl.bytes.index_of(s, "://") ?? return .None
     let from = i + 3
-    if awl.bytes.index_of_scalar_pos(s, from, '@') is .Some(at) { from = at + 1 }
-    let end = awl.bytes.index_of_any_pos(s, from, "/:?# \t\"'") ?? s.len()
+    if bawl.bytes.index_of_scalar_pos(s, from, '@') is .Some(at) { from = at + 1 }
+    let end = bawl.bytes.index_of_any_pos(s, from, "/:?# \t\"'") ?? s.len()
     if end == from { return .None }
     return .Some(s[from..end])
 }
 
 priv fn call_line(e: Event) -> Vec<u8> {
-    let key: str = if awl.bytes.eql(e.name, "bash") { "command" } else if awl.bytes.eql(e.name, "fetch") { "url" } else { "path" }
+    let key: str = if bawl.bytes.eql(e.name, "bash") { "command" } else if bawl.bytes.eql(e.name, "fetch") { "url" } else { "path" }
     let detail = arg(e.args, key) ?? Vec.new()
     if detail.len() == 0 { return e.name.clone() }
-    awl.buf.format("{s} {s}", [.S(e.name), .S(detail)])
+    bawl.buf.format("{s} {s}", [.S(e.name), .S(detail)])
 }
 
 priv fn median_ms(mut waits: [u64]) -> Option<u64> {
@@ -284,10 +284,10 @@ priv fn median_ms(mut waits: [u64]) -> Option<u64> {
 
 // Kind ascending, n descending, key ascending.
 priv fn less_group(x: Group, y: Group) -> bool {
-    let ck = awl.bytes.order(x.kind, y.kind)
+    let ck = bawl.bytes.order(x.kind, y.kind)
     if ck != .eq { return ck == .lt }
     if x.n != y.n { return x.n > y.n }
-    awl.bytes.order(x.key, y.key) == .lt
+    bawl.bytes.order(x.key, y.key) == .lt
 }
 
 // ---- pattern-defeating quicksort over the groups ----
@@ -546,8 +546,8 @@ priv fn sort3(xs: [Group], mut ix: [u64], x: u64, y: u64, z: u64, mut swaps: u64
     }
 }
 
-// The three sections of `awl log --approvals` (sorts `r.groups`).
-pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) {
+// The three sections of `bawl log --approvals` (sorts `r.groups`).
+pub fn print_approvals(mut o: bawl.buf.Buf, mut r: Approvals) {
     o.print("{d} approval{s} in {d} session{s} · {s} waiting for the user\n\napprovals\n", [.U(r.n), .S(plural(r.n)), .U(r.sessions), .S(plural(r.sessions)), .S(dur(r.wait_ms))])
     sort_groups(mut r.groups)
     if r.groups.len() == 0 { o.add("  none\n") }
@@ -559,7 +559,7 @@ pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) {
     o.print("\ncandidates: prefix approved {d} or more times, never declined\n", [.U(candidate_n)])
     let n_cand: u64 = 0
     for g in r.groups {
-        if awl.bytes.eql(g.kind, "command") && g.yes >= candidate_n && g.no == 0 {
+        if bawl.bytes.eql(g.kind, "command") && g.yes >= candidate_n && g.no == 0 {
             o.print("  {s}  {d} yes\n", [.S(g.key), .U(g.yes)])
             n_cand += 1
         }
@@ -573,11 +573,11 @@ pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) {
     let order: [str; 4] = ["no_terminal", "mode", "sandbox", "env"]
     for by in order {
         let n: u64 = 0
-        for f in r.refuses { if awl.bytes.eql(f.by, by) { n += 1 } }
+        for f in r.refuses { if bawl.bytes.eql(f.by, by) { n += 1 } }
         if n == 0 { continue }
         o.print("  {s}  {d}\n", [.S(by), .U(n)])
         for f in r.refuses {
-            if !awl.bytes.eql(f.by, by) { continue }
+            if !bawl.bytes.eql(f.by, by) { continue }
             o.add("    ")
             one_line(mut o, f.call, 80)
             o.add("  →  ")
@@ -587,30 +587,30 @@ pub fn print_approvals(mut o: awl.buf.Buf, mut r: Approvals) {
     }
 }
 
-priv fn is_dir(p: [u8]) -> bool needs { awl.os.Os } {
-    let fd = awl.sys.open(p, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
-    awl.sys.close(fd)
+priv fn is_dir(p: [u8]) -> bool needs { bawl.os.Os } {
+    let fd = bawl.sys.open(p, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    bawl.sys.close(fd)
     true
 }
 
 /// Does the meta line of session `p` name this folder? Reads only that much of the file.
-priv fn started_here(p: [u8], here: [u8]) -> bool needs { awl.os.Os } {
+priv fn started_here(p: [u8], here: [u8]) -> bool needs { bawl.os.Os } {
     let hb: [u8; 8192] = [0; 8192]
-    let n = awl.sys.read_file(p, mut hb) ?? return false
+    let n = bawl.sys.read_file(p, mut hb) ?? return false
     let head = hb[0..n]
-    let cw = awl.buf.Buf.init(here.len() * 6 + 64)
+    let cw = bawl.buf.Buf.init(here.len() * 6 + 64)
     cw.add(",\"cwd\":")
-    awl.buf.str_(mut cw, here)
+    bawl.buf.str_(mut cw, here)
     cw.byte('}')
-    awl.bytes.ends_with(head[0..(awl.bytes.index_of_scalar(head, '\n') ?? head.len())], cw.items())
+    bawl.bytes.ends_with(head[0..(bawl.bytes.index_of_scalar(head, '\n') ?? head.len())], cw.items())
 }
 
-priv fn show_approvals(mut a: awl.app.App, mut o: awl.buf.Buf, folder: [u8], f: Filter) -> u8 needs { awl.os.Os } {
+priv fn show_approvals(mut a: bawl.app.App, mut o: bawl.buf.Buf, folder: [u8], f: Filter) -> u8 needs { bawl.os.Os } {
     let rep = Approvals.new()
-    let all = awl.buf.Buf.init(64 << 20)
+    let all = bawl.buf.Buf.init(64 << 20)
     let _ = names(folder, mut all)
     let file = File.new()
-    let it = awl.bytes.split_scalar(0)
+    let it = bawl.bytes.split_scalar(0)
     while it.next(all.items()) is .Some(sp) {
         let nm = all.items()[sp.a..sp.b]
         if nm.len() == 0 { continue }
@@ -620,12 +620,12 @@ priv fn show_approvals(mut a: awl.app.App, mut o: awl.buf.Buf, folder: [u8], f: 
         } else if f.from.is_some() || f.to.is_some() {
             continue
         }
-        let p = awl.buf.format("{s}/{s}.jsonl", [.S(folder), .S(nm)])
+        let p = bawl.buf.format("{s}/{s}.jsonl", [.S(folder), .S(nm)])
         if p.len() > 600 { continue }
         if f.has_here && !started_here(p, f.here) { continue }
         if f.limit is .Some(lim) { if lim > 0 && rep.sessions == lim { break } }
         if !file.read(p, a.redact.on) { continue }
-        if awl.bytes.index_of(file.text.items(), "\"role\":") is .None && awl.bytes.index_of(file.text.items(), "\"awl\":") is .None { continue }
+        if bawl.bytes.index_of(file.text.items(), "\"role\":") is .None && bawl.bytes.index_of(file.text.items(), "\"awl\":") is .None { continue }
         rep.add(file.text.items())
     }
     if rep.sessions == 0 { o.print("no sessions in {s}\n", [.S(folder)]) } else { print_approvals(mut o, mut rep) }
@@ -636,49 +636,49 @@ priv fn show_approvals(mut a: awl.app.App, mut o: awl.buf.Buf, folder: [u8], f: 
 // ---- the command ----
 
 // `argv`: the arguments after "log". The exit code (0 or 2).
-pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
+pub fn main_(mut a: bawl.app.App, argv: [Vec<u8>]) -> u8 needs { bawl.os.Os } {
     let zone = Zone.new()
     zone.load(a.sys.envp)
     let f = Filter.new()
-    let no_color = if awl.sys.getenv_in(a.sys.envp, "NO_COLOR") is .Some(v) { v.len() != 0 } else { false }
-    let opts = Opts { zone: move zone, color: awl.sys.isatty(awl.sys.stdout) && !no_color }
+    let no_color = if bawl.sys.getenv_in(a.sys.envp, "NO_COLOR") is .Some(v) { v.len() != 0 } else { false }
+    let opts = Opts { zone: move zone, color: bawl.sys.isatty(bawl.sys.stdout) && !no_color }
     let has_which = false
     let which: Vec<u8> = Vec.new()
     let approvals = false
-    let now = awl.sys.wall_sec()
+    let now = bawl.sys.wall_sec()
     let i: u64 = 0
     while i < argv.len() {
         let x: [u8] = argv[i]
         let value = i + 1 < argv.len()
-        if awl.bytes.eql(x, "-h") || awl.bytes.eql(x, "--help") {
-            awl.sys.show(.out, usage)
+        if bawl.bytes.eql(x, "-h") || bawl.bytes.eql(x, "--help") {
+            bawl.sys.show(.out, usage)
             return 0
-        } else if awl.bytes.eql(x, "--json") {
+        } else if bawl.bytes.eql(x, "--json") {
             f.json = true
-        } else if awl.bytes.eql(x, "--full") {
+        } else if bawl.bytes.eql(x, "--full") {
             opts.full = true
-        } else if awl.bytes.eql(x, "--approvals") {
+        } else if bawl.bytes.eql(x, "--approvals") {
             approvals = true
-        } else if awl.bytes.eql(x, "--here") {
+        } else if bawl.bytes.eql(x, "--here") {
             let cwd_b: [u8; 4096] = [0; 4096]
             f.has_here = true
-            f.here = if awl.os.L.getcwd(mut cwd_b) != 0 { awl.os.cstr(cwd_b).to_vec() } else { b".".to_vec() }
-        } else if (awl.bytes.eql(x, "--since") || awl.bytes.eql(x, "-g") || awl.bytes.eql(x, "-n")) && !value {
-            return fail_("{s} takes a value (awl log -h)", [.S(x)])
-        } else if awl.bytes.eql(x, "--since") {
+            f.here = if bawl.os.L.getcwd(mut cwd_b) != 0 { bawl.os.cstr(cwd_b).to_vec() } else { b".".to_vec() }
+        } else if (bawl.bytes.eql(x, "--since") || bawl.bytes.eql(x, "-g") || bawl.bytes.eql(x, "-n")) && !value {
+            return fail_("{s} takes a value (bawl log -h)", [.S(x)])
+        } else if bawl.bytes.eql(x, "--since") {
             i += 1
             let r = day_range(opts.zone, argv[i], now) ?? return fail_("--since takes today, yesterday or YYYY-MM-DD, not \"{s}\"", [.S(argv[i])])
             f.from = .Some(r[0])
-        } else if awl.bytes.eql(x, "-g") {
+        } else if bawl.bytes.eql(x, "-g") {
             i += 1
             f.grep = argv[i].clone()
             if f.grep.len() > 256 { return fail_("-g takes at most 256 bytes", []) }
-        } else if awl.bytes.eql(x, "-n") {
+        } else if bawl.bytes.eql(x, "-n") {
             i += 1
-            let n = awl.bytes.parse_u64(argv[i], 10) ?? return fail_("-n takes a number, not \"{s}\"", [.S(argv[i])])
+            let n = bawl.bytes.parse_u64(argv[i], 10) ?? return fail_("-n takes a number, not \"{s}\"", [.S(argv[i])])
             f.limit = .Some(n)
         } else if x.len() > 0 && x[0] == '-' {
-            return fail_("unknown option {s} (awl log -h)", [.S(x)])
+            return fail_("unknown option {s} (bawl log -h)", [.S(x)])
         } else if day_range(opts.zone, x, now) is .Some(r) {
             f.from = .Some(r[0])
             f.to = .Some(r[1])
@@ -692,21 +692,21 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
         }
         i += 1
     }
-    a.redact.on = if awl.sys.getenv_in(a.sys.envp, "AWL_REDACT") is .Some(v) { !awl.bytes.eql(v, "off") } else { true }
+    a.redact.on = if bawl.sys.getenv_in(a.sys.envp, "BAWL_REDACT") is .Some(v) { !bawl.bytes.eql(v, "off") } else { true }
     a.log.out_color = opts.color
-    a.log.out_scrub = !f.json || awl.sys.isatty(awl.sys.stdout)
+    a.log.out_scrub = !f.json || bawl.sys.isatty(bawl.sys.stdout)
     let db: [u8; 400] = [0; 400]
-    let dn = awl.session.dir_path(a, mut db) ?? 0
+    let dn = bawl.session.dir_path(a, mut db) ?? 0
     let d = db[0..dn]
     if d.len() == 0 && !(approvals && has_which) { return fail_("no HOME or XDG_STATE_HOME: cannot find the sessions folder", []) }
-    let all = awl.buf.Buf.init(64 << 20)
+    let all = bawl.buf.Buf.init(64 << 20)
     let count: u64 = if d.len() > 0 { names(d, mut all) } else { 0 }
-    let o = awl.buf.Buf.init(1 << 30)
+    let o = bawl.buf.Buf.init(1 << 30)
     let file = File.new()
 
     if approvals {
         if has_which {
-            if !is_dir(which) { return fail_("{s} is not a folder of session files (awl log --approvals DIR)", [.S(which)]) }
+            if !is_dir(which) { return fail_("{s} is not a folder of session files (bawl log --approvals DIR)", [.S(which)]) }
             return show_approvals(mut a, mut o, which, f)
         }
         return show_approvals(mut a, mut o, d, f)
@@ -714,11 +714,11 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
 
     if has_which {
         let p = which.clone()
-        let nm = awl.bytes.basename(which).to_vec()
-        if awl.bytes.ends_with(nm, ".jsonl") { nm.truncate(nm.len() - 6) }
-        if awl.bytes.index_of_scalar(which, '/') is .None && !(nm.len() < which.len() && awl.sys.exists(which)) {
-            let index: u64 = if which.len() < 8 { awl.bytes.parse_u64(which, 10) ?? 0 } else { 0 }
-            let it = awl.bytes.split_scalar(0)
+        let nm = bawl.bytes.basename(which).to_vec()
+        if bawl.bytes.ends_with(nm, ".jsonl") { nm.truncate(nm.len() - 6) }
+        if bawl.bytes.index_of_scalar(which, '/') is .None && !(nm.len() < which.len() && bawl.sys.exists(which)) {
+            let index: u64 = if which.len() < 8 { bawl.bytes.parse_u64(which, 10) ?? 0 } else { 0 }
+            let it = bawl.bytes.split_scalar(0)
             let k: u64 = 0
             let hit: Vec<u8> = Vec.new()
             let hits: u64 = 0
@@ -726,15 +726,15 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
                 let n = all.items()[sp.a..sp.b]
                 if n.len() == 0 { continue }
                 k += 1
-                let is_it = if index > 0 { k == index } else { awl.bytes.starts_with(n, nm) }
+                let is_it = if index > 0 { k == index } else { bawl.bytes.starts_with(n, nm) }
                 if is_it {
                     hits += 1
                     if hits == 1 { hit = n.to_vec() }
                 }
             }
-            if hits == 0 { return fail_("no session {s}{s} in {s} ({d} there; `awl log` lists them)", [.S(if index > 0 { awl.bytes.b("number ") } else { awl.bytes.b("named ") }), .S(which), .S(d), .U(count)]) }
-            if hits > 1 { return fail_("{d} sessions start with {s}: give more of the name (`awl log` lists them)", [.U(hits), .S(which)]) }
-            p = awl.buf.format("{s}/{s}.jsonl", [.S(d), .S(hit)])
+            if hits == 0 { return fail_("no session {s}{s} in {s} ({d} there; `bawl log` lists them)", [.S(if index > 0 { bawl.bytes.b("number ") } else { bawl.bytes.b("named ") }), .S(which), .S(d), .U(count)]) }
+            if hits > 1 { return fail_("{d} sessions start with {s}: give more of the name (`bawl log` lists them)", [.U(hits), .S(which)]) }
+            p = bawl.buf.format("{s}/{s}.jsonl", [.S(d), .S(hit)])
             nm = move hit
         }
         if !file.read(p, a.redact.on) { return fail_("cannot read {s}", [.S(p)]) }
@@ -746,7 +746,7 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
     let limit: u64 = f.limit ?? (if filtered { 0u64 } else { 30u64 })
     let needle: Vec<u8> = Vec.new()
     for c in f.grep { needle.push(lower(c)) }
-    let it = awl.bytes.split_scalar(0)
+    let it = bawl.bytes.split_scalar(0)
     let index: u64 = 0
     let shown: u64 = 0
     let passed: u64 = 0
@@ -761,7 +761,7 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
         } else if f.from.is_some() || f.to.is_some() {
             continue
         }
-        let p = awl.buf.format("{s}/{s}.jsonl", [.S(d), .S(nm)]) // (at most 478 bytes)
+        let p = bawl.buf.format("{s}/{s}.jsonl", [.S(d), .S(nm)]) // (at most 478 bytes)
         if f.has_here && !started_here(p, f.here) { continue }
         if limit > 0 && shown == limit {
             passed += 1
@@ -771,7 +771,7 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
         let rd = Reader.init()
         rd.clean = !f.json
         let st = Stats.new()
-        let hits = awl.buf.Buf.init(64 << 10)
+        let hits = bawl.buf.Buf.init(64 << 10)
         let n_shown: u64 = 0
         let n_hits: u64 = 0
         while rd.next(file.text.items()) is .Some(e) {
@@ -805,12 +805,12 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
         } else {
             row(mut o, opts, index, st, t0, t1)
             o.add(hits.items())
-            if n_hits > n_shown { o.print("       … {d} more matching lines (awl log {d})\n", [.U(n_hits - n_shown), .U(index)]) }
+            if n_hits > n_shown { o.print("       … {d} more matching lines (bawl log {d})\n", [.U(n_hits - n_shown), .U(index)]) }
         }
         flush(mut a.log, mut o, false)
     }
     if !f.json {
-        if shown == 0 { o.print("no sessions{s} in {s}\n", [.S(if filtered { awl.bytes.b(" match") } else { awl.bytes.b("") }), .S(d)]) }
+        if shown == 0 { o.print("no sessions{s} in {s}\n", [.S(if filtered { bawl.bytes.b(" match") } else { bawl.bytes.b("") }), .S(d)]) }
         if passed > 0 { o.print("({d} older not shown: -n 0 lists every session)\n", [.U(passed)]) }
     }
     flush(mut a.log, mut o, true)
@@ -818,7 +818,7 @@ pub fn main_(mut a: awl.app.App, argv: [Vec<u8>]) -> u8 needs { awl.os.Os } {
 }
 
 // One session as a timeline (or as JSON lines).
-priv fn show(mut a: awl.app.App, mut o: awl.buf.Buf, nm: [u8], p: [u8], file: File, opts: Opts, json: bool) -> u8 needs { awl.os.Os } {
+priv fn show(mut a: bawl.app.App, mut o: bawl.buf.Buf, nm: [u8], p: [u8], file: File, opts: Opts, json: bool) -> u8 needs { bawl.os.Os } {
     let text = file.text.items()
     let rd = Reader.init()
     rd.clean = !json
@@ -830,15 +830,15 @@ priv fn show(mut a: awl.app.App, mut o: awl.buf.Buf, nm: [u8], p: [u8], file: Fi
         if json {
             if e.kind == .session {
                 o.add("{\"type\":\"session\",\"session\":")
-                awl.buf.str_(mut o, nm)
+                bawl.buf.str_(mut o, nm)
                 o.add(",\"file\":")
-                awl.buf.str_(mut o, p)
+                bawl.buf.str_(mut o, p)
                 o.add(",\"awl\":")
-                awl.buf.str_(mut o, e.rec.str_("awl"))
+                bawl.buf.str_(mut o, e.rec.str_("awl"))
                 o.add(",\"model\":")
-                awl.buf.str_(mut o, e.rec.str_("model"))
+                bawl.buf.str_(mut o, e.rec.str_("model"))
                 o.add(",\"cwd\":")
-                awl.buf.str_(mut o, e.rec.str_("cwd"))
+                bawl.buf.str_(mut o, e.rec.str_("cwd"))
                 o.add("}\n")
             } else {
                 json_event(mut o, e)
@@ -857,7 +857,7 @@ priv fn show(mut a: awl.app.App, mut o: awl.buf.Buf, nm: [u8], p: [u8], file: Fi
                     let zn = opts.zone.name(t, mut zb)
                     o.print("started {s} {s}\n", [.S(tb[0..tn]), .S(zb[0..zn])])
                 }
-                if awl.bytes.index_of(text, "\n{\"awl\":\"start\",") is .None { o.add("note    time unknown below: this session is from before awl recorded times, durations and tokens\n") }
+                if bawl.bytes.index_of(text, "\n{\"awl\":\"start\",") is .None { o.add("note    time unknown below: this session is from before bawl recorded times, durations and tokens\n") }
                 o.byte('\n')
             }
             timeline(mut o, e, st, opts, mut day)

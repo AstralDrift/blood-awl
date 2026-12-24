@@ -2,7 +2,7 @@
  *
  *   no-unwind FILE
  *
- * awl never unwinds (a trap prints one line and exits), so the tables are dead bytes; the few that are
+ * bawl never unwinds (a trap prints one line and exits), so the tables are dead bytes; the few that are
  * there come from the C library's objects. Blood's ld_flags take no --no-eh-frame-hdr, and objcopy
  * removes the sections but leaves the program header. So: zero .eh_frame and .eh_frame_hdr, and turn
  * the PT_GNU_EH_FRAME program header into PT_NULL. Nothing moves; the file keeps its size.

@@ -1,4 +1,4 @@
-/// awl.tools: edit, replace_all, what an edit's result shows, the not-found hint. Types and State:
+/// bawl.tools: edit, replace_all, what an edit's result shows, the not-found hint. Types and State:
 /// src/tools.blood.
 ///
 /// - `Pair` owns `old` and `new`, so there is no `conv` buffer: crlf_pair and edit_file's
@@ -7,15 +7,15 @@
 /// - `around` returns a view; `around_span` gives the same part as a range, for miss_hint's offset
 ///   into the file.
 /// - After the "edited .." text, edit_in says the unesc note, then runs show_changed.
-namespace awl.tools
+namespace bawl.tools
 
-priv fn edit(mut a: awl.app.App, path: [u8], old: [u8], new: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn edit(mut a: bawl.app.App, path: [u8], old: [u8], new: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let pairs: Vec<Pair> = []
     pairs.push(Pair { old: old.to_vec(), new: new.to_vec() })
     edit_file(mut a, path, pairs, mut out)
 }
 
-priv fn edit_file(mut a: awl.app.App, path: [u8], pairs: [Pair], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn edit_file(mut a: bawl.app.App, path: [u8], pairs: [Pair], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     for k in 0..pairs.len() {
         if pairs[k].old.len() == 0 {
             edit_label(k, pairs.len(), mut out)
@@ -34,13 +34,13 @@ priv fn edit_file(mut a: awl.app.App, path: [u8], pairs: [Pair], mut out: awl.bu
     // When the text as sent is not there but the unescaped text occurs exactly once, use that (new text too).
     let unesc = false
     for k in 0..fixed.len() {
-        if awl.bytes.index_of(m.bytes, fixed[k].old) is .Some(_) { continue }
-        if awl.bytes.index_of(fixed[k].old, "\\\"") is .None && awl.bytes.index_of(fixed[k].old, "\\'") is .None { continue }
-        let o = awl.buf.Buf.init(1 << 30)
+        if bawl.bytes.index_of(m.bytes, fixed[k].old) is .Some(_) { continue }
+        if bawl.bytes.index_of(fixed[k].old, "\\\"") is .None && bawl.bytes.index_of(fixed[k].old, "\\'") is .None { continue }
+        let o = bawl.buf.Buf.init(1 << 30)
         drop_quote_escapes(fixed[k].old, mut o)
-        let n = awl.buf.Buf.init(1 << 30)
+        let n = bawl.buf.Buf.init(1 << 30)
         drop_quote_escapes(fixed[k].new, mut n)
-        if awl.bytes.count(m.bytes, o.items()) == 1 {
+        if bawl.bytes.count(m.bytes, o.items()) == 1 {
             fixed[k] = Pair { old: o.items().to_vec(), new: n.items().to_vec() }
             unesc = true
         }
@@ -48,7 +48,7 @@ priv fn edit_file(mut a: awl.app.App, path: [u8], pairs: [Pair], mut out: awl.bu
     edit_in(mut a, path, m.bytes, fixed, unesc, mut out)
 }
 
-priv fn drop_quote_escapes(s: [u8], mut out: awl.buf.Buf) {
+priv fn drop_quote_escapes(s: [u8], mut out: bawl.buf.Buf) {
     for i in 0..s.len() {
         if s[i] == '\\' && i + 1 < s.len() && (s[i + 1] == '"' || s[i + 1] == '\'') { continue }
         out.byte(s[i])
@@ -56,7 +56,7 @@ priv fn drop_quote_escapes(s: [u8], mut out: awl.buf.Buf) {
 }
 
 /// Replace every occurrence of `old` (exact text; CRLF files are matched like edit does).
-priv fn replace_all(mut a: awl.app.App, path: [u8], old: [u8], new: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn replace_all(mut a: bawl.app.App, path: [u8], old: [u8], new: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     if old.len() == 0 {
         out.add("old_string is empty")
         return false
@@ -67,16 +67,16 @@ priv fn replace_all(mut a: awl.app.App, path: [u8], old: [u8], new: [u8], mut ou
         .Err(x) => return err_msg(mut a, mut out, "edit", path, x.e),
     }
     let f = crlf_pair(m.bytes, Pair { old: old.to_vec(), new: new.to_vec() })
-    let count = awl.bytes.count(m.bytes, f.old)
+    let count = bawl.bytes.count(m.bytes, f.old)
     if count == 0 {
         out.print("old_string not found in {s}.", [.S(path)])
         if !miss_hint(a.redact.on, m.bytes, f.old, mut out) { out.add(" Read the file and copy the text exactly, including whitespace.") }
         return false
     }
-    let body = awl.buf.Buf.init(m.bytes.len() + count * (f.new.len() + 1) + 16)
+    let body = bawl.buf.Buf.init(m.bytes.len() + count * (f.new.len() + 1) + 16)
     let spans: Vec<Span> = []
     let pos: u64 = 0
-    while awl.bytes.index_of_pos(m.bytes, pos, f.old) is .Some(i) {
+    while bawl.bytes.index_of_pos(m.bytes, pos, f.old) is .Some(i) {
         body.add(m.bytes[pos..i])
         if spans.len() < 3 { spans.push(Span { at: body.len(), len: f.new.len() }) }
         body.add(f.new)
@@ -84,11 +84,11 @@ priv fn replace_all(mut a: awl.app.App, path: [u8], old: [u8], new: [u8], mut ou
     }
     body.add(m.bytes[pos..])
     if a.tools.dry {
-        awl.ui.diff(mut a, path, .Some(m.bytes), body.items(), true)
+        bawl.ui.diff(mut a, path, .Some(m.bytes), body.items(), true)
         return true
     }
     if !write(mut a, path, [body.items()], mut out) { return false }
-    awl.ui.diff(mut a, path, .Some(m.bytes), body.items(), false)
+    bawl.ui.diff(mut a, path, .Some(m.bytes), body.items(), false)
     out.print("replaced {d} occurrences in {s}", [.U(count), .S(path)])
     if count > spans.len() { out.print(" (the first {d} shown)", [.U(spans.len())]) }
     show_changed(a.redact.on, body.items(), spans, mut out)
@@ -98,15 +98,15 @@ priv fn replace_all(mut a: awl.app.App, path: [u8], old: [u8], new: [u8], mut ou
 /// CRLF files: models write \n. The new text takes the ending of the line the old text is found on
 /// as sent; old text not found as sent is looked for with \r\n.
 priv fn crlf_pair(file: [u8], p: Pair) -> Pair {
-    let at = awl.bytes.index_of(file, p.old)
+    let at = bawl.bytes.index_of(file, p.old)
     if at is .Some(x) {
-        let e = awl.bytes.index_of_scalar_pos(file, x, '\n') ?? awl.bytes.last_index_of_scalar(file[0..x], '\n') ?? return p.clone()
+        let e = bawl.bytes.index_of_scalar_pos(file, x, '\n') ?? bawl.bytes.last_index_of_scalar(file[0..x], '\n') ?? return p.clone()
         if e == 0 || file[e - 1] != '\r' { return p.clone() }
-    } else if awl.bytes.index_of(file, "\r\n") is .None { return p.clone() }
-    let n = awl.buf.Buf.init(1 << 30)
+    } else if bawl.bytes.index_of(file, "\r\n") is .None { return p.clone() }
+    let n = bawl.buf.Buf.init(1 << 30)
     to_crlf(p.new, mut n)
     if at is .Some(_) { return Pair { old: p.old.clone(), new: n.items().to_vec() } }
-    let o = awl.buf.Buf.init(1 << 30)
+    let o = bawl.buf.Buf.init(1 << 30)
     to_crlf(p.old, mut o)
     Pair { old: o.items().to_vec(), new: n.items().to_vec() }
 }
@@ -114,7 +114,7 @@ priv fn crlf_pair(file: [u8], p: Pair) -> Pair {
 /// After an edit: the changed lines as the file now reads, with one line around each change, numbered as
 /// read numbers them (the first line of each part and every 10th), so the model can check the result and
 /// anchor its next edit without reading the file again. About 3 KB at most. `on`: `a.redact.on`.
-priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) {
+priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: bawl.buf.Buf) {
     if text.len() == 0 {
         out.add("; the file is now empty")
         return
@@ -122,12 +122,12 @@ priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) 
     let cap = out.len() + 3 * 1024
     out.add(":\n")
     let shown_to: u64 = 0 // next line not yet shown (1-based), across parts
-    let keys = awl.redact.Keys { s: text }
+    let keys = bawl.redact.Keys { s: text }
     for j in 0..spans.len() {
         let sp = spans[j]
-        let first = awl.bytes.count(text[0..sp.at], "\n") + 1
+        let first = bawl.bytes.count(text[0..sp.at], "\n") + 1
         let end = if sp.len > 0 { sp.at + sp.len - 1 } else { sp.at }
-        let last = first + awl.bytes.count(text[sp.at..std.num.min(end, text.len())], "\n")
+        let last = first + bawl.bytes.count(text[sp.at..std.num.min(end, text.len())], "\n")
         first = first.saturating_sub(1) // a line of context before and after
         if first == 0 { first = 1 }
         last += 1
@@ -138,7 +138,7 @@ priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) 
         let at: u64 = 0
         let n: u64 = 1
         while n < first {
-            at = (awl.bytes.index_of_scalar_pos(text, at, '\n') ?? return) + 1
+            at = (bawl.bytes.index_of_scalar_pos(text, at, '\n') ?? return) + 1
             n += 1
         }
         while n <= last && at < text.len() {
@@ -146,8 +146,8 @@ priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) 
                 out.add("[… more changed lines; read the file to see them]\n")
                 return
             }
-            let e = awl.bytes.index_of_scalar_pos(text, at, '\n') ?? text.len()
-            let full = awl.bytes.trim_right(text[at..e], "\r")
+            let e = bawl.bytes.index_of_scalar_pos(text, at, '\n') ?? text.len()
+            let full = bawl.bytes.trim_right(text[at..e], "\r")
             let line = full
             let cut = false
             let k0: u64 = 0
@@ -171,7 +171,7 @@ priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) 
             }
             if n == first || n % 10 == 0 { out.print("{d}→", [.U(n)]) }
             if k0 > 0 { out.add("…") }
-            if keys.cut(on, at + k0, at + k0 + line.len()) { out.add(awl.redact.keys_mark) } else { out.add(line) }
+            if keys.cut(on, at + k0, at + k0 + line.len()) { out.add(bawl.redact.keys_mark) } else { out.add(line) }
             if cut { out.add("…") }
             out.add(if more { " [this line has more changes further on; read it to see them]\n" } else { "\n" })
             at = e + 1
@@ -181,51 +181,51 @@ priv fn show_changed(on: bool, text: [u8], spans: [Span], mut out: awl.buf.Buf) 
     }
 }
 
-priv fn to_crlf(s: [u8], mut out: awl.buf.Buf) {
+priv fn to_crlf(s: [u8], mut out: bawl.buf.Buf) {
     for i in 0..s.len() {
         if s[i] == '\n' && (i == 0 || s[i - 1] != '\r') { out.byte('\r') }
         out.byte(s[i])
     }
 }
 
-priv fn edit_label(k: u64, n: u64, mut out: awl.buf.Buf) {
+priv fn edit_label(k: u64, n: u64, mut out: bawl.buf.Buf) {
     if n > 1 { out.print("edit {d} of {d}: ", [.U(k + 1), .U(n)]) }
 }
 
 /// The diff of an edit, shown before the user is asked (`a.tools.dry`).
-priv fn preview(mut a: awl.app.App, path: [u8], pairs: [Pair], all: bool, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn preview(mut a: bawl.app.App, path: [u8], pairs: [Pair], all: bool, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     a.tools.dry = true
     let r = if all { replace_all(mut a, path, pairs[0].old, pairs[0].new, mut out) } else { edit_file(mut a, path, pairs, mut out) }
     a.tools.dry = false
     r
 }
 
-priv fn shows_before(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
+priv fn shows_before(a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
     a.tools.ask != .None && (a.tools.mode == .ask || a.tools.mode == .plan || is_guarded(a, path))
 }
 
-pub fn is_guarded(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
+pub fn is_guarded(a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
     let ab: [u8; 4096] = [0; 4096]
     let nb: [u8; 4096] = [0; 4096]
-    let an = awl.sandbox.absolute(path, workdir(), mut ab)
-    let rn = awl.sandbox.resolve(ab[0..an], mut nb)
-    awl.sandbox.guarded_path(a, nb[0..rn])
+    let an = bawl.sandbox.absolute(path, workdir(), mut ab)
+    let rn = bawl.sandbox.resolve(ab[0..an], mut nb)
+    bawl.sandbox.guarded_path(a, nb[0..rn])
 }
 
-priv fn edit_in(mut a: awl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unesc: bool, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+priv fn edit_in(mut a: bawl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unesc: bool, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let np = pairs.len()
     let at: Vec<u64> = [] // match offset per pair
     for k in 0..np {
-        let i = awl.bytes.index_of(bytes, pairs[k].old) ?? {
+        let i = bawl.bytes.index_of(bytes, pairs[k].old) ?? {
             edit_label(k, np, mut out)
             out.print("old_string not found in {s}.", [.S(path)])
             if !miss_hint(a.redact.on, bytes, pairs[k].old, mut out) { out.add(" Read the file and copy the text exactly, including whitespace.") }
             if np > 1 { out.add(" No changes were made.") }
             return false
         }
-        if awl.bytes.index_of_pos(bytes, i + 1, pairs[k].old) is .Some(_) {
+        if bawl.bytes.index_of_pos(bytes, i + 1, pairs[k].old) is .Some(_) {
             edit_label(k, np, mut out)
-            out.print("old_string matches {d} places in {s}. Add surrounding lines to make it unique.", [.U(awl.bytes.count(bytes, pairs[k].old)), .S(path)])
+            out.print("old_string matches {d} places in {s}. Add surrounding lines to make it unique.", [.U(bawl.bytes.count(bytes, pairs[k].old)), .S(path)])
             if np > 1 { out.add(" No changes were made.") }
             return false
         }
@@ -252,7 +252,7 @@ priv fn edit_in(mut a: awl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unes
     }
     let size: u64 = 16 + bytes.len()
     for k in 0..np { size = size - pairs[k].old.len() + pairs[k].new.len() }
-    let now = awl.buf.Buf.init(size) // the whole new text: Buf stops adding at its size
+    let now = bawl.buf.Buf.init(size) // the whole new text: Buf stops adding at its size
     let pos: u64 = 0
     for k in ord {
         now.add(bytes[pos..at[k]])
@@ -261,11 +261,11 @@ priv fn edit_in(mut a: awl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unes
     }
     now.add(bytes[pos..])
     if a.tools.dry {
-        awl.ui.diff(mut a, path, .Some(bytes), now.items(), true)
+        bawl.ui.diff(mut a, path, .Some(bytes), now.items(), true)
         return true
     }
     if !write(mut a, path, [now.items()], mut out) { return false }
-    awl.ui.diff(mut a, path, .Some(bytes), now.items(), false)
+    bawl.ui.diff(mut a, path, .Some(bytes), now.items(), false)
     let spans: Vec<Span> = []
     let shift: i64 = 0 // where each change is in the new text
     for k in ord {
@@ -275,14 +275,14 @@ priv fn edit_in(mut a: awl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unes
     let minus: u64 = 0
     let plus: u64 = 0
     for k in 0..np {
-        minus += awl.bytes.count(pairs[k].old, "\n") + 1
-        plus += awl.bytes.count(pairs[k].new, "\n") + 1
+        minus += bawl.bytes.count(pairs[k].old, "\n") + 1
+        plus += bawl.bytes.count(pairs[k].new, "\n") + 1
     }
     if np == 1 {
-        out.print("edited {s} at line {d} (-{d} +{d} lines)", [.S(path), .U(awl.bytes.count(bytes[0..at[0]], "\n") + 1), .U(minus), .U(plus)])
+        out.print("edited {s} at line {d} (-{d} +{d} lines)", [.S(path), .U(bawl.bytes.count(bytes[0..at[0]], "\n") + 1), .U(minus), .U(plus)])
     } else {
         out.print("edited {s}: {d} changes at lines ", [.S(path), .U(np)])
-        for j in 0..np { out.print("{s}{d}", [.S(if j == 0 { "" } else { ", " }), .U(awl.bytes.count(bytes[0..at[ord[j]]], "\n") + 1)]) }
+        for j in 0..np { out.print("{s}{d}", [.S(if j == 0 { "" } else { ", " }), .U(bawl.bytes.count(bytes[0..at[ord[j]]], "\n") + 1)]) }
         out.print(" (-{d} +{d} lines)", [.U(minus), .U(plus)])
     }
     if unesc { out.add(" (matched after removing backslashes before quotes; new_string unescaped the same way)") }
@@ -294,11 +294,11 @@ priv fn edit_in(mut a: awl.app.App, path: [u8], bytes: [u8], pairs: [Pair], unes
 /// (binary search; whether a prefix occurs is monotone in its length), then the file line and the old_string line
 /// at the first difference. A stray leading quote or backtick (models copy them from template strings) is retried
 /// without. False when not even 8 bytes match, so the caller gives the generic hint. `on`: `a.redact.on`.
-priv fn miss_hint(on: bool, bytes: [u8], old: [u8], mut out: awl.buf.Buf) -> bool {
-    let o = awl.bytes.trim(old, " \t\r\n")
+priv fn miss_hint(on: bool, bytes: [u8], old: [u8], mut out: bawl.buf.Buf) -> bool {
+    let o = bawl.bytes.trim(old, " \t\r\n")
     let dropped: Option<u8> = .None
     let k = matched_prefix(bytes, o)
-    if k < 8 && o.len() > 1 && awl.bytes.index_of_scalar("`'\"", o[0]) is .Some(_) {
+    if k < 8 && o.len() > 1 && bawl.bytes.index_of_scalar("`'\"", o[0]) is .Some(_) {
         let k2 = matched_prefix(bytes, o[1..])
         if k2 >= 8 {
             dropped = .Some(o[0])
@@ -307,14 +307,14 @@ priv fn miss_hint(on: bool, bytes: [u8], old: [u8], mut out: awl.buf.Buf) -> boo
         }
     }
     if k < 8 { return false }
-    let pos = awl.bytes.index_of(bytes, o[0..k]) ?? awl.bytes.never()
+    let pos = bawl.bytes.index_of(bytes, o[0..k]) ?? bawl.bytes.never()
     let fd = pos + k // first byte that differs, in the file
-    let fs: u64 = if awl.bytes.last_index_of_scalar(bytes[0..fd], '\n') is .Some(n) { n + 1 } else { 0 }
-    let fl = awl.bytes.trim_right(bytes[fs..awl.bytes.index_of_scalar_pos(bytes, fd, '\n') ?? bytes.len()], "\r")
-    let line = awl.bytes.count(bytes[0..fs], "\n") + 1
+    let fs: u64 = if bawl.bytes.last_index_of_scalar(bytes[0..fd], '\n') is .Some(n) { n + 1 } else { 0 }
+    let fl = bawl.bytes.trim_right(bytes[fs..bawl.bytes.index_of_scalar_pos(bytes, fd, '\n') ?? bytes.len()], "\r")
+    let line = bawl.bytes.count(bytes[0..fs], "\n") + 1
     let sp = around_span(fl, fd - fs)
-    let keys = awl.redact.Keys { s: bytes }
-    let has: [u8] = if keys.cut(on, fs + sp.a, fs + sp.b) { awl.bytes.b(awl.redact.keys_mark) } else { fl[sp.a..sp.b] }
+    let keys = bawl.redact.Keys { s: bytes }
+    let has: [u8] = if keys.cut(on, fs + sp.a, fs + sp.b) { bawl.bytes.b(bawl.redact.keys_mark) } else { fl[sp.a..sp.b] }
     if k == o.len() {
         if dropped is .Some(c) {
             out.print(" Without its leading {c} it occurs at line {d}: `{s}`", [.C(c), .U(line), .S(has)])
@@ -324,9 +324,9 @@ priv fn miss_hint(on: bool, bytes: [u8], old: [u8], mut out: awl.buf.Buf) -> boo
         return true
     }
     if dropped is .Some(c) { out.print(" Without its leading {c} it", [.C(c)]) } else { out.add(" It") }
-    let os: u64 = if awl.bytes.last_index_of_scalar(o[0..k], '\n') is .Some(n) { n + 1 } else { 0 }
-    let ol = awl.bytes.trim_right(o[os..awl.bytes.index_of_scalar_pos(o, k, '\n') ?? o.len()], "\r")
-    let ws = awl.bytes.eql(awl.bytes.trim(fl, " \t"), awl.bytes.trim(ol, " \t"))
+    let os: u64 = if bawl.bytes.last_index_of_scalar(o[0..k], '\n') is .Some(n) { n + 1 } else { 0 }
+    let ol = bawl.bytes.trim_right(o[os..bawl.bytes.index_of_scalar_pos(o, k, '\n') ?? o.len()], "\r")
+    let ws = bawl.bytes.eql(bawl.bytes.trim(fl, " \t"), bawl.bytes.trim(ol, " \t"))
     out.print(" matches the file up to line {d}, where the file has ", [.U(line)])
     quoted(mut out, has)
     out.add(" and old_string has ")
@@ -340,7 +340,7 @@ priv fn matched_prefix(bytes: [u8], o: [u8]) -> u64 {
     let hi: u64 = o.len() + 1 // o[0..hi] does not (or past the end)
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2
-        if awl.bytes.index_of(bytes, o[0..mid]) is .Some(_) { lo = mid } else { hi = mid }
+        if bawl.bytes.index_of(bytes, o[0..mid]) is .Some(_) { lo = mid } else { hi = mid }
     }
     lo
 }
@@ -352,14 +352,14 @@ priv fn around(s: [u8], col: u64) -> [u8] {
     s[sp.a..sp.b]
 }
 /// around's part of `s`, as a range.
-priv fn around_span(s: [u8], col: u64) -> awl.bytes.Span {
+priv fn around_span(s: [u8], col: u64) -> bawl.bytes.Span {
     let x: u64 = if s.len() > 160 && col > 60 { std.num.min(col - 60, s.len() - 160) } else { 0 }
     while x > 0 && (s[x] & 0xC0) == 0x80 { x -= 1 }
     let c = std.num.min(s.len(), x + 160)
     while c < s.len() && c > x && (s[c] & 0xC0) == 0x80 { c -= 1 }
-    awl.bytes.Span { a: x, b: c }
+    bawl.bytes.Span { a: x, b: c }
 }
 
-priv fn quoted(mut out: awl.buf.Buf, s: [u8]) {
-    if awl.bytes.trim(s, " \t").len() == 0 { out.add("an empty line") } else { out.print("`{s}`", [.S(s)]) }
+priv fn quoted(mut out: bawl.buf.Buf, s: [u8]) {
+    if bawl.bytes.trim(s, " \t").len() == 0 { out.add("an empty line") } else { out.print("`{s}`", [.S(s)]) }
 }

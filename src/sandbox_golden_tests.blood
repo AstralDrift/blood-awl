@@ -1,8 +1,8 @@
-/// The settings locks, the mount list, the path rules and AWL_SANDBOX_HIDE: `ref_script` below is
+/// The settings locks, the mount list, the path rules and BAWL_SANDBOX_HIDE: `ref_script` below is
 /// run line by line and the length and the FNV-1a of the answers are pinned ("golden"): a change
 /// to one must be explained by an intended change of behaviour. As root (another user's folder
 /// permissions would change what is "closed to this one").
-namespace awl.sandbox
+namespace bawl.sandbox
 
 struct Ref {
     pub d: Vec<u8>
@@ -13,25 +13,25 @@ struct Ref {
 }
 
 test "golden: settings locks, mounts, the path rules and hidden paths" {
-    provide { awl.os.Os } {
-        if awl.os.L.getuid() != 0 || !awl.sys.exists("/usr/bin/git") { return }
+    provide { bawl.os.Os } {
+        if bawl.os.L.getuid() != 0 || !bawl.sys.exists("/usr/bin/git") { return }
         let cwd: [u8; 4096] = [0; 4096]
-        assert awl.os.L.getcwd(mut cwd) != 0
-        let a = awl.app.App.new()
+        assert bawl.os.L.getcwd(mut cwd) != 0
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         let r = Ref { d: var_dir(), out: [], env: [], home: [], root: [] }
-        let lines = awl.bytes.split_scalar('\n')
+        let lines = bawl.bytes.split_scalar('\n')
         let script: [u8] = ref_script
         while lines.next(script) is .Some(s) {
             let l = script[s.a..s.b]
             if l.len() == 0 || l[0] == '#' { continue }
             ref_line(mut a, mut r, l)
         }
-        let _ = awl.os.L.chdir(cwd)
-        awl.testing.remove_tree(r.d)
-        // awl.testing.write_file("OUT", r.out)   // on a mismatch: diff it with a run of an unchanged build
-        assert r.out.len() == 58499
-        assert awl.golden.fnv1a(r.out) == 0x1dd870389d3077e8
+        let _ = bawl.os.L.chdir(cwd)
+        bawl.testing.remove_tree(r.d)
+        // bawl.testing.write_file("OUT", r.out)   // on a mismatch: diff it with a run of an unchanged build
+        assert r.out.len() == 59676
+        assert bawl.golden.fnv1a(r.out) == 0xc4631c061559c3ed
     }
 }
 
@@ -40,8 +40,8 @@ priv fn swap_(s: [u8], from: [u8], to: [u8]) -> Vec<u8> {
     let out: Vec<u8> = []
     let i: u64 = 0
     while i < s.len() {
-        if awl.bytes.starts_with(s[i..], from) {
-            awl.bytes.append(mut out, to)
+        if bawl.bytes.starts_with(s[i..], from) {
+            bawl.bytes.append(mut out, to)
             i += from.len()
         } else {
             out.push(s[i])
@@ -50,10 +50,10 @@ priv fn swap_(s: [u8], from: [u8], to: [u8]) -> Vec<u8> {
     }
     out
 }
-priv fn ref_add(mut r: Ref, s: [u8]) { awl.bytes.append(mut r.out, s) }
+priv fn ref_add(mut r: Ref, s: [u8]) { bawl.bytes.append(mut r.out, s) }
 priv fn ref_say(mut r: Ref, s: [u8]) {
     let t = swap_(s, r.d, "@D")
-    awl.bytes.append(mut r.out, t)
+    bawl.bytes.append(mut r.out, t)
 }
 priv fn ref_kv(mut r: Ref, k: [u8], s: [u8]) {
     ref_add(mut r, k)
@@ -67,20 +67,20 @@ priv fn ref_opt(mut r: Ref, k: [u8], s: Option<Vec<u8>>) {
         ref_add(mut r, "\n")
     }
 }
-priv fn ref_yes(mut r: Ref, k: [u8], v: bool) { ref_add(mut r, awl.buf.format(" {s}={s}", [.S(k), .S(if v { "1" } else { "0" })])) }
-priv fn ref_sh(cmd: [u8]) needs { awl.os.Os } {
-    let argv = awl.sys.Args.of(["/bin/sh", "-c"])
+priv fn ref_yes(mut r: Ref, k: [u8], v: bool) { ref_add(mut r, bawl.buf.format(" {s}={s}", [.S(k), .S(if v { "1" } else { "0" })])) }
+priv fn ref_sh(cmd: [u8]) needs { bawl.os.Os } {
+    let argv = bawl.sys.Args.of(["/bin/sh", "-c"])
     argv.add(cmd)
-    let e = awl.sys.Args.of(["PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"])
-    let pid = awl.os.L.fork()
+    let e = bawl.sys.Args.of(["PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"])
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let _ = awl.sys.execve("/bin/sh", argv, e)
-        awl.os.L.exit_now(127)
+        let _ = bawl.sys.execve("/bin/sh", argv, e)
+        bawl.os.L.exit_now(127)
     }
-    let _ = awl.sys.wait_pid(pid)
+    let _ = bawl.sys.wait_pid(pid)
 }
-priv fn ref_mounts(a: awl.app.App, mut r: Ref) {
-    ref_add(mut r, awl.buf.format("closed={s} used={d}\n", [.S(if a.sandbox.closed { "1" } else { "0" }), .U(a.sandbox.mounts_used)]))
+priv fn ref_mounts(a: bawl.app.App, mut r: Ref) {
+    ref_add(mut r, bawl.buf.format("closed={s} used={d}\n", [.S(if a.sandbox.closed { "1" } else { "0" }), .U(a.sandbox.mounts_used)]))
     for m in a.sandbox.mounts {
         ref_say(mut r, m.at)
         ref_add(mut r, " <- ")
@@ -90,27 +90,27 @@ priv fn ref_mounts(a: awl.app.App, mut r: Ref) {
     }
     for s in a.sandbox.secrets_at { if s.len() > 0 { ref_kv(mut r, "secret", s) } }
 }
-/// AWL_ACCOUNTS: a path of 4201 bytes, or @D/p and 12 names of 200 bytes, then /f
+/// BAWL_ACCOUNTS: a path of 4201 bytes, or @D/p and 12 names of 200 bytes, then /f
 priv fn ref_long(d: [u8], long: bool) -> Vec<u8> {
-    let v: Vec<u8> = std.bytes.of_str("AWL_ACCOUNTS=")
+    let v: Vec<u8> = std.bytes.of_str("BAWL_ACCOUNTS=")
     if long {
         v.push('/')
-        for _ in 0..2100 { awl.bytes.append(mut v, "n/") }
+        for _ in 0..2100 { bawl.bytes.append(mut v, "n/") }
         return v
     }
-    awl.bytes.append(mut v, d)
-    awl.bytes.append(mut v, "/p")
+    bawl.bytes.append(mut v, d)
+    bawl.bytes.append(mut v, "/p")
     for _ in 0..12 {
         v.push('/')
         for _ in 0..200 { v.push('n') }
     }
-    awl.bytes.append(mut v, "/f")
+    bawl.bytes.append(mut v, "/f")
     v
 }
-priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
-    let cut = awl.bytes.index_of_scalar(l, ' ') ?? l.len()
+priv fn ref_line(mut a: bawl.app.App, mut r: Ref, l: [u8]) needs { bawl.os.Os } {
+    let cut = bawl.bytes.index_of_scalar(l, ' ') ?? l.len()
     let c = l[0..cut]
-    let x = swap_(if cut < l.len() { l[cut + 1..] } else { awl.bytes.b("") }, "@D", r.d)
+    let x = swap_(if cut < l.len() { l[cut + 1..] } else { bawl.bytes.b("") }, "@D", r.d)
     ref_add(mut r, "> ")
     ref_add(mut r, l)
     ref_add(mut r, "\n")
@@ -118,15 +118,15 @@ priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
         ref_sh(swap_("rm -rf @D; mkdir -m 700 @D", "@D", r.d))
         r.env.clear()
         a.sys.envp = []
-        let _ = awl.os.L.chdir(awl.sys.zs("/"))
+        let _ = bawl.os.L.chdir(bawl.sys.zs("/"))
         r.home = Vec.new()
         r.root = Vec.new()
         a.sandbox.sessions = Vec.new()
         a.session.view_path = Vec.new()
         a.sandbox.gitdir = Vec.new()
         a.sandbox.in_config = [false, false]
-        a.sandbox.secrets_at[17] = Vec.new()
-        a.sandbox.secrets_at[18] = Vec.new()
+        a.sandbox.secrets_at[19] = Vec.new()
+        a.sandbox.secrets_at[20] = Vec.new()
         a.sandbox.hide.clear()
     } else if c.eq(b"clear") {
         r.env.clear()
@@ -147,13 +147,13 @@ priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
     } else if c.eq(b"config") {
         a.sandbox.in_config[(x[0] - '0').to_u64()] = true
     } else if c.eq(b"env") { // (one of the same name goes)
-        let name = x[0..(awl.bytes.index_of_scalar(x, '=') ?? 0) + 1]
+        let name = x[0..(bawl.bytes.index_of_scalar(x, '=') ?? 0) + 1]
         let k: u64 = 0
-        while k < r.env.len() && !awl.bytes.starts_with(r.env[k], name) { k += 1 }
+        while k < r.env.len() && !bawl.bytes.starts_with(r.env[k], name) { k += 1 }
         if k == r.env.len() { r.env.push(x.clone()) } else { r.env[k] = x.clone() }
         a.sys.envp = r.env.clone()
     } else if c.eq(b"cd") {
-        let _ = awl.os.L.chdir(awl.sys.zs(x))
+        let _ = bawl.os.L.chdir(bawl.sys.zs(x))
     } else if c.eq(b"long") || c.eq(b"deep") {
         r.env = [ref_long(r.d, c.eq(b"long"))]
         a.sys.envp = r.env.clone()
@@ -171,12 +171,12 @@ priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
         ref_kv(mut r, "whole", whole_dir(a))
     } else if c.eq(b"lock") {
         ref_opt(mut r, "why", lock_settings(mut a))
-        ref_add(mut r, awl.buf.format("route={d} left={d}", [.U(a.sandbox.lock_route), .U(a.sandbox.lock_of.len())]))
+        ref_add(mut r, bawl.buf.format("route={d} left={d}", [.U(a.sandbox.lock_route), .U(a.sandbox.lock_of.len())]))
         ref_yes(mut r, "loose0", a.sandbox.loose[0])
         ref_yes(mut r, "loose1", a.sandbox.loose[1])
         ref_yes(mut r, "trust_open", trust_open(a))
         ref_yes(mut r, "why", unlockable(a).is_some())
-        ref_add(mut r, awl.buf.format(" used={d}\n", [.U(a.sandbox.locks_used)]))
+        ref_add(mut r, bawl.buf.format(" used={d}\n", [.U(a.sandbox.locks_used)]))
         for p in a.sandbox.locks { ref_kv(mut r, "lock", p) }
     } else if c.eq(b"line") {
         ref_yes(mut r, "names_lock", names_lock(a, x))
@@ -204,7 +204,7 @@ priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
     } else if c.eq(b"git") {
         ref_kv(mut r, "git", git_knows(a))
     } else if c.eq(b"cat") {
-        ref_kv(mut r, "cat", awl.testing.read_file(x))
+        ref_kv(mut r, "cat", bawl.testing.read_file(x))
     } else {
         assert c.eq(b"q")
         let rb: [u8; 4096] = [0; 4096]
@@ -229,7 +229,7 @@ priv fn ref_line(mut a: awl.app.App, mut r: Ref, l: [u8]) needs { awl.os.Os } {
 
 pub const ref_script: str = r#"# a home with toolchains, links in it, and settings of every kind
 new
-sh mkdir -p @D/h/.config/awl @D/h/proj/.git @D/h/dot/ssh @D/h/.tool/bin @D/h/.tool/lib @D/h/py/shims @D/ext/bin @D/h/.cargo @D/h/.config/mise @D/h/share
+sh mkdir -p @D/h/.config/bawl @D/h/proj/.git @D/h/dot/ssh @D/h/.tool/bin @D/h/.tool/lib @D/h/py/shims @D/ext/bin @D/h/.cargo @D/h/.config/mise @D/h/share
 sh ln -s @D/h/dot/ssh @D/h/.ssh; ln -s @D/h @D/h/.aws; ln -s @D/ext/bin @D/h/ebin; ln -s @D/h/share @D/h/.npm; ln -s /etc/passwd @D/h/.netrc; ln -s @D/h/dot @D/ext/dot
 sh echo 'node = "20"' >@D/h/.config/mise/config.toml; echo '# my ToKeN' >@D/h/.cargo/config.toml
 home @D/h
@@ -237,8 +237,8 @@ root @D/h/proj
 env PATH=/usr/bin:@D/h/.tool/bin:@D/h/py/shims:@D/h/ebin:@D/h/.ssh:bin:relative/bin:@D/h/.tool/bin/
 env GOPATH=@D/h/go:@D/h/go2
 env RUSTUP_HOME=@D/h/.tool
-env AWL_SANDBOX_WRITE=@D/out:rel:@D/h/.npm/_cacache:@D/h/share/w
-env AWL_SANDBOX_HOME=~/x:@D/h/notes//:@D/h/.gnupg:@D/ext/dot:@D/h/proj/sub:/tmp/x
+env BAWL_SANDBOX_WRITE=@D/out:rel:@D/h/.npm/_cacache:@D/h/share/w
+env BAWL_SANDBOX_HOME=~/x:@D/h/notes//:@D/h/.gnupg:@D/ext/dot:@D/h/proj/sub:/tmp/x
 mounts
 lock
 q @D/h/.ssh/id
@@ -250,7 +250,7 @@ q @D/h/.npm/_cacache/x
 q @D/out/x
 q @D/h/share/x
 q @D/h/share/w/x
-q @D/h/.config/awl/mcp.json
+q @D/h/.config/bawl/mcp.json
 q @D/h/.cargo/config.toml
 q @D/h/.config/mise/config.toml
 q @D/h/proj/../proj/AGENTS.md
@@ -263,15 +263,15 @@ q /dev/null
 q relative/x
 q /
 q 
-secrets @D/h/.config/awl/mcp.json
-q @D/h/.config/awl/mcp.json
-q @D/h/.config/awl/.mcp.json.swp
+secrets @D/h/.config/bawl/mcp.json
+q @D/h/.config/bawl/mcp.json
+q @D/h/.config/bawl/.mcp.json.swp
 show @D/h/.agents/skills/a
 show @D/h/deep/skill
 show @D/h/proj/skill
 mountsnow
-# the home open: AWL_SANDBOX_HOME holds it
-env AWL_SANDBOX_HOME=@D
+# the home open: BAWL_SANDBOX_HOME holds it
+env BAWL_SANDBOX_HOME=@D
 mounts
 q @D/h/.config/x
 q @D/h/.ssh
@@ -280,64 +280,64 @@ clear
 root @D/h
 mounts
 lock
-q @D/h/.config/awl/trusted
-q @D/h/.config/awl/SYSTEM.md
+q @D/h/.config/bawl/trusted
+q @D/h/.config/bawl/SYSTEM.md
 # the session folder and this run's view
 clear
 root @D/h/proj
-sessions @D/h/.local/state/awl/sessions
-view @D/h/.local/state/awl/sessions/view-1.txt
+sessions @D/h/.local/state/bawl/sessions
+view @D/h/.local/state/bawl/sessions/view-1.txt
 mounts
-q @D/h/.local/state/awl/sessions/view-1.txt
-q @D/h/.local/state/awl/sessions/view-2.txt
-q @D/h/.local/state/awl
+q @D/h/.local/state/bawl/sessions/view-1.txt
+q @D/h/.local/state/bawl/sessions/view-2.txt
+q @D/h/.local/state/bawl
 # settings in the project: every file is refused or locked
 new
-sh mkdir -p @D/h @D/p/cfg/awl @D/own @D/other
+sh mkdir -p @D/h @D/p/cfg/bawl @D/own @D/other
 home @D/h
 root @D/p
 env HOME=@D/h
 env XDG_CONFIG_HOME=@D/p/cfg
 mounts
 lock
-q @D/p/cfg/awl/mcp.json
-q @D/p/cfg/awl/x
-sh mkdir @D/p/cfg/awl/mcp.json
+q @D/p/cfg/bawl/mcp.json
+q @D/p/cfg/bawl/x
+sh mkdir @D/p/cfg/bawl/mcp.json
 lock
-sh rm -rf @D/p/cfg/awl; ln -s @D/own @D/p/cfg/awl
+sh rm -rf @D/p/cfg/bawl; ln -s @D/own @D/p/cfg/bawl
 lock
-sh rm @D/p/cfg/awl; ln -s ../../own/a @D/p/cfg/awl
+sh rm @D/p/cfg/bawl; ln -s ../../own/a @D/p/cfg/bawl
 lock
-sh rm @D/p/cfg/awl; touch @D/p/cfg/awl
+sh rm @D/p/cfg/bawl; touch @D/p/cfg/bawl
 lock
-# the project is awl's config folder
+# the project is bawl's config folder
 new
-sh mkdir -p @D/h/.config/awl
+sh mkdir -p @D/h/.config/bawl
 home @D/h
-root @D/h/.config/awl
+root @D/h/.config/bawl
 env HOME=@D/h
 config 0
 config 1
 mounts
 lock
-sh ls @D/h/.config/awl | tr '\n' ' ' >@D/ls; cat @D/h/.config/awl/mcp.json @D/h/.config/awl/accounts.json @D/h/.config/awl/trusted >>@D/ls
+sh ls @D/h/.config/bawl | tr '\n' ' ' >@D/ls; cat @D/h/.config/bawl/mcp.json @D/h/.config/bawl/accounts.json @D/h/.config/bawl/trusted >>@D/ls
 cat @D/ls
-q @D/h/.config/awl/SYSTEM.md
-q @D/h/.config/awl/notes
-sh ln @D/h/.config/awl/accounts.json @D/h/.config/awl/b
+q @D/h/.config/bawl/SYSTEM.md
+q @D/h/.config/bawl/notes
+sh ln @D/h/.config/bawl/accounts.json @D/h/.config/bawl/b
 lock
-sh rm @D/h/.config/awl/b; echo hi >@D/h/.config/awl/SYSTEM.md; ln @D/h/.config/awl/SYSTEM.md "@D/h/.config/awl/it's"
+sh rm @D/h/.config/bawl/b; echo hi >@D/h/.config/bawl/SYSTEM.md; ln @D/h/.config/bawl/SYSTEM.md "@D/h/.config/bawl/it's"
 lock
-sh rm @D/h/.config/awl/SYSTEM.md
+sh rm @D/h/.config/bawl/SYSTEM.md
 lock
-# AWL_MCP and AWL_ACCOUNTS
+# BAWL_MCP and BAWL_ACCOUNTS
 new
-sh mkdir -p @D/h/.config/awl @D/p/m @D/w @D/ext; ln -s @D/p/m/acc.json @D/ext/acc; ln -s @D/p/none.json @D/ext/dang; echo '{}' >@D/p/m/acc.json; echo '{}' >@D/ext/mcp.json
+sh mkdir -p @D/h/.config/bawl @D/p/m @D/w @D/ext; ln -s @D/p/m/acc.json @D/ext/acc; ln -s @D/p/none.json @D/ext/dang; echo '{}' >@D/p/m/acc.json; echo '{}' >@D/ext/mcp.json
 home @D/h
 root @D/p
 env HOME=@D/h
-env AWL_SANDBOX_WRITE=@D/w
-env AWL_MCP=@D/w/mcp.json
+env BAWL_SANDBOX_WRITE=@D/w
+env BAWL_MCP=@D/w/mcp.json
 mounts
 lock
 sh echo '{}' >@D/w/mcp.json
@@ -346,43 +346,43 @@ q @D/w/mcp.json
 q @D/w/other
 q @D/w
 line w/mcp.json
-env AWL_MCP=@D/ext/mcp.json
+env BAWL_MCP=@D/ext/mcp.json
 lock
-env AWL_MCP=@D/p/m/mcp.json
+env BAWL_MCP=@D/p/m/mcp.json
 lock
 sh touch '@D/p/m/mcp.json'
 lock
 line x m/mcp.json y
 line m/other
 q @D/p/m/mcp.json
-env AWL_MCP=/tmp/x/mcp.json
+env BAWL_MCP=/tmp/x/mcp.json
 lock
-env AWL_MCP=/dev/null
+env BAWL_MCP=/dev/null
 lock
-env AWL_MCP=relative
-env AWL_ACCOUNTS=@D/ext/acc
+env BAWL_MCP=relative
+env BAWL_ACCOUNTS=@D/ext/acc
 lock
-env AWL_ACCOUNTS=@D/ext/dang
+env BAWL_ACCOUNTS=@D/ext/dang
 lock
-env AWL_ACCOUNTS=@D/p/m/acc.json/x
+env BAWL_ACCOUNTS=@D/p/m/acc.json/x
 lock
-env AWL_ACCOUNTS=@D/p/m
+env BAWL_ACCOUNTS=@D/p/m
 lock
 sh mkfifo @D/p/m/ff
-env AWL_ACCOUNTS=@D/p/m/ff
+env BAWL_ACCOUNTS=@D/p/m/ff
 lock
-env AWL_ACCOUNTS=@D/p/new/dir/a b$c.json
+env BAWL_ACCOUNTS=@D/p/new/dir/a b$c.json
 lock
 sh ln @D/p/m/acc.json @D/p/m/acc2.json
-env AWL_ACCOUNTS=@D/p/m/acc2.json
+env BAWL_ACCOUNTS=@D/p/m/acc2.json
 lock
-env AWL_ACCOUNTS=@D/p/m/../m/acc.json
+env BAWL_ACCOUNTS=@D/p/m/../m/acc.json
 lock
-env AWL_ACCOUNTS=@D/h/.cache/acc.json
+env BAWL_ACCOUNTS=@D/h/.cache/acc.json
 lock
 # prompt files through links
 new
-sh mkdir -p @D/h/.config/awl @D/p/sub @D/own; echo x >@D/p/sub/S.md; ln -s @D/p/sub/S.md @D/h/.config/awl/SYSTEM.md
+sh mkdir -p @D/h/.config/bawl @D/p/sub @D/own; echo x >@D/p/sub/S.md; ln -s @D/p/sub/S.md @D/h/.config/bawl/SYSTEM.md
 home @D/h
 root @D/p
 env HOME=@D/h
@@ -391,15 +391,15 @@ lock
 q @D/p/sub/S.md
 sh rm @D/p/sub/S.md
 lock
-sh rm @D/h/.config/awl/SYSTEM.md; ln -s @D/p/sub/A.md @D/h/.config/awl/APPEND_SYSTEM.md
+sh rm @D/h/.config/bawl/SYSTEM.md; ln -s @D/p/sub/A.md @D/h/.config/bawl/APPEND_SYSTEM.md
 lock
-sh rm @D/h/.config/awl/APPEND_SYSTEM.md; ln -s @D/p/sub/A.md @D/h/.config/awl/AGENTS.md; echo y >@D/p/GEMINI.md; ln -s @D/p/GEMINI.md @D/h/.config/awl/GEMINI.md
+sh rm @D/h/.config/bawl/APPEND_SYSTEM.md; ln -s @D/p/sub/A.md @D/h/.config/bawl/AGENTS.md; echo y >@D/p/GEMINI.md; ln -s @D/p/GEMINI.md @D/h/.config/bawl/GEMINI.md
 lock
 q @D/p/GEMINI.md
 sh echo z >@D/p/sub/A.md
 lock
 q @D/p/sub/A.md
-sh rm @D/h/.config/awl/AGENTS.md; mkfifo @D/p/sub/F; ln -s @D/p/sub/F @D/h/.config/awl/SYSTEM.md
+sh rm @D/h/.config/bawl/AGENTS.md; mkfifo @D/p/sub/F; ln -s @D/p/sub/F @D/h/.config/bawl/SYSTEM.md
 lock
 # no way to be certain: the variable that names the folder lies in /tmp or a cache
 new
@@ -408,7 +408,7 @@ home @D/h
 root @D/p
 env HOME=@D/h
 env XDG_CONFIG_HOME=@D/h/.cache/c
-env AWL_SANDBOX_WRITE=
+env BAWL_SANDBOX_WRITE=
 mounts
 lock
 sh mkdir -p @D/h/.cache; ln -s /nowhere @D/h/.cache/c
@@ -416,7 +416,7 @@ lock
 q @D/p/x
 clear
 env HOME=@D/h
-env XDG_CONFIG_HOME=/tmp/awl-none/../x
+env XDG_CONFIG_HOME=/tmp/bawl-none/../x
 lock
 clear
 lock
@@ -427,8 +427,8 @@ home @D/h
 root @D/p
 gitdir @D/g
 env HOME=@D/h
-env AWL_SANDBOX_WRITE=@D/h/w
-env AWL_ACCOUNTS=@D/h/real/a.json
+env BAWL_SANDBOX_WRITE=@D/h/w
+env BAWL_ACCOUNTS=@D/h/real/a.json
 sh echo '{}' >@D/h/real/a.json
 mounts
 lock
@@ -436,13 +436,13 @@ q @D/g/config
 q @D/g/hooks/x
 q @D/h/w/x
 q @D/h/real/a.json
-env AWL_ACCOUNTS=@D/g/a.json
+env BAWL_ACCOUNTS=@D/g/a.json
 lock
 # hidden paths
 new
 sh mkdir -p @D/p/d/sub @D/p/e "@D/p/sp ace" @D/o; echo 1 >@D/p/.env.dev; ln -s .env.dev @D/p/.env; echo 2 >@D/p/d/f; ln -s @D/o @D/p/out; ln -s none @D/p/dang; ln -s ../p/e @D/p/up; ln -s .env @D/p/two; ln -s e @D/p/le; ln -s @D @D/p/around; ln -s @D/p/e/. @D/p/abs; echo 3 >@D/p/e/k
 root @D/p
-env AWL_SANDBOX_HIDE=.env:d:sp ace
+env BAWL_SANDBOX_HIDE=.env:d:sp ace
 hide
 mask
 git
@@ -475,54 +475,54 @@ sh rm @D/p/d; mkdir -p @D/p/d; cd @D/p/d; for i in $(seq 40); do mkdir s; cd s; 
 problem
 sh rm -rf @D/p/d; mkdir @D/p/d; cd @D/p/d; seq 10100 | xargs touch
 problem
-env AWL_SANDBOX_HIDE=out
+env BAWL_SANDBOX_HIDE=out
 hide
-env AWL_SANDBOX_HIDE=dang
+env BAWL_SANDBOX_HIDE=dang
 hide
-env AWL_SANDBOX_HIDE=up/k
+env BAWL_SANDBOX_HIDE=up/k
 hide
-env AWL_SANDBOX_HIDE=two
+env BAWL_SANDBOX_HIDE=two
 hide
-env AWL_SANDBOX_HIDE=le/k:le
+env BAWL_SANDBOX_HIDE=le/k:le
 hide
 problem
-env AWL_SANDBOX_HIDE=around/p/e
+env BAWL_SANDBOX_HIDE=around/p/e
 hide
-env AWL_SANDBOX_HIDE=around
+env BAWL_SANDBOX_HIDE=around
 hide
-env AWL_SANDBOX_HIDE=abs/k
+env BAWL_SANDBOX_HIDE=abs/k
 hide
 mask
-env AWL_SANDBOX_HIDE=e/k:e:e/k:sp ace
+env BAWL_SANDBOX_HIDE=e/k:e:e/k:sp ace
 hide
-env AWL_SANDBOX_HIDE=.
+env BAWL_SANDBOX_HIDE=.
 hide
-env AWL_SANDBOX_HIDE=::
+env BAWL_SANDBOX_HIDE=::
 hide
 sessions @D/p/s/x
-env AWL_SANDBOX_HIDE=s
+env BAWL_SANDBOX_HIDE=s
 hide
 sh mkdir -p @D/p/t; echo 1 >@D/p/t/a; ln @D/p/t/a @D/p/b
-env AWL_SANDBOX_HIDE=t
+env BAWL_SANDBOX_HIDE=t
 hide
-env AWL_SANDBOX_HIDE=t/a
+env BAWL_SANDBOX_HIDE=t/a
 hide
 # more names than the warning holds, more problems than their buffer
 new
 sh mkdir -p @D/p && cd @D/p && git init -q . && for i in $(seq 10 40); do echo $i >file-with-a-long-name-$i; ln file-with-a-long-name-$i ln-$i; done
 root @D/p
-env AWL_SANDBOX_HIDE=file-with-a-long-name-10:file-with-a-long-name-11:file-with-a-long-name-12:file-with-a-long-name-13:file-with-a-long-name-14:file-with-a-long-name-15:file-with-a-long-name-16:file-with-a-long-name-17:file-with-a-long-name-18:file-with-a-long-name-19:file-with-a-long-name-20:file-with-a-long-name-21:file-with-a-long-name-22:file-with-a-long-name-23:file-with-a-long-name-24
+env BAWL_SANDBOX_HIDE=file-with-a-long-name-10:file-with-a-long-name-11:file-with-a-long-name-12:file-with-a-long-name-13:file-with-a-long-name-14:file-with-a-long-name-15:file-with-a-long-name-16:file-with-a-long-name-17:file-with-a-long-name-18:file-with-a-long-name-19:file-with-a-long-name-20:file-with-a-long-name-21:file-with-a-long-name-22:file-with-a-long-name-23:file-with-a-long-name-24
 hide
 sh rm @D/p/ln-*
 hide
 git
 # what else the user is told
 new
-sh mkdir -p @D/h/.config @D/own @D/p; ln -s @D/own @D/h/.config/awl
+sh mkdir -p @D/h/.config @D/own @D/p; ln -s @D/own @D/h/.config/bawl
 home @D/h
 root @D/p
 env HOME=@D/h
-env AWL_SANDBOX_WRITE=@D/h/.config
+env BAWL_SANDBOX_WRITE=@D/h/.config
 mounts
 lock
 root @D/h
@@ -532,7 +532,7 @@ mounts
 lock
 cd @D/h
 lock
-env AWL_SANDBOX_HIDE=.config
+env BAWL_SANDBOX_HIDE=.config
 hide
 q .config/x
 q config
@@ -550,14 +550,14 @@ new
 sh mkdir -p @D/h/share/c/x/y @D/h/p/a/b @D/h/p/.ssh; echo 1 >@D/h/share/c/x/f; ln -s @D/h/share @D/h/w; ln -s @D/h/share/c @D/h/p/l
 home @D/h
 root @D/h
-env AWL_SANDBOX_WRITE=@D/h/w
+env BAWL_SANDBOX_WRITE=@D/h/w
 mounts
-env AWL_SANDBOX_HIDE=share/c/x/f:share/c/x/y:p/a/b:.ssh:p/l/x:.netrc
+env BAWL_SANDBOX_HIDE=share/c/x/f:share/c/x/y:p/a/b:.ssh:p/l/x:.netrc
 sh mkdir @D/h/.ssh; touch @D/h/.netrc
 hide
 mask
 root @D/h/share
-env AWL_SANDBOX_HIDE=c/x/f:c/x/y
+env BAWL_SANDBOX_HIDE=c/x/f:c/x/y
 hide
 root @D/h/p
 mounts

@@ -13,7 +13,7 @@ baseline's median unless that file pins one for the tier.
 The score is the part of [0, R] x [0, P] that no baseline rectangle covers,
 divided by remaining_area, times 100. A tier whose baselines leave under 5% of
 the area is not scored. Default baselines: every other harness in the file, so
-awl's score is how far it pushes past the field. --baseline awl-main scores a
+bawl's score is how far it pushes past the field. --baseline bawl-main scores a
 branch against main in the same file instead.
 
 Standard library only, after tasks/*/tests/tb_score.py in

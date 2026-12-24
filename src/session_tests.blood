@@ -1,29 +1,29 @@
-/// Tests of awl.session (src/session.blood). What it writes is pinned in
+/// Tests of bawl.session (src/session.blood). What it writes is pinned in
 /// src/session_golden_tests.blood.
-namespace awl.session
+namespace bawl.session
 
 test "records: UTC stamps; a record is skipped where messages are read" {
     let b: [u8; 24] = [0; 24]
-    assert awl.bytes.eql(b[0..stamp(1792682774007, mut b)], "2026-10-22T15:26:14.007Z")
-    assert awl.bytes.eql(b[0..stamp(0, mut b)], "1970-01-01T00:00:00.000Z")
+    assert bawl.bytes.eql(b[0..stamp(1792682774007, mut b)], "2026-10-22T15:26:14.007Z")
+    assert bawl.bytes.eql(b[0..stamp(0, mut b)], "1970-01-01T00:00:00.000Z")
     let p = Parser.init()
     assert !p.step("{\"awl\":\"tool\",\"t\":\"2026-10-22T15:26:14.007Z\",\"ms\":3,\"tool\":\"bash\",\"status\":\"ok\"}")
     assert !p.step("{\"awl\":\"prompt\",\"t\":\"2026-10-22T15:26:14.007Z\",\"by\":\"user\"}")
 }
 
 test "view: a body line that looks like a record header is defused" {
-    let w = awl.buf.Buf.init(4096)
+    let w = bawl.buf.Buf.init(4096)
     defer w.free()
     defuse(mut w, "{\"n\":3,\"role\":\"user\"}\nok {\"n\":4}\n{\"n\":5}")
-    assert awl.bytes.eql(w.items(), " {\"n\":3,\"role\":\"user\"}\nok {\"n\":4}\n {\"n\":5}")
+    assert bawl.bytes.eql(w.items(), " {\"n\":3,\"role\":\"user\"}\nok {\"n\":4}\n {\"n\":5}")
 }
 
 test "view: a call line is one line, cut on a UTF-8 boundary" {
     let b: [u8; 12] = [0; 12]
     let n = call_line(Call { name: "bash", args: "{\"a\":\n1}" }, mut b)
-    assert awl.bytes.eql(b[0..n], "bash {\"a\": 1")
+    assert bawl.bytes.eql(b[0..n], "bash {\"a\": 1")
     let _ = call_line(Call { name: "read", args: "✓✓✓" }, mut b)
-    assert awl.bytes.eql(b[0..11], "read ✓✓")
+    assert bawl.bytes.eql(b[0..11], "read ✓✓")
     assert call_line(Call { name: "read", args: "✓✓✓" }, mut b) == 11
 }
 
@@ -32,12 +32,12 @@ test "view: session lines parse to messages; tool results name their call; torn 
     assert !p.step("{\"awl\":\"0.1\",\"cwd\":\"/x\"}")
     assert !p.step("{\"role\":\"user\",\"content\":\"tor")
     assert p.step("{\"role\":\"assistant\",\"content\":\"ok\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]}")
-    assert awl.bytes.eql(p.view().role, "assistant")
+    assert bawl.bytes.eql(p.view().role, "assistant")
     assert p.view().calls.len() == 1
-    assert awl.bytes.eql(p.view().calls[0].args, "{\"command\":\"ls\"}")
+    assert bawl.bytes.eql(p.view().calls[0].args, "{\"command\":\"ls\"}")
     assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"a\\nb\"}")
-    assert awl.bytes.eql(p.view().text, "a\nb")
-    assert awl.bytes.eql(of_name(p), "bash {\"command\":\"ls\"}")
+    assert bawl.bytes.eql(p.view().text, "a\nb")
+    assert bawl.bytes.eql(of_name(p), "bash {\"command\":\"ls\"}")
 }
 
 priv fn of_name(p: Parser) -> Vec<u8> {
@@ -48,36 +48,36 @@ priv fn of_name(p: Parser) -> Vec<u8> {
 
 test "view: a tool result names its call when ids are long and differ only past 64 bytes" {
     let p = Parser.init()
-    let id = awl.bytes.concat(["call_", awl.golden.rep("x", 80)])
-    assert p.step(awl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[",
+    let id = bawl.bytes.concat(["call_", bawl.golden.rep("x", 80)])
+    assert p.step(bawl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[",
         "{\"id\":\"", id, "a\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}},",
         "{\"id\":\"", id, "b\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}"]))
-    assert p.step(awl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "b\",\"content\":\"x\"}"]))
-    assert awl.bytes.eql(of_name(p), "bash {}")
-    assert p.step(awl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "a\",\"content\":\"x\"}"]))
-    assert awl.bytes.eql(of_name(p), "read {}")
-    assert p.step(awl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "\",\"content\":\"x\"}"]))
-    assert awl.bytes.eql(of_name(p), "-")
+    assert p.step(bawl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "b\",\"content\":\"x\"}"]))
+    assert bawl.bytes.eql(of_name(p), "bash {}")
+    assert p.step(bawl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "a\",\"content\":\"x\"}"]))
+    assert bawl.bytes.eql(of_name(p), "read {}")
+    assert p.step(bawl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"", id, "\",\"content\":\"x\"}"]))
+    assert bawl.bytes.eql(of_name(p), "-")
 }
 
 test "Content: a string, or parts with their text joined and images marked" {
     let s = Json.parse("{\"role\":\"user\",\"content\":\"hi\"}")?
-    assert s.has_content && awl.bytes.eql(s.content, "hi")
+    assert s.has_content && bawl.bytes.eql(s.content, "hi")
     let p = Json.parse("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see [image 1]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}")?
-    assert awl.bytes.eql(p.content, "see [image 1]\n[image]")
+    assert bawl.bytes.eql(p.content, "see [image 1]\n[image]")
 }
 
 test "resume: a call with no result gets one before the next message; one with a result does not" {
     let p = Parser.init()
-    // killed during c"2, then resumed by an awl that gave it no result: the user's next prompt follows the call
+    // killed during c"2, then resumed by a bawl that gave it no result: the user's next prompt follows the call
     assert p.step("{\"role\": \"assistant\", \"content\": \"\", \"tool_calls\": [{\"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"read\", \"arguments\": \"{}\"}}, {\"id\": \"c\\\"2\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{}\"}}]}")
-    assert awl.bytes.eql(p.due.items(), "")
+    assert bawl.bytes.eql(p.due.items(), "")
     assert p.step("{\"role\": \"tool\", \"tool_call_id\": \"c1\", \"content\": \"x\"}")
-    assert awl.bytes.eql(p.due.items(), "")
+    assert bawl.bytes.eql(p.due.items(), "")
     assert p.step("{\"role\":\"user\",\"content\":\"go on\"}")
-    assert awl.bytes.eql(p.due.items(), awl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"c\\\"2\",\"content\":\"", no_result, "\"}\n"]))
+    assert bawl.bytes.eql(p.due.items(), bawl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"c\\\"2\",\"content\":\"", no_result, "\"}\n"]))
     assert p.step("{\"role\":\"assistant\",\"content\":\"ok\"}") // owed once: nothing more
-    assert awl.bytes.eql(p.due.items(), "")
+    assert bawl.bytes.eql(p.due.items(), "")
 }
 
 test "resume: a result that answers no open call is left out; calls that share an id get one result each" {
@@ -85,23 +85,23 @@ test "resume: a result that answers no open call is left out; calls that share a
     let call = "{\"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{}\"}}"
     assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"x\"}") // before any call
     assert p.orphan
-    assert p.step(awl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[", call, ",", call, "]}"]))
+    assert p.step(bawl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[", call, ",", call, "]}"]))
     assert !p.orphan
     assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"x\"}")
     assert !p.orphan
     assert p.step("{\"role\":\"user\",\"content\":\"go on\"}") // the second c1 never got one
-    assert awl.bytes.eql(p.due.items(), awl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"", no_result, "\"}\n"]))
+    assert bawl.bytes.eql(p.due.items(), bawl.bytes.concat(["{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"", no_result, "\"}\n"]))
     assert p.step("{\"role\":\"assistant\",\"content\":\"ok\"}")
-    assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"late\"}") // written late by an awl still running it
+    assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"late\"}") // written late by a bawl still running it
     assert p.orphan
-    assert awl.bytes.eql(p.due.items(), "")
-    // more calls than are tracked (a file awl did not write): results pass, none owed
-    let call_comma = awl.bytes.concat([call, ","])
-    assert p.step(awl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[", awl.golden.rep(call_comma, 16), call, "]}"]))
+    assert bawl.bytes.eql(p.due.items(), "")
+    // more calls than are tracked (a file bawl did not write): results pass, none owed
+    let call_comma = bawl.bytes.concat([call, ","])
+    assert p.step(bawl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[", bawl.golden.rep(call_comma, 16), call, "]}"]))
     assert p.step("{\"role\":\"tool\",\"tool_call_id\":\"zz\",\"content\":\"x\"}")
     assert !p.orphan
     assert p.step("{\"role\":\"user\",\"content\":\"go on\"}")
-    assert awl.bytes.eql(p.due.items(), "")
+    assert bawl.bytes.eql(p.due.items(), "")
 }
 
 // ---- edges ----
@@ -109,46 +109,46 @@ test "resume: a result that answers no open call is left out; calls that share a
 test "Json.parse: what is missing, null, doubled or after the end" {
     let m = Json.parse("{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"why\",\"tool_calls\":null,\"x\":[1]}")?
     assert !m.has_content && !m.has_tool_calls && !m.has_tool_call_id
-    assert m.has_reasoning_content && awl.bytes.eql(m.reasoning_content, "why")
+    assert m.has_reasoning_content && bawl.bytes.eql(m.reasoning_content, "why")
     assert json_err("{\"content\":\"x\"}") == .MissingField
     assert json_err("{\"role\":\"a\",\"role\":\"b\"}") == .DuplicateField
     assert json_err("{\"role\":null}") == .UnexpectedToken
     assert json_err("{\"role\":\"a\"} 1") == .SyntaxError
 }
-priv fn json_err(s: [u8]) -> awl.err.E {
+priv fn json_err(s: [u8]) -> bawl.err.E {
     let r = try Json.parse(s)
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
 
 test "append: a line the disk cut is ended before the next; the loss is said once" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.session.on_lost = .Count
         append(mut a, "off") // no session file: nothing
         assert a.session.lines == 0
         // a full pipe stands for the full disk: one part of the line goes in, the rest does not
-        let p = awl.sys.pipe(awl.os.O_NONBLOCK | awl.os.O_CLOEXEC)?
-        defer awl.sys.close(p.r)
+        let p = bawl.sys.pipe(bawl.os.O_NONBLOCK | bawl.os.O_CLOEXEC)?
+        defer bawl.sys.close(p.r)
         a.session.fd = p.w
-        append(mut a, awl.golden.rep("x", 70000))
+        append(mut a, bawl.golden.rep("x", 70000))
         assert a.session.torn && a.session.lost && a.session.lines == 1
         assert a.hooks.count == 1
         append(mut a, "lost") // not even the newline goes in
         assert a.session.torn && a.session.lines == 1
-        let got = awl.buf.Buf.init(1 << 20)
-        while (awl.sys.read_into(mut got, p.r, 65536) ?? 0) > 0 {}
+        let got = bawl.buf.Buf.init(1 << 20)
+        while (bawl.sys.read_into(mut got, p.r, 65536) ?? 0) > 0 {}
         assert got.len() < 70000
         got.reset()
         append(mut a, "next")
         assert !a.session.torn && a.session.lines == 2
-        let _ = awl.sys.read_into(mut got, p.r, 65536)?
-        assert awl.bytes.eql(got.items(), "\nnext\n")
+        let _ = bawl.sys.read_into(mut got, p.r, 65536)?
+        assert bawl.bytes.eql(got.items(), "\nnext\n")
         assert a.hooks.count == 1
         close(mut a)
         assert a.session.fd == -1
         // nothing of the line written: not counted
         a.session.lost = false
-        a.session.fd = awl.sys.open("/dev/full", awl.os.O_WRONLY | awl.os.O_CLOEXEC, 0)?
+        a.session.fd = bawl.sys.open("/dev/full", bawl.os.O_WRONLY | bawl.os.O_CLOEXEC, 0)?
         append(mut a, "x")
         assert a.session.lost && !a.session.torn && a.session.lines == 2 && a.hooks.count == 2
         close(mut a)
@@ -156,8 +156,8 @@ test "append: a line the disk cut is ended before the next; the loss is said onc
 }
 
 test "create: no folder to write to leaves sessions off and names the file; no HOME names none" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.session.on_lost = .Count
         a.session.on_start = .Count
         create(mut a, "{}")
@@ -166,76 +166,76 @@ test "create: no folder to write to leaves sessions off and names the file; no H
 }
 
 test "the sessions folder: XDG_STATE_HOME, then HOME; too long is none" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let b: [u8; 400] = [0; 400]
     assert dir_path(a, mut b) == .None
-    awl.sys.set_envp(mut a, ["HOME=/h"])
+    bawl.sys.set_envp(mut a, ["HOME=/h"])
     let n = dir_path(a, mut b) ?? 0
-    assert awl.bytes.eql(b[0..n], "/h/.local/state/awl/sessions")
-    awl.sys.set_envp(mut a, ["HOME=/h", "XDG_STATE_HOME=/s"])
+    assert bawl.bytes.eql(b[0..n], "/h/.local/state/bawl/sessions")
+    bawl.sys.set_envp(mut a, ["HOME=/h", "XDG_STATE_HOME=/s"])
     n = dir_path(a, mut b) ?? 0
-    assert awl.bytes.eql(b[0..n], "/s/awl/sessions")
+    assert bawl.bytes.eql(b[0..n], "/s/bawl/sessions")
     assert dir_path(a, mut b[0..14]) == .None
 }
 
 test "new_file: names go on within a second; a file that cannot be made keeps its path in open_" {
-    provide { awl.os.Os } {
-        let root = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(root)
-        let a = awl.app.App.new()
-        let env = awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])
+    provide { bawl.os.Os } {
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        let a = bawl.app.App.new()
+        let env = bawl.buf.format("XDG_STATE_HOME={s}", [.S(root)])
         a.sys.envp = [env.clone()]
         for _ in 0..3 {
-            let x = new_file(mut a) ?? awl.sys.unreachable_()
-            assert awl.sys.exists(x.path) && a.session.new_file_next > 0
-            awl.sys.close(x.fd)
+            let x = new_file(mut a) ?? bawl.sys.unreachable_()
+            assert bawl.sys.exists(x.path) && a.session.new_file_next > 0
+            bawl.sys.close(x.fd)
         }
         // a file stands where the folder should be
-        let b = awl.app.App.new()
+        let b = bawl.app.App.new()
         b.session.on_lost = .Count
-        let bad = awl.testing.join(root, "file")
-        awl.testing.write_file(bad, "")
-        b.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(bad)])]
+        let bad = bawl.testing.join(root, "file")
+        bawl.testing.write_file(bad, "")
+        b.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(bad)])]
         create(mut b, "{}")
         assert b.session.fd == -1 && b.hooks.count == 1
-        assert awl.bytes.starts_with(b.session.path, awl.bytes.concat([bad, "/awl/sessions/"]))
-        assert awl.bytes.ends_with(b.session.path, ".jsonl")
+        assert bawl.bytes.starts_with(b.session.path, bawl.bytes.concat([bad, "/bawl/sessions/"]))
+        assert bawl.bytes.ends_with(b.session.path, ".jsonl")
     }
 }
 
 test "set_meta: the caps of the line and of the folder" {
-    let a = awl.app.App.new()
-    assert awl.bytes.eql(a.session.start_cwd, ".")
-    set_meta(mut a, "m", awl.golden.rep("d", 9000))
+    let a = bawl.app.App.new()
+    assert bawl.bytes.eql(a.session.start_cwd, ".")
+    set_meta(mut a, "m", bawl.golden.rep("d", 9000))
     assert a.session.start_cwd.len() == cwd_cap && a.session.start_meta.len() == meta_cap
     set_meta(mut a, "m", "/w")
-    assert awl.bytes.eql(a.session.start_cwd, "/w")
-    assert awl.bytes.ends_with(a.session.start_meta, "\",\"model\":\"m\",\"cwd\":\"/w\"}")
+    assert bawl.bytes.eql(a.session.start_cwd, "/w")
+    assert bawl.bytes.ends_with(a.session.start_meta, "\",\"model\":\"m\",\"cwd\":\"/w\"}")
 }
 
-test "the view: views of dead awls go, a live one's stays; dropped at exit" {
-    provide { awl.os.Os } {
-        let root = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(root)
-        let a = awl.app.App.new()
-        a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(root)])]
-        let d = awl.bytes.concat([root, "/awl/sessions"])
+test "the view: views of dead bawls go, a live one's stays; dropped at exit" {
+    provide { bawl.os.Os } {
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(root)])]
+        let d = bawl.bytes.concat([root, "/bawl/sessions"])
         mkdirs(d)
-        let dead = awl.testing.join(d, "view-2147483646.txt")
-        let live = awl.testing.join(d, "view-1.txt")
-        let odd = awl.testing.join(d, "view-x.txt")
-        for p in [dead.clone(), live.clone(), odd.clone()] { awl.testing.write_file(p, "v") }
+        let dead = bawl.testing.join(d, "view-2147483646.txt")
+        let live = bawl.testing.join(d, "view-1.txt")
+        let odd = bawl.testing.join(d, "view-x.txt")
+        for p in [dead.clone(), live.clone(), odd.clone()] { bawl.testing.write_file(p, "v") }
         a.session.view_on = true
         view_reset(mut a)
-        assert !awl.sys.exists(dead) && awl.sys.exists(live) && awl.sys.exists(odd)
-        assert a.session.view_fd >= 0 && awl.sys.exists(a.session.view_path)
+        assert !bawl.sys.exists(dead) && bawl.sys.exists(live) && bawl.sys.exists(odd)
+        assert a.session.view_fd >= 0 && bawl.sys.exists(a.session.view_path)
         let r = view_add(mut a, 7, Msg { role: "user", text: "hi", calls: [] })
         assert r.at == 2 && r.len == 1 && a.session.view_lines == 2
         view_reset(mut a) // emptied in place
         assert a.session.view_lines == 0 && size(a.session.view_path) == 0
         let path = a.session.view_path.clone()
         drop_view(mut a)
-        assert !awl.sys.exists(path) && a.session.view_fd == -1 && a.session.view_path.len() == 0
+        assert !bawl.sys.exists(path) && a.session.view_fd == -1 && a.session.view_path.len() == 0
         drop_view(mut a)
     }
 }

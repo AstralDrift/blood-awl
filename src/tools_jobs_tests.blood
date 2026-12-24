@@ -2,17 +2,17 @@
 /// jobs before it asserts, and removes their logs.
 /// Shared helpers: src/tools_shared_tests.blood (`proc_alive`, `gone_soon`), src/tools_spawn_tests.blood
 /// (`bash_argv`, `log_in`, `drop_file`, `drop_logs`, `lead_num`).
-namespace awl.tools
+namespace bawl.tools
 
 /// The steps of the test "stopJob: ..." once its two jobs run (an assert there would leave them).
-priv fn stop_job_steps(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn stop_job_steps(mut a: bawl.app.App, mut out: bawl.buf.Buf) needs { bawl.os.Os } fails { bawl.err.Err } {
     let v = job_views(mut a, 40)
     let x = v[v.len() - 2].id
     let y = v[v.len() - 1].id
     let g: i32 = 0
     let other: i32 = 0
     for j in a.tools.jobs { if j.pid != 0 && j.id == x { g = j.pid } else if j.pid != 0 && j.id == y { other = j.pid } }
-    awl.sys.sleep_ns(200 * awl.sys.ns_per_ms)
+    bawl.sys.sleep_ns(200 * bawl.sys.ns_per_ms)
     must(shell_jobs(mut a) == 2)?
     must(stop_job(mut a, x) == .stopped)?
     must(gone_soon(.group, g))?
@@ -24,7 +24,7 @@ priv fn stop_job_steps(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.
     reap_jobs(mut a, mut out, false)
     must(out.len() == 0)? // no turn for it alone
     reap_jobs(mut a, mut out, true)
-    must(awl.bytes.eql(out.items(), awl.buf.format("[background job {d} ((trap '' TERM; sleep 31.5; sleep 31.5) & sleep 32.5; echo no) was stopped by the user; output in /tmp/awl-{d}-job{d}.log]\n", [.U(x), .I(awl.os.L.getpid().to_i64()), .U(x)])))?
+    must(bawl.bytes.eql(out.items(), bawl.buf.format("[background job {d} ((trap '' TERM; sleep 31.5; sleep 31.5) & sleep 32.5; echo no) was stopped by the user; output in /tmp/bawl-{d}-job{d}.log]\n", [.U(x), .I(bawl.os.L.getpid().to_i64()), .U(x)])))?
     out.reset()
     reap_jobs(mut a, mut out, true)
     must(out.len() == 0)?
@@ -32,13 +32,13 @@ priv fn stop_job_steps(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.
     must(w[w.len() - 2].id == x && w[w.len() - 2].stopped && w[w.len() - 1].end == 0)?
 }
 /// An assert that fails with an error, so that the caller can stop what it started.
-priv fn must(ok: bool) fails { awl.err.Err } { if !ok { fail awl.err.Err { e: .Sys } } }
+priv fn must(ok: bool) fails { bawl.err.Err } { if !ok { fail bawl.err.Err { e: .Sys } } }
 
 test "stopJob: the whole group of the job, nothing else; the model is told once, and not woken for it" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         // a child that ignores SIGTERM, one that does not, and a second job beside it
         let _ = run(mut a, "bash", "{\"command\":\"(trap '' TERM; sleep 31.5; sleep 31.5) & sleep 32.5; echo no\",\"background\":true}", mut out)?
         let _ = run(mut a, "bash", "{\"command\":\"sleep 33.5\",\"background\":true}", mut out)?
@@ -50,24 +50,24 @@ test "stopJob: the whole group of the job, nothing else; the model is told once,
 }
 
 test "background jobs: start, log, exit notice, kill on exit" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         let r = run(mut a, "bash", "{\"command\":\"echo hi; sleep 0.2; echo bye\",\"background\":true}", mut out)?
         assert r.ok
-        assert awl.bytes.starts_with(out.items(), "started background job ")
-        assert awl.bytes.index_of(out.items(), ". awl stops it on exit") != .None
+        assert bawl.bytes.starts_with(out.items(), "started background job ")
+        assert bawl.bytes.index_of(out.items(), ". bawl stops it on exit") != .None
         let log = log_in(out.items())
-        awl.sys.sleep_ns(600 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(600 * bawl.sys.ns_per_ms)
         out.reset()
         let _ = run(mut a, "bash", "{\"command\":\"echo next\"}", mut out)?
-        let whole = awl.testing.read_file(log)
+        let whole = bawl.testing.read_file(log)
         drop_file(log)
-        assert awl.bytes.starts_with(out.items(), "[background job ")
-        assert awl.bytes.index_of(out.items(), "(echo hi; sleep 0.2; echo bye) exited with code 0; output in /tmp/awl-") != .None
-        assert awl.bytes.ends_with(out.items(), "]\nnext\n")
-        assert awl.bytes.eql(whole, "hi\nbye\n")
+        assert bawl.bytes.starts_with(out.items(), "[background job ")
+        assert bawl.bytes.index_of(out.items(), "(echo hi; sleep 0.2; echo bye) exited with code 0; output in /tmp/bawl-") != .None
+        assert bawl.bytes.ends_with(out.items(), "]\nnext\n")
+        assert bawl.bytes.eql(whole, "hi\nbye\n")
         // a long job is stopped by kill_jobs (what main does on exit)
         out.reset()
         let r2 = run(mut a, "bash", "{\"command\":\"sleep 30\",\"background\":true}", mut out)?
@@ -75,29 +75,29 @@ test "background jobs: start, log, exit notice, kill on exit" {
         let pid: i32 = 0
         for j in a.tools.jobs { if j.pid != 0 { pid = j.pid } }
         assert pid != 0
-        let t0 = awl.sys.now_ns()
+        let t0 = bawl.sys.now_ns()
         kill_jobs(mut a)
-        let took = awl.sys.now_ns() - t0
+        let took = bawl.sys.now_ns() - t0
         drop_logs(a)
-        assert took < awl.sys.ns_per_s
-        assert awl.os.e32(awl.os.L.kill(pid, 0)) == awl.os.ESRCH
+        assert took < bawl.sys.ns_per_s
+        assert bawl.os.e32(bawl.os.L.kill(pid, 0)) == bawl.os.ESRCH
     }
 }
 
 test "background jobs: waitJobs returns the exit notice, or nothing at its limit" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         let _ = run(mut a, "bash", "{\"command\":\"sleep 0.2; exit 3\",\"background\":true}", mut out)?
         assert jobs_running(a) == 1
         out.reset()
-        let t0 = awl.sys.now_ns()
+        let t0 = bawl.sys.now_ns()
         wait_jobs(mut a, 5000, mut out)?
         drop_logs(a)
-        assert awl.sys.now_ns() - t0 < 2 * awl.sys.ns_per_s
-        assert awl.bytes.starts_with(out.items(), "[background job ")
-        assert awl.bytes.index_of(out.items(), " (sleep 0.2; exit 3) exited with code 3; output in /tmp/awl-") != .None
+        assert bawl.sys.now_ns() - t0 < 2 * bawl.sys.ns_per_s
+        assert bawl.bytes.starts_with(out.items(), "[background job ")
+        assert bawl.bytes.index_of(out.items(), " (sleep 0.2; exit 3) exited with code 3; output in /tmp/bawl-") != .None
         assert jobs_running(a) == 0
         out.reset()
         let _ = run(mut a, "bash", "{\"command\":\"sleep 30\",\"background\":true}", mut out)?
@@ -113,9 +113,9 @@ test "background jobs: waitJobs returns the exit notice, or nothing at its limit
 }
 
 test "killJobs: what holds a command's output and ignores SIGTERM gets SIGKILL" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(1 << 16)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(1 << 16)
         assert spawn(mut a, bash_argv("(trap '' TERM; exec sleep 20) & echo $!"), 5000, mut out, .bash, false, .None)?
         let pid = lead_num(out.items()).to_i32()
         let up = proc_alive(pid)
@@ -128,25 +128,25 @@ test "killJobs: what holds a command's output and ignores SIGTERM gets SIGKILL" 
 }
 
 test "PathSet: 64 paths of at most 200 bytes, each once; a newline in a name lists as a space" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.tools.files_read.note("")
-    a.tools.files_read.note(awl.golden.rep("x", 201))
+    a.tools.files_read.note(bawl.golden.rep("x", 201))
     assert a.tools.files_read.count() == 0
     a.tools.files_read.note("a\nb")
     a.tools.files_read.note("a\nb")
-    a.tools.files_read.note(awl.golden.rep("y", 200))
+    a.tools.files_read.note(bawl.golden.rep("y", 200))
     assert a.tools.files_read.count() == 2
-    let out = awl.buf.Buf.init(4096)
+    let out = bawl.buf.Buf.init(4096)
     a.tools.files_read.list(mut out)
-    assert awl.bytes.eql(out.items(), awl.bytes.concat(["a b\n", awl.golden.rep("y", 200), "\n"]))
-    for i in 0..100u64 { a.tools.files_read.note(awl.buf.format("p{d}", [.U(i)])) }
+    assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["a b\n", bawl.golden.rep("y", 200), "\n"]))
+    for i in 0..100u64 { a.tools.files_read.note(bawl.buf.format("p{d}", [.U(i)])) }
     assert a.tools.files_read.count() == 64
-    assert awl.bytes.eql(a.tools.files_read.items[63], "p61")
+    assert bawl.bytes.eql(a.tools.files_read.items[63], "p61")
 }
 
 test "had_read: a path as it was read" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.tools.files_read.note("src/x.c")
         assert had_read(a, "src/x.c")
         assert !had_read(a, "src/y.c")
@@ -154,27 +154,27 @@ test "had_read: a path as it was read" {
 }
 
 test "Job.command: the first 60 bytes, and a line of 300 with no half of a key" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.redact.on = true
     a.tools.jobs.push(Job {})
     a.tools.jobs[0].command(true, "make test")
-    assert awl.bytes.eql(a.tools.jobs[0].cmd[0..a.tools.jobs[0].cmd_n], "make test")
-    assert awl.bytes.eql(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], "make test")
+    assert bawl.bytes.eql(a.tools.jobs[0].cmd[0..a.tools.jobs[0].cmd_n], "make test")
+    assert bawl.bytes.eql(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], "make test")
     let key = test_keys()[0].clone()
-    let long = awl.bytes.concat([awl.golden.rep("w ", 140), key, " end"])
+    let long = bawl.bytes.concat([bawl.golden.rep("w ", 140), key, " end"])
     a.tools.jobs[0].command(true, long)
     assert a.tools.jobs[0].cmd_n == 60
-    assert awl.bytes.eql(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], awl.golden.rep("w ", 140))
+    assert bawl.bytes.eql(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], bawl.golden.rep("w ", 140))
     a.tools.jobs[0].command(false, long)
     assert a.tools.jobs[0].line_n == 300
-    a.tools.jobs[0].command(true, awl.bytes.concat(["echo ", key]))
-    assert awl.bytes.index_of(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], "aB3dE5") == .None
-    a.tools.jobs[0].command(false, awl.bytes.concat([awl.golden.rep("w", 299), "é"]))
+    a.tools.jobs[0].command(true, bawl.bytes.concat(["echo ", key]))
+    assert bawl.bytes.index_of(a.tools.jobs[0].line[0..a.tools.jobs[0].line_n], "aB3dE5") == .None
+    a.tools.jobs[0].command(false, bawl.bytes.concat([bawl.golden.rep("w", 299), "é"]))
     assert a.tools.jobs[0].line_n == 299 // no half of a character
 }
 
 test "free_slot: 16 of each kind; the first free one, then a new one" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     assert free_slot(a, false) == .Some(0)
     for i in 0..16u64 { a.tools.jobs.push(Job { pid: 1, id: i + 1 }) }
     assert free_slot(a, false) == .None
@@ -193,10 +193,10 @@ test "free_slot: 16 of each kind; the first free one, then a new one" {
 }
 
 test "add_end, end_at: a ring of 40, each end found by its notice" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     assert end_at(a, "[background job 1 (") == .None
     for i in 1..42u64 {
-        add_end(mut a, End { id: i, agent: i == 2, code: i.to_u32() }, if i == 3 { awl.golden.rep("z", 400) } else { b"make".to_vec() })
+        add_end(mut a, End { id: i, agent: i == 2, code: i.to_u32() }, if i == 3 { bawl.golden.rep("z", 400) } else { b"make".to_vec() })
     }
     assert a.tools.ends.len() == 40
     assert a.tools.ends_n == 41
@@ -206,55 +206,55 @@ test "add_end, end_at: a ring of 40, each end found by its notice" {
     assert end_at(a, "[background agent 2 (x) is done") == .Some(1)
     assert end_at(a, "[background job 4 (make) exited") == .Some(3)
     assert a.tools.ends[2].line_n == 300
-    assert awl.bytes.eql(a.tools.ends[3].line[0..a.tools.ends[3].line_n], "make")
+    assert bawl.bytes.eql(a.tools.ends[3].line[0..a.tools.ends[3].line_n], "make")
     a.tools.ends[3].id = 0
     assert end_at(a, "[background job 4 (make) exited") == .None
 }
 
 test "job_views: oldest first, at most max; see_ends notes an end once and reaps nothing" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.tools.past.push(Job { pid: 7, id: 4, end: 1, stopped: true })
         a.tools.past.push(Job { pid: 7, id: 1, end: 1 })
-        let pid = awl.os.L.fork()
-        if pid == 0 { awl.os.L.exit_now(3) }
+        let pid = bawl.os.L.fork()
+        if pid == 0 { bawl.os.L.exit_now(3) }
         a.tools.jobs.push(Job { pid, id: 3 })
         a.tools.jobs[0].command(false, "exit 3")
         a.tools.jobs.push(Job {})
-        a.tools.jobs.push(Job { pid: awl.os.L.getpid(), grp: 1, id: 2 }) // not a child: never ends
+        a.tools.jobs.push(Job { pid: bawl.os.L.getpid(), grp: 1, id: 2 }) // not a child: never ends
         for _i in 0..200u64 {
             see_ends(mut a)
             if a.tools.jobs[0].end != 0 { break }
-            awl.sys.sleep_ns(5 * awl.sys.ns_per_ms)
+            bawl.sys.sleep_ns(5 * bawl.sys.ns_per_ms)
         }
         let v = job_views(mut a, 40)
         assert v.len() == 4
         assert v[0].id == 1 && v[1].id == 2 && v[2].id == 3 && v[3].id == 4
         assert v[1].held && v[1].end == 0 && v[3].stopped
         assert v[2].end != 0 && v[2].code == 3
-        assert awl.bytes.eql(v[2].cmd, "exit 3")
+        assert bawl.bytes.eql(v[2].cmd, "exit 3")
         assert job_views(mut a, 2).len() == 2
         assert shell_jobs(mut a) == 1
         let st: i32 = 0
-        assert awl.os.L.wait4(pid, mut st, 0, 0) == pid // still there to reap
+        assert bawl.os.L.wait4(pid, mut st, 0, 0) == pid // still there to reap
     }
 }
 
 test "find_proc: a child by its parent, a group by its number, no zombie; own_group" {
-    provide { awl.os.Os } {
-        let pid = awl.os.L.fork()
+    provide { bawl.os.Os } {
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            let _ = awl.os.L.setpgid(0, 0)
-            awl.sys.sleep_ns(20 * awl.sys.ns_per_s)
-            awl.os.L.exit_now(0)
+            let _ = bawl.os.L.setpgid(0, 0)
+            bawl.sys.sleep_ns(20 * bawl.sys.ns_per_s)
+            bawl.os.L.exit_now(0)
         }
-        let _ = awl.os.L.setpgid(pid, pid)
-        let kid = find_proc(.parent, awl.os.L.getpid())
+        let _ = bawl.os.L.setpgid(pid, pid)
+        let kid = find_proc(.parent, bawl.os.L.getpid())
         let grp = find_proc(.group, pid)
         let own = own_group(pid)
-        let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+        let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL)
         let gone = gone_soon(.group, pid) // a zombie does not count
-        let _ = awl.sys.wait_pid(pid)
+        let _ = bawl.sys.wait_pid(pid)
         assert kid == .Some(pid)
         assert grp == .Some(pid)
         assert !own // a process has that number
@@ -266,10 +266,10 @@ test "find_proc: a child by its parent, a group by its number, no zombie; own_gr
 // ---- jobs that run ----
 
 test "stop_job, on jobs start_job made" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         // a child that ignores SIGTERM, one that does not, and a second job beside it
         let _ = start_job(mut a, "(trap '' TERM; sleep 31.5; sleep 31.5) & sleep 32.5; echo no", mut out)
         let _ = start_job(mut a, "sleep 33.5", mut out)
@@ -281,24 +281,24 @@ test "stop_job, on jobs start_job made" {
 }
 
 test "start_job, reap_jobs, kill_jobs" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         let r = start_job(mut a, "echo hi; sleep 0.2; echo bye", mut out)
         assert r
-        assert awl.bytes.starts_with(out.items(), "started background job ")
-        assert awl.bytes.index_of(out.items(), ". awl stops it on exit") != .None
+        assert bawl.bytes.starts_with(out.items(), "started background job ")
+        assert bawl.bytes.index_of(out.items(), ". bawl stops it on exit") != .None
         let log = log_in(out.items())
-        awl.sys.sleep_ns(600 * awl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(600 * bawl.sys.ns_per_ms)
         out.reset()
         reap_jobs(mut a, mut out, true)
-        let whole = awl.testing.read_file(log)
+        let whole = bawl.testing.read_file(log)
         drop_file(log)
-        assert awl.bytes.starts_with(out.items(), "[background job ")
-        assert awl.bytes.index_of(out.items(), "(echo hi; sleep 0.2; echo bye) exited with code 0; output in /tmp/awl-") != .None
-        assert awl.bytes.ends_with(out.items(), "]\n")
-        assert awl.bytes.eql(whole, "hi\nbye\n")
+        assert bawl.bytes.starts_with(out.items(), "[background job ")
+        assert bawl.bytes.index_of(out.items(), "(echo hi; sleep 0.2; echo bye) exited with code 0; output in /tmp/bawl-") != .None
+        assert bawl.bytes.ends_with(out.items(), "]\n")
+        assert bawl.bytes.eql(whole, "hi\nbye\n")
         // a long job is stopped by kill_jobs (what main does on exit)
         out.reset()
         let r2 = start_job(mut a, "sleep 30", mut out)
@@ -306,29 +306,29 @@ test "start_job, reap_jobs, kill_jobs" {
         let pid: i32 = 0
         for j in a.tools.jobs { if j.pid != 0 { pid = j.pid } }
         assert pid != 0
-        let t0 = awl.sys.now_ns()
+        let t0 = bawl.sys.now_ns()
         kill_jobs(mut a)
-        let took = awl.sys.now_ns() - t0
+        let took = bawl.sys.now_ns() - t0
         drop_logs(a)
-        assert took < awl.sys.ns_per_s
-        assert awl.os.e32(awl.os.L.kill(pid, 0)) == awl.os.ESRCH
+        assert took < bawl.sys.ns_per_s
+        assert bawl.os.e32(bawl.os.L.kill(pid, 0)) == bawl.os.ESRCH
     }
 }
 
 test "wait_jobs: the exit notice, or nothing at its limit" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let out = awl.buf.Buf.init(1 << 20)
+        let out = bawl.buf.Buf.init(1 << 20)
         let _ = start_job(mut a, "sleep 0.2; exit 3", mut out)
         assert jobs_running(a) == 1
         out.reset()
-        let t0 = awl.sys.now_ns()
+        let t0 = bawl.sys.now_ns()
         wait_jobs(mut a, 5000, mut out)?
         drop_logs(a)
-        assert awl.sys.now_ns() - t0 < 2 * awl.sys.ns_per_s
-        assert awl.bytes.starts_with(out.items(), "[background job ")
-        assert awl.bytes.index_of(out.items(), " (sleep 0.2; exit 3) exited with code 3; output in /tmp/awl-") != .None
+        assert bawl.sys.now_ns() - t0 < 2 * bawl.sys.ns_per_s
+        assert bawl.bytes.starts_with(out.items(), "[background job ")
+        assert bawl.bytes.index_of(out.items(), " (sleep 0.2; exit 3) exited with code 3; output in /tmp/bawl-") != .None
         assert jobs_running(a) == 0
         out.reset()
         let _ = start_job(mut a, "sleep 30", mut out)
@@ -344,97 +344,97 @@ test "wait_jobs: the exit notice, or nothing at its limit" {
 }
 
 test "start_job: its words, its slot, and the 17th refused" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(1 << 16)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(1 << 16)
         assert start_job(mut a, "exit 0", mut out)
         let pid = a.tools.jobs[0].pid
         let log = a.tools.jobs[0].log[0..a.tools.jobs[0].log_n].to_vec()
         let ran = a.summary.ran is .background(1)
         kill_jobs(mut a)
         drop_file(log)
-        assert awl.bytes.eql(log, awl.buf.format("/tmp/awl-{d}-job1.log", [.I(awl.os.L.getpid().to_i64())]))
-        assert awl.bytes.eql(out.items(), awl.buf.format("started background job 1 (pid {d}); output goes to {s}. You are told when it exits: do not sleep or poll for it. awl stops it on exit; detach what must keep running instead (setsid, all I/O redirected). Stop it with: kill -- -{d}", [.I(pid.to_i64()), .S(log), .I(pid.to_i64())]))
+        assert bawl.bytes.eql(log, bawl.buf.format("/tmp/bawl-{d}-job1.log", [.I(bawl.os.L.getpid().to_i64())]))
+        assert bawl.bytes.eql(out.items(), bawl.buf.format("started background job 1 (pid {d}); output goes to {s}. You are told when it exits: do not sleep or poll for it. bawl stops it on exit; detach what must keep running instead (setsid, all I/O redirected). Stop it with: kill -- -{d}", [.I(pid.to_i64()), .S(log), .I(pid.to_i64())]))
         assert ran
         out.reset()
-        for i in 0..16u64 { awl.bytes.put_at(mut a.tools.jobs, i, Job { pid: 1 }, Job {}) }
+        for i in 0..16u64 { bawl.bytes.put_at(mut a.tools.jobs, i, Job { pid: 1 }, Job {}) }
         assert !start_job(mut a, "true", mut out)
-        assert awl.bytes.eql(out.items(), "too many background jobs (16); stop one with kill first")
-        assert a.tools.verdict.status == .Some(.refused) && a.tools.verdict.by == .awl
+        assert bawl.bytes.eql(out.items(), "too many background jobs (16); stop one with kill first")
+        assert a.tools.verdict.status == .Some(.refused) && a.tools.verdict.by == .bawl
         a.tools.jobs = []
     }
 }
 
 test "start_job: a planted log name is skipped, never followed" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(1 << 16)
-        let me = awl.os.L.getpid().to_i64()
-        let bad = awl.buf.format("/tmp/awl-{d}-job1.log", [.I(me)])
-        let _ = awl.os.L.symlinkat(awl.sys.zs("/dev/null"), awl.os.AT_FDCWD, awl.sys.zs(bad))
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(1 << 16)
+        let me = bawl.os.L.getpid().to_i64()
+        let bad = bawl.buf.format("/tmp/bawl-{d}-job1.log", [.I(me)])
+        let _ = bawl.os.L.symlinkat(bawl.sys.zs("/dev/null"), bawl.os.AT_FDCWD, bawl.sys.zs(bad))
         let ok = start_job(mut a, "true", mut out)
         kill_jobs(mut a)
         drop_logs(a)
         drop_file(bad)
         assert ok
         assert a.tools.job_seq == 2 && a.tools.jobs[0].id == 2
-        assert awl.bytes.index_of(out.items(), awl.buf.format("/tmp/awl-{d}-job2.log", [.I(me)])) != .None
+        assert bawl.bytes.index_of(out.items(), bawl.buf.format("/tmp/bawl-{d}-job2.log", [.I(me)])) != .None
     }
 }
 
 test "reap_jobs: past holds the last 8, newest first; each end is noted for the screen" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(1 << 16)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(1 << 16)
         for i in 1..11u64 {
-            let pid = awl.os.L.fork()
-            if pid == 0 { awl.os.L.exit_now(i.to_i32()) }
-            let slot = free_slot(a, false) ?? awl.bytes.never()
+            let pid = bawl.os.L.fork()
+            if pid == 0 { bawl.os.L.exit_now(i.to_i32()) }
+            let slot = free_slot(a, false) ?? bawl.bytes.never()
             a.tools.spawn_t0 = 1
-            add_job(mut a, slot, pid, 0, "/tmp/none", awl.sys.Args.of(["sh", "-c", "x"]))
+            add_job(mut a, slot, pid, 0, "/tmp/none", bawl.sys.Args.of(["sh", "-c", "x"]))
             out.reset()
             wait_jobs(mut a, 5000, mut out)?
-            assert awl.bytes.eql(out.items(), awl.buf.format("[background job {d} (x) exited with code {d}; output in /tmp/none]\n", [.U(i), .U(i)]))
+            assert bawl.bytes.eql(out.items(), bawl.buf.format("[background job {d} (x) exited with code {d}; output in /tmp/none]\n", [.U(i), .U(i)]))
         }
         assert a.tools.past.len() == 8
         assert a.tools.past[0].id == 10 && a.tools.past[7].id == 3
         assert a.tools.jobs.len() == 1 && a.tools.jobs[0].pid == 0
-        let e = end_at(a, out.items()) ?? awl.bytes.never()
+        let e = end_at(a, out.items()) ?? bawl.bytes.never()
         assert a.tools.ends[e].id == 10 && a.tools.ends[e].code == 10 && a.tools.ends[e].how == .exited
         assert a.tools.ends[e].ms > 0
-        assert awl.bytes.eql(a.tools.ends[e].line[0..1], "x")
-        add_job(mut a, 0, 1, 0, "", awl.sys.Args.new())
-        assert awl.bytes.eql(a.tools.jobs[0].cmd[0..a.tools.jobs[0].cmd_n], "command")
+        assert bawl.bytes.eql(a.tools.ends[e].line[0..1], "x")
+        add_job(mut a, 0, 1, 0, "", bawl.sys.Args.new())
+        assert bawl.bytes.eql(a.tools.jobs[0].cmd[0..a.tools.jobs[0].cmd_n], "command")
         a.tools.jobs[0].pid = 0
     }
 }
 
 test "wait_jobs: Ctrl-C ends the wait and reaps nothing" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let sig = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let sig = bawl.sys.pipe(bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK)?
         a.sys.sigfd = sig.r
         let info: [u8; 128] = [0; 128]
-        info[0] = awl.os.SIGINT.to_u8()
-        awl.sys.write_all(sig.w, info)?
-        let out = awl.buf.Buf.init(4096)
+        info[0] = bawl.os.SIGINT.to_u8()
+        bawl.sys.write_all(sig.w, info)?
+        let out = bawl.buf.Buf.init(4096)
         let _ = start_job(mut a, "sleep 30", mut out)
         out.reset()
         let r = try wait_jobs(mut a, 5000, mut out)
         let one = jobs_running(a)
         kill_jobs(mut a)
         drop_logs(a)
-        awl.sys.close(sig.r)
-        awl.sys.close(sig.w)
+        bawl.sys.close(sig.r)
+        bawl.sys.close(sig.w)
         assert r.is_err()
         assert one == 1 && out.len() == 0
     }
 }
 
 test "stop_job: held output, by the command's group" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(1 << 16)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(1 << 16)
         assert spawn(mut a, bash_argv("sleep 30 & echo $!"), 5000, mut out, .bash, false, .None)?
         let pid = lead_num(out.items()).to_i32()
         let how = stop_job(mut a, a.tools.jobs[0].id)
@@ -444,43 +444,43 @@ test "stop_job: held output, by the command's group" {
         drop_logs(a)
         assert how == .stopped
         assert gone_soon(.proc, pid)
-        assert awl.bytes.index_of(out.items(), ") was stopped by the user; output in /tmp/awl-") != .None
+        assert bawl.bytes.index_of(out.items(), ") was stopped by the user; output in /tmp/bawl-") != .None
         assert a.tools.past[0].stopped
         assert stop_job(mut a, 77) == .ended
     }
 }
 
 test "op_moved: both notes" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.capture_on = true
         op_moved(mut a, "/p/.git/rebase-merge", true)
-        assert awl.bytes.index_of(a.ui.capture.items(), "moved to /p/.git/rebase-merge.awl-refused") != .None
-        assert awl.bytes.index_of(a.ui.capture.items(), "WARNING") == .None
+        assert bawl.bytes.index_of(a.ui.capture.items(), "moved to /p/.git/rebase-merge.bawl-refused") != .None
+        assert bawl.bytes.index_of(a.ui.capture.items(), "WARNING") == .None
         a.ui.capture.reset()
         op_moved(mut a, "/p/.git/rebase-merge", false)
-        assert awl.bytes.index_of(a.ui.capture.items(), "WARNING: a command left /p/.git/rebase-merge") != .None
+        assert bawl.bytes.index_of(a.ui.capture.items(), "WARNING: a command left /p/.git/rebase-merge") != .None
     }
 }
 
 test "in the sandbox: a job is named by its pid in there, and stops with what it started; one-command sandboxes" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        a.sys.envp = awl.sys.os_environ()
-        let d = awl.buf.format("/var/tmp/awl-jobs-{d}", [.I(awl.os.L.getpid().to_i64())])
-        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(d), 448)
-        defer awl.testing.remove_tree(d)
-        awl.sandbox.setup(mut a, d)
+        a.sys.envp = bawl.sys.os_environ()
+        let d = bawl.buf.format("/var/tmp/bawl-jobs-{d}", [.I(bawl.os.L.getpid().to_i64())])
+        let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(d), 448)
+        defer bawl.testing.remove_tree(d)
+        bawl.sandbox.setup(mut a, d)
         if !a.sandbox.on || a.sandbox.backend != .bwrap { return }
-        assert awl.sandbox.ready(mut a).is_none()
-        let out = awl.buf.Buf.init(1 << 16)
+        assert bawl.sandbox.ready(mut a).is_none()
+        let out = bawl.buf.Buf.init(1 << 16)
         // a job: its group in the sandbox is not its waiter's
         let up = start_job(mut a, "(trap '' TERM; sleep 41.5) & sleep 42.5", mut out)
         let pid = a.tools.jobs[0].pid
         let inner = a.tools.jobs[0].inner
-        let shown = lead_num(out.items()[(awl.bytes.index_of(out.items(), "(pid ") ?? 0) + 5..])
-        awl.sys.sleep_ns(200 * awl.sys.ns_per_ms)
+        let shown = lead_num(out.items()[(bawl.bytes.index_of(out.items(), "(pid ") ?? 0) + 5..])
+        bawl.sys.sleep_ns(200 * bawl.sys.ns_per_ms)
         let g = find_proc(.parent, pid) ?? 0
         let lived = g != 0 && group_alive(g)
         let how = stop_job(mut a, 1)
@@ -491,25 +491,25 @@ test "in the sandbox: a job is named by its pid in there, and stops with what it
         let r = try spawn(mut a, bash_argv("echo one; sleep 43.5"), 300, mut out, .bash, true, .None)
         let more = out.items().to_vec()
         out.reset()
-        let told = lead_num(more[(awl.bytes.index_of(more, "(pid ") ?? 0) + 5..])
-        let k = try spawn(mut a, bash_argv(awl.buf.format("kill {d}", [.U(told)])), 5000, mut out, .bash, true, .None)
-        let n = awl.buf.Buf.init(4096)
+        let told = lead_num(more[(bawl.bytes.index_of(more, "(pid ") ?? 0) + 5..])
+        let k = try spawn(mut a, bash_argv(bawl.buf.format("kill {d}", [.U(told)])), 5000, mut out, .bash, true, .None)
+        let n = bawl.buf.Buf.init(4096)
         let w = try wait_jobs(mut a, 3000, mut n)
         // the project read-only, for one command
         a.tools.ro_once = true
-        let ro = awl.buf.Buf.init(4096)
-        let t = try spawn(mut a, bash_argv(awl.buf.format("touch {s}/x 2>/dev/null; echo $?", [.S(d)])), 9000, mut ro, .bash, true, .None)
+        let ro = bawl.buf.Buf.init(4096)
+        let t = try spawn(mut a, bash_argv(bawl.buf.format("touch {s}/x 2>/dev/null; echo $?", [.S(d)])), 9000, mut ro, .bash, true, .None)
         a.tools.ro_once = false
         kill_jobs(mut a)
         drop_logs(a)
         assert up && inner && lived && gone
         assert how == .stopped
         assert shown > 1 && shown != pid.to_u64()
-        assert awl.bytes.index_of(words, ". awl stops it on exit, like anything started in the sandbox; if it must keep running, report how to start it. Stop it with: kill -- -") != .None
+        assert bawl.bytes.index_of(words, ". bawl stops it on exit, like anything started in the sandbox; if it must keep running, report how to start it. Stop it with: kill -- -") != .None
         assert !r.is_err() && !k.is_err() && !w.is_err() && !t.is_err()
-        assert awl.bytes.index_of(more, awl.buf.format("; stop it with: kill {d}]", [.U(told)])) != .None
-        assert awl.bytes.index_of(n.items(), " (echo one; sleep 43.5) exited with code 143; output in ") != .None
-        assert awl.bytes.eql(ro.items(), "1\n")
+        assert bawl.bytes.index_of(more, bawl.buf.format("; stop it with: kill {d}]", [.U(told)])) != .None
+        assert bawl.bytes.index_of(n.items(), " (echo one; sleep 43.5) exited with code 143; output in ") != .None
+        assert bawl.bytes.eql(ro.items(), "1\n")
         assert a.sandbox.holder == 0 // kill_jobs ends the sandbox
     }
 }

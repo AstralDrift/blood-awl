@@ -1,126 +1,126 @@
-/// Tests of awl.dash (src/dash_draw.blood). The whole view's golden output: src/dash_golden_tests.blood.
-namespace awl.dash
+/// Tests of bawl.dash (src/dash_draw.blood). The whole view's golden output: src/dash_golden_tests.blood.
+namespace bawl.dash
 
 /// A made-up OpenAI key, in pieces.
-priv fn a_key() -> Vec<u8> { awl.bytes.concat(["sk-", "proj-", awl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) }
+priv fn a_key() -> Vec<u8> { bawl.bytes.concat(["sk-", "proj-", bawl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) }
 
-priv fn shown(b: awl.buf.Buf, cut: bool, growing: bool) -> Vec<u8> {
+priv fn shown(b: bawl.buf.Buf, cut: bool, growing: bool) -> Vec<u8> {
     let s = b.items().to_vec()
-    let sp = awl.tools.live_text(true, mut s, if cut { lost } else { 0 }, growing)
+    let sp = bawl.tools.live_text(true, mut s, if cut { lost } else { 0 }, growing)
     s[sp.a..sp.b].to_vec()
 }
 
 test "a job's output: no key, whole or cut, and a long progress bar keeps its last frame" {
     let secret = a_key()
-    let b = awl.buf.Buf.init(1 << 20)
-    b.add(awl.bytes.concat(["\x1b[1ma\x1b[0m ", secret, " b\n"]))
-    assert awl.bytes.eql(shown(b, false, false), "a [REDACTED] b\n")
+    let b = bawl.buf.Buf.init(1 << 20)
+    b.add(bawl.bytes.concat(["\x1b[1ma\x1b[0m ", secret, " b\n"]))
+    assert bawl.bytes.eql(shown(b, false, false), "a [REDACTED] b\n")
     b.reset()
-    b.add(awl.bytes.concat(["ready\ntoken ", secret[0..15]])) // being written: too short yet to look like a key
-    assert awl.bytes.eql(shown(b, false, true), "ready\ntoken ")
+    b.add(bawl.bytes.concat(["ready\ntoken ", secret[0..15]])) // being written: too short yet to look like a key
+    assert bawl.bytes.eql(shown(b, false, true), "ready\ntoken ")
     b.reset()
-    b.add(awl.bytes.concat(["ready\n-----BEGIN RSA ", "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"])) // its first line, too little to know it by
-    assert awl.bytes.eql(shown(b, false, true), "ready\n")
+    b.add(bawl.bytes.concat(["ready\n-----BEGIN RSA ", "PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"])) // its first line, too little to know it by
+    assert bawl.bytes.eql(shown(b, false, true), "ready\n")
     b.reset()
-    b.add(awl.bytes.concat([secret[20..], "\n"])) // its start is before what was read
+    b.add(bawl.bytes.concat([secret[20..], "\n"])) // its start is before what was read
     for i in 0..3000u64 { b.print("line {d}\n", [.U(i)]) }
     let s = shown(b, true, false)
-    assert awl.bytes.index_of(s, secret[20..]) == .None && awl.bytes.starts_with(s, "line ") && awl.bytes.ends_with(s, "\nline 2999\n")
+    assert bawl.bytes.index_of(s, secret[20..]) == .None && bawl.bytes.starts_with(s, "line ") && bawl.bytes.ends_with(s, "\nline 2999\n")
     b.reset()
     b.add(secret[20..])
     for i in 0..3000u64 { b.print("\rget {d}", [.U(i)]) }
-    assert awl.bytes.eql(shown(b, true, false), "get 2999")
+    assert bawl.bytes.eql(shown(b, true, false), "get 2999")
     b.reset()
     b.add(secret[20..]) // one long line without an end: nothing is safe to show
-    assert awl.bytes.eql(shown(b, true, false), "")
+    assert bawl.bytes.eql(shown(b, true, false), "")
 }
 
 test "Out.text makes control characters harmless" {
-    let b = awl.buf.Buf.init(4096)
+    let b = bawl.buf.Buf.init(4096)
     let o = Out {}
     o.text(mut b, b"a\x1b]52;c;x\x07b\xc2\x9bc", 40)
-    assert awl.bytes.index_of_scalar(b.items(), 0x1b) == .None
-    assert awl.bytes.index_of_scalar(b.items(), 0x07) == .None
-    assert awl.bytes.index_of(b.items(), b"\xc2\x9b") == .None
+    assert bawl.bytes.index_of_scalar(b.items(), 0x1b) == .None
+    assert bawl.bytes.index_of_scalar(b.items(), 0x07) == .None
+    assert bawl.bytes.index_of(b.items(), b"\xc2\x9b") == .None
     b.reset()
     o = Out {}
     o.text(mut b, "abcdefgh", 5)
-    assert awl.bytes.eql(b.items(), "abcd…")
+    assert bawl.bytes.eql(b.items(), "abcd…")
     assert o.col == 5
 }
 
 test "ages, durations and paths" { // the expected texts are golden outputs
-    let a = awl.app.App.new()
-    let o = awl.buf.Buf.init(1 << 16)
+    let a = bawl.app.App.new()
+    let o = bawl.buf.Buf.init(1 << 16)
     let secs: [i64; 9] = [-5, 0, 59, 60, 3599, 3600, 86399, 86400, 9223372036854775807]
     for s in secs { o.print("{s}|", [.S(ago(s))]) }
-    assert awl.bytes.eql(o.items(), "now|now|now|1m|59m|1h|23h|1d|106751991167300d|")
+    assert bawl.bytes.eql(o.items(), "now|now|now|1m|59m|1h|23h|1d|106751991167300d|")
     o.reset()
     let durs: [u32; 7] = [0, 59, 60, 3599, 3600, 3661, 4294967295]
     for s in durs { o.print("{s}|", [.S(dur(s))]) }
-    assert awl.bytes.eql(o.items(), "0s|59s|1m 0s|59m 59s|1h 0m|1h 1m|1193046h 28m|")
+    assert bawl.bytes.eql(o.items(), "0s|59s|1m 0s|59m 59s|1h 0m|1h 1m|1193046h 28m|")
     assert lossy(4294967295) == 4294967295 && lossy(4294967296) == 4294967295
     o.reset()
     let paths: Vec<Vec<u8>> = [b"/a/bc/def".to_vec(), std.bytes.of_str("/a/漢字/def/gh"), b"nothing-to-cut-at".to_vec(), Vec.new(), b"/x\xff\xff\xff/yy".to_vec()]
     let widths: [u64; 5] = [0, 1, 5, 8, 12]
     for p in paths { for w in widths { o.print("{s}|", [.S(tail_path(p, w))]) } }
-    assert awl.bytes.eql(o.items(), b"\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6/def|\xe2\x80\xa6/bc/def|/a/bc/def|\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6gh|\xe2\x80\xa6/gh|\xe2\x80\xa6/def/gh|\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6t-at|\xe2\x80\xa6-cut-at|\xe2\x80\xa6g-to-cut-at||||||\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6/yy|/x\xff\xff\xff/yy|/x\xff\xff\xff/yy|")
-    let long = awl.golden.rep("/abcdefghi", 500)
+    assert bawl.bytes.eql(o.items(), b"\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6/def|\xe2\x80\xa6/bc/def|/a/bc/def|\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6gh|\xe2\x80\xa6/gh|\xe2\x80\xa6/def/gh|\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6t-at|\xe2\x80\xa6-cut-at|\xe2\x80\xa6g-to-cut-at||||||\xe2\x80\xa6|\xe2\x80\xa6|\xe2\x80\xa6/yy|/x\xff\xff\xff/yy|/x\xff\xff\xff/yy|")
+    let long = bawl.golden.rep("/abcdefghi", 500)
     assert tail_path(long, 4500).len() == 4490 && tail_path(long, 4096).len() == 4093 && tail_path(long, 4090).len() == 4083
-    awl.sys.set_envp(mut a, ["HOME=/h/u"])
+    bawl.sys.set_envp(mut a, ["HOME=/h/u"])
     o.reset()
     for p in ["/h/u", "/h/u/p", "/h/uv", "/h", ""] { o.print("{s}|", [.S(home_short(a, p))]) }
-    assert awl.bytes.eql(o.items(), "~|~/p|~v|/h||")
-    assert home_short(a, awl.bytes.concat(["/h/u", awl.golden.rep("x", 4095)])).len() == 4096
-    assert home_short(a, awl.bytes.concat(["/h/u", awl.golden.rep("x", 4096)])).len() == 4100
-    awl.sys.set_envp(mut a, ["HOME=/"])
-    assert awl.bytes.eql(home_short(a, "/x"), "/x")
+    assert bawl.bytes.eql(o.items(), "~|~/p|~v|/h||")
+    assert home_short(a, bawl.bytes.concat(["/h/u", bawl.golden.rep("x", 4095)])).len() == 4096
+    assert home_short(a, bawl.bytes.concat(["/h/u", bawl.golden.rep("x", 4096)])).len() == 4100
+    bawl.sys.set_envp(mut a, ["HOME=/"])
+    assert bawl.bytes.eql(home_short(a, "/x"), "/x")
     a.sys.envp = []
-    assert awl.bytes.eql(home_short(a, "/x"), "/x")
-    assert awl.bytes.eql(cut_cols("abc", 0), "") && awl.bytes.eql(cut_cols("漢字", 1), "漢")
+    assert bawl.bytes.eql(home_short(a, "/x"), "/x")
+    assert bawl.bytes.eql(cut_cols("abc", 0), "") && bawl.bytes.eql(cut_cols("漢字", 1), "漢")
 }
 
 test "a link, a pipe or a folder in the place of a job's log is not read" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let a = awl.app.App.new()
-        let p = awl.testing.join(d, "log")
-        let j = awl.tools.JobView { id: 1, cmd: b"make".to_vec(), log: p.clone(), t0: 0, end: 5, code: 0, stopped: false, held: false }
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
+        let p = bawl.testing.join(d, "log")
+        let j = bawl.tools.JobView { id: 1, cmd: b"make".to_vec(), log: p.clone(), t0: 0, end: 5, code: 0, stopped: false, held: false }
         a.dash.jobs = [j.clone()]
-        awl.testing.write_file(awl.testing.join(d, "real"), "one\n\x1b[31mtwo\x1b[0m\n")
-        assert awl.os.L.symlinkat(awl.sys.zs(awl.testing.join(d, "real")), awl.os.AT_FDCWD, awl.sys.zs(p)) == 0
+        bawl.testing.write_file(bawl.testing.join(d, "real"), "one\n\x1b[31mtwo\x1b[0m\n")
+        assert bawl.os.L.symlinkat(bawl.sys.zs(bawl.testing.join(d, "real")), bawl.os.AT_FDCWD, bawl.sys.zs(p)) == 0
         load_tail(mut a, 0)
         assert a.dash.tail.len() == 0 && a.dash.tail_key[0] == 1 && a.dash.tail_key[1] > 0 && a.dash.tail_key[3] == 1
-        assert awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0) == 0
-        assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(p), 448) == 0
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0) == 0
+        assert bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 448) == 0
         load_tail(mut a, 0)
         assert a.dash.tail.len() == 0
-        assert awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), awl.os.AT_REMOVEDIR) == 0
-        let argv = awl.sys.Args.of(["mkfifo"])
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), bawl.os.AT_REMOVEDIR) == 0
+        let argv = bawl.sys.Args.of(["mkfifo"])
         argv.add(p)
-        let pid = awl.os.L.fork()
+        let pid = bawl.os.L.fork()
         if pid == 0 {
-            let _ = awl.sys.execve("/usr/bin/mkfifo", argv, awl.sys.Args.new())
-            awl.os.L.exit_now(127)
+            let _ = bawl.sys.execve("/usr/bin/mkfifo", argv, bawl.sys.Args.new())
+            bawl.os.L.exit_now(127)
         }
-        assert awl.sys.wait_pid(pid) == 0
+        assert bawl.sys.wait_pid(pid) == 0
         load_tail(mut a, 0) // and does not wait for a writer
         assert a.dash.tail.len() == 0
-        assert awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0) == 0
-        awl.testing.write_file(p, "one\n\x1b[31mtwo\x1b[0m\n")
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0) == 0
+        bawl.testing.write_file(p, "one\n\x1b[31mtwo\x1b[0m\n")
         load_tail(mut a, 0)
-        assert awl.bytes.eql(a.dash.tail.items(), "one\ntwo\n")
+        assert bawl.bytes.eql(a.dash.tail.items(), "one\ntwo\n")
         load_tail(mut a, 0) // the same: not read again
-        assert awl.bytes.eql(a.dash.tail.items(), "one\ntwo\n")
+        assert bawl.bytes.eql(a.dash.tail.items(), "one\ntwo\n")
     }
 }
 
 test "tones: which colours are the same text" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     a.ui.color = true
     assert same_tone(a, .muted, .muted) && !same_tone(a, .accent, .muted) && !same_tone(a, .accent, .yellow)
-    assert awl.bytes.eql(tone_sgr(a, .bold), "\x1b[1m") && awl.bytes.eql(tone_sgr(a, .plain), "\x1b[0m")
+    assert bawl.bytes.eql(tone_sgr(a, .bold), "\x1b[1m") && bawl.bytes.eql(tone_sgr(a, .plain), "\x1b[0m")
     a.ui.no_color = true
     assert same_tone(a, .accent, .yellow) && !same_tone(a, .accent, .muted)
     a.ui.color = false

@@ -1,7 +1,7 @@
-/// awl.redact: credentials in tool output (issue 43). One pass over the bytes
+/// bawl.redact: credentials in tool output (issue 43). One pass over the bytes
 /// already in the buffer replaces high-confidence credential shapes with a marker, in place, before
-/// they reach the model, the session file or its view. On every endpoint: a localhost AWL_URL can
-/// be a proxy to a cloud model, and session files stay on disk. AWL_REDACT=off sends tool output as is.
+/// they reach the model, the session file or its view. On every endpoint: a localhost BAWL_URL can
+/// be a proxy to a cloud model, and session files stay on disk. BAWL_REDACT=off sends tool output as is.
 /// Shapes: PEM private key blocks, AWS access key ids and secret keys, GitHub tokens, sk- API keys
 /// (OpenAI, Anthropic, OpenRouter), Stripe and Google API keys, Slack tokens, JWTs, GitLab, Hugging
 /// Face and npm tokens. Each must start a word, so "task-…" or a base64 blob never match. An AWS
@@ -10,7 +10,7 @@
 /// the console hands out).
 /// Shapes are matched on the text as a terminal shows it: `skip` steps over color codes, and every
 /// matcher reads through it (`lit`, `run`). A code inside a key goes with the key.
-namespace awl.redact
+namespace bawl.redact
 
 pub const marker: str = "[REDACTED]"
 
@@ -57,8 +57,8 @@ pub fn scan_part(mut b: [u8], part: Part) -> Result {
     pass(true, mut b, part)
 }
 /// Scan `b` and cut it to the result, when `on` (`on` is
-/// `a.redact.on`, read by the caller: `awl.redact.scan_buf(mut a.agent.out, on)` after `let on = a.redact.on`).
-pub fn scan_buf(mut b: awl.buf.Buf, on: bool) {
+/// `a.redact.on`, read by the caller: `bawl.redact.scan_buf(mut a.agent.out, on)` after `let on = a.redact.on`).
+pub fn scan_buf(mut b: bawl.buf.Buf, on: bool) {
     if !on { return }
     let all = b.items_mut()
     let r = scan(mut all)
@@ -68,13 +68,13 @@ pub fn scan_buf(mut b: awl.buf.Buf, on: bool) {
 priv fn pass(live: bool, mut b: [u8], part: Part) -> Result {
     let r = Result { len: 0 }
     let none: u64 = std.u64.MAX
-    let whole = awl.bytes.trim_right(b, "\r").len() // the first half of a line end
+    let whole = bawl.bytes.trim_right(b, "\r").len() // the first half of a line end
     let word_at = if part.open { held(b[0..whole], key_byte).at } else { none } // the word being written: a match in it may grow
     let stop = if part.open { held(b[0..whole], b64pad).at } else { none } // may be a secret key, or a private key's line
     // the line being written may be drawn over (\r): the text may go on from its start too
     let line: u64 = if !live {
         0
-    } else if awl.bytes.last_index_of_scalar(b, '\n') is .Some(x) {
+    } else if bawl.bytes.last_index_of_scalar(b, '\n') is .Some(x) {
         x + 1
     } else {
         0
@@ -101,7 +101,7 @@ priv fn pass(live: bool, mut b: [u8], part: Part) -> Result {
         if esc(c) {
             let n = skip(b, i) - i
             if n > 0 { // color codes: a word starts after them
-                awl.bytes.copy_within(mut b, w, i, n)
+                bawl.bytes.copy_within(mut b, w, i, n)
                 w += n
                 i += n
                 p1 = ' '
@@ -110,7 +110,7 @@ priv fn pass(live: bool, mut b: [u8], part: Part) -> Result {
             }
             after = i + code_len(b[i..])
         }
-        if c == '-' || i < near || (live && i < maybe) || awl.bytes.is_alphabetic(c) {
+        if c == '-' || i < near || (live && i < maybe) || bawl.bytes.is_alphabetic(c) {
             let start = i == after || starts_after(p2, p1)
             let inside = p1 == '/' || p1 == '+' || p1 == '=' // in a longer base64 run or a path: no secret key starts here
             if live && i < maybe && start && !inside {
@@ -139,9 +139,9 @@ priv fn pass(live: bool, mut b: [u8], part: Part) -> Result {
                         shows = .Some(w)
                     }
                 }
-                awl.bytes.copy_within(mut b, w, i, m.keep) // the name before a secret key
+                bawl.bytes.copy_within(mut b, w, i, m.keep) // the name before a secret key
                 w += m.keep
-                awl.bytes.copy(mut b[w..w + marker.len()], marker)
+                bawl.bytes.copy(mut b[w..w + marker.len()], marker)
                 w += marker.len()
                 i = m.end
                 r.hits += 1
@@ -243,7 +243,7 @@ priv fn tok_run(s: [u8], from: u64, max: u64, cl: u8) -> Run {
     } else if cl == C_WORD {
         run(s, from, max, word)
     } else {
-        run(s, from, max, awl.bytes.is_alphanumeric)
+        run(s, from, max, bawl.bytes.is_alphanumeric)
     }
 }
 
@@ -281,7 +281,7 @@ priv fn match_(b: [u8], i: u64, near: bool, mut dead: [u64]) -> Option<Match> {
         }
     }
     // any word: MY_AWS_SECRET_ACCESS_KEY=
-    if awl.bytes.is_alphabetic(b[i]) && i >= dead[DEAD_NAMED] {
+    if bawl.bytes.is_alphabetic(b[i]) && i >= dead[DEAD_NAMED] {
         let d = dead[DEAD_NAMED]
         let got = aws_named(b, i, mut d)
         dead[DEAD_NAMED] = d
@@ -295,13 +295,13 @@ priv fn starts_after(p2: u8, p1: u8) -> bool {
     !word(p1) || (p2 == '\\' && (p1 == 'n' || p1 == 't' || p1 == 'r'))
 }
 priv fn word(c: u8) -> bool {
-    awl.bytes.is_alphanumeric(c) || c == '_'
+    bawl.bytes.is_alphanumeric(c) || c == '_'
 }
 priv fn b64url(c: u8) -> bool {
     word(c) || c == '-'
 }
 priv fn b64(c: u8) -> bool {
-    awl.bytes.is_alphanumeric(c) || c == '+' || c == '/'
+    bawl.bytes.is_alphanumeric(c) || c == '+' || c == '/'
 }
 /// A byte a key can hold: a cut through a run of these may have cut a key in two.
 pub fn key_byte(c: u8) -> bool {
@@ -314,17 +314,17 @@ priv fn esc(c: u8) -> bool {
     c == 0x1b || c == '\\' || c == '^'
 }
 priv fn param(c: u8) -> bool {
-    awl.bytes.is_digit(c) || c == ';' || c == ':' || c == '?'
+    bawl.bytes.is_digit(c) || c == ';' || c == ':' || c == '?'
 }
 /// The bytes of the color code `s` starts with (ESC [ 32 m; ESC ( B, which `tput sgr0` prints before one); 0: none.
 priv fn code_len(s: [u8]) -> u64 {
     for e in escs {
-        if awl.bytes.starts_with(s, e) {
-            if awl.bytes.starts_with(s[e.len()..], "(B") { return e.len() + 2 }
+        if bawl.bytes.starts_with(s, e) {
+            if bawl.bytes.starts_with(s[e.len()..], "(B") { return e.len() + 2 }
             if s.len() == e.len() || s[e.len()] != '[' { continue }
             let n = e.len() + 1
             while n < s.len() && param(s[n]) { n += 1 }
-            return if n < s.len() && awl.bytes.is_alphabetic(s[n]) { n + 1 } else { 0 }
+            return if n < s.len() && bawl.bytes.is_alphabetic(s[n]) { n + 1 } else { 0 }
         }
     }
     0
@@ -334,8 +334,8 @@ priv fn code_cut(s: [u8]) -> bool {
     if s.len() > 0 && !esc(s[0]) { return false }
     for e in escs {
         if s.len() <= e.len() {
-            if awl.bytes.starts_with(e, s) { return true }
-        } else if awl.bytes.starts_with(s, e) {
+            if bawl.bytes.starts_with(e, s) { return true }
+        } else if bawl.bytes.starts_with(s, e) {
             if s[e.len()] == '(' && s.len() == e.len() + 1 { return true }
             if s[e.len()] == '[' {
                 for k in e.len() + 1..s.len() {
@@ -401,7 +401,7 @@ priv fn run(s: [u8], from: u64, max: u64, ok: fn(u8) -> bool) -> Run {
         r.next = skip(s, r.end)
         if r.next == s.len() || !ok(s[r.next]) { break }
         if (r.next > r.end || s[r.next] == '-') && head(s, r.next) is .Some(_) { break } // another key, in a color of its own; BEGIN also without
-        r.digit = r.digit || awl.bytes.is_digit(s[r.next])
+        r.digit = r.digit || bawl.bytes.is_digit(s[r.next])
         r.end = r.next + 1
         r.n += 1
     }
@@ -467,9 +467,9 @@ pub fn lead(on: bool, s: [u8]) -> u64 {
 }
 /// The bytes at the start of `s` that are the rest of a color code cut in two ("[32m", "001b[1;32m", ";32m").
 priv fn code_rest(s: [u8]) -> u64 {
-    if awl.bytes.starts_with(s, "(B") { return 2 }
+    if bawl.bytes.starts_with(s, "(B") { return 2 }
     let i: u64 = 0
-    while i < std.num.min(s.len(), 5) && awl.bytes.is_alphanumeric(s[i]) { i += 1 }
+    while i < std.num.min(s.len(), 5) && bawl.bytes.is_alphanumeric(s[i]) { i += 1 }
     while i < std.num.min(s.len(), 7) && s[i] == '[' { i += 1 }
     if i == 0 || s[i - 1] != '[' { i = 0 }
     while i < s.len() && param(s[i]) { i += 1 }
@@ -569,7 +569,7 @@ pub struct Stub {
 pub fn stub(on: bool, s: [u8], at: u64) -> Option<Stub> {
     if !on { return .None }
     // a BEGIN after `at` in its line counts: what the line has before it is needed
-    let i = last_head(s, awl.bytes.index_of_scalar_pos(s[0..std.num.min(s.len(), at + 256)], at, '\n') ?? at) ?? return .None
+    let i = last_head(s, bawl.bytes.index_of_scalar_pos(s[0..std.num.min(s.len(), at + 256)], at, '\n') ?? at) ?? return .None
     let end = if opens(s, i, s[0..i], 0) {
         s.len()
     } else {
@@ -581,8 +581,8 @@ pub fn stub(on: bool, s: [u8], at: u64) -> Option<Stub> {
     let start = i - p.len()
     let ph = pem_head(s, i) ?? return .None
     if at < ph + 256 && at <= start + stub_max { return .Some(Stub { line: [], from: start }) }
-    let br = awl.bytes.index_of_scalar_pos(s, at, '\n') ?? s.len()
-    let from = std.num.min(br, awl.bytes.index_of_pos(s, at, "\\n") ?? br)
+    let br = bawl.bytes.index_of_scalar_pos(s, at, '\n') ?? s.len()
+    let from = std.num.min(br, bawl.bytes.index_of_pos(s, at, "\\n") ?? br)
     if from >= end { return .Some(Stub { line: [], from }) } // nothing of the key is left; a stub would take what follows for it
     let plain = pem_text(s, ph).next > at // else a color code stops that walk at the stub too
     let line: Vec<u8> = p.to_vec()
@@ -622,7 +622,7 @@ priv fn pem_body(s: [u8], from: u64, p: [u8]) -> Body {
         let c = s[j]
         let br: u64 = if c == '\n' {
             1
-        } else if awl.bytes.starts_with(s[j..], "\\n") {
+        } else if bawl.bytes.starts_with(s[j..], "\\n") {
             2
         } else {
             0
@@ -637,7 +637,7 @@ priv fn pem_body(s: [u8], from: u64, p: [u8]) -> Body {
         } else if b64pad(c) {
             if color {
                 if head(s, j) is .Some(h) {
-                    if awl.bytes.index_of_any(heads[h], "-_") is .Some(_) { break } // another key, in a color of its own; AKIA or eyJ is in base64 by chance
+                    if bawl.bytes.index_of_any(heads[h], "-_") is .Some(_) { break } // another key, in a color of its own; AKIA or eyJ is in base64 by chance
                 }
             }
             n += 1
@@ -677,23 +677,23 @@ priv fn b64pad(c: u8) -> bool {
 /// What the line that `s` ends in has so far (its last 256 bytes): "     1\t" (cat -n), "key.pem:1:" (grep -n), "+".
 priv fn line_start(s: [u8]) -> [u8] {
     let p = s[s.len().saturating_sub(256)..]
-    let a: u64 = if awl.bytes.last_index_of_scalar(p, '\n') is .Some(i) { i + 1 } else { 0 }
-    let b: u64 = if awl.bytes.last_index_of(p, "\\n") is .Some(i) { i + 2 } else { 0 } // JSON text
+    let a: u64 = if bawl.bytes.last_index_of_scalar(p, '\n') is .Some(i) { i + 1 } else { 0 }
+    let b: u64 = if bawl.bytes.last_index_of(p, "\\n") is .Some(i) { i + 2 } else { 0 } // JSON text
     p[std.num.max(a, b)..]
 }
 /// Where the text of the line at `i` starts, after what it has like `p`, or like `p` after its last quote (JSON text).
 priv fn line_text(s: [u8], i: u64, p: [u8]) -> u64 {
     let j = like(s, i, p)
-    if awl.bytes.last_index_of_scalar(p, '"') is .Some(q) { std.num.max(j, like(s, i, p[q + 1..])) } else { j }
+    if bawl.bytes.last_index_of_scalar(p, '"') is .Some(q) { std.num.max(j, like(s, i, p[q + 1..])) } else { j }
 }
 /// Past what `s` at `i` has in common with `p`: any number is like any other, blanks and marks count for nothing.
 priv fn like(s: [u8], i: u64, p: [u8]) -> u64 {
     let j = marks(s, i)
     let k = marks(p, 0)
     while j < s.len() && k < p.len() {
-        if awl.bytes.is_digit(s[j]) && awl.bytes.is_digit(p[k]) {
-            while j < s.len() && awl.bytes.is_digit(s[j]) { j += 1 }
-            while k < p.len() && awl.bytes.is_digit(p[k]) { k += 1 }
+        if bawl.bytes.is_digit(s[j]) && bawl.bytes.is_digit(p[k]) {
+            while j < s.len() && bawl.bytes.is_digit(s[j]) { j += 1 }
+            while k < p.len() && bawl.bytes.is_digit(p[k]) { k += 1 }
         } else if s[j] == p[k] {
             j += 1
             k += 1
@@ -718,7 +718,7 @@ priv fn marks(s: [u8], i: u64) -> u64 {
             if lit(s, j, "-----END ") is .Some(_) || lit(s, j, "-----BEGIN ") is .Some(_) { return j }
             j += 1
         } else if c == '\\' {
-            if awl.bytes.starts_with(s[j..], "\\t") { j += 2 } else { return j }
+            if bawl.bytes.starts_with(s[j..], "\\t") { j += 2 } else { return j }
         } else {
             return j
         }
@@ -729,15 +729,15 @@ priv fn marks(s: [u8], i: u64) -> u64 {
 /// each ends with 48 or more bytes of base64, the last one with any number. None: no such line.
 priv fn pem_lines(s: [u8]) -> Option<u64> {
     let near = s.len().saturating_sub(256) // the END line's start
-    let nl = awl.bytes.last_index_of_scalar(s[near..], '\n') ?? return .None
+    let nl = bawl.bytes.last_index_of_scalar(s[near..], '\n') ?? return .None
     pem_up(s, near + nl)
 }
 /// The start of the lines that an END line still to come would take along, whatever the last line of `s`, which
 /// is not whole, turns into; s.len: none.
 priv fn end_from(s: [u8]) -> u64 {
-    let nl = awl.bytes.last_index_of_scalar(s, '\n') ?? return s.len()
+    let nl = bawl.bytes.last_index_of_scalar(s, '\n') ?? return s.len()
     let at = pem_up(s, nl) ?? return s.len()
-    if awl.bytes.last_index_of_scalar(s[0..at], '\n') is .Some(i) { i + 1 } else { 0 }
+    if bawl.bytes.last_index_of_scalar(s[0..at], '\n') is .Some(i) { i + 1 } else { 0 }
 }
 /// `pem_lines` for the lines up to the line end at `end`.
 priv fn pem_up(s: [u8], end: u64) -> Option<u64> {
@@ -745,8 +745,8 @@ priv fn pem_up(s: [u8], end: u64) -> Option<u64> {
     let at: Option<u64> = .None
     let short: Option<u64> = .None // the last line, when it is short: it counts with one before it
     loop {
-        let b: u64 = if awl.bytes.last_index_of_scalar(s[0..e], '\n') is .Some(i) { i + 1 } else { 0 }
-        let h = held(awl.bytes.trim_right(s[b..e], "\r"), b64pad)
+        let b: u64 = if bawl.bytes.last_index_of_scalar(s[0..e], '\n') is .Some(i) { i + 1 } else { 0 }
+        let h = held(bawl.bytes.trim_right(s[b..e], "\r"), b64pad)
         if h.n >= 48 {
             at = .Some(b + h.at)
         } else if at is .None && short is .None && h.n > 0 {
@@ -784,7 +784,7 @@ pub fn Keys.cut(mut k: Keys, on: bool, lo: u64, hi: u64) -> bool {
 }
 priv fn Keys.find(mut k: Keys) {
     let i = k.end
-    while awl.bytes.index_of_scalar_pos(k.s, i, '-') is .Some(at) {
+    while bawl.bytes.index_of_scalar_pos(k.s, i, '-') is .Some(at) {
         if pem(k.s, at, k.s[k.end..at]) is .Some(m) {
             k.start = at - m.back
             k.end = m.end
@@ -879,7 +879,7 @@ priv fn aws_id(s: [u8], i: u64) -> Option<u64> {
     if r.n == 16 && (r.end == s.len() || !word(s[r.end])) { .Some(r.end) } else { .None }
 }
 priv fn upper_or_digit(c: u8) -> bool {
-    awl.bytes.is_upper(c) || awl.bytes.is_digit(c)
+    bawl.bytes.is_upper(c) || bawl.bytes.is_digit(c)
 }
 
 /// An AWS secret access key: 40 bytes of base64 with upper and lower case (a hex digest has one),
@@ -894,8 +894,8 @@ priv fn aws_secret(s: [u8], i: u64) -> Option<u64> {
     let j = i
     while j < r.end {
         j = skip(s, j)
-        up = up || awl.bytes.is_upper(s[j])
-        low = low || awl.bytes.is_lower(s[j])
+        up = up || bawl.bytes.is_upper(s[j])
+        low = low || bawl.bytes.is_lower(s[j])
         j += 1
     }
     if up && low { .Some(r.end) } else { .None }
@@ -913,7 +913,7 @@ priv fn aws_named(s: [u8], i: u64, mut dead: u64) -> Option<Match> {
     while v < s.len() {
         let code = code_len(s[v..])
         if code == 0 {
-            if n == 8 || awl.bytes.index_of_scalar(" \t\"'\\:=", s[v]) is .None { break }
+            if n == 8 || bawl.bytes.index_of_scalar(" \t\"'\\:=", s[v]) is .None { break }
             set = set || s[v] == '=' || s[v] == ':'
             n += 1
         }
@@ -933,11 +933,11 @@ priv fn secret_name(s: [u8]) -> bool {
         j = skip(s, j)
         if s[j] != '_' {
             for k in 0..14 { last[k] = last[k + 1] }
-            last[14] = awl.bytes.to_lower(s[j])
+            last[14] = bawl.bytes.to_lower(s[j])
         }
         j += 1
     }
-    awl.bytes.eql(last, want)
+    bawl.bytes.eql(last, want)
 }
 
 /// eyJ….eyJ….… : header and payload are base64url JSON objects, then a signature.

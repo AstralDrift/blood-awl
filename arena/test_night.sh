@@ -104,7 +104,7 @@ exit 0
 EOF
 chmod +x "$A/tb.sh"
 export W HOME=$H PATH=$B:$PATH LOCAL_AI=$LAI
-unset AWL_CTX_MODE TB_UPSTREAM TB_REASONING ROUNDS HARNESSES MODELS TASKS STALL_MIN
+unset BAWL_CTX_MODE TB_UPSTREAM TB_REASONING ROUNDS HARNESSES MODELS TASKS STALL_MIN
 reset() {
   rm -rf "$W/sc" "$W/n" "$W/tb" "$W/lai" "$W/killed" "$W/sleeps" "$W/curls" "$JOBS" "$PROXY" "$DEPLOY"
   mkdir -p "$W/sc" "$JOBS" "$PROXY" "$DEPLOY"
@@ -115,18 +115,18 @@ night() { (cd "$A" && TASKS="t1 t2" "$@" ./overnight.sh) >"$W/out" 2>&1; }
 
 # --- overnight.sh: rotation
 reset
-night env ROUNDS=3 HARNESSES="awl" MODELS=foo
-check "1 harness: once per round" same "$(order)" "awl awl awl "
+night env ROUNDS=3 HARNESSES="bawl" MODELS=foo
+check "1 harness: once per round" same "$(order)" "bawl bawl bawl "
 reset
-night env ROUNDS=3 HARNESSES="awl pi" MODELS=foo
-check "2 harnesses: the order alternates" same "$(order)" "awl pi pi awl awl pi "
+night env ROUNDS=3 HARNESSES="bawl pi" MODELS=foo
+check "2 harnesses: the order alternates" same "$(order)" "bawl pi pi bawl bawl pi "
 reset
-night env ROUNDS=4 HARNESSES="awl pi opencode" MODELS=foo
+night env ROUNDS=4 HARNESSES="bawl pi opencode" MODELS=foo
 check "3 harnesses: the order rotates by one, each once per round" same "$(order)" \
-  "awl pi opencode pi opencode awl opencode awl pi awl pi opencode "
+  "bawl pi opencode pi opencode bawl opencode bawl pi bawl pi opencode "
 check "tb.sh gets the recipe as tag, one window, the local upstream, the tasks and one attempt" \
-  grep -qx 'tb awl tag=foo ctx=131072 up=local reasoning=xhigh args=-i t1 -i t2 -k 1' "$W/tb"
-check "every job of the night is in the report" same "$(grep -c '^\(awl\|pi\|opencode\)-foo-1212-' "$W/out")" 12
+  grep -qx 'tb bawl tag=foo ctx=131072 up=local reasoning=xhigh args=-i t1 -i t2 -k 1' "$W/tb"
+check "every job of the night is in the report" same "$(grep -c '^\(bawl\|pi\|opencode\)-foo-1212-' "$W/out")" 12
 check "the report pools each harness's rounds" grep -Eq '^opencode-foo +4 jobs +8/8 pass' "$W/out"
 check "the model was started and stopped once per arm" same "$(grep -c '^lai run foo' "$W/lai") $(grep -c '^lai stop foo' "$W/lai") $(ls -A "$DEPLOY" | wc -l)" "12 12 0"
 
@@ -134,22 +134,22 @@ check "the model was started and stopped once per arm" same "$(grep -c '^lai run
 reset
 echo noscore >"$W/sc/pi-foo"
 echo noreply >"$W/sc/opencode-foo"
-echo fail >"$W/sc/awl-foo-bar"
-mkdir -p "$JOBS/awl-foo-bar-1211-000001/t1__a" "$JOBS/awl-fresh-foo-1211-000002"
-echo '{"verifier_result": {"rewards": {"reward": 1.0}}}' >"$JOBS/awl-foo-bar-1211-000001/t1__a/result.json"
-night env ROUNDS=2 HARNESSES="awl pi opencode" MODELS="foo foo-bar"
+echo fail >"$W/sc/bawl-foo-bar"
+mkdir -p "$JOBS/bawl-foo-bar-1211-000001/t1__a" "$JOBS/bawl-fresh-foo-1211-000002"
+echo '{"verifier_result": {"rewards": {"reward": 1.0}}}' >"$JOBS/bawl-foo-bar-1211-000001/t1__a/result.json"
+night env ROUNDS=2 HARNESSES="bawl pi opencode" MODELS="foo foo-bar"
 check "an arm with no scored trial, no model reply or no job runs once; the others run every round" same \
   "$(sed -E 's/^tb ([^ ]+) tag=([^ ]+) .*/\1-\2/' "$W/tb" | sort | uniq -c | tr -s ' \n' ' ')" \
-  " 2 awl-foo 1 awl-foo-bar 1 opencode-foo 2 opencode-foo-bar 1 pi-foo 2 pi-foo-bar "
+  " 2 bawl-foo 1 bawl-foo-bar 1 opencode-foo 2 opencode-foo-bar 1 pi-foo 2 pi-foo-bar "
 check "dead arms are named" same "$(grep -c '^DEAD' "$W/out") $(grep '^DEAD' "$W/out" | sed -E 's/^DEAD [^:]+:[0-9]+:[0-9]+: ([^ ]+) on ([^ ]+) .*/\1-\2/' | sort | tr '\n' ' ')" \
-  "3 awl-foo-bar opencode-foo pi-foo "
+  "3 bawl-foo-bar opencode-foo pi-foo "
 check "an older job of a longer recipe or harness name is not taken for this run's" \
   bash -c '! grep -q "1211-00000" "$W/out"'
 
 # --- overnight.sh: a model that did not start is skipped, not dropped
 reset
 echo refuse >"$W/sc/lai"
-night env ROUNDS=2 HARNESSES="awl pi" MODELS=foo
+night env ROUNDS=2 HARNESSES="bawl pi" MODELS=foo
 check "model refused to start: 4 skips, nothing dropped, no harness run" same \
   "$(cnt '^SKIP' "$W/out") $(cnt '^DEAD' "$W/out") $(lines "$W/tb")" "4 0 0"
 check "a refused start is not polled for and nothing is stopped" same \
@@ -157,8 +157,8 @@ check "a refused start is not polled for and nothing is stopped" same \
 
 # --- overnight.sh: preflight
 reset
-night env AWL_CTX_MODE=fresh HARNESSES=awl MODELS=foo
-check "AWL_CTX_MODE set: refused before anything starts" same "$(cnt 'AWL_CTX_MODE is set' "$W/out") $(lines "$W/lai")" "1 0"
+night env BAWL_CTX_MODE=fresh HARNESSES=bawl MODELS=foo
+check "BAWL_CTX_MODE set: refused before anything starts" same "$(cnt 'BAWL_CTX_MODE is set' "$W/out") $(lines "$W/lai")" "1 0"
 
 # --- overnight.sh: the watchdog
 reset
@@ -166,18 +166,18 @@ echo hang >"$W/sc/pi-foo"
 cat >"$W/sc/procs" <<'EOF'
 bash -c while pgrep -f 'bin/harbor run' >/dev/null; do sleep 5; done
 /x/bin/python /x/bin/harbor run -p /t -o /j --job-name pi-foo-bar-1212-999999 -n 2 -y
-/x/bin/python /x/bin/harbor run -p /t -o /j --job-name awl-pi-foo-1212-999998 -n 2 -y
+/x/bin/python /x/bin/harbor run -p /t -o /j --job-name bawl-pi-foo-1212-999998 -n 2 -y
 /x/bin/python /x/bin/harbor run -p /t -o /j --job-name pi-or-1212-999997 -n 2 -y
 EOF
-night env ROUNDS=1 HARNESSES="awl pi" MODELS=foo STALL_MIN=0
+night env ROUNDS=1 HARNESSES="bawl pi" MODELS=foo STALL_MIN=0
 check "a stalled run is interrupted: only the harbor of that arm's job" same \
   "$(sed -E 's/.*--job-name ([^ ]+) .*/\1/' "$W/killed" 2>/dev/null | tr '\n' ' ')" "pi-foo-1212-000002 "
 check "other harbor runs and shells that mention harbor are left alone" same "$(wc -l <"$W/procs")" 4
 check "the stall is reported, the interrupted job still counts" same \
   "$(grep -c '^STALL .* pi-foo quiet' "$W/out") $(grep -c 'pi-foo-1212-000002: 2/2' "$W/out")" "1 1"
 reset
-echo hang >"$W/sc/awl-foo"
-(cd "$A" && TASKS="t1 t2" ROUNDS=1 HARNESSES=awl MODELS=foo STALL_MIN=999 exec ./overnight.sh >"$W/out" 2>&1) &
+echo hang >"$W/sc/bawl-foo"
+(cd "$A" && TASKS="t1 t2" ROUNDS=1 HARNESSES=bawl MODELS=foo STALL_MIN=999 exec ./overnight.sh >"$W/out" 2>&1) &
 on=$!
 for _ in $(seq 100); do grep -q 'harbor run' "$W/procs" && break; /usr/bin/sleep 0.05; done
 /usr/bin/sleep 0.5
@@ -193,16 +193,16 @@ for _ in $(seq 100); do [ -z "$(ls -A "$DEPLOY")" ] && break; /usr/bin/sleep 0.0
 check "the orphaned sweep still stops its model" same "$(ls -A "$DEPLOY" | wc -l)" 0
 
 # --- sweep.sh: exit status and the model on every way out
-sweep() { (cd "$A" && "$@" ./sweep.sh tb "awl pi" foo) >"$W/out" 2>&1; }
+sweep() { (cd "$A" && "$@" ./sweep.sh tb "bawl pi" foo) >"$W/out" 2>&1; }
 reset
 sweep env TB_ONLY="t1 t2" TB_UPSTREAM=openrouter
 check "sweep: all harnesses ran: exit 0, model stopped, cloud upstream overridden" same \
   "$? $(ls -A "$DEPLOY" | wc -l) $(grep -c 'up=local' "$W/tb")" "0 0 2"
 reset
-echo fail >"$W/sc/awl-foo"
+echo fail >"$W/sc/bawl-foo"
 sweep env TB_ONLY="t1"
 check "sweep: one harness fails: exit 1, the next harness still runs, model stopped" same \
-  "$? $(order)$(ls -A "$DEPLOY" | wc -l)" "1 awl pi 0"
+  "$? $(order)$(ls -A "$DEPLOY" | wc -l)" "1 bawl pi 0"
 reset
 mkdir -p "$DEPLOY/other"
 sweep env
@@ -219,14 +219,14 @@ sweep env TB_ONLY=t1
 check "sweep: stop fails: exit 3 and it says so" same "$? $(grep -c 'could not stop foo' "$W/out")" "3 1"
 for sig in INT TERM; do
   reset
-  echo slow >"$W/sc/awl-foo"
+  echo slow >"$W/sc/bawl-foo"
   # env --default-signal: a background job of a script starts with INT ignored, which a trap cannot undo
-  (cd "$A" && TB_ONLY=t1 exec env --default-signal=INT ./sweep.sh tb "awl pi" foo >"$W/out" 2>&1) &
+  (cd "$A" && TB_ONLY=t1 exec env --default-signal=INT ./sweep.sh tb "bawl pi" foo >"$W/out" 2>&1) &
   for _ in $(seq 100); do [ -s "$W/tb" ] && break; /usr/bin/sleep 0.05; done
   kill -$sig $!
   wait $!
   check "sweep: $sig during a run: non-zero exit, no further harness, model stopped" same \
-    "$(($? > 128)) $(order)$(ls -A "$DEPLOY" | wc -l)" "1 awl 0"
+    "$(($? > 128)) $(order)$(ls -A "$DEPLOY" | wc -l)" "1 bawl 0"
 done
 
 echo "test_night: $([ $fails = 0 ] && echo 'all ok' || echo "$fails failed")"

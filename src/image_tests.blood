@@ -1,6 +1,6 @@
-/// Tests of awl.image. Expected bytes are pinned ("golden") outputs: a change to one must be
+/// Tests of bawl.image. Expected bytes are pinned ("golden") outputs: a change to one must be
 /// explained by an intended change of behaviour.
-namespace awl.image
+namespace bawl.image
 
 test "mimeOf: the four types by their first bytes" {
     assert mime_of(b"\x89PNG\r\n\x1a\nrest") == .Some("image/png")
@@ -11,12 +11,12 @@ test "mimeOf: the four types by their first bytes" {
 }
 
 test "writeParts: images whose marker is in the text, as data URLs; the rest dropped" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     assert add(mut a, b"\x89PNG\r\n\x1a\nA")? == 1
     assert add(mut a, "GIF89a")? == 2
     let r = try add(mut a, "text")
-    assert r == .Err(awl.err.Err { e: .NotImage })
-    let out = awl.buf.Buf.init(4096)
+    assert r == .Err(bawl.err.Err { e: .NotImage })
+    let out = bawl.buf.Buf.init(4096)
     assert write_parts(mut a, "look at [image 2]", mut out) == 1
     assert out.items().eq(b",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/gif;base64,R0lGODlh\"}}")
     assert count(a) == 0
@@ -36,14 +36,14 @@ test "urlBytes: counts data URLs in a user message with parts, nothing elsewhere
 }
 
 test "attach, takeSeen: read's images as one user message, named, then forgotten" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     attach(mut a, b"\x89PNG\r\n\x1a\nA", "a.png")?
     attach(mut a, "GIF89a", "b \"x\".gif")?
     let r = try attach(mut a, "%PDF-1.4", "c.pdf")
     assert (match r { .Ok(_) => false, .Err(x) => x.e == .NotImage })
-    let out = awl.buf.Buf.init(4096)
+    let out = bawl.buf.Buf.init(4096)
     take_seen(mut a, mut out)
-    assert out.items().eq(awl.bytes.concat([
+    assert out.items().eq(bawl.bytes.concat([
         "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Images from read: a.png, b \\\"x\\\".gif]\"}",
         ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgpB\"}}",
         ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/gif;base64,R0lGODlh\"}}]}",
@@ -53,7 +53,7 @@ test "attach, takeSeen: read's images as one user message, named, then forgotten
 }
 
 test "strip: each image part becomes a text part; other messages unchanged" {
-    let out = awl.buf.Buf.init(4096)
+    let out = bawl.buf.Buf.init(4096)
     let m = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/gif;base64,Rw==\"}}]}"
     assert strip(m, "[gone]", mut out) == 2
     assert out.items().eq(b"{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see\"},{\"type\":\"text\",\"text\":\"[gone]\"},{\"type\":\"text\",\"text\":\"[gone]\"}]}")
@@ -63,8 +63,8 @@ test "strip: each image part becomes a text part; other messages unchanged" {
 }
 
 test "merge: a user message after read's images joins them, its text first" {
-    let out = awl.buf.Buf.init(4096)
-    let seen_msg = awl.bytes.concat([seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
+    let out = bawl.buf.Buf.init(4096)
+    let seen_msg = bawl.bytes.concat([seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
     assert merge(seen_msg, "{\"role\":\"user\",\"content\":\"and \\\"this\\\"?\"}", mut out)
     assert out.items().eq(b"{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"and \\\"this\\\"?\"},{\"type\":\"text\",\"text\":\"[Images from read: a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}")
     out.reset()
@@ -76,7 +76,7 @@ test "merge: a user message after read's images joins them, its text first" {
     assert out.len() == 0
     // unmerge gives the images message back
     assert merge(seen_msg, "{\"role\":\"user\",\"content\":\"next\"}", mut out)
-    let back = awl.buf.Buf.init(4096)
+    let back = bawl.buf.Buf.init(4096)
     unmerge(out.items(), mut back)
     assert back.items().eq(seen_msg)
     back.reset()
@@ -86,69 +86,69 @@ test "merge: a user message after read's images joins them, its text first" {
 }
 
 test "capture: Ctrl-C stops a poppler run (int), never a clipboard read" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let p = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
-        defer awl.sys.close(p.w)
-        defer awl.sys.close(p.r)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let p = bawl.sys.pipe(bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK)?
+        defer bawl.sys.close(p.w)
+        defer bawl.sys.close(p.r)
         a.sys.sigfd = p.r // a pending Ctrl-C
-        let out = awl.buf.Buf.init(4096)
-        let av = awl.sys.Args.of(["/bin/sh", "-c", "sleep 0.2; echo hi"])
-        let _ = awl.os.L.write(p.w, "x")
+        let out = bawl.buf.Buf.init(4096)
+        let av = bawl.sys.Args.of(["/bin/sh", "-c", "sleep 0.2; echo hi"])
+        let _ = bawl.os.L.write(p.w, "x")
         assert capture(mut a, av, -1, false, false, mut out, 4096, 5000)?
         assert out.items().eq(b"hi\n")
         let r = try capture(mut a, av, -1, false, true, mut out, 4096, 5000)
-        assert r == .Err(awl.err.Err { e: .Cancel })
+        assert r == .Err(bawl.err.Err { e: .Cancel })
     }
 }
 
 // ---- further tests ----
 
 test "capture: a failure, the cap, the time limit, a program that is not there; stdin and environment" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        awl.sys.set_envp(mut a, ["AWL_KEY=secret", "KEEP=yes"])
-        let out = awl.buf.Buf.init(4096)
-        assert !capture(mut a, awl.sys.Args.of(["/bin/sh", "-c", "echo no; exit 3"]), -1, false, false, mut out, 4096, 5000)?
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["BAWL_KEY=secret", "KEEP=yes"])
+        let out = bawl.buf.Buf.init(4096)
+        assert !capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "echo no; exit 3"]), -1, false, false, mut out, 4096, 5000)?
         assert out.items().eq(b"no\n")
         out.reset()
-        assert !capture(mut a, awl.sys.Args.of(["/bin/sh", "-c", "echo 12345"]), -1, false, false, mut out, 5, 5000)?
+        assert !capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "echo 12345"]), -1, false, false, mut out, 5, 5000)?
         assert out.len() == 0 // one byte over the cap: nothing of that read is kept
-        assert capture(mut a, awl.sys.Args.of(["/bin/sh", "-c", "echo 12345"]), -1, false, false, mut out, 6, 5000)?
+        assert capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "echo 12345"]), -1, false, false, mut out, 6, 5000)?
         out.reset()
-        let t0 = awl.sys.now_ns()
-        assert !capture(mut a, awl.sys.Args.of(["/bin/sleep", "20"]), -1, false, false, mut out, 4096, 100)?
-        let ms = (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms
+        let t0 = bawl.sys.now_ns()
+        assert !capture(mut a, bawl.sys.Args.of(["/bin/sleep", "20"]), -1, false, false, mut out, 4096, 100)?
+        let ms = (bawl.sys.now_ns() - t0) / bawl.sys.ns_per_ms
         assert ms >= 100 && ms < 10000
-        assert !capture(mut a, awl.sys.Args.of(["/nonexistent/tool"]), -1, false, false, mut out, 4096, 5000)?
+        assert !capture(mut a, bawl.sys.Args.of(["/nonexistent/tool"]), -1, false, false, mut out, 4096, 5000)?
         assert out.len() == 0
-        // stdin: /dev/null, or the descriptor given; no AWL_* variable reaches the program
-        assert capture(mut a, awl.sys.Args.of(["/bin/sh", "-c", "cat; echo \"$$AWL_KEY$$KEEP\""]), -1, false, false, mut out, 4096, 5000)?
+        // stdin: /dev/null, or the descriptor given; no BAWL_* variable reaches the program
+        assert capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "cat; echo \"$$BAWL_KEY$$KEEP\""]), -1, false, false, mut out, 4096, 5000)?
         assert out.items().eq(b"yes\n")
         out.reset()
-        let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
-        awl.sys.write_all(p.w, "from the pipe")?
-        awl.sys.close(p.w)
-        assert capture(mut a, awl.sys.Args.of(["/bin/cat"]), p.r, false, false, mut out, 4096, 5000)?
-        awl.sys.close(p.r)
+        let p = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        bawl.sys.write_all(p.w, "from the pipe")?
+        bawl.sys.close(p.w)
+        assert capture(mut a, bawl.sys.Args.of(["/bin/cat"]), p.r, false, false, mut out, 4096, 5000)?
+        bawl.sys.close(p.r)
         assert out.items().eq(b"from the pipe")
     }
 }
 
 /// A made-up clipboard tool `name` in `dir`: it lists `types` and answers any other call with its arguments.
-priv fn fake_tool(dir: [u8], name: [u8], types: [u8]) needs { awl.os.Os } {
-    let p = awl.testing.join(dir, name)
-    awl.testing.write_file(p, awl.bytes.concat(["#!/bin/sh\ncase \"$$*\" in *--list-types*|*TARGETS*) printf '", types, "';; *) echo \"$$@\";; esac\n"]))
-    let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(p), 493, 0)
+priv fn fake_tool(dir: [u8], name: [u8], types: [u8]) needs { bawl.os.Os } {
+    let p = bawl.testing.join(dir, name)
+    bawl.testing.write_file(p, bawl.bytes.concat(["#!/bin/sh\ncase \"$$*\" in *--list-types*|*TARGETS*) printf '", types, "';; *) echo \"$$@\";; esac\n"]))
+    let _ = bawl.os.L.fchmodat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 493, 0)
 }
 
 test "clipboard: which tool, which type first, and why there is no image" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let dir = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(dir)
-        let env = awl.bytes.concat(["AWL_TOOL_DIR=", dir])
-        let out = awl.buf.Buf.init(4096)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
+        let env = bawl.bytes.concat(["BAWL_TOOL_DIR=", dir])
+        let out = bawl.buf.Buf.init(4096)
         let why: Vec<u8> = []
         fake_tool(dir, "wl-paste", "text/plain\\nimage/gif\\nimage/jpeg\\n")
         fake_tool(dir, "xclip", "TARGETS\\n image/webp\\t\\r\\n")
@@ -163,48 +163,48 @@ test "clipboard: which tool, which type first, and why there is no image" {
         out.reset()
         fake_tool(dir, "xclip", "UTF8_STRING\\nimage/bmp\\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.bytes.eql(why, "no image on the clipboard")
-        awl.testing.write_file(awl.testing.join(dir, "xclip"), "#!/bin/sh\nexit 1\n")
+        assert bawl.bytes.eql(why, "no image on the clipboard")
+        bawl.testing.write_file(bawl.testing.join(dir, "xclip"), "#!/bin/sh\nexit 1\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.bytes.eql(why, "the clipboard could not be read")
-        awl.testing.write_file(awl.testing.join(dir, "xclip"), "#!/bin/sh\ncase \"$$*\" in *TARGETS*) echo image/png;; *) exit 1;; esac\n")
+        assert bawl.bytes.eql(why, "the clipboard could not be read")
+        bawl.testing.write_file(bawl.testing.join(dir, "xclip"), "#!/bin/sh\ncase \"$$*\" in *TARGETS*) echo image/png;; *) exit 1;; esac\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.bytes.eql(why, "the clipboard image could not be read")
+        assert bawl.bytes.eql(why, "the clipboard image could not be read")
         assert out.len() == 0
     }
 }
 
 test "clipboard: no tool installed" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         // Only where the machine has none: the tool is also looked for in /usr/local/bin, /usr/bin, /bin.
-        let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(4096)
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(4096)
         let why: Vec<u8> = []
         let pb: [u8; 4096] = [0; 4096]
-        let x_here = awl.sys.exists("/usr/local/bin/xclip") || awl.sys.exists("/usr/bin/xclip") || awl.sys.exists("/bin/xclip")
-        assert awl.sys.system_tool(a, "xclip", mut pb).is_some() == x_here
+        let x_here = bawl.sys.exists("/usr/local/bin/xclip") || bawl.sys.exists("/usr/bin/xclip") || bawl.sys.exists("/bin/xclip")
+        assert bawl.sys.system_tool(a, "xclip", mut pb).is_some() == x_here
         if !x_here {
             assert !clipboard(mut a, mut out, mut why)
-            assert awl.bytes.eql(why, "no xclip to read the clipboard (install xclip)")
+            assert bawl.bytes.eql(why, "no xclip to read the clipboard (install xclip)")
         }
-        awl.sys.set_envp(mut a, ["WAYLAND_DISPLAY=wayland-1"])
-        let w_here = awl.sys.exists("/usr/local/bin/wl-paste") || awl.sys.exists("/usr/bin/wl-paste") || awl.sys.exists("/bin/wl-paste")
-        assert awl.sys.system_tool(a, "wl-paste", mut pb).is_some() == w_here
+        bawl.sys.set_envp(mut a, ["WAYLAND_DISPLAY=wayland-1"])
+        let w_here = bawl.sys.exists("/usr/local/bin/wl-paste") || bawl.sys.exists("/usr/bin/wl-paste") || bawl.sys.exists("/bin/wl-paste")
+        assert bawl.sys.system_tool(a, "wl-paste", mut pb).is_some() == w_here
         if !w_here {
             assert !clipboard(mut a, mut out, mut why)
-            assert awl.bytes.eql(why, "no wl-paste to read the clipboard (install wl-clipboard)")
+            assert bawl.bytes.eql(why, "no wl-paste to read the clipboard (install wl-clipboard)")
         }
     }
 }
 
 test "add and attach: too many, too large, too much; the counts and lengths" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     for i in 0..max_images {
         assert add(mut a, "GIF87a")? == i + 1
         attach(mut a, "GIF87a", "x")?
     }
     let r = try add(mut a, "GIF87a")
-    assert r == .Err(awl.err.Err { e: .TooMany })
+    assert r == .Err(bawl.err.Err { e: .TooMany })
     assert (match (try attach(mut a, "GIF87a", "x")) { .Ok(_) => false, .Err(x) => x.e == .TooMany })
     assert count(a) == 8 && parts_len(a) == 8 * ("data:image/gif;base64,R0lGODdh".len() + 64)
     assert seen_count(a) == 8 && a.image.seen_names.items().eq(b"x, x, x, x, x, x, x, x")
@@ -212,19 +212,19 @@ test "add and attach: too many, too large, too much; the counts and lengths" {
     drop_seen(mut a)
     assert count(a) == 0 && seen_count(a) == 0 && seen_len(a) == 128
     let big: Vec<u8> = Vec.filled(max_bytes + 1, 0)
-    awl.bytes.copy(mut big[0..6], "GIF87a")
+    bawl.bytes.copy(mut big[0..6], "GIF87a")
     let l = try add(mut a, big)
-    assert l == .Err(awl.err.Err { e: .TooLarge })
+    assert l == .Err(bawl.err.Err { e: .TooLarge })
     assert (match (try attach(mut a, big, "x")) { .Ok(_) => false, .Err(x) => x.e == .TooLarge })
     attach(mut a, big[0..max_bytes], "x")?
     // the base64 is made in pieces: one run of it, padded only at its end
-    assert a.image.seen.len() == part_open.len() + 22 + awl.bytes.base64_size(max_bytes) + 3
-    assert awl.bytes.index_of_scalar(a.image.seen.items(), '=') == .Some(a.image.seen.len() - 5)
+    assert a.image.seen.len() == part_open.len() + 22 + bawl.bytes.base64_size(max_bytes) + 3
+    assert bawl.bytes.index_of_scalar(a.image.seen.items(), '=') == .Some(a.image.seen.len() - 5)
     assert (match (try attach(mut a, big[0..max_bytes], "x")) { .Ok(_) => false, .Err(x) => x.e == .TooMuch })
     assert seen_count(a) == 1
 }
 
-priv fn some_text(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, frags: [Vec<u8>], max: u64) {
+priv fn some_text(mut b: bawl.buf.Buf, mut g: bawl.golden.Lcg, frags: [Vec<u8>], max: u64) {
     b.reset()
     let n = g.rnd() % (max + 1)
     for _ in 0..n { b.add(frags[g.rnd() % frags.len()]) }
@@ -244,10 +244,10 @@ test "golden: the text functions and the held images, on made-up input" {
         b"\x00\x00\x00\x00".to_vec(), b"A".to_vec(), b"\xff".to_vec(), b"%PDF-".to_vec(), b"\x89PNG".to_vec(),
     ]
     let names: Vec<Vec<u8>> = [b"a.png".to_vec(), b"b \"x\"".to_vec(), b"\\".to_vec(), b"\xc3\xa9".to_vec(), b"\xff".to_vec(), b"\n".to_vec(), b"d/e".to_vec()]
-    let o = awl.buf.Buf.init(64 << 20)
-    let x = awl.buf.Buf.init(1 << 16)
-    let y = awl.buf.Buf.init(1 << 16)
-    let g = awl.golden.Lcg { x: 11 }
+    let o = bawl.buf.Buf.init(64 << 20)
+    let x = bawl.buf.Buf.init(1 << 16)
+    let y = bawl.buf.Buf.init(1 << 16)
+    let g = bawl.golden.Lcg { x: 11 }
     for i in 0..4000 {
         some_text(mut x, mut g, parts, 9)
         if i % 2 == 0 {
@@ -263,7 +263,7 @@ test "golden: the text functions and the held images, on made-up input" {
             y.reset()
             y.add("{\"role\":\"user\",\"content\":\"q\"}")
         }
-        let m = awl.buf.Buf.init(1 << 17)
+        let m = bawl.buf.Buf.init(1 << 17)
         o.print("{d} ", [.U(if merge(x.items(), y.items(), mut m) { 1 } else { 0 })])
         o.add(m.items())
         o.add("\nu ")
@@ -278,17 +278,17 @@ test "golden: the text functions and the held images, on made-up input" {
             o.print("{d}/{d} ", [.U(r.bytes), .U(r.n)])
         }
     }
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     for _ in 0..1500 {
         some_text(mut x, mut g, magic, 6)
         o.print("\n{s} ", [.S(mime_of(x.items()) ?? "-")])
         if g.rnd() % 2 == 0 {
             let r = try add(mut a, x.items())
-            match r { .Ok(n) => o.print("{d}", [.U(n)]), .Err(e) => o.add(awl.err.name(e.e)) }
+            match r { .Ok(n) => o.print("{d}", [.U(n)]), .Err(e) => o.add(bawl.err.name(e.e)) }
         } else {
             some_text(mut y, mut g, names, 4)
             let r = try attach(mut a, x.items(), y.items())
-            match r { .Ok(_) => {}, .Err(e) => o.add(awl.err.name(e.e)) }
+            match r { .Ok(_) => {}, .Err(e) => o.add(bawl.err.name(e.e)) }
         }
         o.print(" {d} {d} {d} {d}", [.U(count(a)), .U(parts_len(a)), .U(seen_count(a)), .U(seen_len(a))])
         if g.rnd() % 24 == 0 {
@@ -301,5 +301,5 @@ test "golden: the text functions and the held images, on made-up input" {
         if g.rnd() % 24 == 0 { take_seen(mut a, mut o) }
     }
     assert o.len() == 466197
-    assert awl.golden.fnv1a(o.items()) == 7889224473751798517
+    assert bawl.golden.fnv1a(o.items()) == 7889224473751798517
 }

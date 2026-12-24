@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run one half of tests/tui.py, so CI can run the halves as two jobs at the same time.
-Usage: tui_part.py path/to/awl tui1|tui2|all    the checks, then the seconds each section took
+Usage: tui_part.py path/to/bawl tui1|tui2|all    the checks, then the seconds each section took
        tui_part.py --list tui1|tui2|all         the sections, nothing run
 A section is a top-level `name()` line of tui.py; the statements before the first of them, which
 drive one long session, are the section `first_session`. The halves are cut at one place, so a

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""A keep-alive model server for one check (stdlib only): does the server see awl drop a connection
+"""A keep-alive model server for one check (stdlib only): does the server see bawl drop a connection
 while a sandboxed background job runs? The job's waiter forks without exec, so it holds a copy of the
 socket, and only shutdown() ends the connection for the server.
 
-Usage: hold_sse.py   (prints the port, then serves one awl run)
+Usage: hold_sse.py   (prints the port, then serves one bawl run)
 Turn 1 starts a background job, turn 2 runs `sleep 2`; 0.3 s after reply 2 the server sends one stray
-byte, so awl drops the connection before its next request. The second line printed is how many seconds
-after that byte the connection ended for the server: ~1.7 when awl's drop reaches it, more than 4 when
-it ends only with awl (turn 3 runs `sleep 3`).
+byte, so bawl drops the connection before its next request. The second line printed is how many seconds
+after that byte the connection ended for the server: ~1.7 when bawl's drop reaches it, more than 4 when
+it ends only with bawl (turn 3 runs `sleep 3`).
 """
 import json
 import socket

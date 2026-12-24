@@ -1,25 +1,25 @@
-/// awl.tools, tests of src/tools_edit.blood. Their folder is one of `awl.testing.tmp_dir()`, removed at
+/// bawl.tools, tests of src/tools_edit.blood. Their folder is one of `bawl.testing.tmp_dir()`, removed at
 /// the end. Made-up files: src/tools_files_golden_tests.blood.
-namespace awl.tools
+namespace bawl.tools
 
 priv fn pair(old: [u8], new: [u8]) -> Pair { Pair { old: old.to_vec(), new: new.to_vec() } }
-/// `awl.testing.read_file(f)` is `text`.
-priv fn file_is(f: [u8], text: [u8]) -> bool needs { awl.os.Os } { awl.bytes.eql(awl.testing.read_file(f), text) }
+/// `bawl.testing.read_file(f)` is `text`.
+priv fn file_is(f: [u8], text: [u8]) -> bool needs { bawl.os.Os } { bawl.bytes.eql(bawl.testing.read_file(f), text) }
 
 test "edit and read on a CRLF file" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "crlf.py")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "crlf.py")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert write(mut a, f, ["def f():\r\n    return 1\r\n"], mut out)
         out.reset()
         assert edit(mut a, f, "def f():\n    return 1", "def f():\n    return 2", mut out)
         out.reset()
         assert read(mut a, f, 1, .Some(10), mut out, true)?
-        assert awl.bytes.eql(out.items(), "1→def f():\n    return 2\n")
+        assert bawl.bytes.eql(out.items(), "1→def f():\n    return 2\n")
         assert file_is(f, "def f():\r\n    return 2\r\n")
         // one line found as sent, new text of two lines: they end in \r\n like the rest
         out.reset()
@@ -29,7 +29,7 @@ test "edit and read on a CRLF file" {
         assert replace_all(mut a, f, "x", "y\n#", mut out)
         assert file_is(f, "def f():\r\n    y\r\n# = 2\r\n    return y\r\n#\r\n")
         // both endings in one file: the new text takes the ending of the line the old text is on
-        let g = awl.testing.join(d, "mixed.txt")
+        let g = bawl.testing.join(d, "mixed.txt")
         assert write(mut a, g, ["a\r\nb\nc\r\n"], mut out)
         assert edit(mut a, g, "b", "b1\nb2", mut out)
         assert edit(mut a, g, "c", "c1\nc2", mut out)
@@ -38,46 +38,46 @@ test "edit and read on a CRLF file" {
 }
 
 test "edit: several changes in one call, all or nothing" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "multi.txt")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "multi.txt")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert write(mut a, f, ["a = 1\nb = 2\nc = 3\nd = 4\n"], mut out)
         // matched against the original text, applied in file order whatever the list order
         out.reset()
         assert edit_file(mut a, f, [pair("d = 4", "d = 40"), pair("a = 1", "a = 10\na2 = 11")], mut out)
-        assert awl.bytes.starts_with(out.items(), awl.bytes.concat(["edited ", d]))
-        assert awl.bytes.ends_with(out.items(), ": 2 changes at lines 1, 4 (-2 +3 lines):\n1→a = 10\na2 = 11\nb = 2\n4→c = 3\nd = 40\n")
+        assert bawl.bytes.starts_with(out.items(), bawl.bytes.concat(["edited ", d]))
+        assert bawl.bytes.ends_with(out.items(), ": 2 changes at lines 1, 4 (-2 +3 lines):\n1→a = 10\na2 = 11\nb = 2\n4→c = 3\nd = 40\n")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
         // one missing old_string: nothing is written
         out.reset()
         assert !edit_file(mut a, f, [pair("b = 2", "B"), pair("zzzzzzzz", "Z")], mut out)
-        assert awl.bytes.starts_with(out.items(), "edit 2 of 2: old_string not found in ")
-        assert awl.bytes.ends_with(out.items(), "No changes were made.")
+        assert bawl.bytes.starts_with(out.items(), "edit 2 of 2: old_string not found in ")
+        assert bawl.bytes.ends_with(out.items(), "No changes were made.")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
         // overlapping old_strings are refused
         out.reset()
         assert !edit_file(mut a, f, [pair("b = 2\nc", "x"), pair("c = 3", "y")], mut out)
-        assert awl.bytes.starts_with(out.items(), "edits 1 and 2 overlap in ")
+        assert bawl.bytes.starts_with(out.items(), "edits 1 and 2 overlap in ")
         // ambiguous old_string names the edit
         out.reset()
         assert !edit_file(mut a, f, [pair("c = 3", "C"), pair(" = ", "=")], mut out)
-        assert awl.bytes.starts_with(out.items(), "edit 2 of 2: old_string matches 5 places")
+        assert bawl.bytes.starts_with(out.items(), "edit 2 of 2: old_string matches 5 places")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
     }
 }
 
 test "edit: several changes on a CRLF file" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "multi_crlf.py")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "multi_crlf.py")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert write(mut a, f, ["def f():\r\n    return 1\r\n\r\ndef g():\r\n    return 2\r\n"], mut out)
         out.reset()
         assert edit_file(mut a, f, [pair("def f():\n    return 1", "def f():\n    return 10"), pair("return 2", "return 20")], mut out)
@@ -86,24 +86,24 @@ test "edit: several changes on a CRLF file" {
 }
 
 test "edit: quotes escaped as in JSON still match once; real escapes are left alone" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "esc.py")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "esc.py")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert write(mut a, f, ["x = t[\"due\"]\ny = 'a\\'b'\n"], mut out)
         out.reset()
         // the model sent t[\"due\"] (backslashes in the decoded string)
-        let args = awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"x = t[\\\\\\\"due\\\\\\\"]\",\"new_string\":\"x = t[\\\\\\\"when\\\\\\\"]\"}}", [.S(f)])
+        let args = bawl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"x = t[\\\\\\\"due\\\\\\\"]\",\"new_string\":\"x = t[\\\\\\\"when\\\\\\\"]\"}}", [.S(f)])
         let r = run(mut a, "edit", args, mut out)?
         assert r.ok
         assert file_is(f, "x = t[\"when\"]\ny = 'a\\'b'\n")
-        assert awl.bytes.ends_with(out.items(), "new_string unescaped the same way):\n1→x = t[\"when\"]\ny = 'a\\'b'\n")
+        assert bawl.bytes.ends_with(out.items(), "new_string unescaped the same way):\n1→x = t[\"when\"]\ny = 'a\\'b'\n")
         // a backslash that is really in the file is matched as sent, untouched
         out.reset()
-        let args2 = awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"'a\\\\'b'\",\"new_string\":\"'a\\\\'c'\"}}", [.S(f)])
+        let args2 = bawl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"'a\\\\'b'\",\"new_string\":\"'a\\\\'c'\"}}", [.S(f)])
         let r2 = run(mut a, "edit", args2, mut out)?
         assert r2.ok
         assert file_is(f, "x = t[\"when\"]\ny = 'a\\'c'\n")
@@ -111,78 +111,78 @@ test "edit: quotes escaped as in JSON still match once; real escapes are left al
 }
 
 test "edit replace_all" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "ra.txt")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "ra.txt")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert write(mut a, f, ["foo(1); foo(2);\nbar(foo);\n"], mut out)
         out.reset()
-        let r = run(mut a, "edit", awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"foo\",\"new_string\":\"baz\",\"replace_all\":true}}", [.S(f)]), mut out)?
+        let r = run(mut a, "edit", bawl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"foo\",\"new_string\":\"baz\",\"replace_all\":true}}", [.S(f)]), mut out)?
         assert r.ok
-        assert awl.bytes.starts_with(out.items(), "replaced 3 occurrences in ")
-        assert awl.bytes.ends_with(out.items(), "ra.txt:\n1→baz(1); baz(2);\nbar(baz);\n")
+        assert bawl.bytes.starts_with(out.items(), "replaced 3 occurrences in ")
+        assert bawl.bytes.ends_with(out.items(), "ra.txt:\n1→baz(1); baz(2);\nbar(baz);\n")
         assert file_is(f, "baz(1); baz(2);\nbar(baz);\n")
         out.reset() // more than three: the first three are shown
         assert write(mut a, f, ["q\n\n\nq\n\n\nq\n\n\nq\n\n\nq\n"], mut out)
         out.reset()
-        let r2 = run(mut a, "edit", awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"q\",\"new_string\":\"Q\",\"replace_all\":true}}", [.S(f)]), mut out)?
+        let r2 = run(mut a, "edit", bawl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"q\",\"new_string\":\"Q\",\"replace_all\":true}}", [.S(f)]), mut out)?
         assert r2.ok
-        assert awl.bytes.index_of(out.items(), "replaced 5 occurrences in ") is .Some(_)
-        assert awl.bytes.index_of(out.items(), " (the first 3 shown):\n1→Q\n\n3→\nQ\n\n6→\nQ\n\n") is .Some(_)
+        assert bawl.bytes.index_of(out.items(), "replaced 5 occurrences in ") is .Some(_)
+        assert bawl.bytes.index_of(out.items(), " (the first 3 shown):\n1→Q\n\n3→\nQ\n\n6→\nQ\n\n") is .Some(_)
     }
 }
 
 test "an edit's result shows the changed lines as the file now reads" {
-    let out = awl.buf.Buf.init(1 << 20)
-    let text = awl.buf.Buf.init(1 << 20)
+    let out = bawl.buf.Buf.init(1 << 20)
+    let text = bawl.buf.Buf.init(1 << 20)
     for i in 1..31 { text.print("l{d}\r\n", [.U(i)]) }
-    let at5 = awl.bytes.index_of(text.items(), "l5\r") ?? awl.bytes.never()
-    let at25 = awl.bytes.index_of(text.items(), "l25\r") ?? awl.bytes.never()
+    let at5 = bawl.bytes.index_of(text.items(), "l5\r") ?? bawl.bytes.never()
+    let at25 = bawl.bytes.index_of(text.items(), "l25\r") ?? bawl.bytes.never()
     show_changed(true, text.items(), [Span { at: at5, len: 2 }, Span { at: at25, len: 0 }], mut out)
-    assert awl.bytes.eql(out.items(), ":\n4→l4\nl5\nl6\n…\n24→l24\nl25\nl26\n")
+    assert bawl.bytes.eql(out.items(), ":\n4→l4\nl5\nl6\n…\n24→l24\nl25\nl26\n")
     out.reset()
     show_changed(true, text.items(), [Span { at: 0, len: text.len() }], mut out) // the whole file: line 10 numbered too
-    assert awl.bytes.starts_with(out.items(), ":\n1→l1\nl2\n") && awl.bytes.index_of(out.items(), "\n10→l10\n") is .Some(_)
+    assert bawl.bytes.starts_with(out.items(), ":\n1→l1\nl2\n") && bawl.bytes.index_of(out.items(), "\n10→l10\n") is .Some(_)
     out.reset()
-    let big = awl.buf.Buf.init(1 << 20)
+    let big = bawl.buf.Buf.init(1 << 20)
     for _ in 0..400 { big.add("a fairly long line of new code, repeated\n") }
     show_changed(true, big.items(), [Span { at: 0, len: big.len() }], mut out)
-    assert out.len() < 3 * 1024 + 200 && awl.bytes.ends_with(out.items(), "[… more changed lines; read the file to see them]\n")
+    assert out.len() < 3 * 1024 + 200 && bawl.bytes.ends_with(out.items(), "[… more changed lines; read the file to see them]\n")
     out.reset() // a change far into a minified line: shown from a little before it
-    let long = awl.buf.Buf.init(8192)
+    let long = bawl.buf.Buf.init(8192)
     for _ in 0..2000 { long.byte('x') }
     let at_c = long.len()
     long.add("CHANGED")
     for _ in 0..2000 { long.byte('y') }
     show_changed(true, long.items(), [Span { at: at_c, len: 7 }], mut out)
-    assert awl.bytes.starts_with(out.items(), ":\n1→…xxx") && awl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && awl.bytes.ends_with(out.items(), "y…\n")
+    assert bawl.bytes.starts_with(out.items(), ":\n1→…xxx") && bawl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && bawl.bytes.ends_with(out.items(), "y…\n")
     out.reset() // a second change further on that line: said, not hidden
     show_changed(true, long.items(), [Span { at: at_c, len: 7 }, Span { at: at_c + 1500, len: 1 }], mut out)
-    assert awl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && awl.bytes.ends_with(out.items(), "y… [this line has more changes further on; read it to see them]\n")
+    assert bawl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && bawl.bytes.ends_with(out.items(), "y… [this line has more changes further on; read it to see them]\n")
     out.reset()
     show_changed(true, "", [Span { at: 0, len: 0 }], mut out)
-    assert awl.bytes.eql(out.items(), "; the file is now empty")
+    assert bawl.bytes.eql(out.items(), "; the file is now empty")
 }
 
 /// edit_in finds nothing in `file` for `old`, and says `want`.
-priv fn hint(path: [u8], file: [u8], old: [u8], want: [u8]) needs { awl.os.Os } {
-    let a = awl.app.App.new()
-    let out = awl.buf.Buf.init(1 << 20)
+priv fn hint(path: [u8], file: [u8], old: [u8], want: [u8]) needs { bawl.os.Os } {
+    let a = bawl.app.App.new()
+    let out = bawl.buf.Buf.init(1 << 20)
     assert !edit_in(mut a, path, file, [pair(old, "")], false, mut out)
-    assert awl.bytes.eql(out.items(), want)
+    assert bawl.bytes.eql(out.items(), want)
 }
 
 test "edit: not-found hint when only whitespace differs" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         hint("src/a.zig", "fn main() {\n    const x = foo(1);\n}\n", "\tconst x = foo(1);", "old_string not found in src/a.zig. It occurs at line 2 with different whitespace around it: `    const x = foo(1);`")
     }
 }
 
 test "edit: not-found hint names the first line that differs" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let file = "}\nfn main() {\n    const x = foo(1);\n    const y = bar(2);\n}\n"
         // the first lines match exactly; a later line's text differs (blaming whitespace here sent models into cat -A loops)
         hint("src/a.zig", file, "fn main() {\n    const x = foo(1);\n    const y = baz(2);", "old_string not found in src/a.zig. It matches the file up to line 4, where the file has `    const y = bar(2);` and old_string has `    const y = baz(2);`.")
@@ -194,72 +194,72 @@ test "edit: not-found hint names the first line that differs" {
 }
 
 test "edit: not-found hint on a near miss" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         hint("src/a.zig", "pub fn readFile(path: []const u8) void\n", "pub fn readFile(path: []const u8, n: usize) void", "old_string not found in src/a.zig. It matches the file up to line 1, where the file has `pub fn readFile(path: []const u8) void` and old_string has `pub fn readFile(path: []const u8, n: usize) void`.")
     }
 }
 
 test "edit: not-found hint retries a fragment without its stray leading backtick" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         hint("a.js", "const a = 1;\n  return `$${n} x @ $${fmt(p, c)} = $${fmt(t)}`;\n", "`@ $${fmt(p, c)} = $${fmt(t, c)}`", "old_string not found in a.js. Without its leading ` it matches the file up to line 2, where the file has `  return `$${n} x @ $${fmt(p, c)} = $${fmt(t)}`;` and old_string has `@ $${fmt(p, c)} = $${fmt(t, c)}``.")
     }
 }
 
 test "edit: not-found hint when a stray leading backtick is the only difference" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         hint("a.js", "  return `$${n} @ $${fmt(p)}`;\n", "`@ $${fmt(p)}`;", "old_string not found in a.js. Without its leading ` it occurs at line 1: `  return `$${n} @ $${fmt(p)}`;`")
     }
 }
 
 test "edit: not-found hint keeps a late difference in a long line in view, and names empty lines" {
-    provide { awl.os.Os } {
-        let long = awl.golden.rep("y", 300)
-        let y159 = awl.golden.rep("y", 159)
-        hint("a", awl.bytes.concat(["a();\n", long, "Z\n"]), awl.bytes.concat(["a();\n", long, "Q"]), awl.bytes.concat(["old_string not found in a. It matches the file up to line 2, where the file has `", y159, "Z` and old_string has `", y159, "Q`."]))
+    provide { bawl.os.Os } {
+        let long = bawl.golden.rep("y", 300)
+        let y159 = bawl.golden.rep("y", 159)
+        hint("a", bawl.bytes.concat(["a();\n", long, "Z\n"]), bawl.bytes.concat(["a();\n", long, "Q"]), bawl.bytes.concat(["old_string not found in a. It matches the file up to line 2, where the file has `", y159, "Z` and old_string has `", y159, "Q`."]))
         hint("a", "fn a() {\n  b();\n}\n", "fn a() {\n\n  b();", "old_string not found in a. It matches the file up to line 2, where the file has `  b();` and old_string has an empty line.")
     }
 }
 
 test "edit: long file line in the hint is cut on a utf-8 boundary" {
-    provide { awl.os.Os } {
-        let x159 = awl.golden.rep("x", 159)
-        let x20 = awl.golden.rep("x", 20)
-        hint("a", awl.bytes.concat([x159, "é and more\n"]), awl.bytes.concat([x20, "y"]), awl.bytes.concat(["old_string not found in a. It matches the file up to line 1, where the file has `", x159, "` and old_string has `", x20, "y`."]))
+    provide { bawl.os.Os } {
+        let x159 = bawl.golden.rep("x", 159)
+        let x20 = bawl.golden.rep("x", 20)
+        hint("a", bawl.bytes.concat([x159, "é and more\n"]), bawl.bytes.concat([x20, "y"]), bawl.bytes.concat(["old_string not found in a. It matches the file up to line 1, where the file has `", x159, "` and old_string has `", x20, "y`."]))
     }
 }
 
 test "edit: no hint without a useful match" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         hint("src/a.zig", "const a = 1;\nconst b = 2;\n", "zzzzzzzzzzzz", "old_string not found in src/a.zig. Read the file and copy the text exactly, including whitespace.")
     }
 }
 
 
 test "edit: an empty old_string, a missing file, a folder; dry writes nothing and is reset" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.ui.quiet = true
         a.ui.oneshot = true
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "a.txt")
-        let out = awl.buf.Buf.init(1 << 20)
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "a.txt")
+        let out = bawl.buf.Buf.init(1 << 20)
         assert !edit(mut a, f, "", "x", mut out)
-        assert awl.bytes.eql(out.items(), "old_string is empty; use write to create a file")
+        assert bawl.bytes.eql(out.items(), "old_string is empty; use write to create a file")
         out.reset()
         assert !edit_file(mut a, f, [pair("a", "b"), pair("", "b")], mut out)
-        assert awl.bytes.eql(out.items(), "edit 2 of 2: old_string is empty; use write to create a file")
+        assert bawl.bytes.eql(out.items(), "edit 2 of 2: old_string is empty; use write to create a file")
         out.reset()
         assert !replace_all(mut a, f, "", "x", mut out)
-        assert awl.bytes.eql(out.items(), "old_string is empty")
+        assert bawl.bytes.eql(out.items(), "old_string is empty")
         out.reset()
         assert !edit(mut a, f, "a", "b", mut out)
-        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edit ", f, ": no such file or directory"]))
+        assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["edit ", f, ": no such file or directory"]))
         out.reset()
         assert !replace_all(mut a, d, "a", "b", mut out)
-        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edit ", d, ": is a directory"]))
+        assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["edit ", d, ": is a directory"]))
         out.reset()
-        awl.testing.write_file(f, "one two\n")
+        bawl.testing.write_file(f, "one two\n")
         assert preview(mut a, f, [pair("one", "1")], false, mut out)
         assert preview(mut a, f, [pair("one", "1")], true, mut out)
         assert !a.tools.dry && out.len() == 0 && file_is(f, "one two\n")
@@ -267,18 +267,18 @@ test "edit: an empty old_string, a missing file, a folder; dry writes nothing an
         assert !a.tools.dry
         out.reset() // the whole text goes
         assert edit(mut a, f, "one two\n", "", mut out)
-        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edited ", f, " at line 1 (-2 +1 lines); the file is now empty"]))
+        assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["edited ", f, " at line 1 (-2 +1 lines); the file is now empty"]))
         assert file_is(f, "")
     }
 }
 
 test "shows_before: only with someone to ask, in the modes that ask, or for a guarded path" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let f = awl.testing.join(d, "x")
-        let g = awl.testing.join(d, "AGENTS.md")
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "x")
+        let g = bawl.testing.join(d, "AGENTS.md")
         a.tools.mode = .ask
         assert !shows_before(a, f)
         a.tools.ask = .Fixed(.yes)
@@ -289,7 +289,7 @@ test "shows_before: only with someone to ask, in the modes that ask, or for a gu
         assert !shows_before(a, f) && !shows_before(a, g)
         a.sandbox.enforce = true
         a.sandbox.root = d.clone()
-        a.sandbox.gitdir = awl.testing.join(d, ".git")
+        a.sandbox.gitdir = bawl.testing.join(d, ".git")
         assert !shows_before(a, f) && shows_before(a, g)
         assert is_guarded(a, g) && !is_guarded(a, f)
     }

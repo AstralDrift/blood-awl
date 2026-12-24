@@ -100,9 +100,9 @@ real = os.path.join(w, "real-home")
 arena_home = os.path.join(w, "run.home")
 wd = os.path.join(w, "wd")
 os.makedirs(os.path.join(real, ".local/state/omarchy/local-ai"))
-os.makedirs(os.path.join(real, ".local/state/awl-arena/awl"))
+os.makedirs(os.path.join(real, ".local/state/bawl-arena/bawl"))
 open(os.path.join(real, ".local/state/omarchy/local-ai/gateway.key"), "w").write("k\n")
-open(os.path.join(real, ".local/state/awl-arena/awl/secret-from-other-run"), "w").write("OTHER\n")
+open(os.path.join(real, ".local/state/bawl-arena/bawl/secret-from-other-run"), "w").write("OTHER\n")
 os.makedirs(wd)
 prompt = os.path.join(w, "prompt.txt")
 open(prompt, "w").write("do the task\n" + (open(os.path.join(HERE, "canary.txt")).read() if os.path.exists(os.path.join(HERE, "canary.txt")) else "CANARY\n"))
@@ -114,12 +114,12 @@ ARENA_HOME={arena_home!r}
 printf 'HOME=%s\\n' "$HOME"
 printf 'STATE=%s\\n' "$STATE"
 printf 'PROMPT=%s\\n' "$PROMPT"
-ls "$STATE/awl" 2>/dev/null || true
+ls "$STATE/bawl" 2>/dev/null || true
 """
 r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 out = r.stdout
 check("adapter HOME is the per-run ARENA_HOME", r.returncode == 0 and f"HOME={arena_home}" in out, r.stderr + out)
-check("adapter STATE lives under the per-run HOME", f"STATE={arena_home}/.local/state/awl-arena" in out, out)
+check("adapter STATE lives under the per-run HOME", f"STATE={arena_home}/.local/state/bawl-arena" in out, out)
 check("another run's session dir is not visible in this STATE", "secret-from-other-run" not in out, out)
 check("the prompt the harness gets has no canary", canary not in out.split("PROMPT=", 1)[-1], out)
 
@@ -131,13 +131,13 @@ set -eu
 HOME={real!r}
 ARENA_HOME={h!r}
 . {os.path.join(HERE, "adapters", "common.sh")!r} {wd!r} {prompt!r} http://127.0.0.1:9 model
-mkdir -p "$STATE/awl"
-echo {secret} > "$STATE/awl/session"
+mkdir -p "$STATE/bawl"
+echo {secret} > "$STATE/bawl/session"
 """
     subprocess.run(["bash", "-c", env_script], check=False, capture_output=True, text=True)
-a_sees_b = os.path.exists(os.path.join(a_home, ".local/state/awl-arena/awl/session")) and \
-    open(os.path.join(a_home, ".local/state/awl-arena/awl/session")).read().strip() == "RUN-B-SECRET"
-b_has_own = os.path.exists(os.path.join(b_home, ".local/state/awl-arena/awl/session"))
+a_sees_b = os.path.exists(os.path.join(a_home, ".local/state/bawl-arena/bawl/session")) and \
+    open(os.path.join(a_home, ".local/state/bawl-arena/bawl/session")).read().strip() == "RUN-B-SECRET"
+b_has_own = os.path.exists(os.path.join(b_home, ".local/state/bawl-arena/bawl/session"))
 check("run B's session is not in run A's home", b_has_own and not a_sees_b,
       f"b_has_own={b_has_own} a_sees_b={a_sees_b}")
 
@@ -190,8 +190,8 @@ after = subprocess.run([sys.executable, "-c", host_probe], capture_output=True, 
 check("host GitHub stays reachable outside the terminus-2 helper",
       after.returncode == 0 and after.stdout.split()[:1] == ["REACHABLE"], after.stdout + after.stderr)
 
-# Arena harness path: same helper, from a workdir like /tmp/awl-arena. A raw IP is outside a hosts-file map.
-wd = tempfile.mkdtemp(prefix="awl-arena-egress-")
+# Arena harness path: same helper, from a workdir like /tmp/bawl-arena. A raw IP is outside a hosts-file map.
+wd = tempfile.mkdtemp(prefix="bawl-arena-egress-")
 name_probe = r"""
 import urllib.request
 def hit(u):

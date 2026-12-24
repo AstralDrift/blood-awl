@@ -1,34 +1,34 @@
-/// Tests of awl.tui (src/tui.blood): the State, the types and the const tables, then the terminal:
+/// Tests of bawl.tui (src/tui.blood): the State, the types and the const tables, then the terminal:
 /// on a pty of its own, every way out of the prompt puts it back. Golden outputs:
 /// src/tui_golden_tests.blood.
-namespace awl.tui
+namespace bawl.tui
 
 test "tui: the state, the editor and the tables" {
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     assert !a.tui.have_orig && !a.tui.have_editor && a.tui.keylog_fd == -1 && a.tui.esc == .none
     assert a.tui.ed.foot && a.tui.ed.drawn_w == 80 && a.tui.ed.len == 0 && a.tui.ed.hpos == .None
-    assert a.tui.draft_mem.cap == input_cap && a.tui.q_mem.cap == input_cap && a.tui.wake_note.cap == awl.tools.out_cap + 4096
+    assert a.tui.draft_mem.cap == input_cap && a.tui.q_mem.cap == input_cap && a.tui.wake_note.cap == bawl.tools.out_cap + 4096
     assert a.tui.agent_sum.running == 0 && a.tui.play.under.n == 0 && a.tui.paste.m == 0
     a.tui.ed.above[255] = 9
     a.tui.replay[255] = 1
     a.tui.play.under.cols[31] = 4
     a.tui.ed.search_n = .Some(3)
     assert a.tui.ed.above[255] == 9 && a.tui.replay[255] == 1 && a.tui.play.under.cols[31] == 4 && a.tui.ed.search_n == .Some(3)
-    assert awl.bytes.eql(status_text(a), "model,mode,branch,net,agents,ctx")
+    assert bawl.bytes.eql(status_text(a), "model,mode,branch,net,agents,ctx")
     a.tui.status_items = std.bytes.of_str("off")
     a.tui.has_status_items = true
-    assert awl.bytes.eql(status_text(a), "off")
-    assert commands.len() == 26 && awl.bytes.eql(cmd_name(0), "/help") && awl.bytes.eql(cmd_arg(2), "[N]")
-    assert awl.bytes.eql(cmd_desc(25), "leave awl (also /exit, Ctrl-D)") && awl.bytes.eql(cmd_desc(5), "agents & sessions (same as ←)")
-    for i in 0..commands.len() { assert cmd_desc(i).len() > 0 && awl.bytes.b(cmd_name(i))[0] == '/' }
-    assert help_keys.len() == 16 && awl.bytes.eql(help_keys[12][1], "write or read the prompt in $$EDITOR")
-    assert awl.bytes.eql(help_keys[8][0], "←") && help_marks.len() == 11 && awl.bytes.eql(help_marks[0][0], "●")
-    assert awl.bytes.eql(prompt, " › ") && indent.len() == 3 && mouse_on.len() == 24 && paste_end.len() == 6
+    assert bawl.bytes.eql(status_text(a), "off")
+    assert commands.len() == 26 && bawl.bytes.eql(cmd_name(0), "/help") && bawl.bytes.eql(cmd_arg(2), "[N]")
+    assert bawl.bytes.eql(cmd_desc(25), "leave bawl (also /exit, Ctrl-D)") && bawl.bytes.eql(cmd_desc(5), "agents & sessions (same as ←)")
+    for i in 0..commands.len() { assert cmd_desc(i).len() > 0 && bawl.bytes.b(cmd_name(i))[0] == '/' }
+    assert help_keys.len() == 16 && bawl.bytes.eql(help_keys[12][1], "write or read the prompt in $$EDITOR")
+    assert bawl.bytes.eql(help_keys[8][0], "←") && help_marks.len() == 11 && bawl.bytes.eql(help_marks[0][0], "●")
+    assert bawl.bytes.eql(prompt, " › ") && indent.len() == 3 && mouse_on.len() == 24 && paste_end.len() == 6
     let o = PickOpts.init()
     assert o.start == 0 && !o.paths && o.match_.len() == 0
     let ends: [u64; 128] = [0; 128]
     let n: u64 = 0
-    let b = awl.buf.Buf.init(64)
+    let b = bawl.buf.Buf.init(64)
     b.add("ab")
     full_cut(b, mut ends, mut n)
     assert n == 1 && ends[0] == 2
@@ -41,75 +41,75 @@ priv fn seed_near(i: u64) -> Option<str> {
 
 test "tui: a command's name through an Option" {
     let n = seed_near(2) ?? ""
-    assert awl.bytes.eql(n, "/resume") && awl.bytes.b(n)[0] == '/' && seed_near(99) == .None
+    assert bawl.bytes.eql(n, "/resume") && bawl.bytes.b(n)[0] == '/' && seed_near(99) == .None
 }
 
 /// What a child did on a pty of its own: its output, its wait status, and whether the terminal modes
 /// are what they were.
-priv struct Out { pub b: awl.buf.Buf, pub status: i32, pub same: bool }
+priv struct Out { pub b: bawl.buf.Buf, pub status: i32, pub same: bool }
 /// `how`: 0 Ctrl-D at the prompt, 1 SIGTERM, 2 SIGHUP, 3 a trap in raw mode, 4 a panic in full screen,
 /// 5 a trap in full screen after /full twice, 6 the terminal goes away.
-priv fn on_pty(how: u64) -> Option<Out> needs { awl.os.Os } {
-    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+priv fn on_pty(how: u64) -> Option<Out> needs { bawl.os.Os } {
+    let pty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
     if pty < 0 { return .None } // no ptys here
     let far = c_far_end(pty)
-    let ws = awl.os.Winsize { row: 24, col: 80, xpixel: 0, ypixel: 0 }
-    let _ = awl.os.L.ioctl_winsize(pty, awl.os.TIOCSWINSZ, mut ws)
-    let t = awl.os.Termios.zero()
-    let _ = awl.os.L.ioctl_termios(far, awl.os.TCGETS, mut t)
-    t.lflag = t.lflag | awl.os.ECHO | awl.os.ICANON | awl.os.ISIG
-    let _ = awl.os.L.ioctl_termios(far, awl.os.TCSETS, mut t)
-    let dir = awl.testing.tmp_dir()
-    let pid = awl.os.L.fork()
+    let ws = bawl.os.Winsize { row: 24, col: 80, xpixel: 0, ypixel: 0 }
+    let _ = bawl.os.L.ioctl_winsize(pty, bawl.os.TIOCSWINSZ, mut ws)
+    let t = bawl.os.Termios.zero()
+    let _ = bawl.os.L.ioctl_termios(far, bawl.os.TCGETS, mut t)
+    t.lflag = t.lflag | bawl.os.ECHO | bawl.os.ICANON | bawl.os.ISIG
+    let _ = bawl.os.L.ioctl_termios(far, bawl.os.TCSETS, mut t)
+    let dir = bawl.testing.tmp_dir()
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        for fd in [0i32, 1, 2] { let _ = awl.os.L.dup2(far, fd) }
-        awl.sys.close(far)
-        awl.sys.close(pty)
-        let a = awl.app.App.new()
-        a.sys.envp = [awl.bytes.concat(["HOME=", dir]), awl.bytes.concat(["XDG_STATE_HOME=", dir, "/st"]), b"PATH=/usr/bin:/bin".to_vec(), b"AWL_WELCOME=off".to_vec()]
+        for fd in [0i32, 1, 2] { let _ = bawl.os.L.dup2(far, fd) }
+        bawl.sys.close(far)
+        bawl.sys.close(pty)
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.bytes.concat(["HOME=", dir]), bawl.bytes.concat(["XDG_STATE_HOME=", dir, "/st"]), b"PATH=/usr/bin:/bin".to_vec(), b"BAWL_WELCOME=off".to_vec()]
         a.session.start_cwd = dir.clone()
         a.agent.cfg.model = b"m".to_vec()
         a.ui.color = true
-        awl.sys.setup_signals(mut a)
+        bawl.sys.setup_signals(mut a)
         if how >= 3 && how <= 5 { broken(mut a, how) }
-        awl.sys.exit(repl(mut a))
+        bawl.sys.exit(repl(mut a))
     }
-    awl.sys.close(far)
-    let o = Out { b: awl.buf.Buf.init(1 << 20), status: 0, same: false }
+    bawl.sys.close(far)
+    let o = Out { b: bawl.buf.Buf.init(1 << 20), status: 0, same: false }
     let sent = false
     loop {
-        if (awl.sys.read_into(mut o.b, pty, 4096) ?? 0u64) == 0 { break }
-        if !sent && awl.bytes.index_of(o.b.items(), "\x1b[?1004h").is_some() && awl.bytes.ends_with(o.b.items(), "C") { // the prompt is up
+        if (bawl.sys.read_into(mut o.b, pty, 4096) ?? 0u64) == 0 { break }
+        if !sent && bawl.bytes.index_of(o.b.items(), "\x1b[?1004h").is_some() && bawl.bytes.ends_with(o.b.items(), "C") { // the prompt is up
             sent = true
-            if how == 0 { let _ = try awl.sys.write_all(pty, "\x04") }
-            if how == 1 { let _ = awl.os.L.kill(pid, awl.os.SIGTERM) }
-            if how == 2 { let _ = awl.os.L.kill(pid, awl.os.SIGHUP) }
+            if how == 0 { let _ = try bawl.sys.write_all(pty, "\x04") }
+            if how == 1 { let _ = bawl.os.L.kill(pid, bawl.os.SIGTERM) }
+            if how == 2 { let _ = bawl.os.L.kill(pid, bawl.os.SIGHUP) }
             if how == 6 { break }
         }
     }
-    if how == 6 { awl.sys.close(pty) }
-    o.status = awl.sys.wait_pid(pid)
-    awl.testing.remove_tree(dir)
+    if how == 6 { bawl.sys.close(pty) }
+    o.status = bawl.sys.wait_pid(pid)
+    bawl.testing.remove_tree(dir)
     if how == 6 { return .Some(move o) }
-    let name = awl.buf.format("/dev/pts/{d}", [.I(pts_no(pty))])
-    let again = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs(name), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
-    let now = awl.os.Termios.zero()
-    let _ = awl.os.L.ioctl_termios(again, awl.os.TCGETS, mut now)
+    let name = bawl.buf.format("/dev/pts/{d}", [.I(pts_no(pty))])
+    let again = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs(name), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
+    let now = bawl.os.Termios.zero()
+    let _ = bawl.os.L.ioctl_termios(again, bawl.os.TCGETS, mut now)
     o.same = now.lflag == t.lflag && now.iflag == t.iflag && now.cc == t.cc
-    awl.sys.close(again)
-    awl.sys.close(pty)
+    bawl.sys.close(again)
+    bawl.sys.close(pty)
     return .Some(move o)
 }
-priv fn pts_no(m: i32) -> i64 needs { awl.os.Os } {
+priv fn pts_no(m: i32) -> i64 needs { bawl.os.Os } {
     let v: i32 = 0
-    let _ = awl.os.L.ioctl_int(m, 0x80045430, mut v) // TIOCGPTN
+    let _ = bawl.os.L.ioctl_int(m, 0x80045430, mut v) // TIOCGPTN
     v.to_i64()
 }
-priv fn broken(mut a: awl.app.App, how: u64) needs { awl.os.Os } {
-    let t = awl.os.Termios.zero()
-    a.tui.have_orig = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCGETS, mut t) == 0
+priv fn broken(mut a: bawl.app.App, how: u64) needs { bawl.os.Os } {
+    let t = bawl.os.Termios.zero()
+    a.tui.have_orig = bawl.os.L.ioctl_termios(bawl.sys.stdin, bawl.os.TCGETS, mut t) == 0
     a.tui.orig = t
-    let _ = awl.sys.term_guard(inverse)
+    let _ = bawl.sys.term_guard(inverse)
     set_mode(mut a, false)
     if how >= 4 { enter_full(mut a) }
     if how == 5 {
@@ -117,43 +117,43 @@ priv fn broken(mut a: awl.app.App, how: u64) needs { awl.os.Os } {
         enter_full(mut a)
     }
     out(mut a, "\nBROKEN\n")
-    if how == 4 { awl.sys.panic("mmap") }
+    if how == 4 { bawl.sys.panic("mmap") }
     let none: Vec<u8> = []
-    if none[how] == 0 { awl.sys.exit(3) }
+    if none[how] == 0 { bawl.sys.exit(3) }
 }
-priv fn has(b: awl.buf.Buf, s: [u8]) -> bool { awl.bytes.index_of(b.items(), s).is_some() }
+priv fn has(b: bawl.buf.Buf, s: [u8]) -> bool { bawl.bytes.index_of(b.items(), s).is_some() }
 
 test "every way out of the prompt puts the terminal back: Ctrl-D, SIGTERM, SIGHUP" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         for how in [0u64, 1, 2] {
             let o = on_pty(how) ?? return
             assert o.same
-            assert has(o.b, "\x1b[22;2t") && has(o.b, "awl · m · /help")
-            assert awl.bytes.ends_with(o.b.items(), "\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[0m\x1b[23;2t")
+            assert has(o.b, "\x1b[22;2t") && has(o.b, "bawl · m · /help")
+            assert bawl.bytes.ends_with(o.b.items(), "\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[0m\x1b[23;2t")
             let want: i32 = if how == 0 { 0 } else if how == 1 { 143 } else { 129 }
-            assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == want
+            assert bawl.os.WIFEXITED(o.status) && bawl.os.WEXITSTATUS(o.status) == want
         }
     }
 }
 
 test "a trap or a panic puts the terminal back too, full screen included" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         for how in [3u64, 4, 5] {
             let o = on_pty(how) ?? return
             assert o.same
-            let at = awl.bytes.index_of(o.b.items(), "BROKEN") ?? awl.sys.unreachable_()
+            let at = bawl.bytes.index_of(o.b.items(), "BROKEN") ?? bawl.sys.unreachable_()
             let end = o.b.items()[at..]
-            assert awl.bytes.index_of(end, "awl: panic: ").is_some()
-            assert awl.bytes.index_of(end, inverse).is_some()
-            assert awl.bytes.index_of(end, awl.bytes.concat([mouse_off, "\x1b[?25h\x1b[?1049l"])).is_some() == (how >= 4)
-            assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == 134
+            assert bawl.bytes.index_of(end, "bawl: panic: ").is_some()
+            assert bawl.bytes.index_of(end, inverse).is_some()
+            assert bawl.bytes.index_of(end, bawl.bytes.concat([mouse_off, "\x1b[?25h\x1b[?1049l"])).is_some() == (how >= 4)
+            assert bawl.os.WIFEXITED(o.status) && bawl.os.WEXITSTATUS(o.status) == 134
         }
     }
 }
 
 test "the prompt ends when its terminal goes away" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         let o = on_pty(6) ?? return
-        assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == 0
+        assert bawl.os.WIFEXITED(o.status) && bawl.os.WEXITSTATUS(o.status) == 0
     }
 }

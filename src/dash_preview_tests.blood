@@ -1,132 +1,132 @@
-/// Tests of awl.dash (src/dash_preview.blood). The whole view and the kid rows:
+/// Tests of bawl.dash (src/dash_preview.blood). The whole view and the kid rows:
 /// src/dash_golden_tests.blood.
-namespace awl.dash
+namespace bawl.dash
 
 test "kidRows: slow, stuck and failed look different; what does not fit is counted" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         for name in ["read the scheduler", "list the tests", "check the docs", "one more"] {
             let k = Kid.init()
             k.here = true
             k.up = true
             k.title = std.bytes.of_str(name)
-            k.info = awl.agents.Info { alive: true, kind: .sub, state: .running, step: 3, at: awl.sys.wall_sec(), secs: 41, doing: b"bash make test".to_vec(), ask: [] }
+            k.info = bawl.agents.Info { alive: true, kind: .sub, state: .running, step: 3, at: bawl.sys.wall_sec(), secs: 41, doing: b"bash make test".to_vec(), ask: [] }
             a.dash.kids.push(move k)
         }
         a.dash.kids[1].info.at -= 75
-        a.dash.kids[2].final = awl.agents.Final { state: .failed, why: b"boom".to_vec() }
-        let b = awl.buf.Buf.init(1 << 16)
+        a.dash.kids[2].final = bawl.agents.Final { state: .failed, why: b"boom".to_vec() }
+        let b = bawl.buf.Buf.init(1 << 16)
         assert kid_rows(a, mut b, 80, 4, "\n") == 4
-        assert awl.bytes.eql(b.items(), awl.bytes.concat([" ◆ read the scheduler  step 3 · bash make test · 41s\n",
+        assert bawl.bytes.eql(b.items(), bawl.bytes.concat([" ◆ read the scheduler  step 3 · bash make test · 41s\n",
             " ◆ list the tests      step 3 · bash make test · 1m 56s · quiet 1m 15s\n",
             " ◆ one more            step 3 · bash make test · 41s\n",
             " ✗ check the docs      failed: boom\n"]))
         b.reset() // narrow: the action is cut, the times stay
         let _ = kid_rows(a, mut b, 55, 4, "\n")
-        assert awl.bytes.index_of(b.items(), " ◆ list the tests      step 3 … · 1m 56s · quiet 1m 15s\n") != .None
+        assert bawl.bytes.index_of(b.items(), " ◆ list the tests      step 3 … · 1m 56s · quiet 1m 15s\n") != .None
         b.reset()
         assert kid_rows(a, mut b, 80, 2, "\n") == 2
-        assert awl.bytes.ends_with(b.items(), "\n   … 3 more · ←\n")
+        assert bawl.bytes.ends_with(b.items(), "\n   … 3 more · ←\n")
         b.reset() // a window too short for a row and the count of the rest: the timer line has the number
         assert kid_rows(a, mut b, 80, 1, "\n") == 0
     }
 }
 
 test "wrap: code keeps its indentation and its marks" {
-    let b = awl.buf.Buf.init(1 << 16)
+    let b = bawl.buf.Buf.init(1 << 16)
     wrap(mut b, 'a', "## Fix **it**\n```c\n#include <a.h>\n    x = `y` ** 2;\n\tz\n```\n- a\n  - b\n#206", 40, "", "")
-    assert awl.bytes.eql(b.items(), "aFix it\nac\na#include <a.h>\na    x = `y` ** 2;\na        z\na\na- a\na  - b\na#206\n")
+    assert bawl.bytes.eql(b.items(), "aFix it\nac\na#include <a.h>\na    x = `y` ** 2;\na        z\na\na- a\na  - b\na#206\n")
 }
 
 test "the preview of a session written with a key in it withholds the key" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.redact.on = true
-        let root = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(root)
-        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", root])]
-        awl.session.set_meta(mut a, "m", "/w")
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", root])]
+        bawl.session.set_meta(mut a, "m", "/w")
         let meta = a.session.start_meta.clone()
-        awl.session.create(mut a, meta)
-        awl.session.append(mut a, awl.bytes.concat(["{\"role\":\"user\",\"content\":\"why does ", a_key(), " fail\"}\n"]))
-        let r = awl.agents.Row.init()
-        r.name = awl.bytes.basename(a.session.path).to_vec()
+        bawl.session.create(mut a, meta)
+        bawl.session.append(mut a, bawl.bytes.concat(["{\"role\":\"user\",\"content\":\"why does ", a_key(), " fail\"}\n"]))
+        let r = bawl.agents.Row.init()
+        r.name = bawl.bytes.basename(a.session.path).to_vec()
         load_preview(mut a, r)
-        assert awl.bytes.eql(a.dash.pv.items(), b"uwhy does [REDACTED] fail\x00")
-        let es: [awl.session.Entry; 1] = [awl.session.Entry {}; 1] // what /resume lists
-        assert awl.session.list(a, "/w", mut es) == 1
-        assert awl.bytes.eql(es[0].prompt(), "why does [REDACTED] fail")
+        assert bawl.bytes.eql(a.dash.pv.items(), b"uwhy does [REDACTED] fail\x00")
+        let es: [bawl.session.Entry; 1] = [bawl.session.Entry {}; 1] // what /resume lists
+        assert bawl.session.list(a, "/w", mut es) == 1
+        assert bawl.bytes.eql(es[0].prompt(), "why does [REDACTED] fail")
         // a name that the title's end cuts inside the key
         let ob: [u8; 160] = [0; 160]
         let sb: [u8; 512] = [0; 512]
-        assert awl.agents.put_sidecar(a.session.path, ".title", awl.bytes.concat([awl.golden.rep("a", 140), " ", a_key()]))
-        let t = awl.agents.title_of(true, a.session.path, mut ob, mut sb)
-        assert awl.bytes.eql(ob[t.a..t.b], awl.bytes.concat([awl.golden.rep("a", 140), " [REDACTED]"]))
-        awl.session.close(mut a)
+        assert bawl.agents.put_sidecar(a.session.path, ".title", bawl.bytes.concat([bawl.golden.rep("a", 140), " ", a_key()]))
+        let t = bawl.agents.title_of(true, a.session.path, mut ob, mut sb)
+        assert bawl.bytes.eql(ob[t.a..t.b], bawl.bytes.concat([bawl.golden.rep("a", 140), " [REDACTED]"]))
+        bawl.session.close(mut a)
     }
 }
 
 test "wrap breaks at spaces and keeps prefixes" {
-    let b = awl.buf.Buf.init(4096)
+    let b = bawl.buf.Buf.init(4096)
     wrap(mut b, 'a', "one two three four five", 12, "", "")
-    assert awl.bytes.eql(b.items(), "aone two\nathree four\nafive\n")
+    assert bawl.bytes.eql(b.items(), "aone two\nathree four\nafive\n")
     b.reset()
     wrap(mut b, 'u', "fix the failing test", 12, "› ", "  ")
-    assert awl.bytes.eql(b.items(), "u› fix the\nu  failing\nu  test\n")
+    assert bawl.bytes.eql(b.items(), "u› fix the\nu  failing\nu  test\n")
 }
 
 test "strip_md and cut_lines" { 
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     for s in ["## a **b** `c`", "#206", "###", "#", "# ", "a*b***c", "**", "`", "  ## x", "#\t a"] { o.print("[{s}]", [.S(strip_md(s))]) }
-    assert awl.bytes.eql(o.items(), "[a b c][#206][###][#][][a*b*c][][][  ## x][#\t a]")
-    assert strip_md(awl.golden.rep("x", 9000)).len() == strip_md_max
+    assert bawl.bytes.eql(o.items(), "[a b c][#206][###][#][][a*b*c][][][  ## x][#\t a]")
+    assert strip_md(bawl.golden.rep("x", 9000)).len() == strip_md_max
     o.reset()
     for n in 0..4u64 { o.print("[{s}]", [.S(cut_lines("a\nb\nc", n))]) }
-    assert awl.bytes.eql(o.items(), "[a\nb\nc][a][a\nb][a\nb\nc]")
+    assert bawl.bytes.eql(o.items(), "[a\nb\nc][a][a\nb][a\nb\nc]")
 }
 
 test "a session that names no folder shows its calls' paths as they are" { 
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     let l = "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/w/a.c\\\"}\"}}]}"
     preview_line(mut a, l, "")
     preview_line(mut a, l, "")
     preview_line(mut a, l, "/w")
-    assert awl.bytes.eql(a.dash.pv.items(), b"tread /w/a.c  \xc3\x972\x00tread a.c\x00") && a.dash.last_tool_n == 1
+    assert bawl.bytes.eql(a.dash.pv.items(), b"tread /w/a.c  \xc3\x972\x00tread a.c\x00") && a.dash.last_tool_n == 1
 }
 
 test "the kids of a turn: ours by its process, at most 32, gone when they are seen no more" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        let a = awl.app.App.new()
-        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", d])]
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", d])]
         a.session.start_cwd = b"/w".to_vec()
-        let p = awl.testing.join(d, "k.jsonl")
-        awl.testing.write_file(p, "{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"/w\"}\n{\"role\":\"user\",\"content\":\"look\"}\n")
-        let pid = awl.os.L.fork()
-        if pid == 0 { awl.os.L.exit_now(0) }
-        let si = awl.os.SigInfo.zero()
-        assert awl.os.L.waitid(awl.os.P_PID, pid.to_u32(), mut si, awl.os.WEXITED | awl.os.WNOWAIT) == 0
-        assert ran(pid) && !ran(awl.os.L.getpid())
-        let s = awl.tools.Sub.init()
-        s.pid = awl.os.L.getpid() // it runs, and has not written its status yet
+        let p = bawl.testing.join(d, "k.jsonl")
+        bawl.testing.write_file(p, "{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"/w\"}\n{\"role\":\"user\",\"content\":\"look\"}\n")
+        let pid = bawl.os.L.fork()
+        if pid == 0 { bawl.os.L.exit_now(0) }
+        let si = bawl.os.SigInfo.zero()
+        assert bawl.os.L.waitid(bawl.os.P_PID, pid.to_u32(), mut si, bawl.os.WEXITED | bawl.os.WNOWAIT) == 0
+        assert ran(pid) && !ran(bawl.os.L.getpid())
+        let s = bawl.tools.Sub.init()
+        s.pid = bawl.os.L.getpid() // it runs, and has not written its status yet
         s.file = p.clone()
         a.tools.subs = [s.clone()]
         poll_kids(mut a, false)
         assert a.dash.kids.len() == 1 && a.dash.kids[0].here && !a.dash.kids[0].up && a.dash.kids[0].seen && a.ui.subs == 1 && a.ui.bgs == 0
-        assert awl.bytes.eql(a.dash.kids[0].path, p)
-        let b = awl.buf.Buf.init(4096)
-        assert kid_rows(a, mut b, 40, 1, "\n") == 1 && awl.bytes.eql(b.items(), " ◆ look  starting\n")
+        assert bawl.bytes.eql(a.dash.kids[0].path, p)
+        let b = bawl.buf.Buf.init(4096)
+        assert kid_rows(a, mut b, 40, 1, "\n") == 1 && bawl.bytes.eql(b.items(), " ◆ look  starting\n")
         a.tools.subs[0].pid = pid // it has ended without an end record
         poll_kids(mut a, false)
         assert a.dash.kids.len() == 1 && !a.dash.kids[0].runs() && a.dash.kids[0].state() == .failed && a.ui.subs == 0
         a.tools.subs = Vec.new()
         poll_kids(mut a, false)
         assert a.dash.kids.len() == 0
-        for i in 0..max_kids { assert kid_at(mut a, awl.buf.format("/x/{d}", [.U(i)])) == .Some(i) }
+        for i in 0..max_kids { assert kid_at(mut a, bawl.buf.format("/x/{d}", [.U(i)])) == .Some(i) }
         assert kid_at(mut a, "/x/more") == .None && kid_at(mut a, "/x/3") == .Some(3)
         clear_kids(mut a)
-        assert a.dash.kids.len() == 0 && kid_at(mut a, awl.golden.rep("x", 513)) == .None
-        let _ = awl.sys.wait_pid(pid)
+        assert a.dash.kids.len() == 0 && kid_at(mut a, bawl.golden.rep("x", 513)) == .None
+        let _ = bawl.sys.wait_pid(pid)
     }
 }

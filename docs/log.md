@@ -1,34 +1,34 @@
-# What awl records and how to read it
+# What bawl records and how to read it
 
-Every session is one append-only file, `~/.local/state/awl/sessions/<UTC start>-<pid>.jsonl`
-(`$XDG_STATE_HOME/awl/sessions/` when that is set), mode 0600, in a folder the model's commands
-cannot see. `awl log` reads them back; nothing is sent anywhere.
+Every session is one append-only file, `~/.local/state/bawl/sessions/<UTC start>-<pid>.jsonl`
+(`$XDG_STATE_HOME/bawl/sessions/` when that is set), mode 0600, in a folder the model's commands
+cannot see. `bawl log` reads them back; nothing is sent anywhere.
 
 ```
-awl log                  # every project's sessions, newest first (the newest 30)
-awl log yesterday        # also: today, 2026-12-11, --since 2026-12-01
-awl log --here           # only sessions started in this folder
-awl log -g "rm -rf"      # sessions where a prompt, reply, thought, call or output has the text
-awl log 3                # one session as a timeline: a number from the list,
-awl log 20261212-1614    #   the start of its name, or a file (a path with a /, or ending in .jsonl)
-awl log 3 --full         # whole thoughts, arguments and outputs (long ones are folded)
-awl log 3 --json | jq 'select(.type=="tool" and .status!="ok")'
-awl log --approvals      # approvals across saved sessions, candidates, -p refusals
-awl log --approvals DIR  # the same, from that folder of .jsonl files
+bawl log                  # every project's sessions, newest first (the newest 30)
+bawl log yesterday        # also: today, 2026-12-11, --since 2026-12-01
+bawl log --here           # only sessions started in this folder
+bawl log -g "rm -rf"      # sessions where a prompt, reply, thought, call or output has the text
+bawl log 3                # one session as a timeline: a number from the list,
+bawl log 20261212-1614    #   the start of its name, or a file (a path with a /, or ending in .jsonl)
+bawl log 3 --full         # whole thoughts, arguments and outputs (long ones are folded)
+bawl log 3 --json | jq 'select(.type=="tool" and .status!="ok")'
+bawl log --approvals      # approvals across saved sessions, candidates, -p refusals
+bawl log --approvals DIR  # the same, from that folder of .jsonl files
 ```
 
 The list shows, per session: when it started (your time zone), how long it spanned, the folder,
 the model, prompts, tool calls, files written, tokens, the first prompt, and what went wrong, each
 kind that happened: `[2 failed, 1 timed out, 1 refused, 1 declined, stopped mid-run]`. The timeline shows each prompt, each model reply with its thinking, each tool
-call with its arguments, output, status and duration, every question awl asked and the answer, and
+call with its arguments, output, status and duration, every question bawl asked and the answer, and
 ends with a summary (commands run and failed, refusals, approvals, network approvals, files
-written, tokens) and where the time went: `time: model 2.6s (1.3s to first tokens) · tools 4.5s (4.1s waiting for you) · retry waits 3.0s · other 1.1s`. Retry waits (shown when there were some) run from a failed request's end to the next request; other is awl itself, cutting context, anything not a request, a call or a retry wait. `first tokens unknown` when a reply was recorded without `ttft_ms` (before awl kept it; an empty reply, `ttft_ms: null`, does not count), `first visible tokens` when a reply's reasoning was not streamed, and `other unknown` when a run has no end record (killed): its requests and calls count, its duration does not. A `/compact` typed between runs is in no run: its summary request (and any retry wait) shows on its own line, `outside runs: /compact summaries 3.0s`, not in model. `--json`: `model_ms`, `first_token_ms`, `tool_ms`, `approval_ms`, `retry_ms`, `other_ms`, `compact_ms` (`null` where the text says unknown). Plain text, no pager: pipe it. Colors only on a terminal, never with `NO_COLOR`.
+written, tokens) and where the time went: `time: model 2.6s (1.3s to first tokens) · tools 4.5s (4.1s waiting for you) · retry waits 3.0s · other 1.1s`. Retry waits (shown when there were some) run from a failed request's end to the next request; other is bawl itself, cutting context, anything not a request, a call or a retry wait. `first tokens unknown` when a reply was recorded without `ttft_ms` (before bawl kept it; an empty reply, `ttft_ms: null`, does not count), `first visible tokens` when a reply's reasoning was not streamed, and `other unknown` when a run has no end record (killed): its requests and calls count, its duration does not. A `/compact` typed between runs is in no run: its summary request (and any retry wait) shows on its own line, `outside runs: /compact summaries 3.0s`, not in model. `--json`: `model_ms`, `first_token_ms`, `tool_ms`, `approval_ms`, `retry_ms`, `other_ms`, `compact_ms` (`null` where the text says unknown). Plain text, no pager: pipe it. Colors only on a terminal, never with `NO_COLOR`.
 Whatever a session holds is printed as text: a control character in it (an escape sequence in a
 command's output, in a tool or model name) shows as `?` or a space and never reaches your terminal.
 `--json` prints one object per session, or per event. A background agent's session is in the list
 too, marked `[agent]`.
 
-`awl log --approvals [DIR]` reads every session in the usual folder, or in `DIR`.
+`bawl log --approvals [DIR]` reads every session in the usual folder, or in `DIR`.
 `--here`, a day, `--since` and `-n` still narrow which files it opens.
 It prints three sections.
 
@@ -50,20 +50,21 @@ It prints three sections.
 
 The file holds two kinds of lines. **Messages** are the conversation as the model gets it (user,
 assistant with its `reasoning_content` and `tool_calls`, tool results), unchanged since before
-records. **Records** are what awl knows about them: lines `{"awl":"<kind>","t":"<UTC time, ms>",…}`,
+records. **Records** are what bawl knows about them: lines `{"awl":"<kind>","t":"<UTC time, ms>",…}`,
+(the key is from when bawl was called awl)
 written as each thing happens, one write each (a crash loses at most the line being written).
 Records are never sent to the model. When the file cannot be made or written (no permission, a full
-disk), awl goes on and says once that the conversation is not being saved; a line the disk cut is
+disk), bawl goes on and says once that the conversation is not being saved; a line the disk cut is
 closed before the next one, and a record too long for its 64 KB buffer is left out, never cut.
 
 | Record | Written | Fields |
 |---|---|---|
 | `start` | when a process creates, resumes or rewinds the file | `how` (new, resume, rewind), `version`, `commit`, `pid`, `ui` (tui, print, bg), `endpoint` (scheme and host; no path, query or key), `model`, `profile`, `mode`, `sandbox` (on, off, missing), `network` (ask, on, off), `context`, `window`, `system_bytes`, `elide`, `reset_at`, `git_branch`, `git_commit` (the project's, in a repository) |
-| `prompt` | before a user message | `by`: user, steer (typed while the agent worked) or awl (a note awl wrote: a cut-off reply, the step limit, a summary) |
+| `prompt` | before a user message | `by`: user, steer (typed while the agent worked) or bawl (a note bawl wrote: a cut-off reply, the step limit, a summary) |
 | `request` | per model request, each retry included; before the assistant message it produced | `ms`, `ttft_ms` (until the first thinking, text or call arrived: connecting, the server's queue and reading the prompt; `null` when none did), `last_ms` (until the last one), `model` (the one asked, so `/model` shows), `in`, `out`, `cached` (tokens, as the server counted; `estimated: true` when it sent none), `reasoning_tokens` (of `out`, when the server counts it; `reasoning_hidden: true` when less than a byte a token was streamed), `purpose` (summary, report), `error`, `http`, `detail` when it failed |
-| `tool` | before a tool result | `ms` (the wait for an approval included), `tool`, `status`, `exit` (bash), `job`, `net: true` (ran with the network), `early` (an agent call started with the agent calls before it: ms from its start to its turn, so it ran `early` + `ms` if it had not ended by then, at most `early` otherwise), `then` (an `AWL_PLAN` step of the bash call before it: its number from 1; it made no request of its own, and its record follows its call's result, which holds its output: `awl log` shows it inside that result, and counts it in its totals as a call of its own; in `--json` it is a `tool` event with empty `arguments` and `output`), `by` |
+| `tool` | before a tool result | `ms` (the wait for an approval included), `tool`, `status`, `exit` (bash), `job`, `net: true` (ran with the network), `early` (an agent call started with the agent calls before it: ms from its start to its turn, so it ran `early` + `ms` if it had not ended by then, at most `early` otherwise), `then` (an `BAWL_PLAN` step of the bash call before it: its number from 1; it made no request of its own, and its record follows its call's result, which holds its output: `bawl log` shows it inside that result, and counts it in its totals as a call of its own; in `--json` it is a `tool` event with empty `arguments` and `output`), `by` |
 | `approval` | when a question is answered | `for` (command, file, guarded, network, mcp), `answer` (yes, no, always, prefix, stop), `prefix`, `ms` (the wait), `by` |
-| `mode` | when the mode changes | `mode` (the `AWL_MODE` value: `ask`, `edits`, `auto`, `full`, `plan`), `by` (user for `/mode` or Shift-Tab, approval for "all from now on") |
+| `mode` | when the mode changes | `mode` (the `BAWL_MODE` value: `ask`, `edits`, `auto`, `full`, `plan`), `by` (user for `/mode` or Shift-Tab, approval for "all from now on") |
 | `network` | when `/network` turns the host network on or off for commands | `network` (on, off), `by` (user) |
 | `model` | when `/model` or Ctrl-P switches models | `from`, `to`, `step` (model replies so far, so a run can be split at the switch) |
 | `retry` | when a reply had no text and no tool call and the same request goes again | `reason` (empty), `n` (1 or 2: the count in a row; a third empty reply writes none and the run fails) |
@@ -72,41 +73,41 @@ closed before the next one, and a record too long for its 64 KB buffer is left o
 
 `status` is one of: `ok`; `failed` (bash: `exit` ≠ 0); `timeout` (with `job` when the command goes on
 in the background); `background` (started as a job); `interrupted`; `refused` (not run: `by` says
-whether the sandbox, the mode, a setting such as `AWL_NETWORK=off`, or having no terminal to ask in
+whether the sandbox, the mode, a setting such as `BAWL_NETWORK=off`, or having no terminal to ask in
 decided); `declined` (the user said no); `invalid` (bad arguments); `unknown` (no such tool);
 `skipped` (not run: you stopped the run at its question, or at an earlier call); `cut` (the reply ended inside the call). `by` on a call
 that ran says who let it: `user` (asked, yes), `mode` (auto), `prefix` (a prefix allowed earlier).
 
-**Stopped mid-run.** An `end` record is written when a run returns, Ctrl-C included. When awl
+**Stopped mid-run.** An `end` record is written when a run returns, Ctrl-C included. When bawl
 itself is stopped during a run (killed, its terminal closed, the machine off) there is none, and
-the call it was running has no result. `awl log` shows each such call as `NO RESULT` (in `--json`:
+the call it was running has no result. `bawl log` shows each such call as `NO RESULT` (in `--json`:
 `"status":"unfinished"`, `"t":null`), says `no end recorded for this run` where the run breaks off,
 and marks the session `stopped mid-run` in the list. A session that is still running reads the same.
-`awl -c` (or `-r`) on such a session gives each of those calls a result saying awl was stopped and
+`bawl -c` (or `-r`) on such a session gives each of those calls a result saying bawl was stopped and
 the call may have run in part, in the request only, and says how many; a tool result that answers
-no open call (one written late by another awl) is left out of the request. The file is unchanged.
-Each awl holds a lock on the session file it writes, so resuming one that another awl still runs
-is refused, with the pid of the awl that holds it (from the kernel's lock table, btrfs
-included; left out if it cannot be found). If that awl is gone and a process it left
-still holds the file, the note says so. A command awl started keeps no copy of the lock, even one
-that outlives a killed awl. `/resume` on the conversation already open reloads it.
+no open call (one written late by another bawl) is left out of the request. The file is unchanged.
+Each bawl holds a lock on the session file it writes, so resuming one that another bawl still runs
+is refused, with the pid of the bawl that holds it (from the kernel's lock table, btrfs
+included; left out if it cannot be found). If that bawl is gone and a process it left
+still holds the file, the note says so. A command bawl started keeps no copy of the lock, even one
+that outlives a killed bawl. `/resume` on the conversation already open reloads it.
 
 **Redacted.** Tool results are written after credentials in them are replaced with `[REDACTED]`
 ([safety.md](safety.md)); records pass through the same filter. The endpoint's scheme and host are
 recorded; its path, its query and the key never, also when a server's error text quotes the key.
 Your prompts, the model's replies and the commands it wrote are saved as they are: a key typed into
-one is in the file. `awl log` withholds the known shapes from everything it prints, sessions from
-before redaction included (`AWL_REDACT=off` shows them); a password or a URL with credentials has no
+one is in the file. `bawl log` withholds the known shapes from everything it prints, sessions from
+before redaction included (`BAWL_REDACT=off` shows them); a password or a URL with credentials has no
 such shape and is shown.
 
-**Not recorded.** The model's thinking when `AWL_KEEP_REASONING=0` or when the reply was cut at
-the token limit (awl does not keep it in the message then, and there is no record for it); moving
-a refused file to `.awl-refused` and withholding a credential from a command (each is a sentence
+**Not recorded.** The model's thinking when `BAWL_KEEP_REASONING=0` or when the reply was cut at
+the token limit (bawl does not keep it in the message then, and there is no record for it); moving
+a refused file to `.bawl-refused` and withholding a credential from a command (each is a sentence
 in the tool result, not a field); the system prompt (only its size; AGENTS.md and skills change it); a reply
 that was interrupted or failed mid-stream (its `request` record remains, its partial text does
 not); what a command changed on disk (only `write` and `edit` are known); the end of a background
 job (it is a line in the next tool result, not a record); your own `!` command (its output is in your
-next prompt); the fresh-context note awl sends after a reset (it is derived from the file); keys
+next prompt); the fresh-context note bawl sends after a reset (it is derived from the file); keys
 you pressed, `/commands` other than `/mode`, `/network` and `/model`, and anything shown only on screen.
 
 **Sessions from before records** (and ones written by other tools in the same format) still list,
@@ -121,8 +122,8 @@ The line format, for programs that read session files: [embedding.md](embedding.
 ## ATIF
 
 `python3 arena/atif.py SESSION.jsonl` writes one ATIF-v1.7 trajectory for that session:
-agent `awl` (version, commit, model, tool schemas), user and agent steps, tool calls matched to
-results by the first unused message with the same id, per-step token metrics, and awl records ATIF
+agent `bawl` (version, commit, model, tool schemas), user and agent steps, tool calls matched to
+results by the first unused message with the same id, per-step token metrics, and bawl records ATIF
 has no field for in `extra`. Subagent sessions beside it are embedded. The converter is not in the
-awl binary: the release size budget has little room, and Harbor converts on the host after a trial.
+bawl binary: the release size budget has little room, and Harbor converts on the host after a trial.
 The Harbor adapter writes `trajectory.json` into the trial logs.

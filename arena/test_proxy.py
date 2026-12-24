@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline test of proxy.py's hosted mode (OpenRouter) against tests/fake_sse.py. No network, no key.
 
-  python3 arena/test_proxy.py [path/to/awl]
+  python3 arena/test_proxy.py [path/to/bawl]
 """
 import json
 import os
@@ -13,7 +13,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(ROOT)
-AWL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "blood-out/awl")
+BAWL = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "blood-out/bawl")
 fails = 0
 
 
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as w:
     script = os.path.join(w, "s.json")
     json.dump([{"status": 429, "content": "slow down"},
                {"reasoning": "hmm", "content": "ok there", "usage": {"prompt_tokens": 50, "completion_tokens": 5, "cost": 0.0012}},
-               {"content": "awl ok"},
+               {"content": "bawl ok"},
                {"reasoning": "deep " * 40, "content": "slow reply " * 60, "pace": 0.01, "usage": {"prompt_tokens": 9, "completion_tokens": 999}},
                {"content": "d ok", "usage": {"prompt_tokens": 7, "completion_tokens": 3}},
                {"tool_calls": [{"name": "glob", "arguments": {"pattern": "x" * 4000}}], "pace": 0.01},
@@ -85,14 +85,14 @@ with tempfile.TemporaryDirectory() as w:
         check("record: tokens, cost, retries, reasoning",
               rec["prompt_tokens"] == 50 and rec["cost"] == 0.0012 and rec["retries"] == 1 and rec["reasoning_chars"] == 3, rec)
 
-        env = dict(os.environ, AWL_URL=f"http://127.0.0.1:{pport}/run/r2", AWL_KEY="dummy",
+        env = dict(os.environ, BAWL_URL=f"http://127.0.0.1:{pport}/run/r2", BAWL_KEY="dummy",
                    XDG_STATE_HOME=os.path.join(w, "state"))
-        r = subprocess.run([AWL, "-p", "hi"], capture_output=True, text=True, env=env, cwd=w, timeout=30)
-        check("awl end to end through hosted proxy", r.returncode == 0 and r.stdout.strip() == "awl ok", r.stdout + r.stderr)
+        r = subprocess.run([BAWL, "-p", "hi"], capture_output=True, text=True, env=env, cwd=w, timeout=30)
+        check("bawl end to end through hosted proxy", r.returncode == 0 and r.stdout.strip() == "bawl ok", r.stdout + r.stderr)
         sysmsg = [json.loads(l) for l in open(log)][-1]["messages"][0]["content"]
-        check("sandbox outside any repo: no AGENTS.md in awl's system prompt", "AGENTS.md" not in sysmsg, sysmsg[-300:])
+        check("sandbox outside any repo: no AGENTS.md in bawl's system prompt", "AGENTS.md" not in sysmsg, sysmsg[-300:])
 
-        # a reply the harness stops mid-stream (awl closes the socket past 16 calls / AWL_THINK_MAX / Ctrl-C): the usage
+        # a reply the harness stops mid-stream (bawl closes the socket past 16 calls / BAWL_THINK_MAX / Ctrl-C): the usage
         # event never arrives, so the record counts the streamed text instead of 0 and marks it
         import socket
         c = socket.create_connection(("127.0.0.1", pport))
@@ -111,13 +111,13 @@ with tempfile.TemporaryDirectory() as w:
 
         # sweep.sh and tb.sh name a run HARNESS-RECIPE: the dots and dashes of a recipe id stay in the log's name,
         # and two runs whose names share a prefix keep separate logs
-        dotted = "awl-m-2-mini.llamacpp.128k.rtx-4090-24gb"
+        dotted = "bawl-m-2-mini.llamacpp.128k.rtx-4090-24gb"
         b = json.dumps({"model": "m", "max_tokens": 77, "messages": [{"role": "user", "content": "x"}]}).encode()
         urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{pport}/run/{dotted}/v1/chat/completions", b,
                                                       {"Content-Type": "application/json"})).read()
         rec = record(out, dotted)
         check("run named HARNESS-RECIPE: its own log, with what was sent", rec.get("prompt_tokens") == 7 and rec.get("sent") == {"max_tokens": 77}
-              and not os.path.exists(os.path.join(out, "awl.jsonl")) and not os.path.exists(os.path.join(out, "awl-m.jsonl")), rec)
+              and not os.path.exists(os.path.join(out, "bawl.jsonl")) and not os.path.exists(os.path.join(out, "bawl-m.jsonl")), rec)
 
         # a reply stopped in the middle of a tool call: the call's name and the tail of its arguments are kept
         c = socket.create_connection(("127.0.0.1", pport))
@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory() as w:
     def results(name, recipe, ok):
         f = os.path.join(w, name)
         rows = [{"meta": True, "tier": "t1", "model": "m", "recipe": recipe}] + [
-            {"harness": h, "task": "needle", "rep": 0, "success": ok, "why": "wrong", "wall_s": 1.0} for h in ("awl", "opencode-long")]
+            {"harness": h, "task": "needle", "rep": 0, "success": ok, "why": "wrong", "wall_s": 1.0} for h in ("bawl", "opencode-long")]
         open(f, "w").write("".join(json.dumps(r) + "\n" for r in rows))
         return f
     a, b, c = results("a.jsonl", "r1", True), results("b.jsonl", "r1", False), results("c.jsonl", "r2", True)
@@ -283,7 +283,7 @@ with tempfile.TemporaryDirectory() as w:
 with tempfile.TemporaryDirectory() as w:
     f = os.path.join(w, "sw.jsonl")
     rows = [{"meta": True, "tier": "t4", "model": "m", "switch_to": "n", "switch_after": "2"}] + [
-        {"harness": "awl", "task": "issues", "rep": 0, "success": True, "why": "", "wall_s": 1.0,
+        {"harness": "bawl", "task": "issues", "rep": 0, "success": True, "why": "", "wall_s": 1.0,
          "switch_to": "n", "tools_before": 3, "tools_after": 4, "prompt_before": 100, "prompt_after": 200,
          "cache_miss_before": 1, "cache_miss_after": 1, "refused_before": 0, "refused_after": 1}]
     open(f, "w").write("".join(json.dumps(r) + "\n" for r in rows))

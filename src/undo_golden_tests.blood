@@ -1,4 +1,4 @@
-/// Pinned ("golden") outputs of awl.undo: `scenarios` runs on real temporary trees and prints what
+/// Pinned ("golden") outputs of bawl.undo: `scenarios` runs on real temporary trees and prints what
 /// `expected` holds; a change to one must be explained by an intended change of behaviour.
 ///
 /// One step per line, D the scenario's folder, @D its path (in the steps and in what is printed):
@@ -12,7 +12,7 @@
 ///   race       the race hook: folder n becomes a link to D.out at the next open
 ///   tree       what D holds: name, type, mode, link target; then the bytes of its small files
 ///   state      what the shadow repository holds, this session's excludes and left-out list
-namespace awl.undo
+namespace bawl.undo
 
 priv const scenarios: str = r##"
 == modes
@@ -82,7 +82,7 @@ tree
 sh umask 022; printf 'good\n' >AGENTS.md; printf '0\n' >b
 guard
 turn
-cmd printf 'bad\n' >AGENTS.md; printf 'bad\n' >b.awl-refused; printf '1\n' >b
+cmd printf 'bad\n' >AGENTS.md; printf 'bad\n' >b.bawl-refused; printf '1\n' >b
 undo
 tree
 == links
@@ -412,16 +412,16 @@ user
 == guarded
 undo 1
 left alone (guarded): AGENTS.md
-left alone (guarded): b.awl-refused
+left alone (guarded): b.bawl-refused
 restored b
 AGENTS.md|f|644|
-b.awl-refused|f|644|
+b.bawl-refused|f|644|
 b|f|644|
 [./AGENTS.md]
 bad
 [./b]
 0
-[./b.awl-refused]
+[./b.bawl-refused]
 bad
 == links
 undo 3
@@ -780,12 +780,12 @@ note false:
 "##
 
 // `s` with @D for the folder's path (`in_`: the other way), into `o`.
-priv fn put(mut o: awl.buf.Buf, d: [u8], s: [u8], in_: bool) {
+priv fn put(mut o: bawl.buf.Buf, d: [u8], s: [u8], in_: bool) {
     let from: [u8] = if in_ { "@D" } else { d }
     let to: [u8] = if in_ { d } else { "@D" }
     let i: u64 = 0
     while i < s.len() {
-        if awl.bytes.starts_with(s[i..], from) {
+        if bawl.bytes.starts_with(s[i..], from) {
             o.add(to)
             i += from.len()
         } else {
@@ -796,68 +796,68 @@ priv fn put(mut o: awl.buf.Buf, d: [u8], s: [u8], in_: bool) {
 }
 // Bytes that are not ASCII text as <hh>, so that `expected` can be a literal.
 priv fn visible(s: [u8]) -> Vec<u8> {
-    let o = awl.buf.Buf.init(16777216)
+    let o = bawl.buf.Buf.init(16777216)
     for c in s { if c >= 0x80 || (c < 0x20 && c != '\n') { o.print("<{x:0>2}>", [.U(c.to_u64())]) } else { o.byte(c) } }
     o.items().to_vec()
 }
-priv fn step_sh(f: Fix, cmd: [u8]) needs { awl.os.Os } {
-    let c = awl.buf.Buf.init(65536)
+priv fn step_sh(f: Fix, cmd: [u8]) needs { bawl.os.Os } {
+    let c = bawl.buf.Buf.init(65536)
     put(mut c, f.d, cmd, true)
     f.sh(c.items())
 }
 // The output of `cmd` in the folder.
-priv fn step_show(f: Fix, mut out: awl.buf.Buf, cmd: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
-    step_sh(f, awl.bytes.concat(["{ ", cmd, "\n} >@D.list 2>&1"]))
+priv fn step_show(f: Fix, mut out: bawl.buf.Buf, cmd: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
+    step_sh(f, bawl.bytes.concat(["{ ", cmd, "\n} >@D.list 2>&1"]))
     let rb: Vec<u8> = Vec.filled(65536, 0)
-    let n = awl.sys.read_file(awl.bytes.concat([f.d, ".list"]), mut rb)?
+    let n = bawl.sys.read_file(bawl.bytes.concat([f.d, ".list"]), mut rb)?
     put(mut out, f.d, rb[0..n], false)
     step_sh(f, "rm -f @D.list")
 }
-priv fn step_end(f: Fix, mut a: awl.app.App) needs { awl.os.Os } {
+priv fn step_end(f: Fix, mut a: bawl.app.App) needs { bawl.os.Os } {
     if f.d.len() == 0 { return }
     f.deinit(mut a)
-    sh_test(awl.buf.format("rm -rf {s}.out", [.S(f.d)]))
+    sh_test(bawl.buf.format("rm -rf {s}.out", [.S(f.d)]))
 }
 
 const tree_cmd: str = r#"find . -name .git -prune -o -mindepth 1 -printf '%P|%y|%m|%l\n' | sort; find . -name .git -prune -o -type f -size -2 -print | sort | while IFS= read -r f; do if [ -f "$f" ]; then echo "[$f]"; cat "$f"; fi; done"#
 const state_cmd: str = r#"cd @D.state/undo/*; for f in * info/* refs/undo/*; do [ ! -e $f ] || echo $f; done | sed -E 's/^s-[0-9]+/s-P/; s/[0-9]+-[0-9]+-([0-9]+-)/T-P-\1/'; cat s-*-exclude info/attributes; for f in s-*-left-*; do [ ! -e $f ] || tr '\0' '|' <$f; done; echo"#
 
 test "golden: what undo says, restores, removes and leaves alone, on real trees" {
-    provide { awl.os.Os } {
-        let _ = awl.os.L.umask(0o022)
-        let out = awl.buf.Buf.init(16777216)
-        out.print("{x:0>16}\n", [.U(awl.bytes.wyhash(0, "/home/u/p"))])
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let _ = bawl.os.L.umask(0o022)
+        let out = bawl.buf.Buf.init(16777216)
+        out.print("{x:0>16}\n", [.U(bawl.bytes.wyhash(0, "/home/u/p"))])
+        let a = bawl.app.App.new()
         let f = Fix.new()
         let text = std.bytes.of_str(scenarios)
-        let lines = awl.bytes.split_scalar('\n')
+        let lines = bawl.bytes.split_scalar('\n')
         while lines.next(text) is .Some(sp) {
             let l = text[sp.a..sp.b]
             if l.len() == 0 { continue }
-            let k = awl.bytes.index_of_scalar(l, ' ') ?? l.len()
+            let k = bawl.bytes.index_of_scalar(l, ' ') ?? l.len()
             let op = l[0..k]
             let arg = if k < l.len() { l[k + 1..] } else { l[k..] }
-            let o = awl.buf.Buf.init(1048576)
-            if awl.bytes.eql(op, "==") {
+            let o = bawl.buf.Buf.init(1048576)
+            if bawl.bytes.eql(op, "==") {
                 step_end(f, mut a)
                 out.print("== {s}\n", [.S(arg)])
-                a = awl.app.App.new()
+                a = bawl.app.App.new()
                 f = Fix.new()
                 if !f.init(mut a, arg)? { return }
-            } else if awl.bytes.eql(op, "sh") {
+            } else if bawl.bytes.eql(op, "sh") {
                 step_sh(f, arg)
-            } else if awl.bytes.eql(op, "turn") {
+            } else if bawl.bytes.eql(op, "turn") {
                 new_turn(mut a)
-            } else if awl.bytes.eql(op, "cmd") {
+            } else if bawl.bytes.eql(op, "cmd") {
                 shell_before(mut a)
                 step_sh(f, arg)
                 shell_after(mut a)
-            } else if awl.bytes.eql(op, "write") {
-                let s = awl.bytes.index_of_scalar(arg, ' ') ?? awl.bytes.never()
+            } else if bawl.bytes.eql(op, "write") {
+                let s = bawl.bytes.index_of_scalar(arg, ' ') ?? bawl.bytes.never()
                 let p = f.path(arg[0..s])
                 if !snapshot(mut a, p) { out.add("not saved\n") }
                 let _ = fake_write(mut a, p, [arg[s + 1..], "\n"], mut o)
-            } else if awl.bytes.eql(op, "note") {
+            } else if bawl.bytes.eql(op, "note") {
                 let before: [u8; 40] = [0; 40]
                 note_snap(mut a)
                 let ok = copy_last(a, mut before)
@@ -866,28 +866,28 @@ test "golden: what undo says, restores, removes and leaves alone, on real trees"
                 let after: [u8; 40] = [0; 40]
                 if ok && copy_last(a, mut after) { append_changes(mut a, mut o, before, after, read_a) }
                 out.print("note {s}:{s}\n", [.S(if ok { "true" } else { "false" }), .S(o.items())])
-            } else if awl.bytes.eql(op, "undo") || awl.bytes.eql(op, "from") {
+            } else if bawl.bytes.eql(op, "undo") || bawl.bytes.eql(op, "from") {
                 let n: u64 = 0
-                if awl.bytes.eql(op, "undo") {
+                if bawl.bytes.eql(op, "undo") {
                     n = undo(mut a, fake_write, mut o)
                 } else {
-                    n = undo_from(mut a, awl.bytes.parse_u64(arg, 10)?.to_u32(), fake_write, mut o)
+                    n = undo_from(mut a, bawl.bytes.parse_u64(arg, 10)?.to_u32(), fake_write, mut o)
                 }
                 out.print("{s} {d}\n", [.S(l), .U(n)])
                 put(mut out, f.d, o.items(), false)
-            } else if awl.bytes.eql(op, "nogit") {
+            } else if bawl.bytes.eql(op, "nogit") {
                 a.undo.git = b"/nonexistent/git".to_vec()
-            } else if awl.bytes.eql(op, "off") {
+            } else if bawl.bytes.eql(op, "off") {
                 stop_shell(mut a, arg)
-            } else if awl.bytes.eql(op, "guard") {
+            } else if bawl.bytes.eql(op, "guard") {
                 a.sandbox.enforce = true
                 a.sandbox.root = a.undo.work.clone()
-            } else if awl.bytes.eql(op, "race") {
+            } else if bawl.bytes.eql(op, "race") {
                 a.undo.race_dir = f.d.clone()
                 a.undo.race_hook = .SwapForLink
-            } else if awl.bytes.eql(op, "tree") {
+            } else if bawl.bytes.eql(op, "tree") {
                 step_show(f, mut out, tree_cmd)?
-            } else if awl.bytes.eql(op, "state") {
+            } else if bawl.bytes.eql(op, "state") {
                 step_show(f, mut out, state_cmd)?
             } else {
                 assert false
@@ -897,10 +897,10 @@ test "golden: what undo says, restores, removes and leaves alone, on real trees"
         // root reads a file of mode 000: only for others is one unreadable
         let whole: [u8] = expected
         let own = whole.to_vec()
-        if awl.os.L.getuid() != 0 {
-            own = awl.testing.swap(own, "== x4\nundo 1\nrestored b\n", "== x4\nundo 0\nleft alone (unreadable during the session, not tracked): a\nleft alone (unreadable during the session, not tracked): b\n")
-            own = awl.testing.swap(own, "user-after-turn\n[./b]\nv1\n== many", "user-after-turn\n[./b]\ncat: ./b: Permission denied\n== many")
+        if bawl.os.L.getuid() != 0 {
+            own = bawl.testing.swap(own, "== x4\nundo 1\nrestored b\n", "== x4\nundo 0\nleft alone (unreadable during the session, not tracked): a\nleft alone (unreadable during the session, not tracked): b\n")
+            own = bawl.testing.swap(own, "user-after-turn\n[./b]\nv1\n== many", "user-after-turn\n[./b]\ncat: ./b: Permission denied\n== many")
         }
-        assert awl.bytes.eql(visible(out.items()), own)
+        assert bawl.bytes.eql(visible(out.items()), own)
     }
 }

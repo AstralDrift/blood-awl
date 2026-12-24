@@ -1,12 +1,12 @@
 #!/bin/bash
-# What programs that run awl rely on (docs/embedding.md), held in place against
-# tests/fake_sse.py. Usage: tests/embed.sh [path/to/awl]
+# What programs that run bawl rely on (docs/embedding.md), held in place against
+# tests/fake_sse.py. Usage: tests/embed.sh [path/to/bawl]
 set -u
-AWL=$(realpath "${1:-blood-out/awl}")
+BAWL=$(realpath "${1:-blood-out/bawl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
-unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_RSS AWL_AGENTS AWL_MODE AWL_SUMMARY AWL_NETWORK
+unset BAWL_URL BAWL_MODEL BAWL_KEY BAWL_SYSTEM BAWL_MAX_STEPS BAWL_RSS BAWL_AGENTS BAWL_MODE BAWL_SUMMARY BAWL_NETWORK
 pass=0
 fail=0
 ok() { echo "ok   $1"; pass=$((pass + 1)); }
@@ -15,16 +15,16 @@ bad() { echo "FAIL $1: $2"; fail=$((fail + 1)); }
 # --version: one line on stdout, exit 0, the package.blood version and a 7-digit commit
 # (or "unknown" for a build without git).
 ver=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' "$HERE/../package.blood")
-out=$("$AWL" --version 2>"$W/err")
+out=$("$BAWL" --version 2>"$W/err")
 rc=$?
-[[ $rc -eq 0 && $out =~ ^awl\ ${ver//./\\.}\ \(([0-9a-f]{7}|unknown)\)$ && $(printf '%s\n' "$out" | wc -l) -eq 1 && ! -s $W/err ]] &&
-  ok "--version: '$out'" || bad "--version" "rc=$rc out='$out' want 'awl $ver (<commit>)' err=$(cat "$W/err")"
+[[ $rc -eq 0 && $out =~ ^bawl\ ${ver//./\\.}\ \(([0-9a-f]{7}|unknown)\)$ && $(printf '%s\n' "$out" | wc -l) -eq 1 && ! -s $W/err ]] &&
+  ok "--version: '$out'" || bad "--version" "rc=$rc out='$out' want 'bawl $ver (<commit>)' err=$(cat "$W/err")"
 
 . "$HERE/lib.sh"
 
-# run [VAR=value...] -- TASK: awl -p TASK the way an embedder runs it: no terminal, a cleared
-# environment, AWL_KEY always set (empty here), a scratch HOME and state dir. A key file
-# planted where awl's fallback would look must never be read. Sets RC, OUT, SESSION.
+# run [VAR=value...] -- TASK: bawl -p TASK the way an embedder runs it: no terminal, a cleared
+# environment, BAWL_KEY always set (empty here), a scratch HOME and state dir. A key file
+# planted where bawl's fallback would look must never be read. Sets RC, OUT, SESSION.
 H=$W/home
 mkdir -p "$H/.local/state/omarchy/local-ai" "$W/proj"
 echo planted-key >"$H/.local/state/omarchy/local-ai/gateway.key"
@@ -34,10 +34,10 @@ run() {
   shift
   rm -rf "$W/state"
   OUT=$(cd "$W/proj" && env -i XDG_RUNTIME_DIR="$W" PATH=/usr/local/bin:/usr/bin:/bin HOME="$H" XDG_STATE_HOME="$W/state" \
-    AWL_URL="http://127.0.0.1:$PORT" AWL_KEY= AWL_MODE=auto AWL_MODEL=m "${envs[@]}" \
-    "$AWL" -p "$1" </dev/null 2>"$W/err")
+    BAWL_URL="http://127.0.0.1:$PORT" BAWL_KEY= BAWL_MODE=auto BAWL_MODEL=m "${envs[@]}" \
+    "$BAWL" -p "$1" </dev/null 2>"$W/err")
   RC=$?
-  SESSION=$(ls "$W"/state/awl/sessions/*.jsonl 2>/dev/null | tail -n 1)
+  SESSION=$(ls "$W"/state/bawl/sessions/*.jsonl 2>/dev/null | tail -n 1)
 }
 # py CODE: run a python check with LOG and SESSION as argv[1], argv[2]
 # results: tool results without the budget line fresh mode (the default) ends each one with; raw keeps it.
@@ -49,8 +49,8 @@ raw = [m['content'] for m in msgs if m['role'] == 'tool']
 results = [budget.strip(r) for r in raw]
 $1" "$LOG" "${SESSION:-}"; }
 
-# 1. A -p run: exit 0, empty AWL_KEY sent as is (no key file fallback), the session file in
-#    $XDG_STATE_HOME/awl/sessions, OpenAI-style messages, and the bash result endings.
+# 1. A -p run: exit 0, empty BAWL_KEY sent as is (no key file fallback), the session file in
+#    $XDG_STATE_HOME/bawl/sessions, OpenAI-style messages, and the bash result endings.
 cat >"$W/one.json" <<'EOF'
 [{"content":"Working.","tool_calls":[{"name":"bash","arguments":{"command":"printf hi"}},{"name":"bash","arguments":{"command":"echo out; exit 3"}},{"name":"bash","arguments":{"command":"true"}}]},
  {"tool_calls":[{"name":"write","arguments":{"path":"new.txt","content":"x\n"}},{"name":"nope","arguments":{}},{"name":"bash","arguments":{"cmdline":"ls"}},{"name":"bash","arguments":"{\"command\": \"ls"}]},
@@ -60,11 +60,11 @@ serve "$W/one.json"
 run -- "do it"
 [ $RC -eq 0 ] && ok "-p: exit 0 when the model finishes" || bad "-p exit" "rc=$RC $(cat "$W/err")"
 [ "$OUT" = $'Working.\nAll done.' ] && ok "-p: stdout is the model's text, one reply per line, the final reply last" || bad "-p stdout" "$OUT"
-[[ $SESSION == "$W"/state/awl/sessions/*.jsonl ]] && ok "session file in \$XDG_STATE_HOME/awl/sessions/" || bad "session path" "'$SESSION' $(find "$W/state" "$H/.local/state" -name '*.jsonl')"
+[[ $SESSION == "$W"/state/bawl/sessions/*.jsonl ]] && ok "session file in \$XDG_STATE_HOME/bawl/sessions/" || bad "session path" "'$SESSION' $(find "$W/state" "$H/.local/state" -name '*.jsonl')"
 py '
 assert len(reqs) == 3, len(reqs)  # with no request at all, "never sent the key" would hold too
 assert all(r["_auth"].strip() == "Bearer" for r in reqs), [r["_auth"] for r in reqs]  # the server trims the space
-' && ok "AWL_KEY set but empty: sent as is, the key file is never read" || bad "empty AWL_KEY" "see above"
+' && ok "BAWL_KEY set but empty: sent as is, the key file is never read" || bad "empty BAWL_KEY" "see above"
 py '
 meta = lines[0]
 assert set(meta) >= {"awl", "model", "cwd"} and meta["model"] == "m", meta
@@ -108,26 +108,26 @@ assert recs[-1]["outcome"] == "done" and recs[-1]["ms"] >= 0, recs[-1]
 ' && ok "session records: start, prompt, request, tool and end, each with its time; a message record is the line before its message" || bad "session records" "see above"
 stop
 
-# 2. Without AWL_KEY the key file is the fallback (what embedders avoid by always setting it).
+# 2. Without BAWL_KEY the key file is the fallback (what embedders avoid by always setting it).
 serve "$W/one.json"
-OUT=$(cd "$W/proj" && env -i XDG_RUNTIME_DIR="$W" PATH=/usr/bin:/bin HOME="$H" XDG_STATE_HOME="$W/state" AWL_URL="http://127.0.0.1:$PORT" AWL_MODE=auto AWL_MODEL=m "$AWL" -p x </dev/null 2>&1)
-py 'assert reqs[0]["_auth"] == "Bearer planted-key", reqs[0]["_auth"]' && ok "AWL_KEY unset: the key file under \$HOME is used" || bad "key fallback" "see above"
+OUT=$(cd "$W/proj" && env -i XDG_RUNTIME_DIR="$W" PATH=/usr/bin:/bin HOME="$H" XDG_STATE_HOME="$W/state" BAWL_URL="http://127.0.0.1:$PORT" BAWL_MODE=auto BAWL_MODEL=m "$BAWL" -p x </dev/null 2>&1)
+py 'assert reqs[0]["_auth"] == "Bearer planted-key", reqs[0]["_auth"]' && ok "BAWL_KEY unset: the key file under \$HOME is used" || bad "key fallback" "see above"
 stop
 
 # 3. Exit status: the step limit is 1 (after one final report with tools off), and the
 #    model was told how many steps were left; an unreachable model is 1; bad settings are 2.
 echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"true"}}]}]' >"$W/loop.json"
 serve "$W/loop.json"
-run AWL_MAX_STEPS=10 -- "loop"
+run BAWL_MAX_STEPS=10 -- "loop"
 [ $RC -eq 1 ] && ok "step limit: exit 1" || bad "step limit exit" "rc=$RC"
 py '
 assert len(reqs) == 11 and reqs[-1].get("tool_choice") == "none", (len(reqs), reqs[-1].get("tool_choice"))
-assert results[8].startswith("(no output)\n[awl: you have made this exact call 9 times") and results[8].endswith("\n[awl: 1 steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"), repr(results[8])
+assert results[8].startswith("(no output)\n[bawl: you have made this exact call 9 times") and results[8].endswith("\n[bawl: 1 steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"), repr(results[8])
 ' && ok "step limit: wrap-up note on a result, then one report request with tool_choice none" || bad "step limit" "see above"
 stop
-# With AWL_MAX_STEPS unset the limit is a guard against a run that never ends, not a budget: a run still
+# With BAWL_MAX_STEPS unset the limit is a guard against a run that never ends, not a budget: a run still
 # working past 200 steps (the old default) goes on to its answer, with no wrap-up note and no report request.
-# AWL_MAX_STEPS still sets it, and over 200 the wrap-up note comes a twentieth of the limit before the end.
+# BAWL_MAX_STEPS still sets it, and over 200 the wrap-up note comes a twentieth of the limit before the end.
 python3 -c '
 import json, sys
 calls = [{"tool_calls": [{"name": "read", "arguments": {"path": "f%d.txt" % i}}]} for i in range(300)]
@@ -139,45 +139,45 @@ assert len(reqs) == 301 and all(r.get("tool_choice") != "none" for r in reqs), l
 assert len(results) == 300 and not any("steps are left" in r for r in results), [r for r in results if "steps are left" in r][:1]
 ' && ok "default step limit: a run of 300 steps ends with its answer, no wrap-up note" || bad "default step limit" "rc=$RC out='${OUT:0:80}' $(tail -c 300 "$W/err")"
 serve "$W/long.json"
-run AWL_MAX_STEPS=220 -- "long"
+run BAWL_MAX_STEPS=220 -- "long"
 [ $RC -eq 1 ] && py '
 assert len(reqs) == 221 and reqs[-1].get("tool_choice") == "none", (len(reqs), reqs[-1].get("tool_choice"))
 noted = [i for i, r in enumerate(results) if "steps are left" in r]
-assert noted == [208] and results[208].endswith("\n[awl: 11 steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"), (noted, results[noted[0]][-160:] if noted else "")
-' && ok "AWL_MAX_STEPS=220: stops at 220, wrap-up note 11 steps before (a twentieth)" || bad "AWL_MAX_STEPS=220" "rc=$RC $(tail -c 300 "$W/err")"
+assert noted == [208] and results[208].endswith("\n[bawl: 11 steps are left in this run. Stop checking and polishing: finish the essential work, then end with your final report.]"), (noted, results[noted[0]][-160:] if noted else "")
+' && ok "BAWL_MAX_STEPS=220: stops at 220, wrap-up note 11 steps before (a twentieth)" || bad "BAWL_MAX_STEPS=220" "rc=$RC $(tail -c 300 "$W/err")"
 stop
 PORT=1
-run AWL_RETRIES=0 -- "x" # nothing listens: no point waiting out 31 s of backoff
+run BAWL_RETRIES=0 -- "x" # nothing listens: no point waiting out 31 s of backoff
 [ $RC -eq 1 ] && ok "model unreachable: exit 1" || bad "unreachable exit" "rc=$RC"
-run AWL_MODE=yolo -- "x"
-[ $RC -eq 2 ] && ok "bad setting (AWL_MODE=yolo): exit 2" || bad "bad setting exit" "rc=$RC"
+run BAWL_MODE=yolo -- "x"
+[ $RC -eq 2 ] && ok "bad setting (BAWL_MODE=yolo): exit 2" || bad "bad setting exit" "rc=$RC"
 
 # 3b. Exit 2 means nothing ran: bad arguments print the usage on stderr, a bad numeric setting
 #     names itself, and neither sends a request. -h is the usage on stdout, exit 0.
 echo '[{"content":"asked"}]' >"$W/never.json"
 serve "$W/never.json"
-# cli [VAR=value...] -- ARGS...: awl ARGS in the embedder's environment. Sets RC, OUT (stdout), ERR (stderr).
+# cli [VAR=value...] -- ARGS...: bawl ARGS in the embedder's environment. Sets RC, OUT (stdout), ERR (stderr).
 cli() {
   local envs=()
   while [ "$1" != -- ]; do envs+=("$1") && shift; done
   shift
   OUT=$(cd "$W/proj" && env -i XDG_RUNTIME_DIR="$W" PATH=/usr/local/bin:/usr/bin:/bin HOME="$H" XDG_STATE_HOME="$W/state" \
-    AWL_URL="http://127.0.0.1:$PORT" AWL_KEY= AWL_MODE=auto AWL_MODEL=m "${envs[@]}" "$AWL" "$@" </dev/null 2>"$W/err")
+    BAWL_URL="http://127.0.0.1:$PORT" BAWL_KEY= BAWL_MODE=auto BAWL_MODEL=m "${envs[@]}" "$BAWL" "$@" </dev/null 2>"$W/err")
   RC=$?
   ERR=$(cat "$W/err")
 }
 cli -- -h
-[[ $RC -eq 0 && $OUT == "awl is a coding agent"*"usage: awl "* && $OUT == *AWL_URL* && -z $ERR ]] && ok "-h: usage on stdout, exit 0" || bad "-h" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
+[[ $RC -eq 0 && $OUT == "bawl is a coding agent"*"usage: bawl "* && $OUT == *BAWL_URL* && -z $ERR ]] && ok "-h: usage on stdout, exit 0" || bad "-h" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
 cli -- --no-such-flag -p x
-[[ $RC -eq 2 && -z $OUT && $ERR == "usage: awl "* ]] && ok "unknown flag: usage on stderr, exit 2" || bad "unknown flag" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
+[[ $RC -eq 2 && -z $OUT && $ERR == "usage: bawl "* ]] && ok "unknown flag: usage on stderr, exit 2" || bad "unknown flag" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
 cli -- -p ""
-[[ $RC -eq 2 && -z $OUT && $ERR == "usage: awl "* ]] && ok "empty -p: usage on stderr, exit 2" || bad "empty -p" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
+[[ $RC -eq 2 && -z $OUT && $ERR == "usage: bawl "* ]] && ok "empty -p: usage on stderr, exit 2" || bad "empty -p" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
 cli -- -c -r "$W/any.jsonl" -p x
-[[ $RC -eq 2 && -z $OUT && $ERR == "usage: awl "* ]] && ok "-c with -r: usage on stderr, exit 2" || bad "-c with -r" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
-cli AWL_MAX_STEPS=many -- -p x
-[[ $RC -eq 2 && -z $OUT && $ERR == *'AWL_MAX_STEPS must be a whole number, not "many"'* ]] && ok "AWL_MAX_STEPS=many: exit 2, the setting named" || bad "bad numeric setting" "rc=$RC out='${OUT:0:80}' err='${ERR:0:120}'"
-cli AWL_MAX_STEPS=0 -- -p x
-[[ $RC -eq 2 && $ERR == *"AWL_MAX_STEPS must be at least 1"* ]] && ok "AWL_MAX_STEPS=0: exit 2" || bad "AWL_MAX_STEPS=0" "rc=$RC err='${ERR:0:120}'"
+[[ $RC -eq 2 && -z $OUT && $ERR == "usage: bawl "* ]] && ok "-c with -r: usage on stderr, exit 2" || bad "-c with -r" "rc=$RC out='${OUT:0:80}' err='${ERR:0:80}'"
+cli BAWL_MAX_STEPS=many -- -p x
+[[ $RC -eq 2 && -z $OUT && $ERR == *'BAWL_MAX_STEPS must be a whole number, not "many"'* ]] && ok "BAWL_MAX_STEPS=many: exit 2, the setting named" || bad "bad numeric setting" "rc=$RC out='${OUT:0:80}' err='${ERR:0:120}'"
+cli BAWL_MAX_STEPS=0 -- -p x
+[[ $RC -eq 2 && $ERR == *"BAWL_MAX_STEPS must be at least 1"* ]] && ok "BAWL_MAX_STEPS=0: exit 2" || bad "BAWL_MAX_STEPS=0" "rc=$RC err='${ERR:0:120}'"
 [ ! -s "$LOG" ] && ok "none of the exit 2 runs sent a request" || bad "exit 2 runs sent a request" "$(head -c 300 "$LOG")"
 # control: the same call with nothing wrong does run
 cli -- -p x
@@ -197,11 +197,11 @@ run -- "more"
 py '
 import re
 # still running at its timeout: it goes on as a background job
-assert re.search(r"\n\[still running after 1 s: it continues as background job 1 \(pid \d+\); its output goes on in /tmp/awl-\d+-\d+\.log\. ", results[0]), repr(results[0])
+assert re.search(r"\n\[still running after 1 s: it continues as background job 1 \(pid \d+\); its output goes on in /tmp/bawl-\d+-\d+\.log\. ", results[0]), repr(results[0])
 assert results[1].startswith("started background job 2 (pid "), repr(results[1])
 assert results[2].startswith("not run: the network is off in the sandbox and only the user can approve"), repr(results[2])
 # reaped at the top of the next tool result after the job ends (timing decides which)
-assert any(re.match(r"\[background job 2 \(true\) exited with code 0; output in /tmp/awl-\d+-job2\.log\]\n", r) for r in results[3:]), results[3:5]
+assert any(re.match(r"\[background job 2 \(true\) exited with code 0; output in /tmp/bawl-\d+-job2\.log\]\n", r) for r in results[3:]), results[3:5]
 assert results[-2] == "too many background jobs (16); stop one with kill first", repr(results[-2])
 # with the job table full, a command still running at its timeout is killed
 assert results[-1].endswith("\n[timed out after 1 s; process group killed]"), repr(results[-1])
@@ -209,25 +209,25 @@ assert results[-1].endswith("\n[timed out after 1 s; process group killed]"), re
 stop
 echo '[{"tool_calls":[{"name":"write","arguments":{"path":"p.txt","content":"x"}}]},{"content":"ok"}]' >"$W/plan.json"
 serve "$W/plan.json"
-run AWL_MODE=plan -- "plan"
-py 'assert results[0].startswith("Plan mode: files are read-only."), repr(results[0])' && ok "AWL_MODE=plan: write refused with 'Plan mode:'" || bad "plan mode" "see above"
+run BAWL_MODE=plan -- "plan"
+py 'assert results[0].startswith("Plan mode: files are read-only."), repr(results[0])' && ok "BAWL_MODE=plan: write refused with 'Plan mode:'" || bad "plan mode" "see above"
 stop
 
-# 5. The user-level AGENTS.md: $XDG_CONFIG_HOME/awl/AGENTS.md, else $HOME/.config/awl/AGENTS.md.
-mkdir -p "$H/.config/awl" "$W/xdg/awl"
-echo "HOME-RULE-7" >"$H/.config/awl/AGENTS.md"
-echo "XDG-RULE-9" >"$W/xdg/awl/AGENTS.md"
+# 5. The user-level AGENTS.md: $XDG_CONFIG_HOME/bawl/AGENTS.md, else $HOME/.config/bawl/AGENTS.md.
+mkdir -p "$H/.config/bawl" "$W/xdg/bawl"
+echo "HOME-RULE-7" >"$H/.config/bawl/AGENTS.md"
+echo "XDG-RULE-9" >"$W/xdg/bawl/AGENTS.md"
 echo '[{"content":"ok"}]' >"$W/hi.json"
 serve "$W/hi.json"
 run -- "hi"
-py 's = reqs[0]["messages"][0]["content"]; assert "HOME-RULE-7" in s, s[-300:]' && ok "user AGENTS.md from \$HOME/.config/awl" || bad "HOME AGENTS.md" "see above"
+py 's = reqs[0]["messages"][0]["content"]; assert "HOME-RULE-7" in s, s[-300:]' && ok "user AGENTS.md from \$HOME/.config/bawl" || bad "HOME AGENTS.md" "see above"
 run XDG_CONFIG_HOME="$W/xdg" -- "hi"
 py 's = reqs[-1]["messages"][0]["content"]; assert "XDG-RULE-9" in s and "HOME-RULE-7" not in s' && ok "XDG_CONFIG_HOME wins over \$HOME/.config" || bad "XDG AGENTS.md" "see above"
 stop
 rm -rf "$H/.config"
 
-# 6. AWL_NETWORK=off: a command that asks for the network is refused without asking, and the
-#    result says why; it also beats AWL_SANDBOX_NET=on, so no command shares the host network.
+# 6. BAWL_NETWORK=off: a command that asks for the network is refused without asking, and the
+#    result says why; it also beats BAWL_SANDBOX_NET=on, so no command shares the host network.
 serve "$W/hi.json" # a host port for commands to try; it stays up beside the next two servers
 TPID=$SPID TPORT=$PORT
 keep
@@ -236,22 +236,22 @@ cat >"$W/net.json" <<EOF
  {"content":"ok"}]
 EOF
 serve "$W/net.json"
-run AWL_NETWORK=off AWL_SANDBOX_NET=on -- "net"
+run BAWL_NETWORK=off BAWL_SANDBOX_NET=on -- "net"
 py '
-assert results[0].startswith("not run: AWL_NETWORK=off: commands cannot use the network in this session"), repr(results[0])
+assert results[0].startswith("not run: BAWL_NETWORK=off: commands cannot use the network in this session"), repr(results[0])
 assert results[1].strip() == "blocked", repr(results[1])
 s = reqs[0]["messages"][0]["content"]
-assert "AWL_NETWORK=off" in s, s[-400:]
-' && ok "AWL_NETWORK=off: network commands refused with a reason, AWL_SANDBOX_NET=on overruled, the model is told" || bad "AWL_NETWORK=off" "see above"
+assert "BAWL_NETWORK=off" in s, s[-400:]
+' && ok "BAWL_NETWORK=off: network commands refused with a reason, BAWL_SANDBOX_NET=on overruled, the model is told" || bad "BAWL_NETWORK=off" "see above"
 stop
 serve "$W/net.json"
-run AWL_SANDBOX_NET=on -- "net"
-py 'assert results[1].strip() == "reached", repr(results[1])' && ok "control: AWL_SANDBOX_NET=on alone shares the host network" || bad "net control" "see above"
+run BAWL_SANDBOX_NET=on -- "net"
+py 'assert results[1].strip() == "reached", repr(results[1])' && ok "control: BAWL_SANDBOX_NET=on alone shares the host network" || bad "net control" "see above"
 stop
 kill $TPID 2>/dev/null
 wait $TPID 2>/dev/null
 
-# 7. AWL_SUMMARY=<path>: one JSON object when a -p run ends (docs/embedding.md, "Run summary").
+# 7. BAWL_SUMMARY=<path>: one JSON object when a -p run ends (docs/embedding.md, "Run summary").
 sumpy() { python3 -c "import json, sys
 s = json.load(open(sys.argv[1]))
 assert s['version'] == 1, s
@@ -265,10 +265,10 @@ for c in s['commands']:
 $1" "$W/sum.json"; }
 serve "$W/one.json"
 rm -f "$W/sum.json"
-run AWL_SUMMARY="$W/sum.json" -- "do it"
+run BAWL_SUMMARY="$W/sum.json" -- "do it"
 sumpy "
 assert s['status'] == 'done' and s['exit'] == 0 and s['steps'] == 3, s
-assert s['awl'] == '$("$AWL" --version | cut -c5-)', s['awl']
+assert s['awl'] == '$("$BAWL" --version | cut -c6-)', s['awl']
 assert s['tool_calls'] == {'bash': 5, 'write': 1, 'nope': 1}, s['tool_calls']
 cs = s['commands']
 assert cs[:3] == [{'command': 'printf hi', 'exit': 0}, {'command': 'echo out; exit 3', 'exit': 3}, {'command': 'true', 'exit': 0}], cs
@@ -277,10 +277,10 @@ assert cs[4]['command'] is None and 'not valid JSON' in cs[4]['not_run'], cs[4]
 assert s['files_written'] == ['new.txt'], s['files_written']
 assert s['session'] == '$SESSION', s['session']
 assert 'error' not in s, s
-" && ok "AWL_SUMMARY: done, steps, tool counts, each command's exit, files written, session path" || bad "AWL_SUMMARY done" "$(cat "$W/sum.json")"
+" && ok "BAWL_SUMMARY: done, steps, tool counts, each command's exit, files written, session path" || bad "BAWL_SUMMARY done" "$(cat "$W/sum.json")"
 stop
 serve "$W/more.json"
-run AWL_SUMMARY="$W/sum.json" -- "more"
+run BAWL_SUMMARY="$W/sum.json" -- "more"
 sumpy "
 cs = s['commands']
 assert cs[0] == {'command': 'sleep 5', 'background': 1}, cs[0]  # still running at its timeout: moved to a job
@@ -289,23 +289,23 @@ assert cs[2]['command'] == 'curl https://example.com' and 'network' in cs[2]['no
 assert cs[3] == {'command': 'sleep 0.5', 'exit': 0}, cs[3]
 assert any(c['command'] == 'sleep 9' and 'background jobs' in c.get('not_run', '') for c in cs), cs
 assert cs[-1] == {'command': 'sleep 5', 'timed_out': True}, cs[-1]  # the job table was full: killed
-" && ok "AWL_SUMMARY: moved to a job, started as a job, exit, not-run reasons, timed out" || bad "AWL_SUMMARY outcomes" "$(cat "$W/sum.json")"
+" && ok "BAWL_SUMMARY: moved to a job, started as a job, exit, not-run reasons, timed out" || bad "BAWL_SUMMARY outcomes" "$(cat "$W/sum.json")"
 stop
 serve "$W/loop.json"
-run AWL_SUMMARY="$W/sum.json" AWL_MAX_STEPS=10 -- "loop"
-sumpy "assert s['status'] == 'step_limit' and s['exit'] == 1 and s['steps'] == 11 and len(s['commands']) == 10, (s['status'], s['steps'])" && ok "AWL_SUMMARY: step_limit, exit 1" || bad "AWL_SUMMARY step limit" "$(head -c 300 "$W/sum.json")"
+run BAWL_SUMMARY="$W/sum.json" BAWL_MAX_STEPS=10 -- "loop"
+sumpy "assert s['status'] == 'step_limit' and s['exit'] == 1 and s['steps'] == 11 and len(s['commands']) == 10, (s['status'], s['steps'])" && ok "BAWL_SUMMARY: step_limit, exit 1" || bad "BAWL_SUMMARY step limit" "$(head -c 300 "$W/sum.json")"
 stop
 PORT=1
-run AWL_SUMMARY="$W/sum.json" AWL_RETRIES=0 -- "x"
-sumpy "assert s['status'] == 'error' and s['exit'] == 1 and 'cannot reach the model' in s['error'], s" && ok "AWL_SUMMARY: error with its message, exit 1" || bad "AWL_SUMMARY error" "$(cat "$W/sum.json")"
-run AWL_SUMMARY="$W/sum.json" AWL_MODE=yolo -- "x"
-sumpy "assert s['status'] == 'error' and s['exit'] == 2 and s['steps'] == 0 and 'AWL_MODE' in s['error'], s" && ok "AWL_SUMMARY: bad setting is an error, exit 2" || bad "AWL_SUMMARY exit 2" "$(cat "$W/sum.json")"
+run BAWL_SUMMARY="$W/sum.json" BAWL_RETRIES=0 -- "x"
+sumpy "assert s['status'] == 'error' and s['exit'] == 1 and 'cannot reach the model' in s['error'], s" && ok "BAWL_SUMMARY: error with its message, exit 1" || bad "BAWL_SUMMARY error" "$(cat "$W/sum.json")"
+run BAWL_SUMMARY="$W/sum.json" BAWL_MODE=yolo -- "x"
+sumpy "assert s['status'] == 'error' and s['exit'] == 2 and s['steps'] == 0 and 'BAWL_MODE' in s['error'], s" && ok "BAWL_SUMMARY: bad setting is an error, exit 2" || bad "BAWL_SUMMARY exit 2" "$(cat "$W/sum.json")"
 serve "$W/hi.json"
 rm -f "$W/sum.json"
 run -- "hi"
-[ $RC -eq 0 ] && [ "$OUT" = ok ] && [ ! -e "$W/sum.json" ] && ok "no AWL_SUMMARY: no summary file" || bad "summary without AWL_SUMMARY" "file written"
-run AWL_SUMMARY=/nonexistent/dir/sum.json -- "hi"
-[ $RC -eq 0 ] && [ "$OUT" = ok ] && ok "AWL_SUMMARY in a missing directory: the run still exits 0" || bad "unwritable AWL_SUMMARY" "rc=$RC out=$OUT"
+[ $RC -eq 0 ] && [ "$OUT" = ok ] && [ ! -e "$W/sum.json" ] && ok "no BAWL_SUMMARY: no summary file" || bad "summary without BAWL_SUMMARY" "file written"
+run BAWL_SUMMARY=/nonexistent/dir/sum.json -- "hi"
+[ $RC -eq 0 ] && [ "$OUT" = ok ] && ok "BAWL_SUMMARY in a missing directory: the run still exits 0" || bad "unwritable BAWL_SUMMARY" "rc=$RC out=$OUT"
 stop
 
 echo "embed: $pass passed, $fail failed"

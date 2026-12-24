@@ -1,4 +1,4 @@
-/// awl.sandbox: the container name, Args, bubblewrap's options, the masks over sockets
+/// bawl.sandbox: the container name, Args, bubblewrap's options, the masks over sockets
 /// and terminals' control sockets. Tests in src/sandbox_argv_tests.blood.
 /// Types, State and the rules every unit follows: the header of src/sandbox.blood.
 ///
@@ -6,21 +6,21 @@
 ///   (.None: it does not fit); `real_of(p)` is `resolve` into a 4096-byte buffer.
 /// - In an `add_all` of copies, they are made in `let`s first, so an overflow of the arena
 ///   drops the whole group.
-namespace awl.sandbox
+namespace bawl.sandbox
 
-priv fn print_in(cap: u64, fmt: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
-    let s = awl.buf.format(fmt, args)
+priv fn print_in(cap: u64, fmt: [u8], args: [bawl.buf.Arg]) -> Option<Vec<u8>> {
+    let s = bawl.buf.format(fmt, args)
     if s.len() > cap { return .None }
     .Some(s)
 }
 
-priv fn real_of(p: [u8]) -> Vec<u8> needs { awl.os.Os } {
+priv fn real_of(p: [u8]) -> Vec<u8> needs { bawl.os.Os } {
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(p, mut rb)
     rb[0..n].to_vec()
 }
 
-priv fn home_path(a: awl.app.App, sub: [u8]) -> Option<Vec<u8>> {
+priv fn home_path(a: bawl.app.App, sub: [u8]) -> Option<Vec<u8>> {
     let pb: [u8; 4200] = [0; 4200]
     let n = in_home(a, mut pb, sub) ?? return .None
     .Some(pb[0..n].to_vec())
@@ -31,14 +31,14 @@ pub fn Name.s(n: Name) -> [u8] { n.b[0..n.n.to_u64()] }
 pub fn Name.set(mut n: Name, v: [u8]) {
     let k = std.num.min(v.len(), n.b.len())
     n.n = k.to_u8()
-    awl.bytes.copy(mut n.b[0..k], v[0..k])
+    bawl.bytes.copy(mut n.b[0..k], v[0..k])
 }
 
 // Setns' nstype: all_ns, without CLONE_NEWNET when a.sandbox.net.
-// With AWL_SANDBOX_NET=on the sandbox keeps the host's network namespace, which only root may
+// With BAWL_SANDBOX_NET=on the sandbox keeps the host's network namespace, which only root may
 // setns into (EPERM otherwise); the command is already in it, so it is left out.
-priv fn join_ns(a: awl.app.App) -> i32 {
-    if a.sandbox.net { all_ns & ~awl.os.CLONE_NEWNET } else { all_ns }
+priv fn join_ns(a: bawl.app.App) -> i32 {
+    if a.sandbox.net { all_ns & ~bawl.os.CLONE_NEWNET } else { all_ns }
 }
 
 // `s` is copied; refused (overflow) past args_max or once zs overflowed.
@@ -52,15 +52,15 @@ pub fn Args.add_all(mut x: Args, ss: [[u8]]) {
 
 pub fn Args.has(x: Args, s: [u8]) -> bool {
     for y in x.v {
-        if awl.bytes.eql(y, s) { return true }
+        if bawl.bytes.eql(y, s) { return true }
     }
     false
 }
 
-pub fn Args.bind_if(mut x: Args, how: [u8], p: [u8]) needs { awl.os.Os } { x.bind_at(how, p, p) }
+pub fn Args.bind_if(mut x: Args, how: [u8], p: [u8]) needs { bawl.os.Os } { x.bind_at(how, p, p) }
 
-pub fn Args.bind_at(mut x: Args, how: [u8], p: [u8], at: [u8]) needs { awl.os.Os } {
-    if awl.sys.exists(p) {
+pub fn Args.bind_at(mut x: Args, how: [u8], p: [u8], at: [u8]) needs { bawl.os.Os } {
+    if bawl.sys.exists(p) {
         let pz = x.zs.z(p)
         let az = x.zs.z(at)
         x.add_all([how, pz, az])
@@ -68,9 +68,9 @@ pub fn Args.bind_at(mut x: Args, how: [u8], p: [u8], at: [u8]) needs { awl.os.Os
 }
 
 // Hide the file or folder `p`, which commands see at `at`.
-pub fn Args.mask(mut x: Args, p: [u8], at: [u8]) needs { awl.os.Os } {
+pub fn Args.mask(mut x: Args, p: [u8], at: [u8]) needs { bawl.os.Os } {
     let kind = kind_of(p)
-    if kind == awl.os.S_IFDIR {
+    if kind == bawl.os.S_IFDIR {
         x.tmpfs(at)
     } else if kind != 0 {
         x.null_at(at)
@@ -88,7 +88,7 @@ pub fn Args.null_at(mut x: Args, at: [u8]) {
 }
 
 pub fn Args.tmpfs_mode(mut x: Args, mode: u16, at: [u8]) {
-    let m = x.zs.z(awl.buf.format("{o:0>4}", [.U(mode.to_u64())]))
+    let m = x.zs.z(bawl.buf.format("{o:0>4}", [.U(mode.to_u64())]))
     let z = x.zs.z(at)
     x.add_all(["--perms", m, "--tmpfs", z])
 }
@@ -102,17 +102,17 @@ pub fn Args.remount_ro(mut x: Args, at: [u8]) {
 // of the arguments is the semantics.
 // (bwrap's --disable-userns would put the command in a nested namespace that cannot be
 // joined; ready() sets the same limit itself.)
-priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os.Os } {
+priv fn options(mut a: bawl.app.App, mut a_: Args, with_net: bool) needs { bawl.os.Os } {
     a_.add_all([bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--new-session", "--die-with-parent"])
     if !with_net { a_.add("--unshare-net") }
     a_.add_all(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", "/tmp", "/tmp"])
     // The keyring calls are denied (key_filter), but these two list every key the uid can see,
     // other login sessions' keyrings included, and the uid's key quota: unreadable (EACCES, nodev).
-    if awl.sys.exists("/proc/keys") { a_.add_all(["--ro-bind", "/dev/null", "/proc/keys"]) }
-    if awl.sys.exists("/proc/key-users") { a_.add_all(["--ro-bind", "/dev/null", "/proc/key-users"]) }
+    if bawl.sys.exists("/proc/keys") { a_.add_all(["--ro-bind", "/dev/null", "/proc/keys"]) }
+    if bawl.sys.exists("/proc/key-users") { a_.add_all(["--ro-bind", "/dev/null", "/proc/key-users"]) }
     mask_tmp_sockets(a, mut a_)
-    let run_user = awl.buf.format("/run/user/{d}", [.U(awl.os.L.getuid().to_u64())])
-    if awl.sys.exists(run_user) { a_.tmpfs(run_user) }
+    let run_user = bawl.buf.format("/run/user/{d}", [.U(bawl.os.L.getuid().to_u64())])
+    if bawl.sys.exists(run_user) { a_.tmpfs(run_user) }
     for m in a.sandbox.wsl { a_.tmpfs(m) } // before the binds below
     if a.sandbox.closed { a_.tmpfs(a.sandbox.home) }
     if a.sandbox.closed { git_identity(mut a, mut a_) } // (adds its ignore files to `mounts`)
@@ -136,14 +136,14 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
             if a.sandbox.gitdir.len() == 0 || !under(p, a.sandbox.gitdir) { pin_parents(a, mut a_, rw, p) } // (in .git: after its bind below)
         }
     }
-    if a.sandbox.sessions.len() > 0 { awl.session.mkdirs(a.sandbox.sessions) } // else a command could make it, and fill it
+    if a.sandbox.sessions.len() > 0 { bawl.session.mkdirs(a.sandbox.sessions) } // else a command could make it, and fill it
     pin(a, mut a_, a.sandbox.sessions)
-    // awl's own config folder is hidden whole (whole_dir): a config saved there by a rename, or
-    // made, while awl runs stays hidden
+    // bawl's own config folder is hidden whole (whole_dir): a config saved there by a rename, or
+    // made, while bawl runs stays hidden
     let whole = whole_dir(a).len() > 0
     for d in a.sandbox.locks { pin(a, mut a_, d) } // all first: a folder bound again would undo a lock in it
     for d in a.sandbox.locks {
-        if !(whole && awl.bytes.eql(d, whole_dir(a))) { a_.bind_if("--ro-bind", d) } // (else the tmpfs below)
+        if !(whole && bawl.bytes.eql(d, whole_dir(a))) { a_.bind_if("--ro-bind", d) } // (else the tmpfs below)
     }
     // (a home or project path of any length: one that did not fit was left unmasked)
     for i in 0..secrets_at_n {
@@ -163,7 +163,7 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
     // Session files hold every tool output of every project: none of them, except this run's view
     // (the session as text, for the model to search), read-only. After the project bind, which
     // may contain them. The view keeps its path for the whole run (rewritten in place).
-    if a.sandbox.sessions.len() > 0 && awl.sys.exists(a.sandbox.sessions) {
+    if a.sandbox.sessions.len() > 0 && bawl.sys.exists(a.sandbox.sessions) {
         a_.tmpfs(a.sandbox.sessions)
         if a.session.view_path.len() > 0 { a_.bind_if("--ro-bind", a.session.view_path) }
     }
@@ -173,12 +173,12 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
     // git runs those outside the sandbox. A .git file (a linked worktree, a submodule) names
     // the repository to use: read-only. What is pinned inside: see gitdir.
     let dotgit = print_in(4200, "{s}/.git", [.S(a.sandbox.root)]) ?? Vec.new()
-    if kind_of(dotgit) == awl.os.S_IFREG { a_.bind_if("--ro-bind", dotgit) }
+    if kind_of(dotgit) == bawl.os.S_IFREG { a_.bind_if("--ro-bind", dotgit) }
     if a.sandbox.gitdir.len() > 0 {
         pin_parents(a, mut a_, rw, a.sandbox.gitdir)
         a_.bind_if(rw, a.sandbox.gitdir)
         // a linked worktree: the main checkout's submodules are none of its business
-        if kind_of(dotgit) == awl.os.S_IFREG {
+        if kind_of(dotgit) == bawl.os.S_IFREG {
             let modules = print_in(4200, "{s}/modules", [.S(a.sandbox.gitdir)]) ?? Vec.new()
             a_.bind_if("--ro-bind", modules)
         }
@@ -187,7 +187,7 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
     // Git LFS writes to .git/lfs when git diff or status runs its filter: a throwaway one
     if a.sandbox.ro_root && a.sandbox.gitdir.len() > 0 {
         let lfs = print_in(4200, "{s}/lfs", [.S(a.sandbox.gitdir)]) ?? Vec.new()
-        if kind_of(lfs) == awl.os.S_IFDIR { a_.tmpfs(lfs) }
+        if kind_of(lfs) == bawl.os.S_IFDIR { a_.tmpfs(lfs) }
     }
     for gi in 1..guarded_n { // all but .git itself
         if guarded_mount(a, guarded[gi]) is .Some(p) {
@@ -215,31 +215,31 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
 
 // Where the guarded path `g` (not /HEAD) is mounted read-only: itself, or with a link on the way
 // the file behind it (bubblewrap refuses to mount on a link), unless that is read-only anyway.
-priv fn guarded_mount(a: awl.app.App, g: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    if awl.bytes.eql(g, "/HEAD") { return .None }
+priv fn guarded_mount(a: bawl.app.App, g: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    if bawl.bytes.eql(g, "/HEAD") { return .None }
     let pb: [u8; 4200] = [0; 4200]
     let n = guarded_at(a, mut pb, g) ?? return .None
     let p = pb[0..n].to_vec()
     let real = real_of(p)
-    if awl.bytes.eql(real, p) { return .Some(p) }
+    if bawl.bytes.eql(real, p) { return .Some(p) }
     if !writable(a, real) || under(a.sandbox.root, real) { return .None }
     .Some(real)
 }
 
-// A secret, hidden at `at`; awl's own MCP config (`whole`) with its folder: an empty read-only tmpfs.
-priv fn mask_at(mut a_: Args, f: [u8], at: [u8], whole: bool) needs { awl.os.Os } {
+// A secret, hidden at `at`; bawl's own MCP config (`whole`) with its folder: an empty read-only tmpfs.
+priv fn mask_at(mut a_: Args, f: [u8], at: [u8], whole: bool) needs { bawl.os.Os } {
     if !whole {
         a_.mask(f, at)
         return
     }
-    let dir = awl.bytes.dirname(at) ?? return
+    let dir = bawl.bytes.dirname(at) ?? return
     let d = a_.zs.z(dir)
     a_.add_all(["--tmpfs", d, "--remount-ro", d])
 }
 
 // One of `host_caches`, resolved, and where commands see it; .None where they could not write it
 // anyway, or it is or holds the project.
-priv fn host_cache(a: awl.app.App, c: [u8]) -> Option<HostCache> needs { awl.os.Os } {
+priv fn host_cache(a: bawl.app.App, c: [u8]) -> Option<HostCache> needs { bawl.os.Os } {
     if a.sandbox.home.len() == 0 { return .None }
     let p = home_path(a, c) ?? return .None
     let r = real_of(p)
@@ -253,28 +253,28 @@ priv fn host_cache(a: awl.app.App, c: [u8]) -> Option<HostCache> needs { awl.os.
     .None
 }
 
-// (hostCaches). Calls awl.session.mkdirs.
+// (hostCaches). Calls bawl.session.mkdirs.
 // Each of `host_caches` commands could write: read-only to them, made first (else a command makes
-// it, for the host). The first is swapped for a folder of their own beside it (awl-sandbox/zig), which
+// it, for the host). The first is swapped for a folder of their own beside it (bawl-sandbox/zig), which
 // nothing on the host reads: zig writes its cache on every build.
-priv fn host_caches_(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
+priv fn host_caches_(a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     for i in 0..host_caches.len() {
         let h = host_cache(a, host_caches[i]) ?? continue
-        let d = awl.bytes.dirname(h.real) ?? continue
-        if !awl.sys.exists(d) { continue }
-        awl.session.mkdirs(h.real)
+        let d = bawl.bytes.dirname(h.real) ?? continue
+        if !bawl.sys.exists(d) { continue }
+        bawl.session.mkdirs(h.real)
         let own: Vec<u8> = if i == 0 {
-            print_in(4200, "{s}/awl-sandbox/{s}", [.S(d), .S(awl.bytes.basename(h.real))]) ?? Vec.new()
+            print_in(4200, "{s}/bawl-sandbox/{s}", [.S(d), .S(bawl.bytes.basename(h.real))]) ?? Vec.new()
         } else {
             Vec.new()
         }
         // not one that a command put a link on the way to (to the host's own cache)
-        let mine = own.len() > 0 && awl.bytes.eql(real_of(own), own)
-        if mine { awl.session.mkdirs(own) }
-        if mine && kind_of(own) == awl.os.S_IFDIR {
-            // awl-sandbox and its zig made mount points: while any sandbox runs, no command can
+        let mine = own.len() > 0 && bawl.bytes.eql(real_of(own), own)
+        if mine { bawl.session.mkdirs(own) }
+        if mine && kind_of(own) == bawl.os.S_IFDIR {
+            // bawl-sandbox and its zig made mount points: while any sandbox runs, no command can
             // swap either for a link to the host's cache before the next sandbox binds it
-            let up = awl.bytes.dirname(own) ?? awl.bytes.never()
+            let up = bawl.bytes.dirname(own) ?? bawl.bytes.never()
             a_.bind_if("--bind", up)
             a_.bind_if("--bind", own)
             a_.bind_at("--bind", own, h.at)
@@ -287,16 +287,16 @@ priv fn host_caches_(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
 // Each folder of `dir` (resolved) that commands could rename, in a folder they can write, made
 // a mount point (the mounts in it go on top again); read-only in a read-only project. A link on
 // the way has no mount point: exposed() keeps MCP off then.
-priv fn pin(a: awl.app.App, mut a_: Args, dir: [u8]) needs { awl.os.Os } {
+priv fn pin(a: bawl.app.App, mut a_: Args, dir: [u8]) needs { bawl.os.Os } {
     let r = real_of(dir)
     let i: u64 = 1
-    while awl.bytes.index_of_scalar_pos(r, i, '/') is .Some(e) {
+    while bawl.bytes.index_of_scalar_pos(r, i, '/') is .Some(e) {
         let d = r[0..e]
         let above = r[0..(if i == 1 { 1 } else { i - 1 })]
         i = e + 1
-        if !writable(a, above) || awl.bytes.eql(d, a.sandbox.root) || kind_of(d) != awl.os.S_IFDIR || pinned(a_, d) { continue }
+        if !writable(a, above) || bawl.bytes.eql(d, a.sandbox.root) || kind_of(d) != bawl.os.S_IFDIR || pinned(a_, d) { continue }
         a_.bind_if(if a.sandbox.ro_root && under(d, a.sandbox.root) { "--ro-bind" } else { "--bind" }, d)
-        if awl.bytes.eql(awl.bytes.dirname(d) ?? awl.bytes.b(""), "/tmp") { scan_sockets(a, mut a_, d, 0, false, false) } // as mask_tmp_sockets did
+        if bawl.bytes.eql(bawl.bytes.dirname(d) ?? bawl.bytes.b(""), "/tmp") { scan_sockets(a, mut a_, d, 0, false, false) } // as mask_tmp_sockets did
         for m in a.sandbox.mounts {
             if !m.rw && under(m.at, d) { a_.bind_at("--ro-bind", m.real, m.at) }
         }
@@ -311,18 +311,18 @@ priv fn pin(a: awl.app.App, mut a_: Args, dir: [u8]) needs { awl.os.Os } {
 priv fn pinned(a_: Args, d: [u8]) -> bool {
     let i: u64 = 2
     while i < a_.v.len() {
-        if (awl.bytes.eql(a_.v[i - 2], "--bind") || awl.bytes.eql(a_.v[i - 2], "--ro-bind")) && awl.bytes.eql(a_.v[i], d) { return true }
+        if (bawl.bytes.eql(a_.v[i - 2], "--bind") || bawl.bytes.eql(a_.v[i - 2], "--ro-bind")) && bawl.bytes.eql(a_.v[i], d) { return true }
         i += 1
     }
     false
 }
 
 // `rc`: a raw result that is a descriptor; one above 2, or .None.
-priv fn above_stdio(rc: i32) -> Option<i32> needs { awl.os.Os } {
+priv fn above_stdio(rc: i32) -> Option<i32> needs { bawl.os.Os } {
     if rc < 0 { return .None }
     if rc > 2 { return .Some(rc) }
-    let up = awl.os.L.fcntl(rc, awl.os.F_DUPFD_CLOEXEC, 3)
-    awl.sys.close(rc)
+    let up = bawl.os.L.fcntl(rc, bawl.os.F_DUPFD_CLOEXEC, 3)
+    bawl.sys.close(rc)
     if up < 0 { return .None }
     .Some(up)
 }
@@ -333,55 +333,55 @@ priv fn above_stdio(rc: i32) -> Option<i32> needs { awl.os.Os } {
 // filters (Git LFS). Nothing else of ~/.gitconfig is shown: it can hold credential helpers and
 // tokens. git reads the file itself, so that an include for this folder counts, outside the
 // sandbox: `git config` runs nothing that a config names.
-priv fn git_identity(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
+priv fn git_identity(mut a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     let dest = home_path(a, "/.gitconfig") ?? return
-    if shown(a, dest) { return } // AWL_SANDBOX_HOME names it
-    let p = awl.os.Pipe.none()
-    if awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC) != 0 { return }
-    let argv = awl.sys.Args.of(["/usr/bin/git", "config", "--includes", "--show-scope", "--null", "--get-regexp",
+    if shown(a, dest) { return } // BAWL_SANDBOX_HOME names it
+    let p = bawl.os.Pipe.none()
+    if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 { return }
+    let argv = bawl.sys.Args.of(["/usr/bin/git", "config", "--includes", "--show-scope", "--null", "--get-regexp",
         "^(user\\.(name|email)|init\\.defaultbranch|core\\.(excludesfile|attributesfile|autocrlf|eol)|safe\\.directory|filter\\..*)$"])
-    let env = awl.sys.child_envp(a.sys.envp, 1024)
-    let pid = awl.os.L.fork()
+    let env = bawl.sys.child_envp(a.sys.envp, 1024)
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let devnull = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_RDWR, 0)
-        let _ = awl.os.L.dup2(devnull, 0)
-        let _ = awl.os.L.dup2(p.w, 1)
-        let _ = awl.os.L.dup2(devnull, 2)
-        awl.sys.unblock_all()
-        let _ = awl.sys.execve("/usr/bin/git", argv, env)
-        awl.os.L.exit_now(127)
+        let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
+        let _ = bawl.os.L.dup2(devnull, 0)
+        let _ = bawl.os.L.dup2(p.w, 1)
+        let _ = bawl.os.L.dup2(devnull, 2)
+        bawl.sys.unblock_all()
+        let _ = bawl.sys.execve("/usr/bin/git", argv, env)
+        bawl.os.L.exit_now(127)
     }
-    awl.sys.close(p.w)
-    defer awl.sys.close(p.r)
+    bawl.sys.close(p.w)
+    defer bawl.sys.close(p.r)
     if pid < 0 { return }
     let ob: Vec<u8> = Vec.filled(16384, 0)
     let n: u64 = 0
     while n < ob.len() {
-        let got = awl.sys.read(p.r, mut ob[n..]) ?? break
+        let got = bawl.sys.read(p.r, mut ob[n..]) ?? break
         if got == 0 { break }
         n += got
     }
     let status: i32 = 0
-    while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
-    a_.git_fd = above_stdio(awl.os.L.memfd_create(awl.sys.zs("gitconfig"), awl.os.MFD_CLOEXEC)) ?? return
+    while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
+    a_.git_fd = above_stdio(bawl.os.L.memfd_create(bawl.sys.zs("gitconfig"), bawl.os.MFD_CLOEXEC)) ?? return
     let text = ob[0..n]
-    let it = awl.bytes.split_scalar(0) // scope, then "key\nvalue", of each setting
+    let it = bawl.bytes.split_scalar(0) // scope, then "key\nvalue", of each setting
     while it.next(text) is .Some(scope) {
         let ks = it.next(text) ?? break
         let kv = text[ks.a..ks.b]
-        if it.peek(text).is_none() || !awl.bytes.eql(text[scope.a..scope.b], "global") { continue } // (cut off; the others are read anyway)
-        let cut = awl.bytes.index_of_scalar(kv, '\n') ?? continue
+        if it.peek(text).is_none() || !bawl.bytes.eql(text[scope.a..scope.b], "global") { continue } // (cut off; the others are read anyway)
+        let cut = bawl.bytes.index_of_scalar(kv, '\n') ?? continue
         let key = kv[0..cut]
         let value = kv[cut + 1..]
         let wb: [u8; 8192] = [0; 8192]
         let k = git_setting(key, value, mut wb) ?? continue
-        let _ = try awl.sys.write_all(a_.git_fd, wb[0..k])
-        if !awl.bytes.ends_with(key, "sfile") { continue } // core.excludesfile, core.attributesfile
-        let f: Vec<u8> = if awl.bytes.starts_with(value, "~/") { home_path(a, value[1..]) ?? continue } else { value.to_vec() }
+        let _ = try bawl.sys.write_all(a_.git_fd, wb[0..k])
+        if !bawl.bytes.ends_with(key, "sfile") { continue } // core.excludesfile, core.attributesfile
+        let f: Vec<u8> = if bawl.bytes.starts_with(value, "~/") { home_path(a, value[1..]) ?? continue } else { value.to_vec() }
         mount(mut a, f, .ro)
     }
-    let _ = awl.os.L.lseek(a_.git_fd, 0, awl.os.SEEK_SET)
-    let fd_z = a_.zs.z(awl.buf.format("{d}", [.I(a_.git_fd.to_i64())]))
+    let _ = bawl.os.L.lseek(a_.git_fd, 0, bawl.os.SEEK_SET)
+    let fd_z = a_.zs.z(bawl.buf.format("{d}", [.I(a_.git_fd.to_i64())]))
     let to = home_path(a, "/.gitconfig") ?? return
     let to_z = a_.zs.z(to)
     a_.add_all(["--ro-bind-data", fd_z, to_z])
@@ -390,9 +390,9 @@ priv fn git_identity(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
 // Into `out`; its length. .None: does not fit.
 // "filter.lfs.clean" and its value as a git config file has them.
 priv fn git_setting(key: [u8], value: [u8], mut out: [u8]) -> Option<u64> {
-    let first = awl.bytes.index_of_scalar(key, '.') ?? return .None
-    let z = awl.bytes.last_index_of_scalar(key, '.') ?? return .None
-    let w = awl.buf.Fixed.init(out.len())
+    let first = bawl.bytes.index_of_scalar(key, '.') ?? return .None
+    let z = bawl.bytes.last_index_of_scalar(key, '.') ?? return .None
+    let w = bawl.buf.Fixed.init(out.len())
     w.print("[{s}", [.S(key[0..first])]) ?? return .None
     if z > first {
         w.write_all(" ") ?? return .None
@@ -402,11 +402,11 @@ priv fn git_setting(key: [u8], value: [u8], mut out: [u8]) -> Option<u64> {
     git_quote(mut w, value) ?? return .None
     w.write_all("\n") ?? return .None
     let n = w.len()
-    awl.bytes.copy(mut out[0..n], w.buffered())
+    bawl.bytes.copy(mut out[0..n], w.buffered())
     .Some(n)
 }
 
-priv fn git_quote(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
+priv fn git_quote(mut w: bawl.buf.Fixed, s: [u8]) fails { bawl.err.Err } {
     w.write_all("\"")?
     for c in s {
         if c == '"' || c == '\\' {
@@ -422,10 +422,10 @@ priv fn git_quote(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
 }
 
 // Every folder between the project and `p` a mount point, so none can be renamed with `p` in it.
-priv fn pin_parents(a: awl.app.App, mut a_: Args, how: [u8], p: [u8]) needs { awl.os.Os } {
+priv fn pin_parents(a: bawl.app.App, mut a_: Args, how: [u8], p: [u8]) needs { bawl.os.Os } {
     if !under(p, a.sandbox.root) { return }
     let i = a.sandbox.root.len() + 1
-    while awl.bytes.index_of_scalar_pos(p, std.num.min(i, p.len()), '/') is .Some(s) {
+    while bawl.bytes.index_of_scalar_pos(p, std.num.min(i, p.len()), '/') is .Some(s) {
         if !a_.has(p[0..s]) { a_.bind_if(how, p[0..s]) }
         i = s + 1
     }
@@ -434,63 +434,63 @@ priv fn pin_parents(a: awl.app.App, mut a_: Args, how: [u8], p: [u8]) needs { aw
 // The linked worktrees of `gitdir` whose folder a command cannot write (and the project's own):
 // git run there follows <gitdir>/worktrees/NAME/commondir. In one that a command can write it
 // could as well replace the .git file, so pinning would only stop `git worktree remove`.
-priv fn pin_worktrees(a: awl.app.App, mut a_: Args, how: [u8]) needs { awl.os.Os } {
+priv fn pin_worktrees(a: bawl.app.App, mut a_: Args, how: [u8]) needs { bawl.os.Os } {
     let trees = print_in(4200, "{s}/worktrees", [.S(a.sandbox.gitdir)]) ?? return
     let wt = Trees.open(trees) ?? return
     let wfd = wt.fd
-    defer awl.sys.close(wfd)
+    defer bawl.sys.close(wfd)
     a_.bind_if(how, trees)
     let conf: Vec<u8> = Vec.filled(16384, 0)
     let cp = print_in(4200, "{s}/config", [.S(a.sandbox.gitdir)]) ?? return
-    let c = awl.sys.read_file(cp, mut conf) ?? 0
-    let own_config = c == conf.len() || awl.bytes.index_of_ignore_case(conf[0..c], "worktreeconfig").is_some()
+    let c = bawl.sys.read_file(cp, mut conf) ?? 0
+    let own_config = c == conf.len() || bawl.bytes.index_of_ignore_case(conf[0..c], "worktreeconfig").is_some()
     while wt.next() is .Some(dir) {
         let gp = print_in(4700, "{s}/gitdir", [.S(dir)]) ?? continue
         let ob: [u8; 4096] = [0; 4096]
         if git_pointer(gp, "", dir, mut ob) is .Some(tn) {
             let tree = ob[0..tn]
-            if writable(a, tree) && !(under(tree, a.sandbox.root) && awl.bytes.eql(tree[a.sandbox.root.len()..], "/.git")) { continue }
+            if writable(a, tree) && !(under(tree, a.sandbox.root) && bawl.bytes.eql(tree[a.sandbox.root.len()..], "/.git")) { continue }
             // Hidden in the home it would look deleted, and `git worktree prune` would drop it:
             // its .git file (one line that names `dir`), nothing else of it.
             if a.sandbox.closed && under(tree, a.sandbox.home) && !shown(a, tree) {
                 let gb: [u8; 4096] = [0; 4096]
-                if git_pointer(tree, "gitdir: ", awl.bytes.dirname(tree) ?? awl.bytes.b("/"), mut gb) is .Some(g) {
-                    if awl.bytes.eql(gb[0..g], dir) { a_.bind_if("--ro-bind", tree) }
+                if git_pointer(tree, "gitdir: ", bawl.bytes.dirname(tree) ?? bawl.bytes.b("/"), mut gb) is .Some(g) {
+                    if bawl.bytes.eql(gb[0..g], dir) { a_.bind_if("--ro-bind", tree) }
                 }
             }
         }
         a_.bind_if(how, dir)
         let common = print_in(4700, "{s}/commondir", [.S(dir)]) ?? continue
         a_.bind_if("--ro-bind", common)
-        a_.bind_if("--ro-bind", gp) // what the next awl decides by
+        a_.bind_if("--ro-bind", gp) // what the next bawl decides by
         if !own_config { continue }
         // git reads this one only with extensions.worktreeConfig; an empty one says nothing
         let w = print_in(4700, "{s}/config.worktree", [.S(dir)]) ?? continue
-        if (try awl.sys.open(w, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_CLOEXEC, 420)) is .Ok(f) { awl.sys.close(f) } // 0o644
+        if (try bawl.sys.open(w, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_CLOEXEC, 420)) is .Ok(f) { bawl.sys.close(f) } // 0o644
         a_.bind_if("--ro-bind", w)
     }
 }
 
 // What `p` itself is, no link followed: S_IFDIR ...; 0: not there.
-pub fn kind_of(p: [u8]) -> u32 needs { awl.os.Os } {
+pub fn kind_of(p: [u8]) -> u32 needs { bawl.os.Os } {
     if p.len() == 0 || p.len() >= 4200 { return 0 }
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, p)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(awl.os.AT_FDCWD, zb, awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_TYPE, mut st) != 0 { return 0 }
-    st.mode.to_u32() & awl.os.S_IFMT
+    let _ = bawl.sys.z(mut zb, p)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_TYPE, mut st) != 0 { return 0 }
+    st.mode.to_u32() & bawl.os.S_IFMT
 }
 
 // Sockets under /tmp (X11, browsers, other agents' daemons) let a command act outside the
 // sandbox. Hide the ones there now (when the session sandbox starts): /tmp/S and /tmp/D/S, not
-// deeper; the X11/ICE folders entirely. AWL_SANDBOX_SOCKETS names ones to leave reachable.
+// deeper; the X11/ICE folders entirely. BAWL_SANDBOX_SOCKETS names ones to leave reachable.
 // Embedders rely on this depth (docs/embedding.md, tests/sandbox.sh).
 // The host's services listen under /run (docker, the system bus, and systemd-resolved, which
 // answers DNS for a command that has no network; tailscaled, cups, avahi): every socket there
 // that this user may connect to, three folders deep. /run/user is hidden whole (options).
-priv fn mask_tmp_sockets(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
-    if awl.sys.exists("/tmp/.X11-unix") { a_.tmpfs("/tmp/.X11-unix") }
-    if awl.sys.exists("/tmp/.ICE-unix") { a_.tmpfs("/tmp/.ICE-unix") }
+priv fn mask_tmp_sockets(a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
+    if bawl.sys.exists("/tmp/.X11-unix") { a_.tmpfs("/tmp/.X11-unix") }
+    if bawl.sys.exists("/tmp/.ICE-unix") { a_.tmpfs("/tmp/.ICE-unix") }
     scan_sockets(a, mut a_, "/tmp", 1, false, false)
     scan_sockets(a, mut a_, "/run", 3, true, false)
     // /var/run is a link to /run nearly everywhere; where it is a folder of its own, that too
@@ -500,11 +500,11 @@ priv fn mask_tmp_sockets(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
 
 /// The mode, or .None.
 /// the mode, or .None.
-priv fn mode_at(dfd: i32, name: [u8], flags: i32) -> Option<u16> needs { awl.os.Os } {
+priv fn mode_at(dfd: i32, name: [u8], flags: i32) -> Option<u16> needs { bawl.os.Os } {
     let nb: [u8; 256] = [0; 256]
-    let _ = awl.sys.z(mut nb, name)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(dfd, nb, flags, awl.os.STATX_TYPE, mut st) != 0 { return .None }
+    let _ = bawl.sys.z(mut nb, name)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(dfd, nb, flags, bawl.os.STATX_TYPE, mut st) != 0 { return .None }
     .Some(st.mode)
 }
 
@@ -515,65 +515,65 @@ priv fn mode_at(dfd: i32, name: [u8], flags: i32) -> Option<u16> needs { awl.os.
 // this user may enter but not list is hidden whole: a socket in it cannot be seen from here.
 // `whole`: a folder of nothing but sockets (tmux's, an ssh agent's) is hidden whole, one mount
 // however many sockets it holds (not /tmp or /run themselves).
-priv fn scan_sockets(a: awl.app.App, mut a_: Args, dir: [u8], depth: u8, mine: bool, whole: bool) needs { awl.os.Os } {
-    let run_user = awl.buf.format("/run/user/{d}", [.U(awl.os.L.getuid().to_u64())])
+priv fn scan_sockets(a: bawl.app.App, mut a_: Args, dir: [u8], depth: u8, mine: bool, whole: bool) needs { bawl.os.Os } {
+    let run_user = bawl.buf.format("/run/user/{d}", [.U(bawl.os.L.getuid().to_u64())])
     let zb: [u8; 1024] = [0; 1024]
-    let _ = awl.sys.z(mut zb, dir)
-    let dfd = awl.os.L.openat(awl.os.AT_FDCWD, zb, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0)
-    let e0 = awl.os.e32(dfd)
+    let _ = bawl.sys.z(mut zb, dir)
+    let dfd = bawl.os.L.openat(bawl.os.AT_FDCWD, zb, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)
+    let e0 = bawl.os.e32(dfd)
     if e0 != 0 {
-        if mine && e0 == awl.os.EACCES && !kept_in(a, dir) && awl.os.L.faccessat(awl.os.AT_FDCWD, zb, awl.os.X_OK, 0) == 0 { a_.tmpfs(dir) }
+        if mine && e0 == bawl.os.EACCES && !kept_in(a, dir) && bawl.os.L.faccessat(bawl.os.AT_FDCWD, zb, bawl.os.X_OK, 0) == 0 { a_.tmpfs(dir) }
         return
     }
-    defer awl.sys.close(dfd)
+    defer bawl.sys.close(dfd)
     if whole && only_sockets(dfd) && !kept_in(a, dir) {
         // With the folder's own mode: bwrap makes a tmpfs 0755, and tmux refuses a socket folder
         // that others may enter (`tmux -L agent` in /tmp/tmux-UID, 0700 on the host)
-        let st = awl.os.Statx.zero()
-        let mode: u16 = if awl.os.L.statx(dfd, awl.sys.zs(""), awl.os.AT_EMPTY_PATH, awl.os.STATX_MODE, mut st) == 0 { st.mode & 4095 } else { 448 } // 0o7777, 0o700
+        let st = bawl.os.Statx.zero()
+        let mode: u16 = if bawl.os.L.statx(dfd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_MODE, mut st) == 0 { st.mode & 4095 } else { 448 } // 0o7777, 0o700
         a_.tmpfs_mode(mode, dir)
         return
     }
-    let _ = awl.os.L.lseek(dfd, 0, awl.os.SEEK_SET)
+    let _ = bawl.os.L.lseek(dfd, 0, bawl.os.SEEK_SET)
     let b: [u8; 4096] = [0; 4096]
     // Every entry: stopping early would leave the sockets after that point reachable.
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return
         if got == 0 { return }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let name = awl.os.dirent_name(b, at)
-            if awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") || awl.bytes.eql(name, ".X11-unix") || awl.bytes.eql(name, ".ICE-unix") { continue }
+            off += bawl.os.dirent_reclen(b, at)
+            let name = bawl.os.dirent_name(b, at)
+            if bawl.bytes.eql(name, ".") || bawl.bytes.eql(name, "..") || bawl.bytes.eql(name, ".X11-unix") || bawl.bytes.eql(name, ".ICE-unix") { continue }
             // /run/A/B/C/NAME is at most 1028 bytes; a path that does not fit (a /var/run of its
             // own behind a long one) is a refusal, never a socket left reachable
             let p = print_in(1280, "{s}/{s}", [.S(dir), .S(name)]) ?? {
                 a_.overflow = true
                 continue
             }
-            let kind = awl.os.dirent_type(b, at)
-            if kind == awl.os.DT_LNK && mine && !kept(a, p) {
+            let kind = bawl.os.dirent_type(b, at)
+            if kind == bawl.os.DT_LNK && mine && !kept(a, p) {
                 let real = real_of(p)
                 // under /run and /tmp the scans find it themselves, by their own rules
-                let sock = if mode_at(dfd, name, 0) is .Some(m) { awl.os.S_ISSOCK(m) } else { false }
-                if sock && awl.sys.exists(real) && !under(real, "/run") && !under(real, "/tmp") {
+                let sock = if mode_at(dfd, name, 0) is .Some(m) { bawl.os.S_ISSOCK(m) } else { false }
+                if sock && bawl.sys.exists(real) && !under(real, "/run") && !under(real, "/tmp") {
                     p = real
-                    kind = awl.os.DT_SOCK
+                    kind = bawl.os.DT_SOCK
                 }
             }
-            if kind == awl.os.DT_UNKNOWN { // a filesystem that does not say: ask (no link followed)
-                if mode_at(dfd, name, awl.os.AT_SYMLINK_NOFOLLOW) is .Some(m) {
-                    kind = if awl.os.S_ISSOCK(m) { awl.os.DT_SOCK } else if awl.os.S_ISDIR(m) { awl.os.DT_DIR } else { awl.os.DT_REG }
+            if kind == bawl.os.DT_UNKNOWN { // a filesystem that does not say: ask (no link followed)
+                if mode_at(dfd, name, bawl.os.AT_SYMLINK_NOFOLLOW) is .Some(m) {
+                    kind = if bawl.os.S_ISSOCK(m) { bawl.os.DT_SOCK } else if bawl.os.S_ISDIR(m) { bawl.os.DT_DIR } else { bawl.os.DT_REG }
                 }
             }
-            if kind == awl.os.DT_SOCK {
+            if kind == bawl.os.DT_SOCK {
                 if kept(a, p) || a_.has(p) { continue } // (two links to one socket)
                 let nb: [u8; 256] = [0; 256]
-                let _ = awl.sys.z(mut nb, name)
-                if mine && awl.os.L.faccessat(dfd, nb, awl.os.W_OK, 0) != 0 { continue }
+                let _ = bawl.sys.z(mut nb, name)
+                if mine && bawl.os.L.faccessat(dfd, nb, bawl.os.W_OK, 0) != 0 { continue }
                 a_.null_at(p)
-            } else if kind == awl.os.DT_DIR && depth > 0 && !(mine && (awl.bytes.eql(p, run_user) || wsl_masked(a, p))) {
+            } else if kind == bawl.os.DT_DIR && depth > 0 && !(mine && (bawl.bytes.eql(p, run_user) || wsl_masked(a, p))) {
                 scan_sockets(a, mut a_, p, depth - 1, mine, true)
             }
         }
@@ -582,34 +582,34 @@ priv fn scan_sockets(a: awl.app.App, mut a_: Args, dir: [u8], depth: u8, mine: b
 
 // The open folder `dfd` holds at least one entry and every entry is a socket. Stops at the
 // first that is not.
-priv fn only_sockets(dfd: i32) -> bool needs { awl.os.Os } {
+priv fn only_sockets(dfd: i32) -> bool needs { bawl.os.Os } {
     let b: [u8; 4096] = [0; 4096]
     let any = false
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? return false
+        let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? return false
         if got == 0 { return any }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let name = awl.os.dirent_name(b, at)
-            if awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
-            let kind = awl.os.dirent_type(b, at)
-            if kind != awl.os.DT_SOCK {
-                if kind != awl.os.DT_UNKNOWN { return false }
-                let m = mode_at(dfd, name, awl.os.AT_SYMLINK_NOFOLLOW) ?? return false
-                if !awl.os.S_ISSOCK(m) { return false }
+            off += bawl.os.dirent_reclen(b, at)
+            let name = bawl.os.dirent_name(b, at)
+            if bawl.bytes.eql(name, ".") || bawl.bytes.eql(name, "..") { continue }
+            let kind = bawl.os.dirent_type(b, at)
+            if kind != bawl.os.DT_SOCK {
+                if kind != bawl.os.DT_UNKNOWN { return false }
+                let m = mode_at(dfd, name, bawl.os.AT_SYMLINK_NOFOLLOW) ?? return false
+                if !bawl.os.S_ISSOCK(m) { return false }
             }
             any = true
         }
     }
-    awl.bytes.never()
+    bawl.bytes.never()
 }
 
-// AWL_SANDBOX_SOCKETS names a socket in `dir` or below it.
-priv fn kept_in(a: awl.app.App, dir: [u8]) -> bool {
+// BAWL_SANDBOX_SOCKETS names a socket in `dir` or below it.
+priv fn kept_in(a: bawl.app.App, dir: [u8]) -> bool {
     let list: [u8] = a.sandbox.keep_sockets
-    let it = awl.bytes.split_scalar(':')
+    let it = bawl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
         let k = list[r.a..r.b]
         if k.len() > dir.len() && under(k, dir) { return true }
@@ -617,11 +617,11 @@ priv fn kept_in(a: awl.app.App, dir: [u8]) -> bool {
     false
 }
 
-priv fn kept(a: awl.app.App, p: [u8]) -> bool {
+priv fn kept(a: bawl.app.App, p: [u8]) -> bool {
     let list: [u8] = a.sandbox.keep_sockets
-    let it = awl.bytes.split_scalar(':')
+    let it = bawl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
-        if awl.bytes.eql(list[r.a..r.b], p) { return true }
+        if bawl.bytes.eql(list[r.a..r.b], p) { return true }
     }
     false
 }
@@ -630,9 +630,9 @@ priv fn kept(a: awl.app.App, p: [u8]) -> bool {
 // would see and this user may connect to, at any depth: lxd's and incus's under /var give root to
 // their group. Not /tmp and /run (mask_tmp_sockets, by their own rules), /dev (the sandbox's own),
 // SSSD's (name lookups of a directory's users) or the project. After the binds, as mask_hidden.
-priv fn mask_listed(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
-    let fd = awl.sys.open("/proc/net/unix", awl.os.O_CLOEXEC, 0) ?? return
-    defer awl.sys.close(fd)
+priv fn mask_listed(a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
+    let fd = bawl.sys.open("/proc/net/unix", bawl.os.O_CLOEXEC, 0) ?? return
+    defer bawl.sys.close(fd)
     let b: [u8; 8192] = [0; 8192]
     let n: u64 = 0
     // the paths done: each connection a server accepted repeats its path (journald's, hundreds).
@@ -640,17 +640,17 @@ priv fn mask_listed(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     let seen: [u64; 256] = [0; 256]
     let k: u64 = 0
     loop {
-        let got = awl.sys.read(fd, mut b[n..]) ?? 0
+        let got = bawl.sys.read(fd, mut b[n..]) ?? 0
         n += got
         let at: u64 = 0 // what is left to read is b[at..n]
         // "Num: RefCount Protocol Flags Type St Inode Path": the path is all after the first " /"
-        while awl.bytes.index_of_scalar(b[at..n], '\n') is .Some(e) {
+        while bawl.bytes.index_of_scalar(b[at..n], '\n') is .Some(e) {
             let from = at
             let end = at + e
             at = end + 1
-            let s = awl.bytes.index_of(b[from..end], " /") ?? continue
+            let s = bawl.bytes.index_of(b[from..end], " /") ?? continue
             let path = b[from + s + 1..end]
-            let h = awl.bytes.wyhash(0, path)
+            let h = bawl.bytes.wyhash(0, path)
             if has_u64(seen, h) { continue }
             seen[k % 256] = h
             k += 1
@@ -659,7 +659,7 @@ priv fn mask_listed(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
         if got == 0 { return }
         let left = n - at
         n = if left == b.len() { 0 } else { left } // (no socket path is that long)
-        awl.bytes.copy_within(mut b, 0, at, n)
+        bawl.bytes.copy_within(mut b, 0, at, n)
     }
 }
 
@@ -673,14 +673,14 @@ priv fn has_u64(xs: [u64], x: u64) -> bool {
 // Reads a.sandbox.pinning.
 // `term`: a terminal multiplexer's (terms), wherever it is. A project that holds the home folder or
 // ~/.config is no program's own folder: the sockets there are masked too.
-priv fn mask_socket(a: awl.app.App, mut a_: Args, p: [u8], term: bool) needs { awl.os.Os } {
+priv fn mask_socket(a: bawl.app.App, mut a_: Args, p: [u8], term: bool) needs { bawl.os.Os } {
     let r = real_of(p)
     if !term && (under(r, "/tmp") || under(r, "/run") || under(r, "/dev") || under(r, "/var/lib/sss/pipes")) { return }
     if !term && under(r, a.sandbox.root) && !under(real_of(home_path(a, "/.config") ?? Vec.new()), a.sandbox.root) { return }
-    if kind_of(r) != awl.os.S_IFSOCK || kept(a, p) || kept(a, r) || hidden(a, r) { return }
+    if kind_of(r) != bawl.os.S_IFSOCK || kept(a, p) || kept(a, r) || hidden(a, r) { return }
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, r)
-    if awl.os.L.faccessat(awl.os.AT_FDCWD, zb, awl.os.W_OK, 0) != 0 { return }
+    let _ = bawl.sys.z(mut zb, r)
+    if bawl.os.L.faccessat(bawl.os.AT_FDCWD, zb, bawl.os.W_OK, 0) != 0 { return }
     if a.sandbox.pinning {
         pin(a, mut a_, r)
         return
@@ -702,38 +702,38 @@ priv const term_vars: [[u8]; 8] = ["XDG_CONFIG_HOME", "", "TMUX_TMPDIR", "", "HE
 // Where the control sockets of Herdr and tmux are: whoever connects runs commands in the user's
 // terminals, outside the sandbox. 0, 1: Herdr's folder (it holds the user's config too); 2, 3: tmux's
 // (sockets only); then the sockets that variables name. .None: none, or not absolute.
-priv fn term_at(a: awl.app.App, i: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
+priv fn term_at(a: bawl.app.App, i: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
     if i == 1 { return home_path(a, "/.config/herdr") }
-    if i == 3 { return print_in(4200, "/tmp/tmux-{d}", [.U(awl.os.L.getuid().to_u64())]) }
+    if i == 3 { return print_in(4200, "/tmp/tmux-{d}", [.U(bawl.os.L.getuid().to_u64())]) }
     let v = abs_env(a.sys.envp, term_vars[i])
     if v.len() == 0 { return .None }
     if i == 0 { return print_in(4200, "{s}/herdr", [.S(v)]) }
-    if i == 2 { return print_in(4200, "{s}/tmux-{d}", [.S(v), .U(awl.os.L.getuid().to_u64())]) }
+    if i == 2 { return print_in(4200, "{s}/tmux-{d}", [.S(v), .U(bawl.os.L.getuid().to_u64())]) }
     if i == 5 {
-        let stem = if awl.bytes.ends_with(v, ".sock") { v[0..v.len() - 5] } else { v }
+        let stem = if bawl.bytes.ends_with(v, ".sock") { v[0..v.len() - 5] } else { v }
         return print_in(4200, "{s}-client.sock", [.S(stem)])
     }
     if i == 7 { // PATH,PID,SESSION, and PATH may hold a comma
-        let e = awl.bytes.last_index_of_scalar(v, ',') ?? return .Some(v.to_vec())
-        let e2 = awl.bytes.last_index_of_scalar(v[0..e], ',') ?? e
+        let e = bawl.bytes.last_index_of_scalar(v, ',') ?? return .Some(v.to_vec())
+        let e2 = bawl.bytes.last_index_of_scalar(v[0..e], ',') ?? e
         return .Some(v[0..e2].to_vec())
     }
     .Some(v.to_vec())
 }
 
 // `at` is one of tmux's folders with an empty one over it (`above`: or a folder that holds one).
-priv fn term_covered(a: awl.app.App, at: [u8], above: bool) -> bool needs { awl.os.Os } {
+priv fn term_covered(a: bawl.app.App, at: [u8], above: bool) -> bool needs { bawl.os.Os } {
     for i in 2..4 {
         if !a.sandbox.term_cover[i] { continue }
         let p = term_at(a, i) ?? continue
         let r = real_of(p)
-        if awl.bytes.eql(r, at) || (above && under(r, at)) { return true }
+        if bawl.bytes.eql(r, at) || (above && under(r, at)) { return true }
     }
     false
 }
 
 // Commands see `r` (resolved): there is a mask to put on it.
-priv fn term_seen(a: awl.app.App, r: [u8]) -> bool {
+priv fn term_seen(a: bawl.app.App, r: [u8]) -> bool {
     if under(r, "/run/user") { return false } // hidden whole
     if own_path(a, r) { return true }
     for m in a.sandbox.mounts {
@@ -745,7 +745,7 @@ priv fn term_seen(a: awl.app.App, r: [u8]) -> bool {
 // `defer pinning = false`.
 // The folders with a socket to mask that commands could rename are mount points: else a command
 // moves one, and in the next sandbox the socket answers where nothing looks for it.
-priv fn pin_sockets(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
+priv fn pin_sockets(mut a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     a.sandbox.pinning = true
     a.sandbox.term_cover = [false; 8]
     a.sandbox.term_cover[2] = true // (tmux's have a mount of their own)
@@ -755,25 +755,25 @@ priv fn pin_sockets(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     a.sandbox.pinning = false
 }
 
-priv fn mask_terms(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
+priv fn mask_terms(mut a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     if a.sandbox.extra_rw.len() == 0 { a.sandbox.term_ids.clear() }
     for i in 2..4 {
         a.sandbox.term_cover[i] = false
         let p = term_at(a, i) ?? continue
-        let up = awl.bytes.dirname(p) ?? continue
+        let up = bawl.bytes.dirname(p) ?? continue
         let d = real_of(up)
         // (elsewhere tmux's folder may be a mount's, under another name: masked one by one, and watched)
         if !term_seen(a, d) || !own_path(a, d) || kept_in(a, p) { continue }
         let zb: [u8; 4200] = [0; 4200]
         if a.sandbox.on && kind_of(p) == 0 { // as tmux makes it, and takes it
-            let _ = awl.sys.z(mut zb, p)
-            let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, zb, 448) // 0o700
+            let _ = bawl.sys.z(mut zb, p)
+            let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, zb, 448) // 0o700
         }
         let r = real_of(p)
-        if kind_of(p) != awl.os.S_IFDIR || under(a.sandbox.root, r) { continue } // (a link: tmux refuses it)
-        let st = awl.os.Statx.zero()
-        let _ = awl.sys.z(mut zb, r)
-        if awl.os.L.statx(awl.os.AT_FDCWD, zb, 0, awl.os.STATX_MODE, mut st) != 0 { continue }
+        if kind_of(p) != bawl.os.S_IFDIR || under(a.sandbox.root, r) { continue } // (a link: tmux refuses it)
+        let st = bawl.os.Statx.zero()
+        let _ = bawl.sys.z(mut zb, r)
+        if bawl.os.L.statx(bawl.os.AT_FDCWD, zb, 0, bawl.os.STATX_MODE, mut st) != 0 { continue }
         a_.tmpfs_mode(st.mode & 4095, r) // 0o7777
         a.sandbox.term_cover[i] = true
     }
@@ -783,16 +783,16 @@ priv fn mask_terms(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
 // `masking` false: `a_` is not touched.
 // Every socket in those places. Masking: masked, and remembered (not for /undo's sandbox). Else: is
 // there one that was not there when the sandbox was built? `ino`: the folders on the way watched first.
-priv fn terms(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32) -> bool needs { awl.os.Os } {
+priv fn terms(mut a: bawl.app.App, mut a_: Args, masking: bool, ino: i32) -> bool needs { bawl.os.Os } {
     a.sandbox.term_blind = false
     let fresh = false
     for i in 0..term_n {
         let p = term_at(a, i) ?? continue
         if a.sandbox.term_cover[i] { continue }
-        let dir = awl.bytes.dirname(p) ?? continue
+        let dir = bawl.bytes.dirname(p) ?? continue
         let up = real_of(dir)
         if in_cover(a, p) { continue }
-        if awl.bytes.eql(up, "/nonexistent") { a.sandbox.term_blind = true }
+        if bawl.bytes.eql(up, "/nonexistent") { a.sandbox.term_blind = true }
         if term_seen(a, up) { term_watch(mut a, ino, up) }
         if term_in(mut a, mut a_, masking, ino, p, if i < 2 { 3 } else if i < 4 { 1 } else { 0 }) { fresh = true }
     }
@@ -800,7 +800,7 @@ priv fn terms(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32) -> bool
 }
 
 /// `p` is in a covered folder.
-priv fn in_cover(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+priv fn in_cover(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
     for k in 2..4 {
         if a.sandbox.term_cover[k] {
             if term_at(a, k) is .Some(c) {
@@ -813,15 +813,15 @@ priv fn in_cover(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
 
 // Recursive.
 // `depth`: 0: `p` may be a socket itself; 1: or a folder of them; 3: Herdr's, with those in sessions/NAME.
-priv fn term_in(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32, p: [u8], depth: u8) -> bool needs { awl.os.Os } {
+priv fn term_in(mut a: bawl.app.App, mut a_: Args, masking: bool, ino: i32, p: [u8], depth: u8) -> bool needs { bawl.os.Os } {
     let r = real_of(p)
-    if awl.bytes.eql(r, "/nonexistent") { a.sandbox.term_blind = true }
+    if bawl.bytes.eql(r, "/nonexistent") { a.sandbox.term_blind = true }
     if !term_seen(a, r) || kept(a, p) || kept(a, r) { return false }
     let zb: [u8; 4200] = [0; 4200]
-    let _ = awl.sys.z(mut zb, r)
-    let st = awl.os.Statx.zero()
-    if awl.os.L.statx(awl.os.AT_FDCWD, zb, awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_TYPE | awl.os.STATX_INO | awl.os.STATX_CTIME | awl.os.STATX_BTIME, mut st) != 0 { return false }
-    if awl.os.S_ISSOCK(st.mode) {
+    let _ = bawl.sys.z(mut zb, r)
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_TYPE | bawl.os.STATX_INO | bawl.os.STATX_CTIME | bawl.os.STATX_BTIME, mut st) != 0 { return false }
+    if bawl.os.S_ISSOCK(st.mode) {
         let id = term_id(st)
         if !masking { return !has_u64(a.sandbox.term_ids, id) }
         mask_socket(a, mut a_, r, true)
@@ -829,52 +829,52 @@ priv fn term_in(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32, p: [u
         if a.sandbox.term_ids.len() == term_ids_max { a_.overflow = true } else { a.sandbox.term_ids.push(id) }
         return false
     }
-    if depth == 0 || !awl.os.S_ISDIR(st.mode) { return false }
+    if depth == 0 || !bawl.os.S_ISDIR(st.mode) { return false }
     term_watch(mut a, ino, r)
-    let fd = awl.sys.open(r, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(fd)
+    let fd = bawl.sys.open(r, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(fd)
     let fresh = false
     let b: [u8; 2048] = [0; 2048]
     loop {
-        let got = awl.sys.check(awl.os.L.getdents64(fd, mut b)) ?? return fresh
+        let got = bawl.sys.check(bawl.os.L.getdents64(fd, mut b)) ?? return fresh
         if got == 0 { return fresh }
         let off: u64 = 0
         while off < got {
             let at = off
-            off += awl.os.dirent_reclen(b, at)
-            let name = awl.os.dirent_name(b, at)
-            if awl.os.dirent_type(b, at) == awl.os.DT_REG || awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
-            let down: u8 = if depth == 3 && !awl.bytes.eql(name, "sessions") { 0 } else { depth - 1 }
+            off += bawl.os.dirent_reclen(b, at)
+            let name = bawl.os.dirent_name(b, at)
+            if bawl.os.dirent_type(b, at) == bawl.os.DT_REG || bawl.bytes.eql(name, ".") || bawl.bytes.eql(name, "..") { continue }
+            let down: u8 = if depth == 3 && !bawl.bytes.eql(name, "sessions") { 0 } else { depth - 1 }
             let q = print_in(4200, "{s}/{s}", [.S(r), .S(name)]) ?? continue
             if term_in(mut a, mut a_, masking, ino, q, down) { fresh = true }
         }
     }
-    awl.bytes.never()
+    bawl.bytes.never()
 }
 
 /// Which socket `st` is: with the time it was made, as the next socket can
 /// get the same inode number. Not when it last changed, where the file system knows better: tmux
 /// sets a socket's mode as clients come and go.
-priv fn term_id(st: awl.os.Statx) -> u64 {
-    let born = st.mask & awl.os.STATX_BTIME != 0
+priv fn term_id(st: bawl.os.Statx) -> u64 {
+    let born = st.mask & bawl.os.STATX_BTIME != 0
     let sec = if born { st.btime_sec } else { st.ctime_sec }
     let nsec = if born { st.btime_nsec } else { st.ctime_nsec }
     let b: [u8; 32] = [0; 32]
-    awl.bytes.put_u64_le(mut b, 0, st.dev_major.to_u64())
-    awl.bytes.put_u64_le(mut b, 8, st.dev_minor.to_u64())
-    awl.bytes.put_u64_le(mut b, 16, sec.to_u64())
-    awl.bytes.put_u64_le(mut b, 24, nsec.to_u64())
-    awl.bytes.wyhash(st.ino, b)
+    bawl.bytes.put_u64_le(mut b, 0, st.dev_major.to_u64())
+    bawl.bytes.put_u64_le(mut b, 8, st.dev_minor.to_u64())
+    bawl.bytes.put_u64_le(mut b, 16, sec.to_u64())
+    bawl.bytes.put_u64_le(mut b, 24, nsec.to_u64())
+    bawl.bytes.wyhash(st.ino, b)
 }
 
 // Calls watch_dir.
 // What is made in `d`, or in the nearest folder above it that is there, wakes watch_hidden.
-priv fn term_watch(mut a: awl.app.App, ino: i32, d0: [u8]) needs { awl.os.Os } {
+priv fn term_watch(mut a: bawl.app.App, ino: i32, d0: [u8]) needs { bawl.os.Os } {
     if ino < 0 { return }
     let n = d0.len()
-    while kind_of(d0[0..n]) != awl.os.S_IFDIR {
-        let up = awl.bytes.dirname(d0[0..n]) ?? return
+    while kind_of(d0[0..n]) != bawl.os.S_IFDIR {
+        let up = bawl.bytes.dirname(d0[0..n]) ?? return
         n = up.len() // (a dirname is a prefix)
     }
-    watch_dir(mut a, ino, d0[0..n], awl.os.IN_CREATE | awl.os.IN_MOVED_TO | awl.os.IN_MOVE_SELF)
+    watch_dir(mut a, ino, d0[0..n], bawl.os.IN_CREATE | bawl.os.IN_MOVED_TO | bawl.os.IN_MOVE_SELF)
 }

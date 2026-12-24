@@ -1,26 +1,26 @@
-/// awl.ui: tool calls. `tool`, the call's row, the change a write / edit makes (`diff`),
+/// bawl.ui: tool calls. `tool`, the call's row, the change a write / edit makes (`diff`),
 /// `tool_output` and what follows the row, background notices, the request facts of "behind the
 /// scenes", the turn's closing rule (`status`), and the clipboard, `/expand`,
 /// `shorten`, `plain_ascii`, `invisible`. Types and State are in src/ui.blood;
 /// tests are in src/ui_tool_tests.blood.
-namespace awl.ui
+namespace bawl.ui
 
-pub fn user_tool(mut a: awl.app.App, command: [u8]) needs { awl.os.Os } {
+pub fn user_tool(mut a: bawl.app.App, command: [u8]) needs { bawl.os.Os } {
     tool(mut a, "!", command)
     a.ui.tool_mine = true
 }
 
-pub fn tool(mut a: awl.app.App, name: [u8], text: [u8]) needs { awl.os.Os } {
+pub fn tool(mut a: bawl.app.App, name: [u8], text: [u8]) needs { bawl.os.Os } {
     a.ui.tool_mine = false
     a.ui.tool_back = a.ui.backgrounded
     a.ui.backgrounded = false
     let summary = cut(text, 160).to_vec()
     for c in mut summary { if c == '\n' { c = ' ' } }
-    awl.agents.activity(mut a, name, summary)
+    bawl.agents.activity(mut a, name, summary)
     close_message(mut a)
     settle_said(mut a, .remark)
     if a.ui.oneshot {
-        let w = awl.sys.term_cols().to_u64().saturating_sub(name.len() + 4)
+        let w = bawl.sys.term_cols().to_u64().saturating_sub(name.len() + 4)
         print(mut a, "{s}▸ {s}{s} ", [.S(accent(a)), .S(name), .S(reset(a))])
         let sm = cut(summary, w)
         put_safe(mut a, sm) // the summary is the model's command or path
@@ -29,45 +29,45 @@ pub fn tool(mut a: awl.app.App, name: [u8], text: [u8]) needs { awl.os.Os } {
         flush(mut a)
         return
     }
-    a.ui.tool_name = awl.bytes.first(name, tool_name_cap).to_vec()
+    a.ui.tool_name = bawl.bytes.first(name, tool_name_cap).to_vec()
     a.ui.tool_text.truncate(0)
     a.ui.tool_text.add(text)
-    awl.redact.scan_buf(mut a.ui.tool_text, a.redact.on)
+    bawl.redact.scan_buf(mut a.ui.tool_text, a.redact.on)
     a.ui.tool_on = true
     drop_change(mut a)
-    a.ui.tool_t0 = awl.sys.now_ns()
+    a.ui.tool_t0 = bawl.sys.now_ns()
     live_start(mut a)
     paint(mut a)
 }
 
-priv fn in_back(a: awl.app.App) -> bool { a.ui.tool_back && awl.bytes.starts_with(a.ui.tool_text.items(), "&") }
+priv fn in_back(a: bawl.app.App) -> bool { a.ui.tool_back && bawl.bytes.starts_with(a.ui.tool_text.items(), "&") }
 
 // The `more` text of callRow: "and N more line(s)", empty when the text is one line
 priv fn call_more(text: [u8]) -> Vec<u8> {
-    let f = awl.ledger.first_line(text)
+    let f = bawl.ledger.first_line(text)
     if f.more == 0 { return Vec.new() }
-    awl.buf.format("and {d} more line{s}", [.U(f.more), .S(if f.more == 1 { "" } else { "s" })])
+    bawl.buf.format("and {d} more line{s}", [.U(f.more), .S(if f.more == 1 { "" } else { "s" })])
 }
 
 // (pure, so that the Row's views are views of the CALLER's copies and survive
 // `print_row(mut a, r)`: `name` = a.ui.tool_name, `text` = a.ui.tool_text (both copied out by the
 // caller), `more` = call_more(text), `mine` = a.ui.tool_mine, `unknown` = a.tools.verdict.status
 // is `.unknown`, `back` = in_back(a). The Row's `result` is empty.)
-priv fn call_row(name: [u8], text: [u8], more: [u8], mine: bool, unknown: bool, back: bool) -> awl.ledger.Row {
-    let f = awl.ledger.first_line(text)
-    let r = awl.ledger.Row { verb: name, text: f.line, more: more, result: Vec.new() }
-    if (awl.bytes.eql(name, "write") || awl.bytes.eql(name, "edit")) && awl.bytes.ends_with(r.text, ")") {
-        if awl.bytes.last_index_of(r.text, " (") is .Some(i) { r.text = r.text[0..i] }
-    } else if awl.bytes.eql(name, "bash") {
-        r.verb = if awl.ledger.is_search(r.text) && f.more == 0 { awl.bytes.b("search") } else { awl.bytes.b("run") }
+priv fn call_row(name: [u8], text: [u8], more: [u8], mine: bool, unknown: bool, back: bool) -> bawl.ledger.Row {
+    let f = bawl.ledger.first_line(text)
+    let r = bawl.ledger.Row { verb: name, text: f.line, more: more, result: Vec.new() }
+    if (bawl.bytes.eql(name, "write") || bawl.bytes.eql(name, "edit")) && bawl.bytes.ends_with(r.text, ")") {
+        if bawl.bytes.last_index_of(r.text, " (") is .Some(i) { r.text = r.text[0..i] }
+    } else if bawl.bytes.eql(name, "bash") {
+        r.verb = if bawl.ledger.is_search(r.text) && f.more == 0 { bawl.bytes.b("search") } else { bawl.bytes.b("run") }
     } else if mine {
-        r.verb = awl.bytes.b("you ran")
+        r.verb = bawl.bytes.b("you ran")
     } else if unknown {
-        r.verb = awl.bytes.b("call")
+        r.verb = bawl.bytes.b("call")
         r.text = name
-    } else if awl.bytes.eql(name, "todo") {
-        r.verb = awl.bytes.b("plan")
-    } else if awl.bytes.index_of(name, "__") is .Some(i) {
+    } else if bawl.bytes.eql(name, "todo") {
+        r.verb = bawl.bytes.b("plan")
+    } else if bawl.bytes.index_of(name, "__") is .Some(i) {
         r.verb = name[0..i]
     }
     if back { r.text = r.text[1..] }
@@ -76,10 +76,10 @@ priv fn call_row(name: [u8], text: [u8], more: [u8], mine: bool, unknown: bool, 
 
 // `to` is never a buffer of `a`: take `a.ui.change_rows` out, draw, put it back.
 // Reads in_full, spaces_fill, color, a.redact.on.
-priv fn change_draw(a: awl.app.App, mut to: awl.buf.Buf, cols: u64, rows: u64, whole: bool) -> awl.diff.Facts {
+priv fn change_draw(a: bawl.app.App, mut to: bawl.buf.Buf, cols: u64, rows: u64, whole: bool) -> bawl.diff.Facts {
     to.truncate(0)
     let on = a.redact.on
-    let o = awl.diff.Opts {
+    let o = bawl.diff.Opts {
         path: a.ui.change.path
         context: if in_full(a) { 3 } else { 1 }
         rows: rows
@@ -94,46 +94,46 @@ priv fn change_draw(a: awl.app.App, mut to: awl.buf.Buf, cols: u64, rows: u64, w
         masked_new: a.ui.change.masked_new.items()
         edge: a.ui.change.for_approval
     }
-    awl.diff.draw(a, mut to, a.ui.change.old.items(), a.ui.change.new_text.items(), o)
+    bawl.diff.draw(a, mut to, a.ui.change.old.items(), a.ui.change.new_text.items(), o)
 }
 
 // The four Bufs go with the old value
-priv fn drop_change(mut a: awl.app.App) {
+priv fn drop_change(mut a: bawl.app.App) {
     if a.ui.have_change { a.ui.change = Change.none() }
     a.ui.have_change = false
 }
 
-priv fn max_diff(a: awl.app.App, new: bool, asked: bool) -> u64 needs { awl.os.Os } {
+priv fn max_diff(a: bawl.app.App, new: bool, asked: bool) -> u64 needs { bawl.os.Os } {
     if in_full(a) { return wide }
-    if asked { return std.num.clamp(awl.sys.term_rows().to_u64() / 2, 14, 40) }
+    if asked { return std.num.clamp(bawl.sys.term_rows().to_u64() / 2, 14, 40) }
     if a.ui.view == .compact { 0 } else if new { 8 } else { 14 }
 }
 
-pub fn diff(mut a: awl.app.App, path: [u8], old: Option<[u8]>, new: [u8], asked: bool) needs { awl.os.Os } {
+pub fn diff(mut a: bawl.app.App, path: [u8], old: Option<[u8]>, new: [u8], asked: bool) needs { bawl.os.Os } {
     if a.ui.oneshot { return }
     let is_new = old is .None
-    let was: [u8] = old ?? awl.bytes.b("")
+    let was: [u8] = old ?? bawl.bytes.b("")
     let full: u64 = 1 << 20
     let from: u64 = 0
     let ends: u64 = 0
     if was.len() > full || new.len() > full {
-        let same = awl.bytes.index_of_diff(was, new) ?? return
-        from = if awl.bytes.last_index_of_scalar(was[0..same.saturating_sub(64 << 10)], '\n') is .Some(i) { i + 1 } else { 0 }
+        let same = bawl.bytes.index_of_diff(was, new) ?? return
+        from = if bawl.bytes.last_index_of_scalar(was[0..same.saturating_sub(64 << 10)], '\n') is .Some(i) { i + 1 } else { 0 }
         let most = std.num.min(was.len(), new.len()) - same
         while ends < most && was[was.len() - 1 - ends] == new[new.len() - 1 - ends] { ends += 1 }
         ends = ends.saturating_sub(64 << 10)
-        if ends > 0 { ends = if awl.bytes.index_of_scalar(was[was.len() - ends..], '\n') is .Some(i) { ends - i - 1 } else { 0 } }
+        if ends > 0 { ends = if bawl.bytes.index_of_scalar(was[was.len() - ends..], '\n') is .Some(i) { ends - i - 1 } else { 0 } }
     }
     drop_change(mut a)
-    let for_approval = asked && (a.tools.mode == .ask || awl.tools.is_guarded(a, path))
+    let for_approval = asked && (a.tools.mode == .ask || bawl.tools.is_guarded(a, path))
     let on = a.redact.on
     let c = Change {
         path: path.to_vec()
-        old: awl.buf.Buf.init(was.len() - from - ends + 16)
-        new_text: awl.buf.Buf.init(new.len() - from - ends + 16)
-        masked: awl.buf.Buf.init(if on { was.len() - from - ends + 16 } else { 16 })
-        masked_new: awl.buf.Buf.init(if on && !for_approval { new.len() - from - ends + 16 } else { 16 })
-        first: awl.bytes.count(was[0..from], "\n") + 1
+        old: bawl.buf.Buf.init(was.len() - from - ends + 16)
+        new_text: bawl.buf.Buf.init(new.len() - from - ends + 16)
+        masked: bawl.buf.Buf.init(if on { was.len() - from - ends + 16 } else { 16 })
+        masked_new: bawl.buf.Buf.init(if on && !for_approval { new.len() - from - ends + 16 } else { 16 })
+        first: bawl.bytes.count(was[0..from], "\n") + 1
         new: is_new
         asked: asked
         for_approval: for_approval
@@ -142,19 +142,19 @@ pub fn diff(mut a: awl.app.App, path: [u8], old: Option<[u8]>, new: [u8], asked:
     c.new_text.add(new[from..new.len() - ends])
     if on {
         c.masked.add(c.old.items())
-        awl.redact.scan_buf(mut c.masked, true)
+        bawl.redact.scan_buf(mut c.masked, true)
         c.masked_new.add(c.new_text.items())
-        awl.redact.scan_buf(mut c.masked_new, true)
+        bawl.redact.scan_buf(mut c.masked_new, true)
     }
     a.ui.change = move c
     a.ui.have_change = true
     if for_approval { return }
-    let to = std.mem.replace(mut a.ui.change_rows, awl.buf.Buf.init(1 << 30))
+    let to = std.mem.replace(mut a.ui.change_rows, bawl.buf.Buf.init(1 << 30))
     let f = change_draw(a, mut to, width(), max_diff(a, is_new, asked), in_full(a))
     a.ui.change_rows = move to
     a.ui.change.facts = f
     if f.hidden > 0 && a.ui.view != .compact {
-        let whole = awl.buf.Buf.init(16 << 20)
+        let whole = bawl.buf.Buf.init(16 << 20)
         let _ = change_draw(a, mut whole, width(), wide, in_full(a))
         if whole.len() < a.ui.kept.cap {
             let no = keep_output(mut a, whole.items(), true, true)
@@ -163,7 +163,7 @@ pub fn diff(mut a: awl.app.App, path: [u8], old: Option<[u8]>, new: [u8], asked:
     }
 }
 
-priv fn print_change(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn print_change(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.ui.change.for_approval || a.ui.change_rows.len() == 0 { return }
     let rows = a.ui.change_rows.items().to_vec()
     put(mut a, rows)
@@ -173,7 +173,7 @@ priv fn print_change(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 // The entry, and the `defer` block after the body
-pub fn tool_output(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { awl.os.Os } {
+pub fn tool_output(mut a: bawl.app.App, text: [u8], ok: bool, ms: u64) needs { bawl.os.Os } {
     if a.ui.oneshot { return }
     begin(mut a)
     a.ui.calls += 1
@@ -186,69 +186,69 @@ pub fn tool_output(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
     flush(mut a)
 }
 
-// Reads and writes awl.tools state: own_at, said_to, notes, verdict.status
-priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { awl.os.Os } {
-    let head: u64 = if awl.bytes.starts_with(text, "[background ") { std.num.min(a.tools.own_at, text.len()) } else { 0 }
+// Reads and writes bawl.tools state: own_at, said_to, notes, verdict.status
+priv fn tool_shown(mut a: bawl.app.App, text: [u8], ok: bool, ms: u64) needs { bawl.os.Os } {
+    let head: u64 = if bawl.bytes.starts_with(text, "[background ") { std.num.min(a.tools.own_at, text.len()) } else { 0 }
     if head > 0 { background(mut a, text[0..head]) }
     let name = a.ui.tool_name.clone()
     let tool_text = a.ui.tool_text.items().to_vec()
     let mine = a.ui.tool_mine
     let back = in_back(a)
-    let bash = awl.bytes.eql(name, "bash") || mine
+    let bash = bawl.bytes.eql(name, "bash") || mine
     let more_text = call_more(tool_text)
     let unknown = a.tools.verdict.status == .Some(.unknown)
     let r = call_row(name, tool_text, more_text, mine, unknown, back)
-    r.ms = .Some(if a.ui.tool_t0 > 0 { std.num.min(ms, (awl.sys.now_ns() - a.ui.tool_t0) / awl.sys.ns_per_ms) } else { ms })
-    if r.verb.len() == 0 { r.verb = awl.bytes.b("call") }
-    if ok && awl.bytes.starts_with(text, awl.tools.todo_marker) {
+    r.ms = .Some(if a.ui.tool_t0 > 0 { std.num.min(ms, (bawl.sys.now_ns() - a.ui.tool_t0) / bawl.sys.ns_per_ms) } else { ms })
+    if r.verb.len() == 0 { r.verb = bawl.bytes.b("call") }
+    if ok && bawl.bytes.starts_with(text, bawl.tools.todo_marker) {
         set_plan(mut a, text)
         let _ = keep_output(mut a, text, false, false)
         if a.ui.view == .compact { return } // it is pinned above the timer
         checklist(mut a)
         return
     }
-    awl.redact.scan_buf(mut a.tools.notes, a.redact.on)
+    bawl.redact.scan_buf(mut a.tools.notes, a.redact.on)
     let own = a.tools.notes.items().to_vec()
     let have_said_to = a.tools.have_said_to
     let said_to = std.num.max(head, std.num.min(if have_said_to { a.tools.said_to } else { text.len() }, text.len()))
-    let body = awl.bytes.trim_right(text[head..said_to], "\n")
+    let body = bawl.bytes.trim_right(text[head..said_to], "\n")
     let notes_ = text[said_to..]
-    if !ok && awl.bytes.eql(name, "agent") {
-        if awl.bytes.last_index_of(body, "\n[subagent: ") is .Some(i) { body = awl.bytes.trim_right(body[0..i], "\n") }
+    if !ok && bawl.bytes.eql(name, "agent") {
+        if bawl.bytes.last_index_of(body, "\n[subagent: ") is .Some(i) { body = bawl.bytes.trim_right(body[0..i], "\n") }
     }
-    let verdict = awl.bytes.b("")
+    let verdict = bawl.bytes.b("")
     if have_said_to {
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(notes_) is .Some(s) {
             if closing(notes_[s.a..s.b]) is .Some(v) { verdict = v }
         }
     } else if bash && !ok {
-        if awl.bytes.last_index_of_scalar(body, '\n') is .Some(i) {
+        if bawl.bytes.last_index_of_scalar(body, '\n') is .Some(i) {
             if closing(body[i + 1..]) is .Some(v) {
                 verdict = v
-                body = awl.bytes.trim_right(body[0..i], "\n")
+                body = bawl.bytes.trim_right(body[0..i], "\n")
             }
         } else if closing(body) is .Some(v) {
             verdict = v
-            body = awl.bytes.b("")
+            body = bawl.bytes.b("")
         }
     }
-    if bash && awl.bytes.eql(body, "(no output)") { body = awl.bytes.b("") }
-    let total = if body.len() == 0 { 0 } else { awl.bytes.count(body, "\n") + 1 }
+    if bash && bawl.bytes.eql(body, "(no output)") { body = bawl.bytes.b("") }
+    let total = if body.len() == 0 { 0 } else { bawl.bytes.count(body, "\n") + 1 }
     let refused = a.tools.verdict.status
     let has_change = a.ui.have_change
     let facts = a.ui.change.facts
     if !ok && (refused == .Some(.declined) || refused == .Some(.refused) || refused == .Some(.skipped)) && !mine {
-        r.mark = awl.bytes.b("■")
+        r.mark = bawl.bytes.b("■")
         r.role = .you
         let said_no = if refused == .Some(.declined) { "you said no" } else if refused == .Some(.skipped) { "stopped" } else { "not run" }
-        r.result.push(awl.ledger.Part { s: awl.bytes.b(said_no), role: .you })
+        r.result.push(bawl.ledger.Part { s: bawl.bytes.b(said_no), role: .you })
         let silent = refused != .Some(.refused) || body.len() == 0
         sep(mut a, if silent { .row } else { .open })
         print_row(mut a, r)
         let _ = keep_output(mut a, text, false, false)
         if refused == .Some(.refused) && has_change { print_change(mut a) }
-        if !silent { out_line(mut a, body[0..awl.bytes.index_of_scalar(body, '\n') ?? body.len()], .text, false) }
+        if !silent { out_line(mut a, body[0..bawl.bytes.index_of_scalar(body, '\n') ?? body.len()], .text, false) }
         return
     }
     // the texts of `result`, before the Row takes views of them
@@ -256,14 +256,14 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
     let s1: Vec<u8> = Vec.new()
     let s2: Vec<u8> = Vec.new()
     let n: u64 = 0
-    let role0: awl.look.Role = .quiet
+    let role0: bawl.look.Role = .quiet
     let bold0 = false
-    let none = !ok && body.len() == 0 && awl.bytes.eql(r.verb, "search") && awl.bytes.eql(verdict, "exit 1")
+    let none = !ok && body.len() == 0 && bawl.bytes.eql(r.verb, "search") && bawl.bytes.eql(verdict, "exit 1")
     if none {
         s0 = b"no matches".to_vec()
         n = 1
     } else if !ok {
-        r.mark = awl.bytes.b("✗")
+        r.mark = bawl.bytes.b("✗")
         r.role = .bad
         s0 = if verdict.len() > 0 { verdict.to_vec() } else { b"failed".to_vec() }
         role0 = .bad
@@ -274,22 +274,22 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
         r.mark = if is_new { "+" } else { "±" }
         r.role = if is_new { .ok } else { .live }
         if is_new {
-            s0 = awl.buf.format("new file, {d} line{s}", [.U(facts.plus), .S(if facts.plus == 1 { "" } else { "s" })])
+            s0 = bawl.buf.format("new file, {d} line{s}", [.U(facts.plus), .S(if facts.plus == 1 { "" } else { "s" })])
             n = 1
         } else {
-            if facts.places > 1 { s0 = awl.buf.format("{d} places  ", [.U(facts.places)]) }
-            s1 = awl.buf.format("+{d}", [.U(facts.plus)])
-            s2 = awl.buf.format(" −{d}", [.U(facts.minus)])
+            if facts.places > 1 { s0 = bawl.buf.format("{d} places  ", [.U(facts.places)]) }
+            s1 = bawl.buf.format("+{d}", [.U(facts.plus)])
+            s2 = bawl.buf.format(" −{d}", [.U(facts.minus)])
             n = 3
         }
         a.ui.turn_plus += facts.plus
         a.ui.turn_minus += facts.minus
     } else {
-        let looked = !bash || awl.bytes.eql(r.verb, "search")
+        let looked = !bash || bawl.bytes.eql(r.verb, "search")
         let goes_on = back || (bash && refused == .Some(.timeout))
         r.mark = if goes_on { "&" } else if looked { "·" } else { "✓" }
         r.role = if looked || goes_on { .quiet } else { .ok }
-        if awl.bytes.eql(name, "agent") {
+        if bawl.bytes.eql(name, "agent") {
             r.mark = if back { "&" } else { "✓" }
             r.role = if back { .quiet } else { .ok }
         }
@@ -297,23 +297,23 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
         n = if s0.len() > 0 { 1 } else { 0 }
     }
     let tokens: Vec<u8> = Vec.new()
-    if a.ui.view == .behind { tokens = awl.buf.format("{s}~{d} tokens", [.S(if n > 0 { ", " } else { "" }), .U((text.len() + 3) / 4)]) }
-    if n > 0 { r.result.push(awl.ledger.Part { s: s0, role: role0, bold: bold0 }) }
+    if a.ui.view == .behind { tokens = bawl.buf.format("{s}~{d} tokens", [.S(if n > 0 { ", " } else { "" }), .U((text.len() + 3) / 4)]) }
+    if n > 0 { r.result.push(bawl.ledger.Part { s: s0, role: role0, bold: bold0 }) }
     if n > 1 {
-        r.result.push(awl.ledger.Part { s: s1, role: .ok })
-        r.result.push(awl.ledger.Part { s: s2, role: .bad })
+        r.result.push(bawl.ledger.Part { s: s1, role: .ok })
+        r.result.push(bawl.ledger.Part { s: s2, role: .bad })
     }
-    if a.ui.view == .behind { r.result.push(awl.ledger.Part { s: tokens }) }
+    if a.ui.view == .behind { r.result.push(bawl.ledger.Part { s: tokens }) }
     r.keep = back
 
     let whole = r.more.len() > 0 && in_full(a)
-    let open = whole || (in_full(a) && (total > 0 || awl.bytes.trim(notes_, "\n").len() > 0)) || (!ok && !none) || (mine && total > 0)
+    let open = whole || (in_full(a) && (total > 0 || bawl.bytes.trim(notes_, "\n").len() > 0)) || (!ok && !none) || (mine && total > 0)
     if has_change { open = whole || a.ui.change_rows.len() > 0 } else if ok && !mine && notices(own) > 0 { open = true }
     sep(mut a, if open { .open } else { .row })
     print_row(mut a, r)
     if whole {
-        let t = awl.bytes.trim(tool_text, "\n")
-        let it = awl.bytes.split_scalar('\n')
+        let t = bawl.bytes.trim(tool_text, "\n")
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(t) is .Some(s) { out_line(mut a, t[s.a..s.b], .quiet, true) }
         if total > 0 && !has_change { put(mut a, "\n") }
     }
@@ -324,16 +324,16 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
     }
     if none || !open {
         let _ = keep_output(mut a, text, false, false)
-        a.ui.kept_at[a.ui.kept_n - 1].answer = ok && awl.bytes.eql(name, "agent")
+        a.ui.kept_at[a.ui.kept_n - 1].answer = ok && bawl.bytes.eql(name, "agent")
         return
     }
     if in_full(a) {
         let _ = keep_output(mut a, text, false, false)
         if total > 0 {
-            let it = awl.bytes.split_scalar('\n')
+            let it = bawl.bytes.split_scalar('\n')
             while it.next(body) is .Some(s) { out_line(mut a, body[s.a..s.b], if ok { .quiet } else { .text }, false) }
         }
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(notes_) is .Some(s) {
             let l = notes_[s.a..s.b]
             if l.len() > 0 && closing(l) is .None { out_line(mut a, l, .quiet, false) }
@@ -342,17 +342,17 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
     }
     if ok && !mine {
         let _ = keep_output(mut a, text, false, false)
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(own) is .Some(s) {
             let l = own[s.a..s.b]
             if !notice(l) { continue }
             let job = " background job "
-            let goes_on = awl.bytes.starts_with(l, "[still running after") || awl.bytes.starts_with(l, "[a process it started")
-            let at = awl.bytes.index_of(l, job) ?? awl.bytes.index_of(l, "(background job ") ?? l.len()
+            let goes_on = bawl.bytes.starts_with(l, "[still running after") || bawl.bytes.starts_with(l, "[a process it started")
+            let at = bawl.bytes.index_of(l, job) ?? bawl.bytes.index_of(l, "(background job ") ?? l.len()
             if goes_on && at < l.len() {
                 let d = l[at + job.len()..]
                 let nb: [u8; 96] = [0; 96]
-                let k = awl.buf.buf_print(mut nb, "now as job {s} in the background, still running", [.S(d[0..awl.bytes.index_of_none(d, "0123456789") ?? d.len()])]) ?? {
+                let k = bawl.buf.buf_print(mut nb, "now as job {s} in the background, still running", [.S(d[0..bawl.bytes.index_of_none(d, "0123456789") ?? d.len()])]) ?? {
                     out_line(mut a, l, .quiet, false)
                     continue
                 }
@@ -364,11 +364,11 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
         return
     }
     if mine {
-        let most = std.num.clamp(awl.sys.term_rows().to_u64() / 3, 8, 20)
+        let most = std.num.clamp(bawl.sys.term_rows().to_u64() / 3, 8, 20)
         let shown = std.num.min(total, most)
         let no = keep_output(mut a, text, false, total > shown)
         if total > shown { more(mut a, shown, total, no) }
-        let it = awl.bytes.split_scalar('\n')
+        let it = bawl.bytes.split_scalar('\n')
         let i: u64 = 0
         while it.next(body) is .Some(s) {
             if i + shown >= total { out_line(mut a, body[s.a..s.b], .text, false) }
@@ -377,8 +377,8 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
         return
     }
     let ib: [u64; 6] = [0; 6]
-    let k = awl.ledger.matter(body, mut ib)
-    let it = awl.bytes.split_scalar('\n')
+    let k = bawl.ledger.matter(body, mut ib)
+    let it = bawl.bytes.split_scalar('\n')
     let i: u64 = 0
     while it.next(body) is .Some(s) {
         let hit = false
@@ -390,38 +390,38 @@ priv fn tool_shown(mut a: awl.app.App, text: [u8], ok: bool, ms: u64) needs { aw
     if total > k { more(mut a, k, total, no) }
 }
 
-priv fn more(mut a: awl.app.App, shown: u64, total: u64, no: u64) needs { awl.os.Os } {
+priv fn more(mut a: bawl.app.App, shown: u64, total: u64, no: u64) needs { bawl.os.Os } {
     print(mut a, "     {s}{d} of {d} lines · /expand {d}{s}\n", [.S(sty(a, .quiet)), .U(shown), .U(total), .U(no), .S(reset(a))])
 }
 
 // `l` must not be a view of `a`
-priv fn out_line(mut a: awl.app.App, l: [u8], role: awl.look.Role, command: bool) needs { awl.os.Os } {
-    let w = if in_full(a) { wide } else { width().saturating_sub(awl.ledger.quote) }
+priv fn out_line(mut a: bawl.app.App, l: [u8], role: bawl.look.Role, command: bool) needs { bawl.os.Os } {
+    let w = if in_full(a) { wide } else { width().saturating_sub(bawl.ledger.quote) }
     put(mut a, "     ")
     put(mut a, sty(a, role))
-    put(mut a, if command { awl.fit.row(l, w) } else { out_row(l, w) })
+    put(mut a, if command { bawl.fit.row(l, w) } else { out_row(l, w) })
     put(mut a, reset(a))
     put(mut a, "\n")
 }
 
-priv const NOTICES: [[u8]; 5] = ["[background ", "[still running after", "[a process it started", "[sandbox stopped", "[awl "]
+priv const NOTICES: [[u8]; 6] = ["[background ", "[still running after", "[a process it started", "[sandbox stopped", "[bawl ", "[awl "]
 
 priv fn notice(l: [u8]) -> bool {
-    for x in NOTICES { if awl.bytes.starts_with(l, x) { return true } }
+    for x in NOTICES { if bawl.bytes.starts_with(l, x) { return true } }
     false
 }
 
 priv fn notices(body: [u8]) -> u64 {
     let n: u64 = 0
-    let it = awl.bytes.split_scalar('\n')
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(body) is .Some(s) { if notice(body[s.a..s.b]) { n += 1 } }
     n
 }
 
 priv fn closing(l: [u8]) -> Option<[u8]> {
     if l.len() < 3 || l[0] != '[' || l[l.len() - 1] != ']' { return .None }
-    if awl.bytes.starts_with(l, "[exit ") { return .Some(l[1..l.len() - 1]) }
-    if awl.bytes.starts_with(l, "[timed out after ") { return .Some(l[1..awl.bytes.index_of_scalar(l, ';') ?? l.len() - 1]) }
+    if bawl.bytes.starts_with(l, "[exit ") { return .Some(l[1..l.len() - 1]) }
+    if bawl.bytes.starts_with(l, "[timed out after ") { return .Some(l[1..bawl.bytes.index_of_scalar(l, ';') ?? l.len() - 1]) }
     return .None
 }
 
@@ -431,65 +431,65 @@ priv const KINDS: [[u8]; 2] = ["job", "agent"]
 priv fn in_96(s: Vec<u8>) -> Vec<u8> { if s.len() > 96 { Vec.new() } else { s.clone() } }
 
 // An owner. Reads a.tools.notes, a.ui.tool_text, in_back
-priv fn result_of(a: awl.app.App, name: [u8], body: [u8], total: u64) -> Vec<u8> needs { awl.os.Os } {
+priv fn result_of(a: bawl.app.App, name: [u8], body: [u8], total: u64) -> Vec<u8> needs { bawl.os.Os } {
     if total == 0 { return Vec.new() }
-    let tail = body[if awl.bytes.last_index_of_scalar(body, '\n') is .Some(i) { i + 1 } else { 0 }..]
-    if awl.bytes.eql(name, "agent") {
+    let tail = body[if bawl.bytes.last_index_of_scalar(body, '\n') is .Some(i) { i + 1 } else { 0 }..]
+    if bawl.bytes.eql(name, "agent") {
         if sub_facts(tail) is .Some(s) { return s.clone() }
     }
     for k in KINDS {
-        let h = awl.buf.format("started background {s} ", [.S(k)])
-        if in_back(a) && awl.bytes.starts_with(body, h) {
+        let h = bawl.buf.format("started background {s} ", [.S(k)])
+        if in_back(a) && bawl.bytes.starts_with(body, h) {
             let rest = body[h.len()..]
-            return in_96(awl.buf.format("{s} {s}{s}", [.S(k), .S(rest[0..awl.bytes.index_of_any(rest, " ;") ?? 0]), .S(if awl.sys.term_cols() < 60 { "" } else { " in the background" })]))
+            return in_96(bawl.buf.format("{s} {s}{s}", [.S(k), .S(rest[0..bawl.bytes.index_of_any(rest, " ;") ?? 0]), .S(if bawl.sys.term_cols() < 60 { "" } else { " in the background" })]))
         }
     }
     let own = a.tools.notes.items()
-    if awl.bytes.eql(name, "read") && awl.bytes.starts_with(own, "[lines ") { return own[1..awl.bytes.index_of_any(own, ";]") ?? own.len()].to_vec() }
-    if awl.bytes.eql(name, "bash") && !notice(tail) && tail.len() > 0 && tail.len() <= 64 {
+    if bawl.bytes.eql(name, "read") && bawl.bytes.starts_with(own, "[lines ") { return own[1..bawl.bytes.index_of_any(own, ";]") ?? own.len()].to_vec() }
+    if bawl.bytes.eql(name, "bash") && !notice(tail) && tail.len() > 0 && tail.len() <= 64 {
         let b: [u8; 96] = [0; 96]
         let n = plain_text(mut b, tail)
         let s = b[0..n]
-        if awl.bytes.trim(s, " ").len() > 0 && cells_of(s) <= 32 && !awl.ledger.is_search(awl.ledger.first_line(a.ui.tool_text.items()).line) { return s.to_vec() }
+        if bawl.bytes.trim(s, " ").len() > 0 && cells_of(s) <= 32 && !bawl.ledger.is_search(bawl.ledger.first_line(a.ui.tool_text.items()).line) { return s.to_vec() }
     }
-    awl.buf.format("{d} line{s}", [.U(total), .S(if total == 1 { "" } else { "s" })])
+    bawl.buf.format("{d} line{s}", [.U(total), .S(if total == 1 { "" } else { "s" })])
 }
 
 priv const SUB_WORDS: [[u8]; 3] = ["requests", "tokens", "out"]
 
 priv fn sub_facts(l: [u8]) -> Option<Vec<u8>> {
-    if !awl.bytes.starts_with(l, "[subagent: ") { return .None }
+    if !bawl.bytes.starts_with(l, "[subagent: ") { return .None }
     let n: [u64; 3] = [0; 3]
     let rest = l[11..]
-    let it = awl.bytes.tokenize_any(" ,;")
+    let it = bawl.bytes.tokenize_any(" ,;")
     for i in 0..3 {
         let x = it.next(rest) ?? return .None
-        n[i] = awl.bytes.parse_u64(rest[x.a..x.b], 10) ?? return .None
+        n[i] = bawl.bytes.parse_u64(rest[x.a..x.b], 10) ?? return .None
         let y = it.next(rest) ?? return .None
-        if !awl.bytes.eql(rest[y.a..y.b], SUB_WORDS[i]) { return .None }
+        if !bawl.bytes.eql(rest[y.a..y.b], SUB_WORDS[i]) { return .None }
         if i == 1 { let _ = it.next(rest) }
     }
     let t1: [u8; 16] = [0; 16]
     let t2: [u8; 16] = [0; 16]
-    let n1 = awl.agent.fmt_tokens(n[1], mut t1)
-    let n2 = awl.agent.fmt_tokens(n[2], mut t2)
-    let s = awl.buf.format("{d} request{s} · ↑{s} ↓{s}", [.U(n[0]), .S(if n[0] == 1 { "" } else { "s" }), .S(t1[0..n1]), .S(t2[0..n2])])
+    let n1 = bawl.agent.fmt_tokens(n[1], mut t1)
+    let n2 = bawl.agent.fmt_tokens(n[2], mut t2)
+    let s = bawl.buf.format("{d} request{s} · ↑{s} ↓{s}", [.U(n[0]), .S(if n[0] == 1 { "" } else { "s" }), .S(t1[0..n1]), .S(t2[0..n2])])
     if s.len() > 96 { return .None }
     return .Some(s)
 }
 
-pub fn background(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
+pub fn background(mut a: bawl.app.App, text: [u8]) needs { bawl.os.Os } {
     if a.ui.oneshot {
         note(mut a, "{s}", [.S(text)])
         return
     }
     begin(mut a)
     let rest = text
-    while awl.bytes.trim(rest, "\n").len() > 0 {
-        rest = awl.bytes.trim_left(rest, "\n")
-        let ei = awl.tools.end_at(a, rest) ?? {
-            let next = awl.bytes.index_of(rest, "\n[background ") ?? rest.len()
-            note(mut a, "{s}", [.S(awl.bytes.trim_right(rest[0..next], "\n"))])
+    while bawl.bytes.trim(rest, "\n").len() > 0 {
+        rest = bawl.bytes.trim_left(rest, "\n")
+        let ei = bawl.tools.end_at(a, rest) ?? {
+            let next = bawl.bytes.index_of(rest, "\n[background ") ?? rest.len()
+            note(mut a, "{s}", [.S(bawl.bytes.trim_right(rest[0..next], "\n"))])
             rest = rest[next..]
             continue
         }
@@ -498,37 +498,37 @@ pub fn background(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
         a.tools.ends[ei].id = 0
         let next: u64 = 1
         loop {
-            let i = awl.bytes.index_of_pos(rest, next, "\n[background ") ?? {
+            let i = bawl.bytes.index_of_pos(rest, next, "\n[background ") ?? {
                 next = rest.len()
                 break
             }
             next = i + 1
-            if awl.tools.end_at(a, rest[next..]) is .Some(_) { break }
+            if bawl.tools.end_at(a, rest[next..]) is .Some(_) { break }
         }
         let one = rest[0..next]
         rest = rest[next..]
         let bad = e.how == .failed || (e.how == .exited && e.code != 0)
-        let verb = awl.buf.format("{s} {d}", [.S(if e.agent { "agent" } else { "job" }), .U(id)])
+        let verb = bawl.buf.format("{s} {d}", [.S(if e.agent { "agent" } else { "job" }), .U(id)])
         let res = match e.how {
-            .exited => awl.buf.format("exit {d}", [.U(e.code.to_u64())]),
+            .exited => bawl.buf.format("exit {d}", [.U(e.code.to_u64())]),
             .stopped => b"stopped by you".to_vec(),
             .ended => b"ended".to_vec(),
             .done => std.bytes.of_str("done · /expand"),
             .failed => std.bytes.of_str("failed · /expand"),
         }
-        let result: Vec<awl.ledger.Part> = Vec.new()
-        result.push(awl.ledger.Part { s: res, role: if bad { .bad } else { .quiet } })
+        let result: Vec<bawl.ledger.Part> = Vec.new()
+        result.push(bawl.ledger.Part { s: res, role: if bad { .bad } else { .quiet } })
         sep(mut a, .row)
-        print_row(mut a, awl.ledger.Row {
+        print_row(mut a, bawl.ledger.Row {
             mark: if e.how == .stopped { "■" } else if bad { "✗" } else { "✓" }
             role: if e.how == .stopped { .you } else if bad { .bad } else { .ok }
             verb: verb
-            text: awl.ledger.first_line(e.line[0..e.line_n]).line
+            text: bawl.ledger.first_line(e.line[0..e.line_n]).line
             result: move result
             ms: .Some(e.ms)
         })
         if e.agent {
-            let said = awl.bytes.trim(one[if awl.bytes.index_of(one, "]\n") is .Some(i) { i + 2 } else { 0 }..], "\n")
+            let said = bawl.bytes.trim(one[if bawl.bytes.index_of(one, "]\n") is .Some(i) { i + 2 } else { 0 }..], "\n")
             let _ = keep_output(mut a, said, false, false)
             a.ui.kept_at[a.ui.kept_n - 1].answer = true
         }
@@ -539,26 +539,26 @@ pub fn background(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
 // An owner; the static Buf is a local, which keeps the 64 KB cut
 /// One line of a command's output as a row.
 priv fn out_row(s: [u8], w: u64) -> Vec<u8> {
-    let b = awl.buf.Buf.init(64 << 10)
-    let _ = awl.fit.add(mut b, s, w)
+    let b = bawl.buf.Buf.init(64 << 10)
+    let _ = bawl.fit.add(mut b, s, w)
     b.items().to_vec()
 }
 
 /// Behind the scenes, after a model request: its tokens, the cached share, the context, the times.
-pub fn request_facts(mut a: awl.app.App, r: RequestFacts) needs { awl.os.Os } {
+pub fn request_facts(mut a: bawl.app.App, r: RequestFacts) needs { bawl.os.Os } {
     if a.ui.view != .behind || a.ui.oneshot { return }
     begin(mut a)
     let tb: [u8; 16] = [0; 16]
-    let o = awl.buf.Buf.init(4096)
+    let o = bawl.buf.Buf.init(4096)
     let about = if r.estimated { "~" } else { "" }
     if r.failed is .Some(e) { o.print("failed: {s}  ", [.S(e)]) }
     if r.in_ > 0 {
-        let n = awl.agent.fmt_tokens(r.in_, mut tb)
+        let n = bawl.agent.fmt_tokens(r.in_, mut tb)
         o.print("{s}{s} in", [.S(about), .S(tb[0..n])])
     }
     if r.cached > 0 { o.print(", {d}% cached", [.U(r.cached.wrapping_mul(100) / std.num.max(r.in_, 1))]) }
     if r.out > 0 {
-        let n = awl.agent.fmt_tokens(r.out, mut tb)
+        let n = bawl.agent.fmt_tokens(r.out, mut tb)
         o.print("  {s}{s} out", [.S(about), .S(tb[0..n])])
     }
     if r.limit > 0 && r.in_ > 0 { o.print("  context {d}%", [.U(r.in_.wrapping_add(r.out).wrapping_mul(100) / r.limit)]) }
@@ -567,9 +567,9 @@ pub fn request_facts(mut a: awl.app.App, r: RequestFacts) needs { awl.os.Os } {
         if r.out > 1 && r.last_ms > f { o.print("  {d} tok/s", [.U(r.out.wrapping_mul(1000) / (r.last_ms - f))]) }
     }
     sep(mut a, .row)
-    print_row(mut a, awl.ledger.Row {
+    print_row(mut a, bawl.ledger.Row {
         role: if r.failed is .Some(_) { .you } else { .quiet }
-        verb: if r.purpose.len() > 0 && r.purpose.len() < 9 { r.purpose } else { awl.bytes.b("model") }
+        verb: if r.purpose.len() > 0 && r.purpose.len() < 9 { r.purpose } else { bawl.bytes.b("model") }
         text: o.items()
         text_role: .quiet
         ms: .Some(r.ms)
@@ -584,10 +584,10 @@ priv fn cut(s: [u8], w: u64) -> [u8] {
     s[0..n]
 }
 
-pub fn status(mut a: awl.app.App, end: End, secs: f64, files: u64, extra: [u8]) needs { awl.os.Os } {
+pub fn status(mut a: bawl.app.App, end: End, secs: f64, files: u64, extra: [u8]) needs { bawl.os.Os } {
     if a.ui.oneshot { return }
     begin(mut a)
-    let b = awl.buf.Buf.init(4096)
+    let b = bawl.buf.Buf.init(4096)
     let items: [u64; 2] = [a.ui.calls, files]
     for i in 0..2 {
         let n = items[i]
@@ -596,8 +596,8 @@ pub fn status(mut a: awl.app.App, end: End, secs: f64, files: u64, extra: [u8]) 
     if a.ui.turn_plus + a.ui.turn_minus > 0 { b.print(" {s}+{d}{s} −{d}{s}", [.S(sty(a, .ok)), .U(a.ui.turn_plus), .S(sty(a, .bad)), .U(a.ui.turn_minus), .S(sty(a, .quiet))]) }
     if a.ui.view == .behind && extra.len() > 0 { b.print("{s}{s}", [.S(if b.len() > 0 { " · " } else { "" }), .S(extra)]) }
     let tb: [u8; 16] = [0; 16]
-    let tn = if secs < 9.95 { awl.ledger.secs(mut tb, (secs * 1000.0).to_u64()) } else { awl.ledger.clock(mut tb, (secs + 0.5).to_u64()) }
-    let o = awl.buf.Buf.init(8192)
+    let tn = if secs < 9.95 { bawl.ledger.secs(mut tb, (secs * 1000.0).to_u64()) } else { bawl.ledger.clock(mut tb, (secs + 0.5).to_u64()) }
+    let o = bawl.buf.Buf.init(8192)
     let good = end == .done
     let word = match end {
         .done => "done",
@@ -607,7 +607,7 @@ pub fn status(mut a: awl.app.App, end: End, secs: f64, files: u64, extra: [u8]) 
         .deadline => "OUT OF TIME",
         .budget => "OUT OF TOKENS",
     }
-    ruled(a, mut o, awl.ledger.measure(awl.sys.term_cols().to_u64()), word, if good { .ok } else if end == .failed { .bad } else { .you }, !good, b.items(), tb[0..tn])
+    ruled(a, mut o, bawl.ledger.measure(bawl.sys.term_cols().to_u64()), word, if good { .ok } else if end == .failed { .bad } else { .you }, !good, b.items(), tb[0..tn])
     retry_over(mut a, .None)
     a.ui.over = true
     sep(mut a, .open)
@@ -620,29 +620,29 @@ pub fn status(mut a: awl.app.App, end: End, secs: f64, files: u64, extra: [u8]) 
     flush(mut a)
 }
 
-pub fn interrupted(mut a: awl.app.App) needs { awl.os.Os } {
+pub fn interrupted(mut a: bawl.app.App) needs { bawl.os.Os } {
     if a.ui.oneshot { note(mut a, "interrupted", []) }
 }
 
 // `mut a`: clip_out appends to `a.ui.capture` in tests
 /// Put `text` on the clipboard through the terminal (OSC 52).
-pub fn clipboard(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
+pub fn clipboard(mut a: bawl.app.App, text: [u8]) needs { bawl.os.Os } {
     clip_out(mut a, "\x1b]52;c;")
     let i: u64 = 0
     while i < text.len() { // in pieces: no buffer the size of the text
         let b: Vec<u8> = Vec.new()
-        awl.bytes.base64_encode(mut b, text[i..std.num.min(i + 12288, text.len())])
+        bawl.bytes.base64_encode(mut b, text[i..std.num.min(i + 12288, text.len())])
         clip_out(mut a, b)
         i += 12288
     }
     clip_out(mut a, "\x07")
 }
 
-priv fn clip_out(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
+priv fn clip_out(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
     if a.ui.capture_on {
         a.ui.capture.add(s)
     } else if !a.ui.quiet {
-        awl.sys.give(awl.sys.stdout, s)
+        bawl.sys.give(bawl.sys.stdout, s)
     }
 }
 
@@ -650,14 +650,14 @@ priv fn clip_out(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
 pub fn last_code_block(s: [u8]) -> Option<[u8]> {
     let is_open = false
     let open: u64 = 0 // start of the block's body
-    let found: Option<awl.bytes.Span> = .None
+    let found: Option<bawl.bytes.Span> = .None
     let i: u64 = 0
     while i < s.len() {
-        let end = awl.bytes.index_of_scalar_pos(s, i, '\n') ?? s.len()
-        let line = awl.bytes.trim_left(s[i..end], " ")
-        if awl.bytes.starts_with(line, "```") {
+        let end = bawl.bytes.index_of_scalar_pos(s, i, '\n') ?? s.len()
+        let line = bawl.bytes.trim_left(s[i..end], " ")
+        if bawl.bytes.starts_with(line, "```") {
             if is_open {
-                found = .Some(awl.bytes.Span { a: open, b: i })
+                found = .Some(bawl.bytes.Span { a: open, b: i })
                 is_open = false
             } else {
                 open = std.num.min(end + 1, s.len())
@@ -670,7 +670,7 @@ pub fn last_code_block(s: [u8]) -> Option<[u8]> {
     return .Some(s[r.a..r.b])
 }
 
-pub fn expand(mut a: awl.app.App, no: u64) needs { awl.os.Os } {
+pub fn expand(mut a: bawl.app.App, no: u64) needs { bawl.os.Os } {
     if a.ui.kept_n == 0 {
         note(mut a, "no tool output yet", [])
         return
@@ -694,15 +694,15 @@ pub fn expand(mut a: awl.app.App, no: u64) needs { awl.os.Os } {
     }
     sep(mut a, .open)
     if k.answer && a.ui.color {
-        let note_at = awl.bytes.last_index_of(t, "\n[subagent: ") ?? t.len()
+        let note_at = bawl.bytes.last_index_of(t, "\n[subagent: ") ?? t.len()
         a.ui.remark = true
         plain_md(mut a, t[0..note_at])
         close_message(mut a)
     } else if k.styled {
         put(mut a, t)
     } else {
-        let all = awl.bytes.trim_right(t, "\n")
-        let it = awl.bytes.split_scalar('\n')
+        let all = bawl.bytes.trim_right(t, "\n")
+        let it = bawl.bytes.split_scalar('\n')
         while it.next(all) is .Some(r) {
             put(mut a, "     ")
             put_safe(mut a, all[r.a..r.b])
@@ -712,19 +712,19 @@ pub fn expand(mut a: awl.app.App, no: u64) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// (`cwd` is `a.ui.cwd`: `awl.ui.shorten(a.ui.cwd, s, mut out)`. ALWAYS fills `out`
+// (`cwd` is `a.ui.cwd`: `bawl.ui.shorten(a.ui.cwd, s, mut out)`. ALWAYS fills `out`
 // and returns the length, also when cwd is shorter than 2 bytes)
 /// `s` with every "<cwd>/" removed (and a bare "<cwd>" shown as "."), into `out`.
 pub fn shorten(cwd: [u8], s: [u8], mut out: [u8]) -> u64 {
     if cwd.len() < 2 {
         let k = std.num.min(s.len(), out.len())
-        awl.bytes.copy(mut out[0..k], s[0..k])
+        bawl.bytes.copy(mut out[0..k], s[0..k])
         return k
     }
     let n: u64 = 0
     let i: u64 = 0
     while i < s.len() && n < out.len() {
-        if awl.bytes.starts_with(s[i..], cwd) {
+        if bawl.bytes.starts_with(s[i..], cwd) {
             let after = i + cwd.len()
             if after < s.len() && s[after] == '/' {
                 i = after + 1
@@ -745,5 +745,5 @@ pub fn shorten(cwd: [u8], s: [u8], mut out: [u8]) -> u64 {
 }
 
 /// Text that `s` shows as it is, byte for byte, on one line.
-pub fn plain_ascii(s: [u8]) -> bool { awl.width.plain_ascii(s) }
+pub fn plain_ascii(s: [u8]) -> bool { bawl.width.plain_ascii(s) }
 

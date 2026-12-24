@@ -315,15 +315,15 @@ class H(BaseHTTPRequestHandler):
             hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("authorization", "x-api-key", "api-key")}
         if KEY_NOW:
             hdrs["Authorization"] = "Bearer " + KEY_NOW
-            hdrs["HTTP-Referer"] = "https://github.com/AstralDrift/awl"
-            hdrs["X-Title"] = "awl arena"
+            hdrs["HTTP-Referer"] = "https://github.com/AstralDrift/blood-awl"
+            hdrs["X-Title"] = "bawl arena"
         t0 = time.time()
         meter = Meter()
         status = 0
         retries = 0
         ttfb = None  # first byte of the reply: on a server that does not report cached tokens, a prefix-cache hit shows here
         answered = False
-        cut = False  # the harness closed its side before the reply ended (awl stops a reply past 16 calls, past AWL_THINK_MAX, on Ctrl-C)
+        cut = False  # the harness closed its side before the reply ended (bawl stops a reply past 16 calls, past BAWL_THINK_MAX, on Ctrl-C)
         beat_path = os.path.join(OUT, f"{run}.active")  # heartbeat for the runners' stall watchdogs
         last_beat = 0.0
 

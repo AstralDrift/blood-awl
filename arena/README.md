@@ -1,13 +1,13 @@
 # Arena
 
-`arena/` holds the task runner, reports, and the scripts that measure a change to awl.
+`arena/` holds the task runner, reports, and the scripts that measure a change to bawl.
 How to run a tier: [docs/benchmarks.md](../docs/benchmarks.md).
 
 ## Mining sessions (`arena/mine.py`)
 
     python3 arena/mine.py SESSIONS... [--by model,tier,task] [--results FILE]
 
-`SESSIONS` are awl session `.jsonl` files, or directories of them. A results `.jsonl`
+`SESSIONS` are bawl session `.jsonl` files, or directories of them. A results `.jsonl`
 from `arena/run.py` can sit in the same list, or be named with `--results`, so a run
 that has a verdict can report pass rates. `mine.py` reads session files as they are
 on `main`. ATIF is #111 and is not read here.
@@ -47,7 +47,7 @@ the failure it claims to fix.
 Offline check: `python3 arena/test_mine.py`.
 ## ATIF trajectories
 
-After a Harbor trial, `arena/harbor/awl_agent.py` converts the awl session under the trial logs
+After a Harbor trial, `arena/harbor/bawl_agent.py` converts the bawl session under the trial logs
 to `trajectory.json`. Offline:
 
     python3 arena/atif.py SESSION.jsonl -o trajectory.json

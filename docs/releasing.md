@@ -1,4 +1,4 @@
-# Releasing awl
+# Releasing bawl
 
 A release is a `vX.Y.Z` tag on a `main` commit that passed CI. The Release workflow
 (`.github/workflows/release.yml`) refuses anything else.
@@ -11,8 +11,8 @@ Release workflow built its binaries from the release's tag. Check yours with the
 downloaded:
 
     sha256sum -c SHA256SUMS --ignore-missing
-    gh attestation verify awl-linux-x86_64 --repo AstralDrift/awl \
-      --signer-workflow AstralDrift/awl/.github/workflows/release.yml \
+    gh attestation verify bawl-linux-x86_64 --repo AstralDrift/blood-awl \
+      --signer-workflow AstralDrift/blood-awl/.github/workflows/release.yml \
       --source-ref refs/tags/vX.Y.Z
 
 The second command exits 0 only if this repository's `release.yml` built that exact file from that
@@ -20,7 +20,7 @@ tag.
 
 ## Rebuilding a release
 
-Releases (tags `vX.Y.Z`) attach `awl-linux-x86_64` and `SHA256SUMS` (`sha256sum` format). The bytes depend on the
+Releases (tags `vX.Y.Z`) attach `bawl-linux-x86_64` and `SHA256SUMS` (`sha256sum` format). The bytes depend on the
 source, the Blood version `package.blood` pins, and the clang and musl of the Arch Linux packages of the day named in
 `tests/arch.sh` (`RELEASE_DATE`). With docker you can build the same ones and compare:
 
@@ -28,11 +28,11 @@ source, the Blood version `package.blood` pins, and the clang and musl of the Ar
     tests/arch.sh --release ./dev release
     cat blood-out/release/SHA256SUMS
 
-The folder, the user and the machine do not matter. `awl --version` prints the version and commit
-(`awl X.Y.Z (COMMIT)`); without git the build has `(unknown)` in place of the commit, so build from a git checkout
+The folder, the user and the machine do not matter. `bawl --version` prints the version and commit
+(`bawl X.Y.Z (COMMIT)`); without git the build has `(unknown)` in place of the commit, so build from a git checkout
 of the tag.
 
-Every push to `main` also uploads that binary as a workflow artifact, `awl-<commit>`, kept 14 days.
+Every push to `main` also uploads that binary as a workflow artifact, `bawl-<commit>`, kept 14 days.
 
 ## Cutting a release
 
@@ -42,7 +42,7 @@ Every push to `main` also uploads that binary as a workflow artifact, `awl-<comm
 3. Tag that commit and push the tag:
 
        git checkout main && git pull --ff-only
-       git tag -a vX.Y.Z -m "awl vX.Y.Z"
+       git tag -a vX.Y.Z -m "bawl vX.Y.Z"
        git push origin vX.Y.Z
 
 4. The Release workflow checks the tag against `package.blood`, checks the commit is on
@@ -65,7 +65,7 @@ To check reproducibility without publishing, run the Release workflow by hand
 
 ## Staying on the newest Blood
 
-`.github/workflows/blood.yml` looks for a new release every six hours, tries awl with it, and ends red when there is
+`.github/workflows/blood.yml` looks for a new release every six hours, tries bawl with it, and ends red when there is
 one. Then:
 
     ./dev blood                      # the pin in package.blood, and the copy of its TLS package

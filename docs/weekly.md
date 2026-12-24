@@ -6,7 +6,7 @@ three real changes: small and finished beats all of it half done.
 
 1. **Crashes.** A finding of the fuzzer first: make it again with the seed it names, fix it, and add its input as a
    test. Then make that kind of mistake impossible if the code can.
-2. **Flaky tests.** A check that failed and then passed without a change is a bug in the test or in awl. Find out
+2. **Flaky tests.** A check that failed and then passed without a change is a bug in the test or in bawl. Find out
    which before touching it. Never a longer sleep, a retry or a skip without knowing the cause.
 3. **Known defects.** The next kind in [known-defects.md](known-defects.md): change the code so that it cannot happen,
    with a lint rule or a type, and take its rows away.

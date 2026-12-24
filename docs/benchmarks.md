@@ -1,7 +1,7 @@
 # Running the benchmarks
 
-For people working on awl. Nothing here is needed to use it. The benchmarks answer one question:
-did a change to awl make it solve more tasks, or the same tasks with fewer tokens or less time?
+For people working on bawl. Nothing here is needed to use it. The benchmarks answer one question:
+did a change to bawl make it solve more tasks, or the same tasks with fewer tokens or less time?
 Every run goes through `arena/proxy.py`, which records requests, tokens, cached tokens, cost and
 model time, so two runs can be compared.
 
@@ -36,23 +36,23 @@ can be trusted (`arena/stats.py`, tested by `python3 arena/test_stats.py`):
   them out also overstates it, so the full set stays the headline.
 - **Against expected steps:** where a task has `expected.json` (`{"turns": N, "tool_calls": M}`),
   each harness's pooled turn and call ratio over its passing runs; 1.00 is as expected.
-  `python3 arena/expected.py RESULTS.jsonl --write` writes them from a run's passing awl runs
+  `python3 arena/expected.py RESULTS.jsonl --write` writes them from a run's passing bawl runs
   (at least two per task). Check them by hand before committing: they define "as expected".
 
 `arena/tb_report.py` does the same for Harbor jobs: a trial that errored before the tests ran
 (`E`) is left out of the score and counted, and each pass rate has its interval.
 
 All of these need a model: the Omarchy Local AI server on this machine (the default), or
-OpenRouter with a key in `~/.local/state/awl-arena/openrouter.key` (which costs money; each
+OpenRouter with a key in `~/.local/state/bawl-arena/openrouter.key` (which costs money; each
 script takes a budget in dollars and stops at it). `arena/run.py t0` is the exception: it needs
 no model.
 
-## Arena: awl's own tasks
+## Arena: bawl's own tasks
 
     python3 arena/run.py t0                                   # no model: ./dev check + e2e
     python3 arena/run.py t3                                   # the t3 tasks, twice each, on Local AI
     python3 arena/run.py t3 --upstream openrouter --budget 1  # the same on OpenRouter, at most $1
-    python3 arena/run.py t3 --h "awl" --tasks flaky,refactor  # one harness, chosen tasks
+    python3 arena/run.py t3 --h "bawl" --tasks flaky,refactor  # one harness, chosen tasks
     python3 arena/status.py                                   # progress of a running arena
     python3 arena/report.py [results.jsonl] [--accept]        # the table for a finished run
     python3 arena/frontier.py RESULTS.jsonl [--baseline H ...] [--by tokens|wall]
@@ -62,18 +62,18 @@ no model.
   `t4` long tasks, `t5` 40 to 100 steps in a small context window, `t6` tasks that stress the
   harness itself (edit precision, small-window recall, buried failures, long-running commands,
   output floods, homonym renames).
-- `--h` names the harnesses to run on the same tasks (default `"awl pi"`; `all` adds `omp` and
+- `--h` names the harnesses to run on the same tasks (default `"bawl pi"`; `all` adds `omp` and
   `grok`). A second harness is there as a reference point: it shows whether a task or the model
-  got harder, as opposed to awl getting worse. Each must be installed; adapters are in
+  got harder, as opposed to bawl getting worse. Each must be installed; adapters are in
   `arena/adapters/`. A harness that sends no model request for 300 s (120 s for its first) is
   stopped as stalled.
 - Other options: `--repeat N`, `--timeout SECONDS`, `--model ID`, `--provider NAME`.
 - A task is `arena/tasks/<id>/`: `prompt.txt`, `setup/`, `check.sh`, hidden tests, `solve.sh`.
   `arena/verify_tasks.sh` proves each check fails on the untouched setup and passes after
   `solve.sh`. Run it after adding or changing a task.
-- Work happens in `/tmp/awl-arena/<timestamp>/`, outside the repository, so no harness reads this
+- Work happens in `/tmp/bawl-arena/<timestamp>/`, outside the repository, so no harness reads this
   repo's `AGENTS.md`. Results go to `arena/results/` (not tracked). Session files stay under
-  `$XDG_STATE_HOME/awl-arena/` (or the harness home), not in the repository.
+  `$XDG_STATE_HOME/bawl-arena/` (or the harness home), not in the repository.
 - `arena/paths.py SESSIONS` reads those session files and reports desire paths: bash that
   redoes `read`, `edit`, `fetch` or a background job; the same command shape in several
   runs; a sandbox, mode or `no_terminal` refusal followed by a different command that
@@ -86,13 +86,13 @@ no model.
 - Every task prompt, checker and expected file carries the canary in `arena/canary.txt`. Adapters
   strip it before the harness sees the prompt.
 
-Two more scripts run awl on its own repository, in a throwaway clone with no git remote:
+Two more scripts run bawl on its own repository, in a throwaway clone with no git remote:
 
-    arena/dogfood.sh NAME PROMPT_FILE --h awl   # a real task from the backlog; changes stay in /tmp/awl-dogfood/
+    arena/dogfood.sh NAME PROMPT_FILE --h bawl   # a real task from the backlog; changes stay in /tmp/bawl-dogfood/
     arena/qa.sh NAME                            # a QA task from arena/qa/NAME.txt, then the clone's own checks
 
-`dogfood.sh` uses OpenRouter and, without `--h`, gives the same task to awl and pi in separate clones.
-`arena/awl-or.sh` starts an interactive awl on an OpenRouter model through the same proxy, so its
+`dogfood.sh` uses OpenRouter and, without `--h`, gives the same task to bawl and pi in separate clones.
+`arena/bawl-or.sh` starts an interactive bawl on an OpenRouter model through the same proxy, so its
 tokens and cost are logged.
 
 ## Terminal-Bench 2.0 (Harbor)
@@ -100,13 +100,13 @@ tokens and cost are logged.
 Needs [Harbor](https://github.com/harbor-framework/harbor) and Docker.
 
     harbor dataset download terminal-bench@2.0 -o arena/results/tb/tb2   # once
-    arena/tb.sh awl -i fix-git                    # one task
-    arena/tb.sh awl $(arena/tb.sh --subset)       # the 20-task subset (4 easy, 16 medium)
-    arena/tb.sh awl $(arena/tb.sh --smoke)        # 4 quick tasks: catches breakage
+    arena/tb.sh bawl -i fix-git                    # one task
+    arena/tb.sh bawl $(arena/tb.sh --subset)       # the 20-task subset (4 easy, 16 medium)
+    arena/tb.sh bawl $(arena/tb.sh --smoke)        # 4 quick tasks: catches breakage
     python3 arena/tb_report.py                    # per-task table, tokens, time
 
-- The first argument is the agent: `awl`, `pi`, `opencode`, `terminus-2`, `mini-swe-agent` or
-  `hermes`. `arena/harbor/awl_agent.py` is awl's Harbor adapter; it uploads the static binary into
+- The first argument is the agent: `bawl`, `pi`, `opencode`, `terminus-2`, `mini-swe-agent` or
+  `hermes`. `arena/harbor/bawl_agent.py` is bawl's Harbor adapter; it uploads the static binary into
   each task container, writes `trajectory.json` (ATIF) from the session after the trial, and holds
   fixes for Harbor's mini-swe-agent and Hermes installs.
 - Every agent reaches the model through one proxy container that adds the key, logs tokens and
@@ -130,13 +130,13 @@ can be read against its columns:
 
     harbor dataset download terminal-bench/terminal-bench-2-1 -o arena/results/tb/tb21   # once
     harbor dataset download datacurve/deep-swe-1-1 -o arena/results/tb/deepswe            # once
-    arena/board.sh awl                         # TB 2.1 and DeepSWE v1.1, 3 attempts per task
+    arena/board.sh bawl                         # TB 2.1 and DeepSWE v1.1, 3 attempts per task
     arena/board.sh mini-swe-agent              # a harness on the board, as the yardstick
     python3 arena/tb_report.py JOB... --board  # macro average, interval, reliability, paired ties
 
 - Same as the board: both benchmarks, three attempts per task, one reasoning effort for every agent
-  (`TB_REASONING`, default `high` here), the benchmark's own time limits, and awl's own defaults: its step
-  limit (`AWL_MAX_STEPS`, 10000 model calls) is out of reach within Terminal-Bench 2.1's longest time limit
+  (`TB_REASONING`, default `high` here), the benchmark's own time limits, and bawl's own defaults: its step
+  limit (`BAWL_MAX_STEPS`, 10000 model calls) is out of reach within Terminal-Bench 2.1's longest time limit
   (12000 s) unless a step takes under 1.2 s. The score is the macro average of the two benchmarks' resolve
   rates with a 95% bootstrap interval; another run name counts as tied when the paired bootstrap interval of
   the difference covers 0 (`arena/stats.py`, tested by `python3 arena/test_stats.py`). Each line names its task count beside the board's
@@ -148,7 +148,7 @@ can be read against its columns:
   answer-leak scan are its own. Harbor's `--official-config` (a dataset's own timeouts and network) applies only
   to hub datasets run with `-d`, not the downloaded folders `tb.sh` runs with `-p`.
 - Run a board model to compare with its column (for example DeepSeek-V4.1-Flash at high effort through
-  `TB_UPSTREAM=openrouter`), and run a board harness beside awl: if its score matches its board score, awl's
+  `TB_UPSTREAM=openrouter`), and run a board harness beside bawl: if its score matches its board score, bawl's
   can be read against the board. A full cell is 585 trials per agent; set `TB_BUDGET` on a paid upstream.
 
 ## Tuning the system prompt (`arena/evolve.py`)
@@ -163,7 +163,7 @@ can be read against its columns:
 After Harness2's propose / probe / compose. Each step writes the tune runs' logs (pass and fail) to
 `arena/evolve/NAME/ctx/STEP/` with the current prompt, `lessons.md` and the result rows. A log over
 50,000 characters keeps its head and tail; the cap is never under 10,000. By default the proposer is
-awl in Plan mode on that folder, and the `<rationale>` / `<prompt>` answer is parsed from its final
+bawl in Plan mode on that folder, and the `<rationale>` / `<prompt>` answer is parsed from its final
 reply. `--simple` pastes one message instead, for a small window. A proposal that names a task or a
 task file is rejected. The candidate runs the tune tasks; if it passes more of them, or as many in
 at least 5% less time, both prompts run again, and it is adopted only if that still holds with both
@@ -189,7 +189,7 @@ A proposal whose detector fires on most passing runs is rejected. Tier t5 is nev
 the proposer. State: `arena/evolve/NAME/`. Session mining: `arena/mine.py` ([arena/README.md](../arena/README.md)).
 Before proposing an edit, evolve scans evidence for checker strings, expected output and the arena canary. A match stops the step.
 
-    python3 arena/evolve.py init NAME --objective tokens [--env AWL_THINKING=off]   # tune for tokens per task
+    python3 arena/evolve.py init NAME --objective tokens [--env BAWL_THINKING=off]   # tune for tokens per task
     python3 arena/evolve.py step NAME --steps 3 --upstream URL
 
 `--objective tokens` (after HarnessMinusMinus, [arXiv 2610.32813](https://arxiv.org/abs/2610.32813), which
@@ -198,16 +198,16 @@ many with at least 5% fewer tokens, instead of 5% less time. Tokens are every re
 tokens over the whole run, failed and timed-out tasks included, as the proxy counted them (a reply cut off with no
 usage event is estimated from its bytes); the proposer is told the goal and sees each run's prompt and output
 tokens. Both arms must have run the same tasks, and neither may have no tokens recorded (an upstream that sends no
-usage). A failure that gives up early is cheap, so read an adopted edit's failures too. `--env` (repeatable, `AWL_*` only) runs every arm with
-that setting, for example to tune the prompt for `AWL_PLAN=on` ([below](#the-plan-ab-awl_plan)) or `AWL_THINKING=off`. Both are fixed at `init` (`setup.json`), so a
+usage). A failure that gives up early is cheap, so read an adopted edit's failures too. `--env` (repeatable, `BAWL_*` only) runs every arm with
+that setting, for example to tune the prompt for `BAWL_PLAN=on` ([below](#the-plan-ab-bawl_plan)) or `BAWL_THINKING=off`. Both are fixed at `init` (`setup.json`), so a
 state's lessons never mix objectives; a state from before has the wall-time objective.
 
-## The plan A/B (`AWL_PLAN`)
+## The plan A/B (`BAWL_PLAN`)
 
-    arena/run.py t3 --h "awl awl-plan" --repeat 4       # same binary, AWL_PLAN off and on
+    arena/run.py t3 --h "bawl bawl-plan" --repeat 4       # same binary, BAWL_PLAN off and on
     python3 arena/report.py                             # pass rate, turns and prompt tokens per arm
 
-`awl-plan` is awl with `AWL_PLAN=on` ([using.md](using.md#planned-steps-awl_plan)). Keep it only if it passes
+`bawl-plan` is bawl with `BAWL_PLAN=on` ([using.md](using.md#planned-steps-bawl_plan)). Keep it only if it passes
 as many tasks with fewer prompt tokens; the steps that ran are the `tool` records with `"then"` in each run's
 session file.
 

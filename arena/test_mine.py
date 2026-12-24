@@ -85,7 +85,7 @@ def run_cli(args):
 d = tempfile.mkdtemp()
 try:
     reread = session(
-        os.path.join(d, "reread.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m1", "print",
+        os.path.join(d, "reread.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "a", "new_string": "b"},
                         "ok", "edited a.py at line 1 (-1 +1 lines)")]},
@@ -97,7 +97,7 @@ try:
     check("re-read after edit hits", len(hits_of(reread, "re-read")) == 1, str(hits_of(reread, "re-read")))
 
     reread_alias = session(
-        os.path.join(d, "reread-alias.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m1", "print",
+        os.path.join(d, "reread-alias.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"file_path": "a.py", "old_string": "a", "new_string": "b"},
                         "ok", "edited a.py at line 1 (-1 +1 lines)")]},
@@ -108,7 +108,7 @@ try:
     check("re-read sees file_path alias", len(hits_of(reread_alias, "re-read")) == 1)
 
     reread_late = session(
-        os.path.join(d, "reread-late.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m1", "print",
+        os.path.join(d, "reread-late.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "a", "new_string": "b"},
                         "ok", "edited a.py at line 1 (-1 +1 lines)")]},
@@ -121,7 +121,7 @@ try:
     check("re-read after 3 calls is not a hit", hits_of(reread_late, "re-read") == [])
 
     reread_blocked = session(
-        os.path.join(d, "reread-blocked.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m1", "print",
+        os.path.join(d, "reread-blocked.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "a", "new_string": "b"},
                         "ok", "edited a.py at line 1 (-1 +1 lines)")]},
@@ -134,7 +134,7 @@ try:
     check("failed edit in between drops the re-read", hits_of(reread_blocked, "re-read") == [])
 
     invalid = session(
-        os.path.join(d, "invalid.jsonl"), "/tmp/awl-arena/ts/awl-calc-0", "m1", "print",
+        os.path.join(d, "invalid.jsonl"), "/tmp/bawl-arena/ts/bawl-calc-0", "m1", "print",
         [
             {"calls": [("c1", "read", {"file_name": "a.py"}, "invalid",
                         "invalid arguments for read: missing path. read takes path (required), offset, limit")]},
@@ -149,7 +149,7 @@ try:
           {h["detail"] for h in inv} == {"read / path", "bash / command"}, str(inv))
 
     bg = session(
-        os.path.join(d, "bg.jsonl"), "/tmp/awl-arena/ts/awl-server-0", "m1", "print",
+        os.path.join(d, "bg.jsonl"), "/tmp/bawl-arena/ts/bawl-server-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "python3 -m http.server 8766 &"}, "ok", "(no output)")]},
             {"calls": [("c2", "bash", {"command": "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766"},
@@ -160,7 +160,7 @@ try:
     check("bg & then curl 000 hits", len(hits_of(bg, "bg-curl")) == 1)
 
     bg_redir = session(
-        os.path.join(d, "bg-redir.jsonl"), "/tmp/awl-arena/ts/awl-server-0", "m1", "print",
+        os.path.join(d, "bg-redir.jsonl"), "/tmp/bawl-arena/ts/bawl-server-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "python3 -m http.server 8765 > /tmp/s1.log 2>&1 &"},
                         "ok", "(no output)")]},
@@ -171,7 +171,7 @@ try:
     check("redirected & is not a bg-curl hit", hits_of(bg_redir, "bg-curl") == [])
 
     bg_and = session(
-        os.path.join(d, "bg-and.jsonl"), "/tmp/awl-arena/ts/awl-server-0", "m1", "print",
+        os.path.join(d, "bg-and.jsonl"), "/tmp/bawl-arena/ts/bawl-server-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "true && curl -s http://127.0.0.1"}, "failed",
                         "curl: connection refused\n[exit 7]")]},
@@ -181,10 +181,10 @@ try:
     check("&& is not a background &", hits_of(bg_and, "bg-curl") == [])
 
     cut = session(
-        os.path.join(d, "cut.jsonl"), "/tmp/awl-arena/ts/awl-biglog-0", "m1", "print",
+        os.path.join(d, "cut.jsonl"), "/tmp/bawl-arena/ts/bawl-biglog-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "cat big.log"}, "ok",
-                        "head\n[… lines 10-90 of 100 omitted: the full output (40 KB) is in /tmp/awl-1-2.log. "
+                        "head\n[… lines 10-90 of 100 omitted: the full output (40 KB) is in /tmp/bawl-1-2.log. "
                         "Read them with sed …]\ntail")]},
             {"calls": [("c2", "bash", {"command": "grep ERROR big.log"}, "failed",
                         "grep: ERROR: No such file or directory\n[exit 2]")]},
@@ -194,12 +194,12 @@ try:
     check("cut then no such hits", len(hits_of(cut, "cut-absent")) == 1)
 
     cut_log = session(
-        os.path.join(d, "cut-log.jsonl"), "/tmp/awl-arena/ts/awl-biglog-0", "m1", "print",
+        os.path.join(d, "cut-log.jsonl"), "/tmp/bawl-arena/ts/bawl-biglog-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "cat big.log"}, "ok",
-                        "head\n[… lines 10-90 of 100 omitted: the full output (40 KB) is in /tmp/awl-1-2.log. "
+                        "head\n[… lines 10-90 of 100 omitted: the full output (40 KB) is in /tmp/bawl-1-2.log. "
                         "Read them with sed …]\ntail")]},
-            {"calls": [("c2", "bash", {"command": "sed -n '10,90p' /tmp/awl-1-2.log"}, "ok", "ERROR here")]},
+            {"calls": [("c2", "bash", {"command": "sed -n '10,90p' /tmp/bawl-1-2.log"}, "ok", "ERROR here")]},
             {"calls": [("c3", "bash", {"command": "grep ERROR app.log"}, "failed",
                         "No such file\n[exit 2]")]},
             {"reply": "found it in the log"},
@@ -208,7 +208,7 @@ try:
     check("cut then reading the log is not a hit", hits_of(cut_log, "cut-absent") == [])
 
     miss = session(
-        os.path.join(d, "miss.jsonl"), "/tmp/awl-arena/ts/awl-ledger-0", "m1", "print",
+        os.path.join(d, "miss.jsonl"), "/tmp/bawl-arena/ts/bawl-ledger-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "foo", "new_string": "bar"},
                         "failed", "old_string not found in a.py.")]},
@@ -222,7 +222,7 @@ try:
     check("same edit-miss 3 times hits", len(hits_of(miss, "edit-miss")) == 1)
 
     miss2 = session(
-        os.path.join(d, "miss2.jsonl"), "/tmp/awl-arena/ts/awl-ledger-0", "m1", "print",
+        os.path.join(d, "miss2.jsonl"), "/tmp/bawl-arena/ts/bawl-ledger-0", "m1", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "foo", "new_string": "bar"},
                         "failed", "old_string not found in a.py.")]},
@@ -234,10 +234,10 @@ try:
     check("two edit-misses are not a hit", hits_of(miss2, "edit-miss") == [])
 
     loop = session(
-        os.path.join(d, "loop.jsonl"), "/tmp/awl-arena/ts/awl-flaky-1", "m1", "print",
+        os.path.join(d, "loop.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-1", "m1", "print",
         [
             {"calls": [("c1", "read", {"path": "a.py"}, "ok",
-                        "1→ a\n[awl: you have made this exact call 3 times and got the same result each time. "
+                        "1→ a\n[bawl: you have made this exact call 3 times and got the same result each time. "
                         "Use the result above, or try a different approach.]")]},
             {"reply": "ok"},
         ],
@@ -245,14 +245,14 @@ try:
     check("loop-detector note hits", len(hits_of(loop, "loop")) == 1)
 
     mx = session(
-        os.path.join(d, "max.jsonl"), "/tmp/awl-arena/ts/awl-calc-1", "m1", "print",
+        os.path.join(d, "max.jsonl"), "/tmp/bawl-arena/ts/bawl-calc-1", "m1", "print",
         [{"calls": [("c1", "bash", {"command": "true"}, "ok", "(no output)")]}],
         outcome="max_steps",
     )
     check("max-steps ending hits", len(hits_of(mx, "max-steps")) == 1)
 
     q = session(
-        os.path.join(d, "q.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m1", "print",
+        os.path.join(d, "q.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m1", "print",
         [
             {"calls": [("c1", "bash", {"command": "true"}, "ok", "(no output)")]},
             {"reply": "Should I keep going?"},
@@ -267,7 +267,7 @@ try:
     check("question in the TUI is not a hit", hits_of(q_tui, "question") == [])
 
     clean = session(
-        os.path.join(d, "clean.jsonl"), "/tmp/awl-arena/ts/awl-flaky-0", "m2", "print",
+        os.path.join(d, "clean.jsonl"), "/tmp/bawl-arena/ts/bawl-flaky-0", "m2", "print",
         [
             {"calls": [("c1", "edit", {"path": "a.py", "old_string": "a", "new_string": "b"},
                         "ok", "edited a.py at line 1 (-1 +1 lines)")]},
@@ -281,11 +281,11 @@ try:
     results = os.path.join(d, "results.jsonl")
     write_jsonl(results, [
         {"meta": True, "tier": "t3", "model": "m1", "ts": "ts"},
-        {"harness": "awl", "task": "flaky", "rep": 0, "success": False},
-        {"harness": "awl", "task": "calc", "rep": 0, "success": True},
-        {"harness": "awl", "task": "server", "rep": 0, "success": False},
-        {"harness": "awl", "task": "biglog", "rep": 0, "success": False},
-        {"harness": "awl", "task": "ledger", "rep": 0, "success": False},
+        {"harness": "bawl", "task": "flaky", "rep": 0, "success": False},
+        {"harness": "bawl", "task": "calc", "rep": 0, "success": True},
+        {"harness": "bawl", "task": "server", "rep": 0, "success": False},
+        {"harness": "bawl", "task": "biglog", "rep": 0, "success": False},
+        {"harness": "bawl", "task": "ledger", "rep": 0, "success": False},
     ])
 
     r = run_cli([reread, invalid, bg, cut, miss, loop, mx, q, clean, results])

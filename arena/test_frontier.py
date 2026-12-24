@@ -111,22 +111,22 @@ def row(h, task, ok, prompt, out, wall=1.0, why=""):
 
 
 rows = []
-# pi: 3/3 at ~3000 tokens. awl: 3/3 at ~1500 tokens. cheap: 2/3 at ~800 tokens.
+# pi: 3/3 at ~3000 tokens. bawl: 3/3 at ~1500 tokens. cheap: 2/3 at ~800 tokens.
 for t in ("a", "b", "c"):
     rows.append(row("pi", t, True, 2500, 500, wall=4.0))
-    rows.append(row("awl", t, True, 1200, 300, wall=3.0))
+    rows.append(row("bawl", t, True, 1200, 300, wall=3.0))
 rows.append(row("cheap", "a", True, 600, 200, wall=2.0))
 rows.append(row("cheap", "b", True, 600, 200, wall=2.0))
 rows.append(row("cheap", "c", False, 600, 200, wall=9.0, why="timeout"))
 meta = {"meta": True, "tier": "t1", "model": "test-model"}
 
 res = frontier.score_rows(rows, meta)
-check("file score includes every harness", set(res["scores"]) == {"pi", "awl", "cheap"})
-check("awl, same passes and fewer tokens than pi, scores above 0", res["scores"]["awl"] > 0,
-      f"got {res['scores'].get('awl')}")
-check("awl scores at least as much as pi on this file",
-      res["scores"]["awl"] >= res["scores"]["pi"],
-      f"awl {res['scores']['awl']} pi {res['scores']['pi']}")
+check("file score includes every harness", set(res["scores"]) == {"pi", "bawl", "cheap"})
+check("bawl, same passes and fewer tokens than pi, scores above 0", res["scores"]["bawl"] > 0,
+      f"got {res['scores'].get('bawl')}")
+check("bawl scores at least as much as pi on this file",
+      res["scores"]["bawl"] >= res["scores"]["pi"],
+      f"bawl {res['scores']['bawl']} pi {res['scores']['pi']}")
 # cheap lost a pass: tokens still count the failed run (median of 800, 800, 800).
 q, c = res["points"]["cheap"]
 check("failed runs stay in the token median", near(c, 800.0, 0.1), f"median {c}")
@@ -134,8 +134,8 @@ check("cheap pass rate is 2/3", near(q, 2 / 3, 1e-9), f"pass {q}")
 
 # --baseline scores only the named others against that harness.
 res_b = frontier.score_rows(rows, meta, baselines=["pi"])
-check("--baseline pi scores awl and cheap, not pi",
-      set(res_b["scores"]) == {"awl", "cheap"} and "pi" not in res_b["scores"])
+check("--baseline pi scores bawl and cheap, not pi",
+      set(res_b["scores"]) == {"bawl", "cheap"} and "pi" not in res_b["scores"])
 
 # remaining_area refuse: a perfect, ~1000x cheaper baseline covers the square.
 # Scoring mid against cheap+dear uses edge = dear's cost, so cheap has P ~ 1.
@@ -160,7 +160,7 @@ try:
                          capture_output=True, text=True)
     check("CLI scores a two-harness file", cli.returncode == 0 and "frontier score" in cli.stdout,
           cli.stdout + cli.stderr)
-    check("CLI names awl", "awl" in cli.stdout)
+    check("CLI names bawl", "awl" in cli.stdout)
     report = subprocess.run([sys.executable, os.path.join(HERE, "report.py"), path],
                             capture_output=True, text=True)
     check("report.py prints the frontier line under the table",

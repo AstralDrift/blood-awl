@@ -1,10 +1,10 @@
-/// awl.tls: HTTPS for AWL_URL over awl's raw socket. One connection at a
-/// time (awl never has two model requests in flight), so the session and its buffers are state.
-/// Server certificates are checked against the system CA bundle (or AWL_CA_FILE).
+/// bawl.tls: HTTPS for BAWL_URL over bawl's raw socket. One connection at a
+/// time (bawl never has two model requests in flight), so the session and its buffers are state.
+/// Server certificates are checked against the system CA bundle (or BAWL_CA_FILE).
 ///
 /// Drives the vendored sans-I/O package `tls` (src/xtls_*.blood). The session lives in
 /// `a.tls.sess`, taken out and put back around each use.
-namespace awl.tls
+namespace bawl.tls
 
 pub struct State {
     pub fd: i32 = -1
@@ -43,49 +43,49 @@ pub const bundle_paths: [[u8]; 4] = [
     "/etc/ssl/cert.pem",                    // macOS-style layouts, some containers
 ]
 
-/// Wait for the socket (awl.http.wait, a.http.idle_ms), then one read onto `a.tls.rx`. Returns
+/// Wait for the socket (bawl.http.wait, a.http.idle_ms), then one read onto `a.tls.rx`. Returns
 /// the bytes read, 0 at the end of the stream. Sets `cancelled` / `timed_out`.
-priv fn stream_in(mut a: awl.app.App) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
+priv fn stream_in(mut a: bawl.app.App) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
     let fd = a.tls.fd
-    awl.sys.quick_ack(fd)
+    bawl.sys.quick_ack(fd)
     let idle = a.http.idle_ms
-    let r = try awl.http.wait(mut a, fd, idle)
+    let r = try bawl.http.wait(mut a, fd, idle)
     match r {
         .Ok(ready) => {
             if !ready {
                 a.tls.timed_out = true
-                fail awl.err.Err { e: .ReadFailed }
+                fail bawl.err.Err { e: .ReadFailed }
             }
         },
         .Err(x) => {
             if x.e == .Cancel { a.tls.cancelled = true }
-            fail awl.err.Err { e: .ReadFailed }
+            fail bawl.err.Err { e: .ReadFailed }
         },
     }
     let dest: [u8; 16645] = [0; 16645] // the longest record and its header
-    let n = awl.sys.read(fd, mut dest) ?? fail awl.err.Err { e: .ReadFailed }
+    let n = bawl.sys.read(fd, mut dest) ?? fail bawl.err.Err { e: .ReadFailed }
     a.tls.rx.push_bytes(dest[0..n])
     return n
 }
 
 /// Send what is in `a.tls.tx` to the socket.
-priv fn drain_out(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
+priv fn drain_out(mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.err.Err } {
     if a.tls.tx.len() == 0 { return }
-    let r = try awl.sys.write_all(a.tls.fd, a.tls.tx.view_of())
+    let r = try bawl.sys.write_all(a.tls.fd, a.tls.tx.view_of())
     a.tls.tx.clear() // also when it failed: the connection is over
-    if r.is_err() { fail awl.err.Err { e: .WriteFailed } }
+    if r.is_err() { fail bawl.err.Err { e: .WriteFailed } }
 }
 
 /// Handshake on the connected socket `s` as a client for `host`. `a.tls.detail` says why on failure.
-pub fn connect(mut a: awl.app.App, s: i32, host: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+pub fn connect(mut a: bawl.app.App, s: i32, host: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     a.tls.fd = s
     a.tls.epoch = a.tls.epoch.wrapping_add(1)
     a.tls.cancelled = false
     a.tls.timed_out = false
     let b = try load_bundle(mut a)
     if b is .Err(x) {
-        a.tls.detail = std.bytes.of_str(if x.e == .NoBundle { "no CA bundle found (set AWL_CA_FILE)" } else { "the CA bundle could not be read" })
-        fail awl.err.Err { e: .Tls }
+        a.tls.detail = std.bytes.of_str(if x.e == .NoBundle { "no CA bundle found (set BAWL_CA_FILE)" } else { "the CA bundle could not be read" })
+        fail bawl.err.Err { e: .Tls }
     }
     if std.mem.replace(mut a.tls.sess, .None) is .Some(old) { old.abort() } // the connection before this one
     a.tls.rx.clear()
@@ -95,9 +95,9 @@ pub fn connect(mut a: awl.app.App, s: i32, host: [u8]) needs { awl.os.Os } fails
     a.tls.out.clear()
     let r = try shake(mut a, host)
     if r is .Err(why) {
-        if a.tls.cancelled { fail awl.err.Err { e: .Cancel } }
+        if a.tls.cancelled { fail bawl.err.Err { e: .Cancel } }
         a.tls.detail = std.bytes.of_str(why.name)
-        fail awl.err.Err { e: .Tls }
+        fail bawl.err.Err { e: .Tls }
     }
 }
 
@@ -105,12 +105,12 @@ pub fn connect(mut a: awl.app.App, s: i32, host: [u8]) needs { awl.os.Os } fails
 priv struct Why { name: str }
 
 /// The session ends up in `a.tls.sess`.
-priv fn shake(mut a: awl.app.App, host: [u8]) needs { awl.os.Os } fails { Why } {
+priv fn shake(mut a: bawl.app.App, host: [u8]) needs { bawl.os.Os } fails { Why } {
     let server_name = tls.ServerName.parse(std.bytes.to_str(host) ?? "") catch { _ => fail Why { name: "CertificateHostMismatch" } }
     let roots: tls.TrustStore = if a.tls.roots is .Some(t) { t.clone() } else { tls.TrustStore.new() }
     let entropy: [u8; 32] = [0; 32]
-    awl.sys.random(mut entropy)
-    let now = std.time.Timestamp { ns: awl.sys.wall_sec() * 1000000000 }
+    bawl.sys.random(mut entropy)
+    let now = std.time.Timestamp { ns: bawl.sys.wall_sec() * 1000000000 }
     let hs = tls.TlsHandshake.client(tls.ClientConfig { server_name, roots }, entropy, now)
     loop {
         let long = a.tls.rx.len() >= 5 && std.bytes.load_u16_be(a.tls.rx.view_of(), 3) > 16640
@@ -182,20 +182,20 @@ priv fn error_name(x: tls.Error) -> str {
 }
 
 /// Seal `a.tls.out` onto `a.tls.tx` and send that.
-priv fn seal_out(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
-    let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail awl.err.Err { e: .Closed } }
+priv fn seal_out(mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.err.Err } {
+    let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail bawl.err.Err { e: .Closed } }
     a.tls.tx.reserve(tls.sealed_len(a.tls.out.len()))
     let r = s.seal(a.tls.out.view_of(), mut a.tls.tx)
     a.tls.sess = .Some(move s)
     a.tls.out.clear()
-    if r.is_err() { fail awl.err.Err { e: .Closed } }
-    drain_out(mut a) ?? fail awl.err.Err { e: .Closed }
+    if r.is_err() { fail bawl.err.Err { e: .Closed } }
+    drain_out(mut a) ?? fail bawl.err.Err { e: .Closed }
 }
 
 /// A full record's plaintext: `write_all` seals and sends when this much is buffered.
 priv const record_len: u64 = 16384
 
-pub fn write_all(mut a: awl.app.App, data: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+pub fn write_all(mut a: bawl.app.App, data: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let at: u64 = 0
     while at < data.len() {
         let k = std.num.min(record_len - a.tls.out.len(), data.len() - at)
@@ -206,29 +206,29 @@ pub fn write_all(mut a: awl.app.App, data: [u8]) needs { awl.os.Os } fails { awl
 }
 
 /// Encrypt what is buffered and send it.
-pub fn flush(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
+pub fn flush(mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.err.Err } {
     seal_out(mut a)?
 }
 
 /// Decrypted bytes read from the socket and not yet taken.
-pub fn pending(a: awl.app.App) -> u64 {
+pub fn pending(a: bawl.app.App) -> u64 {
     a.tls.plain.len() - a.tls.plain_at
 }
 
 /// Some decrypted bytes into `dest` (at least one, blocking for the next record); 0 at the end of the stream.
-pub fn read(mut a: awl.app.App, mut dest: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
+pub fn read(mut a: bawl.app.App, mut dest: [u8]) -> u64 needs { bawl.os.Os } fails { bawl.err.Err } {
     if pending(a) == 0 {
         a.tls.plain.clear()
         a.tls.plain_at = 0
         let r = try fill(mut a)
         match r {
             .Ok(more) => { if !more { return 0 } },
-            .Err(_) => { fail awl.err.Err { e: if a.tls.cancelled { .Cancel } else if a.tls.timed_out { .Timeout } else { .Closed } } },
+            .Err(_) => { fail bawl.err.Err { e: if a.tls.cancelled { .Cancel } else if a.tls.timed_out { .Timeout } else { .Closed } } },
         }
     }
     let n = std.num.min(pending(a), dest.len())
     let from = a.tls.plain_at
-    awl.bytes.copy(mut dest[0..n], a.tls.plain.view_of()[from..from + n])
+    bawl.bytes.copy(mut dest[0..n], a.tls.plain.view_of()[from..from + n])
     a.tls.plain_at += n
     return n
 }
@@ -236,21 +236,21 @@ pub fn read(mut a: awl.app.App, mut dest: [u8]) -> u64 needs { awl.os.Os } fails
 /// Open records until one holds data: true; false at the end of the
 /// stream, which is the server's close_notify or, HTTP framing the body itself, a socket that ends
 /// between two records.
-priv fn fill(mut a: awl.app.App) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+priv fn fill(mut a: bawl.app.App) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     loop {
-        let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail awl.err.Err { e: .ReadFailed } }
+        let .Some(s) = std.mem.replace(mut a.tls.sess, .None) else { fail bawl.err.Err { e: .ReadFailed } }
         let r = try s.open(mut a.tls.rx, mut a.tls.plain, mut a.tls.tx)
         a.tls.sess = .Some(move s)
         let _ = try drain_out(mut a) // an answer to a key update, or the alert; what was read stands
         match r {
-            .Err(_) => { fail awl.err.Err { e: .ReadFailed } },
+            .Err(_) => { fail bawl.err.Err { e: .ReadFailed } },
             .Ok(what) => match what {
                 .Data | .Handled => {},
                 .PeerClosed => return false,
                 .NeedMore => {
                     if stream_in(mut a)? == 0 {
                         if a.tls.rx.len() < 5 { return false } // not even a record's header
-                        fail awl.err.Err { e: .ReadFailed }
+                        fail bawl.err.Err { e: .ReadFailed }
                     }
                 },
             },
@@ -259,42 +259,42 @@ priv fn fill(mut a: awl.app.App) -> bool needs { awl.os.Os } fails { awl.err.Err
     }
 }
 
-/// The CA bundle, once per process: AWL_CA_FILE, else the first well-known path.
-pub fn load_bundle(mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
+/// The CA bundle, once per process: BAWL_CA_FILE, else the first well-known path.
+pub fn load_bundle(mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.err.Err } {
     if a.tls.bundle_loaded { return }
     let path: Vec<u8> = []
-    if awl.sys.getenv_in(a.sys.envp, "AWL_CA_FILE") is .Some(p) { path = p.to_vec() } else {
+    if bawl.sys.getenv_in(a.sys.envp, "BAWL_CA_FILE") is .Some(p) { path = p.to_vec() } else {
         let found = false
         for p in bundle_paths {
-            if awl.sys.exists(p) {
+            if bawl.sys.exists(p) {
                 path = p.to_vec()
                 found = true
                 break
             }
         }
-        if !found { fail awl.err.Err { e: .NoBundle } }
+        if !found { fail bawl.err.Err { e: .NoBundle } }
     }
-    let pem = awl.buf.Buf.init(8 << 20)
-    let f = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? fail awl.err.Err { e: .NoBundle }
-    defer awl.sys.close(f)
+    let pem = bawl.buf.Buf.init(8 << 20)
+    let f = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? fail bawl.err.Err { e: .NoBundle }
+    defer bawl.sys.close(f)
     loop {
-        let got = awl.sys.read_into(mut pem, f, 1 << 16) ?? fail awl.err.Err { e: .NoBundle }
+        let got = bawl.sys.read_into(mut pem, f, 1 << 16) ?? fail bawl.err.Err { e: .NoBundle }
         if got == 0 { break }
     }
-    let now = awl.sys.wall_sec()
+    let now = bawl.sys.wall_sec()
     let text = pem.items()
     let store = tls.TrustStore.new()
     let subjects: Vec<Vec<u8>> = [] // by subject: the first certificate of a name stays
     let count: u64 = 0
-    while awl.bytes.index_of(text, BEGIN) is .Some(b) {
+    while bawl.bytes.index_of(text, BEGIN) is .Some(b) {
         let body_start = b + BEGIN.len()
-        let e = awl.bytes.index_of_pos(text, body_start, END) ?? break
+        let e = bawl.bytes.index_of_pos(text, body_start, END) ?? break
         let b64 = text[body_start..e]
         text = text[e + END.len()..]
-        let der = decode(b64) ?? fail awl.err.Err { e: .Decode }
+        let der = decode(b64) ?? fail bawl.err.Err { e: .Decode }
         if add_cert(mut store, mut subjects, der, now) { count += 1 } // one unparsable certificate does not spoil the bundle
     }
-    if count == 0 { fail awl.err.Err { e: .NoBundle } }
+    if count == 0 { fail bawl.err.Err { e: .NoBundle } }
     a.tls.roots = .Some(move store)
     a.tls.bundle_loaded = true
 }
@@ -309,7 +309,7 @@ priv fn add_cert(mut store: tls.TrustStore, mut subjects: Vec<Vec<u8>>, der: [u8
     if now > cert.not_after { return true }
     let at = cert.subject.off.to_u64()
     let subject = der[at..at + cert.subject.len.to_u64()]
-    for x in subjects { if awl.bytes.eql(x, subject) { return true } }
+    for x in subjects { if bawl.bytes.eql(x, subject) { return true } }
     subjects.push(subject.to_vec())
     let _ = try store.insert_der(der) // parsed just above
     true
@@ -327,7 +327,7 @@ priv fn decode(source: [u8]) -> Option<Vec<u8>> {
     let i: u64 = 0
     while i < source.len() {
         let c = source[i]
-        if awl.bytes.contains_byte(" \t\r\n", c) {
+        if bawl.bytes.contains_byte(" \t\r\n", c) {
             i += 1
             continue
         }
@@ -346,7 +346,7 @@ priv fn decode(source: [u8]) -> Option<Vec<u8>> {
     while i < source.len() {
         let c = source[i]
         i += 1
-        if awl.bytes.contains_byte(" \t\r\n", c) { continue }
+        if bawl.bytes.contains_byte(" \t\r\n", c) { continue }
         if c != '=' { return .None }
         padding += 1
     }

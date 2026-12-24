@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Map one awl session file to one ATIF trajectory (ATIF-v1.7).
+"""Map one bawl session file to one ATIF trajectory (ATIF-v1.7).
 
   python3 arena/atif.py SESSION.jsonl [-o trajectory.json]
   python3 arena/atif.py --logs-dir TRIAL/agent [-o trajectory.json]
 
-The converter lives here, not in the awl binary: the release size budget
+The converter lives here, not in the bawl binary: the release size budget
 (tests/check.sh) has little room, Harbor conversion runs on the host after
 the trial, and the session file already holds every message. Tool schemas
 are not in the session; this file reads the built-in set from src/tools.blood
@@ -508,7 +508,7 @@ def convert_session(path, sessions_dir=None, embed_children=True):
         "session_id": sid,
         "trajectory_id": sid,
         "agent": {
-            "name": "awl",
+            "name": "bawl",
             "version": version or "unknown",
             "model_name": model or None,
             "tool_definitions": tools,
@@ -570,8 +570,8 @@ def find_parent_session(logs_dir):
     logs_dir = Path(logs_dir)
     candidates = []
     for folder in (
-        logs_dir / "state" / "awl" / "sessions",
-        logs_dir / "awl" / "sessions",
+        logs_dir / "state" / "bawl" / "sessions",
+        logs_dir / "bawl" / "sessions",
         logs_dir / "sessions",
         logs_dir,
     ):
@@ -596,7 +596,7 @@ def find_parent_session(logs_dir):
     if len(parents) == 1:
         return parents[0]
     if len(parents) > 1:
-        # Newest name sorts last (awl session names are UTC start times).
+        # Newest name sorts last (bawl session names are UTC start times).
         return sorted(parents, key=lambda p: p.name)[-1]
     return files[-1] if files else None
 
@@ -668,7 +668,7 @@ def proxy_cost(logs_dir):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Convert an awl session file to an ATIF trajectory")
+    p = argparse.ArgumentParser(description="Convert a bawl session file to an ATIF trajectory")
     p.add_argument("session", nargs="?", help="session .jsonl file")
     p.add_argument("--logs-dir", help="Harbor trial agent logs dir (finds the parent session)")
     p.add_argument("-o", "--output", help="write here (default: stdout)")

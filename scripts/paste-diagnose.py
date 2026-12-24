@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Read an AWL_DEBUG_KEYS log and say what the terminal sent for a paste (docs/paste.md).
-Usage: scripts/paste-diagnose.py /tmp/awl-keys.log"""
+"""Read an BAWL_DEBUG_KEYS log and say what the terminal sent for a paste (docs/paste.md).
+Usage: scripts/paste-diagnose.py /tmp/bawl-keys.log"""
 import re
 import sys
 
@@ -23,13 +23,13 @@ def unescape(s):
     return bytes(out)
 
 
-chunks = []  # (ms, bytes): one per read() awl made
+chunks = []  # (ms, bytes): one per read() bawl made
 for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     m = re.match(r"\+(\d+)ms n=(\d+) (.*)\n?$", line)
     if m:
         chunks.append((int(m.group(1)), unescape(m.group(3))))
 if not chunks:
-    sys.exit("no input chunks in the log: was awl started with AWL_DEBUG_KEYS=<this file>, and was anything typed?")
+    sys.exit("no input chunks in the log: was bawl started with BAWL_DEBUG_KEYS=<this file>, and was anything typed?")
 data = b"".join(c for _, c in chunks)
 starts, ends = data.count(b"\x1b[200~"), data.count(b"\x1b[201~")
 split = sum(1 for _, c in chunks for k in range(1, 6) if c.endswith(b"\x1b[200~"[:k]) or c.endswith(b"\x1b[201~"[:k]))
@@ -53,14 +53,14 @@ print(f"bare Ctrl-V bytes outside a paste: {ctrl_v}")
 print(f"multi-line bursts without paste markers: {len(bursts)}")
 print()
 if starts and starts == ends:
-    print("DIAGNOSIS: the terminal sent a complete bracketed paste. If the text did not appear in the prompt, the bug is in awl: attach this log to the issue.")
+    print("DIAGNOSIS: the terminal sent a complete bracketed paste. If the text did not appear in the prompt, the bug is in bawl: attach this log to the issue.")
 elif starts > ends:
     print("DIAGNOSIS: a paste started and its end marker never arrived (cut by Ctrl-C, or the terminal or a multiplexer dropped it). Attach this log.")
 elif bursts:
-    print("DIAGNOSIS: text arrived without paste markers: the terminal (or tmux `paste-buffer` without -p, or a clipboard tool typing keys) did not bracket it. awl keeps such a burst as one text, but its last newline sends.")
+    print("DIAGNOSIS: text arrived without paste markers: the terminal (or tmux `paste-buffer` without -p, or a clipboard tool typing keys) did not bracket it. bawl keeps such a burst as one text, but its last newline sends.")
 elif any(int(b) & 3 == 1 and int(b) < 64 for b in mouse):
-    print("DIAGNOSIS: the middle click reached awl as a mouse event, so the terminal did not paste. awl --full takes the mouse for the wheel: hold Shift while clicking, or use the keyboard paste.")
+    print("DIAGNOSIS: the middle click reached bawl as a mouse event, so the terminal did not paste. bawl --full takes the mouse for the wheel: hold Shift while clicking, or use the keyboard paste.")
 elif ctrl_v or any(x.startswith(b"\x1b[118;") or x.startswith(b"\x1b[86;") for x in csi_u) or other_keys:
-    print("DIAGNOSIS: the paste shortcut reached awl as a key, so the terminal did not paste: that key is not bound to paste in the terminal (kitty: ctrl+shift+v or shift+insert; awl cannot read the clipboard itself).")
+    print("DIAGNOSIS: the paste shortcut reached bawl as a key, so the terminal did not paste: that key is not bound to paste in the terminal (kitty: ctrl+shift+v or shift+insert; bawl cannot read the clipboard itself).")
 else:
-    print("DIAGNOSIS: nothing that looks like a paste reached awl. The terminal, the compositor or a multiplexer kept it: check the paste shortcut outside awl (`cat -v`, then paste).")
+    print("DIAGNOSIS: nothing that looks like a paste reached bawl. The terminal, the compositor or a multiplexer kept it: check the paste shortcut outside bawl (`cat -v`, then paste).")

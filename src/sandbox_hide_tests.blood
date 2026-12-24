@@ -1,17 +1,17 @@
-/// Tests of src/sandbox_hide.blood: the home folder, WSL, AWL_SANDBOX_HIDE.
-namespace awl.sandbox
+/// Tests of src/sandbox_hide.blood: the home folder, WSL, BAWL_SANDBOX_HIDE.
+namespace bawl.sandbox
 
 test "sandbox: the home folder is an allowlist" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
-        test_home(mut a, "/home/u", "/home/u/proj", ["PATH=/usr/bin:/home/u:/home:/:/home/u/bin:/home/u/.tool/bin:/home/u/.vm/shims:/home/u/.docker/bin", "GOPATH=/home/u/g", "NODE_PATH=/home/u", "PYTHONPATH=/home/u/py1:/home/u/py2", "AWL_SANDBOX_HOME=/home/u/notes/:/home/u/.aws/config:/data"])
+        test_home(mut a, "/home/u", "/home/u/proj", ["PATH=/usr/bin:/home/u:/home:/:/home/u/bin:/home/u/.tool/bin:/home/u/.vm/shims:/home/u/.docker/bin", "GOPATH=/home/u/g", "NODE_PATH=/home/u", "PYTHONPATH=/home/u/py1:/home/u/py2", "BAWL_SANDBOX_HOME=/home/u/notes/:/home/u/.aws/config:/data"])
         for p in ["/home/u/proj/x", "/home/u/.cache/x", "/home/u/.rustup/x", "/home/u/.cargo/registry/x", "/home/u/.tool/bin/x", "/home/u/.tool/lib/x", "/home/u/.vm/versions/x", "/home/u/bin/x", "/home/u/g/pkg/x", "/home/u/py2/x", "/home/u/notes/x", "/home/u/.aws/config", "/home/u2/x", "/data/x"] { assert !hidden(a, p) }
         for p in ["/home/u", "/home/u/x", "/home/u/proj2/x", "/home/u/.tool/auth.json", "/home/u/.cargo/credentials.toml", "/home/u/.local/share/uv/credentials/x", "/home/u/.docker/bin/x", "/home/u/lib/x", "/home/u/g/src/x", "/home/u/.aws/credentials", "/home/u/notes2"] { assert hidden(a, p) }
         assert writable(a, "/home/u/.cargo/registry/x")
         for p in ["/home/u/.tool/bin/x", "/home/u/.rustup/x", "/home/u/notes/x", "/home/u/g/pkg/x"] { assert !writable(a, p) }
-        assert awl.bytes.ends_with(why_hidden(a, "/home/u/proj2/x", 300), "AWL_SANDBOX_HOME=/home/u/proj2/x")
-        assert awl.bytes.index_of(why_hidden(a, "/home/u/.ssh/x", 300), "AWL_SANDBOX_HOME").is_none()
+        assert bawl.bytes.ends_with(why_hidden(a, "/home/u/proj2/x", 300), "BAWL_SANDBOX_HOME=/home/u/proj2/x")
+        assert bawl.bytes.index_of(why_hidden(a, "/home/u/.ssh/x", 300), "BAWL_SANDBOX_HOME").is_none()
         assert why_hidden(a, "/home/u/proj2/x", 100).eq(b"is hidden: it is in the home folder")
         test_home(mut a, "/tmp/h", "/data/proj", []) // a scratch home, which commands write anyway
         assert !hidden(a, "/tmp/h/x") && hidden(a, "/tmp/h/.netrc")
@@ -19,10 +19,10 @@ test "sandbox: the home folder is an allowlist" {
 }
 
 test "sandbox: WSL masks hide Windows from read and from PATH" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
-        test_home(mut a, "/home/u", "/mnt/c/src/proj", ["AWL_SANDBOX_WRITE=/mnt/d/out"])
+        test_home(mut a, "/home/u", "/mnt/c/src/proj", ["BAWL_SANDBOX_WRITE=/mnt/d/out"])
         a.sandbox.wsl = [b"/run/WSL".to_vec(), b"/mnt/wslg".to_vec(), b"/mnt/c".to_vec(), b"/mnt/d".to_vec()]
         assert hidden(a, "/mnt/c/Users/u/.ssh/id_ed25519")
         assert hidden(a, "/mnt/wslg/distro/home/u/.ssh/id_ed25519")
@@ -39,14 +39,14 @@ test "sandbox: WSL masks hide Windows from read and from PATH" {
         // an entry that does not fit in 8192 bytes is dropped, a later one that fits is not
         let long: Vec<u8> = b"PATH=/".to_vec()
         for _ in 0..8181 { long.push('x') }
-        let wide: Vec<Vec<u8>> = [awl.bytes.concat([long, ":/bin:/b"])]
-        assert envp(a, wide, 8).get(0).len() == 8190 && awl.bytes.ends_with(envp(a, wide, 8).get(0), "x:/b")
+        let wide: Vec<Vec<u8>> = [bawl.bytes.concat([long, ":/bin:/b"])]
+        assert envp(a, wide, 8).get(0).len() == 8190 && bawl.bytes.ends_with(envp(a, wide, 8).get(0), "x:/b")
     }
 }
 
 test "sandbox: one WSL mask per tree, none for a mount point that is not there" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let used: u64 = 0
         for p in ["/usr/bin", "/usr/bin", "/nonexistent-drive", "/usr", "/usr/lib", "/proc"] { wsl_add(mut a, mut used, p) }
         assert a.sandbox.wsl.len() == 2
@@ -56,81 +56,81 @@ test "sandbox: one WSL mask per tree, none for a mount point that is not there" 
     }
 }
 
-test "sandbox: AWL_SANDBOX_HIDE: relative to the project, nested entries once; ~, the project, a path outside it, one not there or too many stop awl" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+test "sandbox: BAWL_SANDBOX_HIDE: relative to the project, nested entries once; ~, the project, a path outside it, one not there or too many stop bawl" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let wb: [u8; 4400] = [0; 4400]
-        let root = awl.buf.format("/tmp/awl-test-hide-{d}", [.I(awl.os.L.getpid().to_i64())])
+        let root = bawl.buf.format("/tmp/bawl-test-hide-{d}", [.I(bawl.os.L.getpid().to_i64())])
         a.sandbox.root = root.clone()
-        a.sandbox.sessions = b"/nonexistent-awl/state/sessions".to_vec()
-        defer awl.testing.remove_tree(root)
-        for d in ["", "/a", "/a/b", "/a/b/inner", "/c", "/e", "/x", "/x/y"] { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([root, d])), 493) }
-        for i in 0..33u64 { awl.testing.write_file(awl.buf.format("{s}/f{d}", [.S(root), .U(i)]), "") }
-        a.sys.envp = [awl.buf.format("AWL_SANDBOX_HIDE=a/b:{s}/c::a/b/inner:d/../e:x/y:x", [.S(root)])]
+        a.sandbox.sessions = b"/nonexistent-bawl/state/sessions".to_vec()
+        defer bawl.testing.remove_tree(root)
+        for d in ["", "/a", "/a/b", "/a/b/inner", "/c", "/e", "/x", "/x/y"] { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([root, d])), 493) }
+        for i in 0..33u64 { bawl.testing.write_file(bawl.buf.format("{s}/f{d}", [.S(root), .U(i)]), "") }
+        a.sys.envp = [bawl.buf.format("BAWL_SANDBOX_HIDE=a/b:{s}/c::a/b/inner:d/../e:x/y:x", [.S(root)])]
         assert find_hidden(mut a, mut wb).is_none()
         assert a.sandbox.hide.len() == 4 && hidden_paths(a.sandbox).len() == 4
         let want = ["/a/b", "/c", "/e", "/x"]
-        for i in 0..4u64 { assert awl.bytes.eql(a.sandbox.hide[i], awl.bytes.concat([root, want[i]])) }
+        for i in 0..4u64 { assert bawl.bytes.eql(a.sandbox.hide[i], bawl.bytes.concat([root, want[i]])) }
         // the tools refuse them with or without the sandbox
         for e in [false, true] {
             a.sandbox.enforce = e
-            for p in ["/a/b", "/a/b/k", "/x/y", "/d/../e"] { assert hidden(a, awl.bytes.concat([root, p])) }
+            for p in ["/a/b", "/a/b/k", "/x/y", "/d/../e"] { assert hidden(a, bawl.bytes.concat([root, p])) }
             for p in ["/a/bc", "/a", "/d"] {
-                let q = awl.bytes.concat([root, p])
+                let q = bawl.bytes.concat([root, p])
                 assert !hidden(a, q) && !user_hidden(a, q)
             }
-            let cz = awl.bytes.concat([root, "/c/z"])
+            let cz = bawl.bytes.concat([root, "/c/z"])
             assert user_hidden(a, cz)
-            assert awl.bytes.index_of(why_hidden(a, cz, 300), "AWL_SANDBOX_HIDE").is_some()
+            assert bawl.bytes.index_of(why_hidden(a, cz, 300), "BAWL_SANDBOX_HIDE").is_some()
         }
         a.sandbox.enforce = false
         // the same file under another name, by its number
-        let moved = awl.bytes.concat([root, "/moved"])
-        assert awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([root, "/c"])), awl.os.AT_FDCWD, awl.sys.zs(moved)) == 0
+        let moved = bawl.bytes.concat([root, "/moved"])
+        assert bawl.os.L.renameat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.bytes.concat([root, "/c"])), bawl.os.AT_FDCWD, bawl.sys.zs(moved)) == 0
         assert a.sandbox.hide_ids[1] == (file_id(moved) ?? [0u64, 0])
-        assert user_hidden(a, awl.bytes.concat([moved, "/k"]))
-        // never part of the list: awl does not start (and nothing stays hidden half-way)
-        let many: Vec<u8> = b"AWL_SANDBOX_HIDE=".to_vec()
-        for i in 0..33u64 { awl.bytes.append(mut many, awl.buf.format("f{d}:", [.U(i)])) }
-        let entries: Vec<Vec<u8>> = [b"AWL_SANDBOX_HIDE=a:~/x".to_vec(), b"AWL_SANDBOX_HIDE=a:/tmp".to_vec(), b"AWL_SANDBOX_HIDE=..".to_vec(), b"AWL_SANDBOX_HIDE=/nonexistent-awl/elsewhere/f".to_vec(), b"AWL_SANDBOX_HIDE=a:missing".to_vec(), many.clone()]
-        let whys = ["~/x starts with ~", "/tmp holds the project", ".. holds the project", "/nonexistent-awl/elsewhere/f is outside the project", "missing is not there: create it first", "f32 does not fit"]
+        assert user_hidden(a, bawl.bytes.concat([moved, "/k"]))
+        // never part of the list: bawl does not start (and nothing stays hidden half-way)
+        let many: Vec<u8> = b"BAWL_SANDBOX_HIDE=".to_vec()
+        for i in 0..33u64 { bawl.bytes.append(mut many, bawl.buf.format("f{d}:", [.U(i)])) }
+        let entries: Vec<Vec<u8>> = [b"BAWL_SANDBOX_HIDE=a:~/x".to_vec(), b"BAWL_SANDBOX_HIDE=a:/tmp".to_vec(), b"BAWL_SANDBOX_HIDE=..".to_vec(), b"BAWL_SANDBOX_HIDE=/nonexistent-bawl/elsewhere/f".to_vec(), b"BAWL_SANDBOX_HIDE=a:missing".to_vec(), many.clone()]
+        let whys = ["~/x starts with ~", "/tmp holds the project", ".. holds the project", "/nonexistent-bawl/elsewhere/f is outside the project", "missing is not there: create it first", "f32 does not fit"]
         for i in 0..6u64 {
             a.sys.envp = [entries[i].clone()]
             let n = find_hidden(mut a, mut wb) ?? 0
             assert n > 0
-            assert awl.bytes.index_of(wb[0..n], whys[i]).is_some() && awl.bytes.ends_with(wb[0..n], "awl does not start with part of the list")
+            assert bawl.bytes.index_of(wb[0..n], whys[i]).is_some() && bawl.bytes.ends_with(wb[0..n], "bawl does not start with part of the list")
             assert a.sandbox.hide.len() == 0
         }
     }
 }
 
 test "sandbox: the Windows drives in /proc/mounts: drvfs, 9p with aname=drvfs; WSL's own mounts and escaped names stay" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         let used: u64 = 0
-        wsl_lines(mut a, mut used, "C: /usr/bin drvfs rw 0 0\nC:\\134 /etc 9p rw,aname=drvfs;path=C 0 0\ndrivers /usr/lib 9p rw,aname=drivers 0 0\ndrvfs /var virtiofs rw 0 0\nD: / drvfs rw 0 0\nE: /mnt/a\\040b drvfs rw 0 0\nshort line\nF: /proc drvfs\nG: /nonexistent-awl drvfs rw 0 0\n")
+        wsl_lines(mut a, mut used, "C: /usr/bin drvfs rw 0 0\nC:\\134 /etc 9p rw,aname=drvfs;path=C 0 0\ndrivers /usr/lib 9p rw,aname=drivers 0 0\ndrvfs /var virtiofs rw 0 0\nD: / drvfs rw 0 0\nE: /mnt/a\\040b drvfs rw 0 0\nshort line\nF: /proc drvfs\nG: /nonexistent-bawl drvfs rw 0 0\n")
         assert a.sandbox.wsl.len() == 3 && a.sandbox.wsl[0].eq(b"/usr/bin") && a.sandbox.wsl[1].eq(b"/etc") && a.sandbox.wsl[2].eq(b"/var")
         wsl_add(mut a, mut used, "/usr") // the last one takes the place of the one that goes
         assert a.sandbox.wsl.len() == 3 && a.sandbox.wsl[0].eq(b"/var") && a.sandbox.wsl[1].eq(b"/etc") && a.sandbox.wsl[2].eq(b"/usr")
         find_wsl(mut a)
         let b: [u8; 128] = [0; 128]
-        let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
-        if awl.bytes.index_of(b[0..n], "icrosoft").is_none() && !awl.sys.exists("/run/WSL") && !awl.sys.exists("/mnt/wslg") { assert a.sandbox.wsl.len() == 0 }
+        let n = bawl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
+        if bawl.bytes.index_of(b[0..n], "icrosoft").is_none() && !bawl.sys.exists("/run/WSL") && !bawl.sys.exists("/mnt/wslg") { assert a.sandbox.wsl.len() == 0 }
     }
 }
 
-test "sandbox: hide_start ends awl with 2 and says why; hide_notes says the links, git and a problem" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
-        awl.testing.write_file(awl.testing.join(d, "real"), "x")
-        assert awl.os.L.symlinkat(awl.sys.zs("real"), awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(d, "l"))) == 0
-        let a = awl.app.App.new()
+test "sandbox: hide_start ends bawl with 2 and says why; hide_notes says the links, git and a problem" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        bawl.testing.write_file(bawl.testing.join(d, "real"), "x")
+        assert bawl.os.L.symlinkat(bawl.sys.zs("real"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "l"))) == 0
+        let a = bawl.app.App.new()
         a.sandbox.root = d.clone()
-        awl.sys.set_envp(mut a, ["AWL_SANDBOX_HIDE=~/x"])
+        bawl.sys.set_envp(mut a, ["BAWL_SANDBOX_HIDE=~/x"])
         let (code, said) = stderr_of(mut a, 0)
-        assert code == 2 && said.eq(b"awl: AWL_SANDBOX_HIDE: ~/x starts with ~, which is not expanded (give the path in the project); awl does not start with part of the list\n")
-        awl.sys.set_envp(mut a, ["AWL_SANDBOX_HIDE=l"])
+        assert code == 2 && said.eq(b"bawl: BAWL_SANDBOX_HIDE: ~/x starts with ~, which is not expanded (give the path in the project); bawl does not start with part of the list\n")
+        bawl.sys.set_envp(mut a, ["BAWL_SANDBOX_HIDE=l"])
         let (code1, said1) = stderr_of(mut a, 0)
         assert code1 == 0 && said1.len() == 0
         hide_start(mut a)
@@ -138,30 +138,30 @@ test "sandbox: hide_start ends awl with 2 and says why; hide_notes says the link
         let sum = hide_sum(a)
         assert hide_sum(a) == sum && a.sandbox.hide_ids[0][1] != 0 && a.sandbox.hide_ids[1][1] != 0
         a.sandbox.on = true
-        let unlinked = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(d, "real")), 0)
+        let unlinked = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "real")), 0)
         assert unlinked == 0 && hide_sum(a) != sum
         let (code2, said2) = stderr_of(mut a, 1)
         assert code2 == 0
-        assert awl.bytes.eql(said2, awl.buf.format("awl: AWL_SANDBOX_HIDE: links followed (where they lead is hidden too): l leads to real\nawl: AWL_SANDBOX_HIDE: {s}/real is hidden but no longer there. No command runs until it is back, or awl starts again\n", [.S(d)]))
+        assert bawl.bytes.eql(said2, bawl.buf.format("bawl: BAWL_SANDBOX_HIDE: links followed (where they lead is hidden too): l leads to real\nbawl: BAWL_SANDBOX_HIDE: {s}/real is hidden but no longer there. No command runs until it is back, or bawl starts again\n", [.S(d)]))
     }
 }
 /// The exit code of hide_start (0) or hide_notes (1) in a child, and what it wrote on stderr.
-priv fn stderr_of(mut a: awl.app.App, what: u64) -> (i32, Vec<u8>) needs { awl.os.Os } {
-    let p = awl.sys.pipe(awl.os.O_CLOEXEC) ?? awl.bytes.never()
-    let pid = awl.os.L.fork()
+priv fn stderr_of(mut a: bawl.app.App, what: u64) -> (i32, Vec<u8>) needs { bawl.os.Os } {
+    let p = bawl.sys.pipe(bawl.os.O_CLOEXEC) ?? bawl.bytes.never()
+    let pid = bawl.os.L.fork()
     if pid == 0 {
-        let _ = awl.os.L.dup2(p.w, 2)
+        let _ = bawl.os.L.dup2(p.w, 2)
         if what == 0 { hide_start(mut a) } else { hide_notes(mut a, false) }
-        awl.os.L.exit_now(0)
+        bawl.os.L.exit_now(0)
     }
-    awl.sys.close(p.w)
+    bawl.sys.close(p.w)
     let out: Vec<u8> = []
     let b: [u8; 4096] = [0; 4096]
     loop {
-        let n = awl.sys.read(p.r, mut b) ?? 0
+        let n = bawl.sys.read(p.r, mut b) ?? 0
         if n == 0 { break }
-        awl.bytes.append(mut out, b[0..n])
+        bawl.bytes.append(mut out, b[0..n])
     }
-    awl.sys.close(p.r)
-    (awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)), out)
+    bawl.sys.close(p.r)
+    (bawl.os.WEXITSTATUS(bawl.sys.wait_pid(pid)), out)
 }

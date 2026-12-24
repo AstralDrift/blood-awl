@@ -35,7 +35,7 @@ def e2e():
             inside = False
         elif not inside and line.strip() and not line.startswith("#"):
             bad.append("e2e.sh: this runs in every part or in none; put it before `fi # core`: " + line[:80])
-        elif inside and "PART" in line and not line.startswith(("tui=${PART/", 'python3 "$HERE/tui_part.py" "$AWL" "$PART" ')):
+        elif inside and "PART" in line and not line.startswith(("tui=${PART/", 'python3 "$HERE/tui_part.py" "$BAWL" "$PART" ')):
             bad.append("e2e.sh: a condition on PART inside a part: " + line[:80])
     def entered(part):
         script = "PART=%s\n" % part + "\n".join("%s echo %d; fi" % (c, i) for i, c in enumerate(opens))

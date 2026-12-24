@@ -1,4 +1,4 @@
-# awl: plan
+# Blood Awl: plan
 
 v1 (the first build order, 2026-10) is done and lives in the code, its tests and `git log -- PLAN.md`.
 What the code does is in README.md and docs/; what it promises is in `tests/claims.txt` and `./dev check`.
@@ -9,7 +9,7 @@ This file holds only what is not built yet and why.
 - [docs/known-defects.md](docs/known-defects.md), one kind of mistake at a time, each made impossible and not only
   fixed. Done: text on its way to the terminal (`src/text.blood`). Next: numbers that go below zero and loops that
   do not end; then processes left behind and the states of `/undo` and the sandbox, checked with a model.
-- The name. Until it is chosen everything is called `awl`.
+- awl's changes since the split ([docs/awl-watch.md](docs/awl-watch.md)): port what matters here too.
 - Blood's TLS package is unaudited ([docs/safety.md](docs/safety.md)): follow its releases.
 
 ## North star (2026-10-27)
@@ -32,14 +32,14 @@ guardrail prompt is not a boundary: the sandbox is. Anything the model can write
 what it may do. A human approves every use of the network.
 
 Open:
-- Approve per host (only if per-call approval proves too coarse in use): an in-awl proxy that asks
+- Approve per host (only if per-call approval proves too coarse in use): an in-bawl proxy that asks
   per host, with a session allowlist.
 - Resource limits. RLIMIT_NPROC counts every thread of the user even inside a user namespace, so a
   cap either breaks commands or stops nothing; per-sandbox limits need cgroups.
 
 ## Later
 
-An Omarchy Local AI agent entry (`local-ai/agents/awl`). MCP over Streamable HTTP (stdio is in), a
+An Omarchy Local AI agent entry (`local-ai/agents/bawl`). MCP over Streamable HTTP (stdio is in), a
 per-server choice to let a trusted server's calls run in Auto mode without asking, and project MCP
 configs (`.agents/mcp.json`, kept guarded for it): their servers run the project's code, so they need
 servers held in the sandbox, or a question at every start.

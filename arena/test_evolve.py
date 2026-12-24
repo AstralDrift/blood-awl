@@ -50,7 +50,7 @@ check("tokens: a candidate with no tokens recorded never wins on tokens", not ev
 other = evolve.score([row("a", True, 100, 8000, 900), row("c", False, 50, 3600, 400)])
 check("an arm that ran other tasks never wins", not evolve.better(other, best, "tokens"))
 check("an arm that ran fewer tasks never wins", not evolve.better(short, best, "tokens") and not evolve.better(short, best))
-check("env pairs take AWL_ settings", evolve.env_pairs(["AWL_PLAN=on", "AWL_THINKING=off"]) == {"AWL_PLAN": "on", "AWL_THINKING": "off"})
+check("env pairs take BAWL_ settings", evolve.env_pairs(["BAWL_PLAN=on", "BAWL_THINKING=off"]) == {"BAWL_PLAN": "on", "BAWL_THINKING": "off"})
 
 base_rows = [row("flaky", False, 10, 100, 10), row("calc", True, 10, 100, 10), row("server", True, 10, 100, 10)]
 cand_rows = [row("flaky", True, 10, 100, 10), row("calc", False, 10, 100, 10), row("server", True, 10, 100, 10)]
@@ -127,11 +127,11 @@ try:
     src = os.path.join(td, "a.jsonl")
     # rewrite cwd so sessions_for can match ts and harness-task-rep
     rows = [json.loads(l) for l in open(src)]
-    rows[0]["cwd"] = "/tmp/awl-arena/ts1/awl-flaky-0"
+    rows[0]["cwd"] = "/tmp/bawl-arena/ts1/bawl-flaky-0"
     with open(os.path.join(rundir, "sessions", "run.jsonl"), "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
-    found = evolve.sessions_for([{"harness": "awl", "task": "flaky", "rep": 0, "success": True}], rundir)
+    found = evolve.sessions_for([{"harness": "bawl", "task": "flaky", "rep": 0, "success": True}], rundir)
     check("sessions_for finds a run by workdir", len(found) == 1 and found[0]["verdict"] is True, str(found))
 finally:
     shutil.rmtree(td)
@@ -140,14 +140,14 @@ here = os.path.dirname(os.path.abspath(__file__))
 d = tempfile.mkdtemp()
 try:
     check("a state from before setup.json: wall, no env", evolve.setup(d) == {"objective": "wall", "env": {}})
-    bads = (["--env", "PATH=/x"], ["--env", "AWL_SYSTEM=f"], ["--env", "AWL_URL=http://x"], ["--env", "AWL_THINKING"],
-            ["--env", "AWL_THINKING=off", "--env", "AWL_THINKING=on"], ["--env"], ["--objective", "speed"], ["--objective"], ["--timeout"], ["--timeout", "abc"])
+    bads = (["--env", "PATH=/x"], ["--env", "BAWL_SYSTEM=f"], ["--env", "BAWL_URL=http://x"], ["--env", "BAWL_THINKING"],
+            ["--env", "BAWL_THINKING=off", "--env", "BAWL_THINKING=on"], ["--env"], ["--objective", "speed"], ["--objective"], ["--timeout"], ["--timeout", "abc"])
     for bad in bads:
         r = subprocess.run([sys.executable, os.path.join(here, "evolve.py"), "init", "zz-never-made", *bad], capture_output=True, text=True)
         check(f"refused before any state is made: {' '.join(bad)}", r.returncode != 0 and "Traceback" not in r.stderr
               and not os.path.exists(os.path.join(here, "evolve", "zz-never-made")))
-    json.dump({"objective": "tokens", "env": {"AWL_PLAN": "on"}}, open(os.path.join(d, "setup.json"), "w"))
-    check("setup.json is read back", evolve.objective(d) == "tokens" and evolve.setup(d)["env"] == {"AWL_PLAN": "on"})
+    json.dump({"objective": "tokens", "env": {"BAWL_PLAN": "on"}}, open(os.path.join(d, "setup.json"), "w"))
+    check("setup.json is read back", evolve.objective(d) == "tokens" and evolve.setup(d)["env"] == {"BAWL_PLAN": "on"})
     r = subprocess.run([sys.executable, os.path.join(here, "evolve.py"), "show", "zz-never-made"], capture_output=True, text=True)
     check("a command on a state that does not exist makes none", r.returncode != 0 and not os.path.exists(os.path.join(here, "evolve", "zz-never-made")))
 finally:
@@ -165,7 +165,7 @@ check("the general role is told what the model role owns", "model role" in evolv
 check("the model role is told what the general role owns", "general role" in evolve.ROLE["model"] and "tools, checking, finishing" in evolve.ROLE["model"])
 start = evolve.base_prompt()
 check("a model edit may add a suffix", evolve.model_prefix(start, start) == start.rstrip())
-body = "You are awl, rewritten.\n"
+body = "You are bawl, rewritten.\n"
 check("a rewritten body is the prefix a later model edit must keep", evolve.model_prefix(start, body) == body.rstrip())
 
 TASKS = ["a", "b"]
@@ -223,7 +223,7 @@ def run_step(reply, scores, extra_argv):
 GENERAL = start.rstrip() + "\nRead a tool error before you retry."
 MODEL = start.rstrip() + "\nWhen a check fails, run the check once more."
 COMPOSED = start.rstrip() + "\nRead a tool error before you retry.\nWhen a check fails, run the check once more."
-REWRITE = "You are awl, a coding agent. Finish quickly."
+REWRITE = "You are bawl, a coding agent. Finish quickly."
 
 
 def base_rows(prompt):
@@ -363,17 +363,17 @@ CAND = BEST + "Keep each reply to the result.\n"
 
 
 def trow(task, ok, turns=3):
-    return {"harness": "awl", "task": task, "rep": 0, "success": ok, "why": "" if ok else "check failed",
+    return {"harness": "bawl", "task": task, "rep": 0, "success": ok, "why": "" if ok else "check failed",
             "wall_s": 12.0, "turns": turns, "prompt_tokens": 100, "completion_tokens": 20}
 
 
 def fixture_run(root, logs):
-    """A rundir with logs/{awl-TASK-0.log} and the matching result rows."""
+    """A rundir with logs/{bawl-TASK-0.log} and the matching result rows."""
     rundir = os.path.join(root, "run")
     os.makedirs(os.path.join(rundir, "logs"))
     rows = []
     for task, ok, body in logs:
-        open(os.path.join(rundir, "logs", f"awl-{task}-0.log"), "w").write(body)
+        open(os.path.join(rundir, "logs", f"bawl-{task}-0.log"), "w").write(body)
         rows.append(trow(task, ok, turns=body.count("\n") or 1))
     return rows, rundir
 
@@ -393,8 +393,8 @@ check("a long log keeps head and tail with a marker",
       and len(clipped) >= evolve.LOG_FLOOR and "HEADMARK" in clipped and clipped.count("m") < 60_000)
 
 work = tempfile.mkdtemp()
-saved_bin = os.environ.get("AWL_BIN")
-saved_system = os.environ.get("AWL_SYSTEM")
+saved_bin = os.environ.get("BAWL_BIN")
+saved_system = os.environ.get("BAWL_SYSTEM")
 try:
     pass_body = "PASS_UNIQUE_STEP read the failing check, then edit\n" + ("ok line\n" * 4)
     fail_early = "FAIL_EARLY_STEP rewrote the test instead of the code\n"
@@ -409,8 +409,8 @@ try:
           open(os.path.join(folder, "prompt.txt")).read() == BEST
           and open(os.path.join(folder, "lessons.md")).read() == "- none yet\n"
           and json.load(open(os.path.join(folder, "results.json")))[0]["task"] == "alpha")
-    pass_log = os.path.join(folder, "awl-alpha-0.log")
-    fail_log = os.path.join(folder, "awl-beta-0.log")
+    pass_log = os.path.join(folder, "bawl-alpha-0.log")
+    fail_log = os.path.join(folder, "bawl-beta-0.log")
     check("a passing run's log is written to the context folder",
           os.path.exists(pass_log) and "PASS_UNIQUE_STEP" in open(pass_log).read())
     check("a failing run's early step is in the context log, not only its tail",
@@ -420,29 +420,29 @@ try:
     check("--simple evidence still includes a failing run", "FAIL task" in ev and "gave up" in ev)
 
     rec_path = os.path.join(work, "plan.json")
-    fake = os.path.join(work, "fake-awl")
+    fake = os.path.join(work, "fake-bawl")
     open(fake, "w").write("""#!/usr/bin/env python3
 import json, os, sys
 prompt = open("prompt.txt").read().rstrip() + "\\nKeep each reply to the result.\\n"
 rec = {
     "cwd": os.getcwd(),
-    "mode": os.environ.get("AWL_MODE"),
-    "url": os.environ.get("AWL_URL"),
-    "model": os.environ.get("AWL_MODEL"),
-    "system": os.environ.get("AWL_SYSTEM"),
+    "mode": os.environ.get("BAWL_MODE"),
+    "url": os.environ.get("BAWL_URL"),
+    "model": os.environ.get("BAWL_MODEL"),
+    "system": os.environ.get("BAWL_SYSTEM"),
     "argv": sys.argv[1:],
     "files": sorted(os.listdir(".")),
-    "pass_log": open("awl-alpha-0.log").read() if os.path.exists("awl-alpha-0.log") else "",
-    "fail_log": open("awl-beta-0.log").read() if os.path.exists("awl-beta-0.log") else "",
+    "pass_log": open("bawl-alpha-0.log").read() if os.path.exists("bawl-alpha-0.log") else "",
+    "fail_log": open("bawl-beta-0.log").read() if os.path.exists("bawl-beta-0.log") else "",
     "task": sys.argv[sys.argv.index("-p") + 1] if "-p" in sys.argv else "",
 }
 open(os.environ["EVOLVE_FAKE_REC"], "w").write(json.dumps(rec))
 print(json.dumps({"response": "<rationale>the fail rewrote a test at FAIL_EARLY_STEP</rationale>\\n<prompt>" + prompt + "</prompt>"}))
 """)
     os.chmod(fake, 0o755)
-    os.environ["AWL_BIN"] = fake
+    os.environ["BAWL_BIN"] = fake
     os.environ["EVOLVE_FAKE_REC"] = rec_path
-    os.environ["AWL_SYSTEM"] = "/tmp/should-not-reach-the-proposer"
+    os.environ["BAWL_SYSTEM"] = "/tmp/should-not-reach-the-proposer"
 
     def no_model(*_a, **_k):
         raise AssertionError("a real model was called")
@@ -450,7 +450,7 @@ print(json.dumps({"response": "<rationale>the fail rewrote a test at FAIL_EARLY_
     got, err = evolve.propose(d, "http://127.0.0.1:9", "fake-model", BEST, rows, rundir, simple=False, ask=no_model)
     rec = json.load(open(rec_path))
     check("the Plan-mode proposer returns the parsed prompt", got is not None and got[0].strip() == CAND.strip() and err == "")
-    check("the Plan-mode proposer runs awl in plan mode in the context folder",
+    check("the Plan-mode proposer runs bawl in plan mode in the context folder",
           rec["mode"] == "plan" and rec["cwd"] == os.path.join(d, "ctx", "2")
           and rec["url"] == "http://127.0.0.1:9" and rec["model"] == "fake-model")
     check("the Plan-mode proposer is not given the evolving system prompt", rec["system"] is None)
@@ -466,26 +466,26 @@ print(json.dumps({"response": "<rationale>the fail rewrote a test at FAIL_EARLY_
         simple_msg.append(messages[0]["content"])
         return f"<rationale>the pass finished after one edit</rationale>\n<prompt>{CAND}</prompt>"
 
-    os.environ["AWL_BIN"] = "/no/such/awl"
+    os.environ["BAWL_BIN"] = "/no/such/bawl"
     got, err = evolve.propose(d, "http://127.0.0.1:9", "fake-model", BEST, rows, rundir, simple=True, ask=fake_ask, plan=no_model)
-    check("--simple uses the single-message path and a fake ask, not awl",
+    check("--simple uses the single-message path and a fake ask, not bawl",
           got is not None and got[0].strip() == CAND.strip() and err == "" and simple_msg)
     check("--simple pastes the passing run into the message", simple_msg and "PASS_UNIQUE_STEP" in simple_msg[0])
     check("each propose writes the next context step", os.path.isdir(os.path.join(d, "ctx", "3")))
 
-    os.environ["AWL_BIN"] = fake
+    os.environ["BAWL_BIN"] = fake
     bad, why = evolve.propose(d, "http://x", "m", BEST, rows, rundir, simple=True,
                               ask=lambda *_: "no tags here")
     check("a reply with no <prompt> is rejected", bad is None and "no <prompt>" in why)
 finally:
     if saved_bin is None:
-        os.environ.pop("AWL_BIN", None)
+        os.environ.pop("BAWL_BIN", None)
     else:
-        os.environ["AWL_BIN"] = saved_bin
+        os.environ["BAWL_BIN"] = saved_bin
     if saved_system is None:
-        os.environ.pop("AWL_SYSTEM", None)
+        os.environ.pop("BAWL_SYSTEM", None)
     else:
-        os.environ["AWL_SYSTEM"] = saved_system
+        os.environ["BAWL_SYSTEM"] = saved_system
     os.environ.pop("EVOLVE_FAKE_REC", None)
     shutil.rmtree(work)
 

@@ -1,62 +1,62 @@
-/// awl.tui: /diff, prompt commands, `!cmd`, `@path`, the slash commands, modes, opening a
+/// bawl.tui: /diff, prompt commands, `!cmd`, `@path`, the slash commands, modes, opening a
 /// session. Types and State are in src/tui.blood (read its header).
 /// Tests: src/tui_cmd_tests.blood.
-namespace awl.tui
+namespace bawl.tui
 
 /// /diff: every change git sees, new files included, colored.
-priv fn show_diff(mut a: awl.app.App) needs { awl.os.Os } {
+priv fn show_diff(mut a: bawl.app.App) needs { bawl.os.Os } {
     // The output goes through a descriptor to a file where commands cannot reach it, created
     // O_EXCL: a link planted at its name is not written through.
     // --ignore-submodules: git would run `git status` inside a repository a command made in the
     // project and added (a gitlink), with that repository's own config. own_git keeps that in a
-    // sandbox; with AWL_SANDBOX=off this is all there is.
+    // sandbox; with BAWL_SANDBOX=off this is all there is.
     let pb: [u8; 600] = [0; 600]
-    let pn = awl.sandbox.scratch(a, mut pb, "diff.txt") ?? return
+    let pn = bawl.sandbox.scratch(a, mut pb, "diff.txt") ?? return
     let path = pb[0..pn].to_vec()
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(path), 0)
-    let w = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW, 0o600) ?? return // not CLOEXEC: the command writes to it
-    let cmd = awl.buf.format("{{ git rev-parse --git-dir >/dev/null || exit 0; git --no-pager diff --ignore-submodules=all HEAD 2>/dev/null || git --no-pager diff --ignore-submodules=all; git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git --no-pager diff --no-index -- /dev/null; }} >&{d} 2>&1", [.I(w.to_i64())])
-    let o = awl.buf.Buf.init(64 << 10)
-    let _ = try awl.tools.own_git(mut a, cmd, mut o)
-    awl.sys.close(w)
-    let d = awl.buf.Buf.init(64 << 20)
-    let f = awl.sys.open(path, awl.os.O_CLOEXEC | awl.os.O_NOFOLLOW, 0) ?? return
-    while (awl.sys.read_into(mut d, f, 1 << 16) ?? 0u64) > 0 {}
-    awl.sys.close(f)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(path), 0)
-    let text = awl.bytes.trim_right(d.items(), "\n")
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(path), 0)
+    let w = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW, 0o600) ?? return // not CLOEXEC: the command writes to it
+    let cmd = bawl.buf.format("{{ git rev-parse --git-dir >/dev/null || exit 0; git --no-pager diff --ignore-submodules=all HEAD 2>/dev/null || git --no-pager diff --ignore-submodules=all; git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git --no-pager diff --no-index -- /dev/null; }} >&{d} 2>&1", [.I(w.to_i64())])
+    let o = bawl.buf.Buf.init(64 << 10)
+    let _ = try bawl.tools.own_git(mut a, cmd, mut o)
+    bawl.sys.close(w)
+    let d = bawl.buf.Buf.init(64 << 20)
+    let f = bawl.sys.open(path, bawl.os.O_CLOEXEC | bawl.os.O_NOFOLLOW, 0) ?? return
+    while (bawl.sys.read_into(mut d, f, 1 << 16) ?? 0u64) > 0 {}
+    bawl.sys.close(f)
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(path), 0)
+    let text = bawl.bytes.trim_right(d.items(), "\n")
     if text.len() == 0 {
-        if awl.bytes.starts_with(o.items(), "awl: ") { // "awl: the sandbox did not start: …"
-            awl.ui.note(mut a, "/diff: {s}", [.S(o.items())])
+        if bawl.bytes.starts_with(o.items(), "bawl: ") { // "bawl: the sandbox did not start: …"
+            bawl.ui.note(mut a, "/diff: {s}", [.S(o.items())])
         } else {
-            awl.ui.note(mut a, "no changes", [])
+            bawl.ui.note(mut a, "no changes", [])
         }
         return
     }
-    if awl.bytes.starts_with(text, "fatal: not a git repository") {
-        awl.ui.note(mut a, "no git repository here: /diff has nothing to compare with", [])
+    if bawl.bytes.starts_with(text, "fatal: not a git repository") {
+        bawl.ui.note(mut a, "no git repository here: /diff has nothing to compare with", [])
         return
     }
-    if awl.bytes.starts_with(text, "fatal:") {
-        awl.ui.note(mut a, "{s}", [.S(awl.text.brief(a.redact.on, text, 200))])
+    if bawl.bytes.starts_with(text, "fatal:") {
+        bawl.ui.note(mut a, "{s}", [.S(bawl.text.brief(a.redact.on, text, 200))])
         return
     }
-    let b = awl.buf.Buf.init(d.len() * 16 + 4096)
+    let b = bawl.buf.Buf.init(d.len() * 16 + 4096)
     let n = diff_text(a, mut b, text)
-    awl.ui.raw(mut a, b.items())
-    awl.ui.note(mut a, "{d} file{s} changed · {s}+{d}{s} {s}-{d}{s}", [.U(n[0]), .S(if n[0] == 1 { "" } else { "s" }), .Sgr(awl.ui.sty(a, .ok)), .U(n[1]), .Sgr(awl.ui.muted(a)), .Sgr(awl.ui.sty(a, .bad)), .U(n[2]), .Sgr(awl.ui.muted(a))])
+    bawl.ui.raw(mut a, b.items())
+    bawl.ui.note(mut a, "{d} file{s} changed · {s}+{d}{s} {s}-{d}{s}", [.U(n[0]), .S(if n[0] == 1 { "" } else { "s" }), .Sgr(bawl.ui.sty(a, .ok)), .U(n[1]), .Sgr(bawl.ui.muted(a)), .Sgr(bawl.ui.sty(a, .bad)), .U(n[2]), .Sgr(bawl.ui.muted(a))])
 }
 
 /// git's diff `text` in color into `b`; how many files, added and removed lines.
-priv fn diff_text(a: awl.app.App, mut b: awl.buf.Buf, text: [u8]) -> [u64; 3] {
+priv fn diff_text(a: bawl.app.App, mut b: bawl.buf.Buf, text: [u8]) -> [u64; 3] {
     let n: [u64; 3] = [0; 3]
     let in_hunk = false
-    let accent = awl.ui.accent(a)
-    let muted = awl.ui.muted(a)
-    let green = awl.ui.green(a)
-    let red = awl.ui.red(a)
-    let plain_ = awl.ui.plain(a)
-    let it = awl.bytes.split_scalar('\n')
+    let accent = bawl.ui.accent(a)
+    let muted = bawl.ui.muted(a)
+    let green = bawl.ui.green(a)
+    let red = bawl.ui.red(a)
+    let plain_ = bawl.ui.plain(a)
+    let it = bawl.bytes.split_scalar('\n')
     while it.next(text) is .Some(r) {
         let l = text[r.a..r.b]
         let kind = diff_kind(mut in_hunk, l)
@@ -67,7 +67,7 @@ priv fn diff_text(a: awl.app.App, mut b: awl.buf.Buf, text: [u8]) -> [u64; 3] {
             _ => {},
         }
         if kind == .hunk { // the @@ range in the accent, the enclosing function after it muted
-            let end = if awl.bytes.index_of_pos(l, 2, "@@") is .Some(i) { i + 2 } else { l.len() }
+            let end = if bawl.bytes.index_of_pos(l, 2, "@@") is .Some(i) { i + 2 } else { l.len() }
             b.add(accent)
             shown_line(mut b, l[0..end])
             b.add(muted)
@@ -92,11 +92,11 @@ priv fn diff_text(a: awl.app.App, mut b: awl.buf.Buf, text: [u8]) -> [u64; 3] {
 /// One line of git diff output. Inside a hunk `--- x` is a removed line and
 /// `+++ x` an added one, not file headers.
 priv fn diff_kind(mut in_hunk: bool, l: [u8]) -> DiffKind {
-    if awl.bytes.starts_with(l, "diff --git") {
+    if bawl.bytes.starts_with(l, "diff --git") {
         in_hunk = false
         return .file
     }
-    if awl.bytes.starts_with(l, "@@") {
+    if bawl.bytes.starts_with(l, "@@") {
         in_hunk = true
         return .hunk
     }
@@ -111,7 +111,7 @@ priv fn diff_kind(mut in_hunk: bool, l: [u8]) -> DiffKind {
 
 /// A diff line as text: control bytes from file contents (an escape sequence
 /// in a changed file, say) show as ^X instead of reaching the terminal.
-priv fn shown_line(mut b: awl.buf.Buf, l: [u8]) {
+priv fn shown_line(mut b: bawl.buf.Buf, l: [u8]) {
     let i: u64 = 0
     while i < l.len() {
         let c = l[i]
@@ -132,32 +132,32 @@ priv fn shown_line(mut b: awl.buf.Buf, l: [u8]) {
 /// "/word" or "/word args" with a plain word: a command that does not exist, not a path like
 /// /etc/hosts or /tmp/x.py that the user meant as text.
 priv fn looks_like_command(text: [u8]) -> bool {
-    let word = text[1..awl.bytes.index_of_scalar(text, ' ') ?? text.len()]
+    let word = text[1..bawl.bytes.index_of_scalar(text, ' ') ?? text.len()]
     if word.len() == 0 || word.len() > 32 { return false }
     for c in word {
-        if !(awl.bytes.is_alphanumeric(c) || c == '-' || c == '_') { return false }
+        if !(bawl.bytes.is_alphanumeric(c) || c == '-' || c == '_') { return false }
     }
     true
 }
 
 /// Append a prompt-history entry, 0-terminated; an entry that does not fit whole is left out
 /// (a truncated entry without its 0 would break the ↑ walk).
-priv fn hist_push(mut h: awl.buf.Buf, t: [u8]) {
+priv fn hist_push(mut h: bawl.buf.Buf, t: [u8]) {
     let before = h.len()
     h.add(t)
     if h.len() - before < t.len() || h.full() { h.truncate(before) } else { h.byte(0) }
 }
 
-/// `/name args` for a prompt command (awl.prompts): its text, filled in, in `dst`. True: handled.
-priv fn prompt_command(mut a: awl.app.App, text: [u8], mut dst: awl.buf.Buf) -> bool needs { awl.os.Os } {
-    let name = text[1..awl.bytes.index_of_any(text, " \t\n") ?? text.len()]
-    let root = awl.agent.project_root(a.session.start_cwd).to_vec()
-    let d = awl.buf.Buf.init(4096)
-    let r = try awl.prompts.expand_line(a, root, text, mut dst, mut d)
-    let kind: awl.prompts.Kind = match r {
+/// `/name args` for a prompt command (bawl.prompts): its text, filled in, in `dst`. True: handled.
+priv fn prompt_command(mut a: bawl.app.App, text: [u8], mut dst: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    let name = text[1..bawl.bytes.index_of_any(text, " \t\n") ?? text.len()]
+    let root = bawl.agent.project_root(a.session.start_cwd).to_vec()
+    let d = bawl.buf.Buf.init(4096)
+    let r = try bawl.prompts.expand_line(a, root, text, mut dst, mut d)
+    let kind: bawl.prompts.Kind = match r {
         .Ok(k) => k ?? return false,
         .Err(e) => {
-            awl.ui.note(mut a, "/{s}: {s} (/help lists the skills)", [.S(name), .S(match e.e {
+            bawl.ui.note(mut a, "/{s}: {s} (/help lists the skills)", [.S(name), .S(match e.e {
                 .UnknownSkill => "no such skill",
                 .TooBig => "SKILL.md is 1 MiB or more; not sent",
                 _ => "cannot read its SKILL.md",
@@ -168,79 +168,79 @@ priv fn prompt_command(mut a: awl.app.App, text: [u8], mut dst: awl.buf.Buf) -> 
     // One line on what is about to happen; the prompt itself waits behind /expand. A project's
     // prompt file is untrusted: its description is shown with control bytes made visible, and
     // /expand prints the prompt through put_safe.
-    let desc = awl.buf.Buf.init(256)
-    if kind == .builtin && awl.bytes.eql(name, "init") {
-        let p = awl.buf.format("{s}/AGENTS.md", [.S(root)])
+    let desc = bawl.buf.Buf.init(256)
+    if kind == .builtin && bawl.bytes.eql(name, "init") {
+        let p = bawl.buf.format("{s}/AGENTS.md", [.S(root)])
         if p.len() > 4200 { p = Vec.new() }
-        desc.add(if awl.sys.exists(p) { "update AGENTS.md (it exists)" } else { "write AGENTS.md (creates it)" })
+        desc.add(if bawl.sys.exists(p) { "update AGENTS.md (it exists)" } else { "write AGENTS.md (creates it)" })
     } else if d.len() > 0 {
-        shown_line(mut desc, awl.text.cut(d.items(), 120))
+        shown_line(mut desc, bawl.text.cut(d.items(), 120))
     } else {
         shown_line(mut desc, if kind == .skill { "a skill" } else { "a saved prompt" })
     }
-    let lines = awl.bytes.count(dst.items(), "\n") + 1
-    let n = if lines > 1 { awl.buf.format(" · {d} lines", [.U(lines)]) } else { Vec.new() }
-    awl.ui.note(mut a, "/{s} · {s}{s} · /expand shows the prompt", [.S(name), .S(desc.items()), .S(n)])
-    let _ = awl.ui.keep_output(mut a, dst.items(), false, false)
+    let lines = bawl.bytes.count(dst.items(), "\n") + 1
+    let n = if lines > 1 { bawl.buf.format(" · {d} lines", [.U(lines)]) } else { Vec.new() }
+    bawl.ui.note(mut a, "/{s} · {s}{s} · /expand shows the prompt", [.S(name), .S(desc.items()), .S(n)])
+    let _ = bawl.ui.keep_output(mut a, dst.items(), false, false)
     true
 }
 
 /// `!cmd`: run it, show the output, and pass both to the model with the next message.
-priv fn shell(mut a: awl.app.App, cmd: [u8]) needs { awl.os.Os } {
-    let c = awl.bytes.trim(cmd, " ")
+priv fn shell(mut a: bawl.app.App, cmd: [u8]) needs { bawl.os.Os } {
+    let c = bawl.bytes.trim(cmd, " ")
     if c.len() == 0 { return }
-    let o = awl.buf.Buf.init(64 << 10)
-    let t0 = awl.sys.now_ns()
-    awl.ui.start_turn(mut a)
+    let o = bawl.buf.Buf.init(64 << 10)
+    let t0 = bawl.sys.now_ns()
+    bawl.ui.start_turn(mut a)
     a.sys.tick = .UiTick
-    awl.ui.user_tool(mut a, c)
-    let ok = awl.tools.user_shell(mut a, c, mut o) ?? false
-    awl.agent.withhold(mut a, mut o)
-    awl.ui.tool_output(mut a, o.items(), ok, (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms)
+    bawl.ui.user_tool(mut a, c)
+    let ok = bawl.tools.user_shell(mut a, c, mut o) ?? false
+    bawl.agent.withhold(mut a, mut o)
+    bawl.ui.tool_output(mut a, o.items(), ok, (bawl.sys.now_ns() - t0) / bawl.sys.ns_per_ms)
     if a.agent.pending_note.len() > 0 { a.agent.pending_note.add("\n") }
-    a.agent.pending_note.print("[The user ran `{s}` in the shell:\n{s}\n]", [.S(c), .S(awl.bytes.trim_right(awl.text.cut(o.items(), 16 << 10), "\n"))])
+    a.agent.pending_note.print("[The user ran `{s}` in the shell:\n{s}\n]", [.S(c), .S(bawl.bytes.trim_right(bawl.text.cut(o.items(), 16 << 10), "\n"))])
     a.sys.tick = .None
-    awl.ui.end_turn(mut a)
+    bawl.ui.end_turn(mut a)
 }
 
 /// Ctrl-V: the clipboard's image, held for the next message; its `[image N]` marker (owned),
 /// or None with a note saying why (no image there: the terminal's paste keys, for text).
-priv fn paste_image(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
-    let b = awl.buf.Buf.init(awl.image.max_bytes + 1)
+priv fn paste_image(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    let b = bawl.buf.Buf.init(bawl.image.max_bytes + 1)
     let why: Vec<u8> = []
-    if !awl.image.clipboard(mut a, mut b, mut why) {
-        awl.ui.note(mut a, "{s} · {s}", [.S(why), .S(paste_hint)])
+    if !bawl.image.clipboard(mut a, mut b, mut why) {
+        bawl.ui.note(mut a, "{s} · {s}", [.S(why), .S(paste_hint)])
         return .None
     }
     hold_image(mut a, b.items(), "the clipboard image")
 }
 
 /// Hold image `bytes` for the next message: its marker (owned), or None with a note.
-priv fn hold_image(mut a: awl.app.App, bytes: [u8], what: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    let r = try awl.image.add(mut a, bytes)
+priv fn hold_image(mut a: bawl.app.App, bytes: [u8], what: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    let r = try bawl.image.add(mut a, bytes)
     let n: u64 = match r {
         .Ok(n) => n,
         .Err(e) => {
             match e.e {
-                .TooLarge => awl.ui.note(mut a, "{s} is over {d} MB: too large to send", [.S(what), .U(awl.image.max_bytes >> 20)]),
-                .TooMany => awl.ui.note(mut a, "at most {d} images per message", [.U(awl.image.max_images)]),
-                _ => awl.ui.note(mut a, "{s} is not a PNG, JPEG, WebP or GIF image", [.S(what)]),
+                .TooLarge => bawl.ui.note(mut a, "{s} is over {d} MB: too large to send", [.S(what), .U(bawl.image.max_bytes >> 20)]),
+                .TooMany => bawl.ui.note(mut a, "at most {d} images per message", [.U(bawl.image.max_images)]),
+                _ => bawl.ui.note(mut a, "{s} is not a PNG, JPEG, WebP or GIF image", [.S(what)]),
             }
             return .None
         },
     }
     let mb: [u8; 16] = [0; 16]
-    let m = mb[0..awl.image.marker(n, mut mb)].to_vec()
-    awl.ui.note(mut a, "{s} attached as {s} ({d} KB); the model needs vision to see it", [.S(what), .S(m), .U((bytes.len() + 1023) / 1024)])
+    let m = mb[0..bawl.image.marker(n, mut mb)].to_vec()
+    bawl.ui.note(mut a, "{s} attached as {s} ({d} KB); the model needs vision to see it", [.S(what), .S(m), .U((bytes.len() + 1023) / 1024)])
     return .Some(move m)
 }
 
 /// The first `max` bytes of a file into `b`. False: not readable.
-priv fn read_up_to(path: [u8], mut b: awl.buf.Buf, max: u64) -> bool needs { awl.os.Os } {
-    let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(fd)
+priv fn read_up_to(path: [u8], mut b: bawl.buf.Buf, max: u64) -> bool needs { bawl.os.Os } {
+    let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(fd)
     while b.len() < max {
-        let n = awl.sys.read_into(mut b, fd, std.num.min(max - b.len(), 1 << 16)) ?? return false
+        let n = bawl.sys.read_into(mut b, fd, std.num.min(max - b.len(), 1 << 16)) ?? return false
         if n == 0 { break }
     }
     true
@@ -248,39 +248,39 @@ priv fn read_up_to(path: [u8], mut b: awl.buf.Buf, max: u64) -> bool needs { awl
 
 /// `@path` words: append each small text file to the message, so the model has it now; an image
 /// file goes with it as an image.
-priv fn attach(mut a: awl.app.App, text: [u8], mut msg: awl.buf.Buf) needs { awl.os.Os } {
-    let it = awl.bytes.tokenize_any(" \t\n")
+priv fn attach(mut a: bawl.app.App, text: [u8], mut msg: bawl.buf.Buf) needs { bawl.os.Os } {
+    let it = bawl.bytes.tokenize_any(" \t\n")
     let n: u64 = 0
     while it.next(text) is .Some(r) {
         let w0 = text[r.a..r.b]
         if w0.len() < 2 || w0[0] != '@' { continue }
-        let w = awl.bytes.trim_right(w0[1..], ".,;:!?)\"'")
-        if awl.sandbox.user_hidden(a, w) {
-            awl.ui.note(mut a, "@{s}: hidden by AWL_SANDBOX_HIDE; not attached", [.S(w)])
+        let w = bawl.bytes.trim_right(w0[1..], ".,;:!?)\"'")
+        if bawl.sandbox.user_hidden(a, w) {
+            bawl.ui.note(mut a, "@{s}: hidden by BAWL_SANDBOX_HIDE; not attached", [.S(w)])
             continue
         }
         if is_image_path(w) {
-            let ib = awl.buf.Buf.init(awl.image.max_bytes + 1)
-            if !read_up_to(w, mut ib, awl.image.max_bytes + 1) { continue }
+            let ib = bawl.buf.Buf.init(bawl.image.max_bytes + 1)
+            if !read_up_to(w, mut ib, bawl.image.max_bytes + 1) { continue }
             if hold_image(mut a, ib.items(), w) is .Some(m) {
                 msg.print("\n\n{s} is {s}", [.S(m), .S(w)])
                 n += 1
             }
             continue
         }
-        let body = awl.buf.Buf.init(32 << 10)
+        let body = bawl.buf.Buf.init(32 << 10)
         if !read_up_to(w, mut body, 32 << 10) { continue } // not a file: leave the word as text
-        if body.len() == 32 << 10 || awl.bytes.index_of_scalar(body.items(), 0).is_some() {
-            awl.ui.note(mut a, "@{s}: too large or binary to attach; the model can read it", [.S(w)])
+        if body.len() == 32 << 10 || bawl.bytes.index_of_scalar(body.items(), 0).is_some() {
+            bawl.ui.note(mut a, "@{s}: too large or binary to attach; the model can read it", [.S(w)])
             continue
         }
-        let kept = awl.buf.Buf.init(body.len() + 512)
+        let kept = bawl.buf.Buf.init(body.len() + 512)
         kept.add(body.items())
-        awl.agent.withhold(mut a, mut kept)
+        bawl.agent.withhold(mut a, mut kept)
         let k = kept.items()
         msg.print("\n\n<file path=\"{s}\">\n{s}{s}</file>", [.S(w), .S(k), .S(if k.len() > 0 && k[k.len() - 1] != '\n' { "\n" } else { "" })])
         a.tools.files_read.note(w)
-        awl.ui.note(mut a, "attached {s} ({d} lines)", [.S(w), .U(awl.bytes.count(body.items(), "\n"))])
+        bawl.ui.note(mut a, "attached {s} ({d} lines)", [.S(w), .U(bawl.bytes.count(body.items(), "\n"))])
         n += 1
         if n == 16 { break }
     }
@@ -288,209 +288,209 @@ priv fn attach(mut a: awl.app.App, text: [u8], mut msg: awl.buf.Buf) needs { awl
 
 priv fn is_image_path(w: [u8]) -> bool {
     for e in [".png", ".jpg", ".jpeg", ".webp", ".gif"] {
-        if w.len() > e.len() && awl.bytes.ends_with_ignore_case(w, e) { return true }
+        if w.len() > e.len() && bawl.bytes.ends_with_ignore_case(w, e) { return true }
     }
     false
 }
 
 /// `text` is the command `name`, or starts with it and a space.
 priv fn is_cmd(text: [u8], name: str) -> bool {
-    awl.bytes.starts_with(text, name) && (text.len() == name.len() || text[name.len()] == ' ')
+    bawl.bytes.starts_with(text, name) && (text.len() == name.len() || text[name.len()] == ' ')
 }
 
 /// Returns None if `text` is not a known command, true to quit.
-priv fn command(mut a: awl.app.App, text: [u8]) -> Option<bool> needs { awl.os.Os } {
-    if awl.bytes.eql(text, "/quit") || awl.bytes.eql(text, "/exit") { return .Some(true) }
-    if awl.bytes.eql(text, "/clear") || awl.bytes.eql(text, "/new") {
-        awl.agent.clear(mut a)
-        awl.tools.end_prefixes(mut a)
-        awl.ui.clear_plan(mut a)
-        awl.session.restart(mut a)
-        awl.ui.note(mut a, "new conversation", [])
+priv fn command(mut a: bawl.app.App, text: [u8]) -> Option<bool> needs { bawl.os.Os } {
+    if bawl.bytes.eql(text, "/quit") || bawl.bytes.eql(text, "/exit") { return .Some(true) }
+    if bawl.bytes.eql(text, "/clear") || bawl.bytes.eql(text, "/new") {
+        bawl.agent.clear(mut a)
+        bawl.tools.end_prefixes(mut a)
+        bawl.ui.clear_plan(mut a)
+        bawl.session.restart(mut a)
+        bawl.ui.note(mut a, "new conversation", [])
     } else if is_cmd(text, "/resume") {
-        resume_command(mut a, awl.bytes.trim(text[7..], " "))
-    } else if awl.bytes.eql(text, "/copy") || awl.bytes.eql(text, "/copy code") {
+        resume_command(mut a, bawl.bytes.trim(text[7..], " "))
+    } else if bawl.bytes.eql(text, "/copy") || bawl.bytes.eql(text, "/copy code") {
         let t = if text.len() > 5 {
-            awl.ui.last_code_block(a.ui.reply.items()) ?? awl.bytes.b("")
+            bawl.ui.last_code_block(a.ui.reply.items()) ?? bawl.bytes.b("")
         } else {
-            awl.bytes.trim(a.ui.reply.items(), "\n")
+            bawl.bytes.trim(a.ui.reply.items(), "\n")
         }
         let own = t.to_vec()
         if own.len() == 0 {
-            awl.ui.note(mut a, "{s}", [.S(if text.len() > 5 { "no code block in the last reply" } else { "nothing to copy yet" })])
+            bawl.ui.note(mut a, "{s}", [.S(if text.len() > 5 { "no code block in the last reply" } else { "nothing to copy yet" })])
         } else {
             copy(mut a, own)
         }
-    } else if awl.bytes.eql(text, "/undo") {
-        let o = awl.buf.Buf.init(64 << 10)
-        let n = awl.tools.undo_last(mut a, mut o)
-        let list = awl.bytes.trim_right(o.items(), "\n")
+    } else if bawl.bytes.eql(text, "/undo") {
+        let o = bawl.buf.Buf.init(64 << 10)
+        let n = bawl.tools.undo_last(mut a, mut o)
+        let list = bawl.bytes.trim_right(o.items(), "\n")
         if n == 0 {
-            awl.ui.note(mut a, "nothing to undo{s}{s}", [.S(if list.len() > 0 { "\n" } else { "" }), .S(list)])
+            bawl.ui.note(mut a, "nothing to undo{s}{s}", [.S(if list.len() > 0 { "\n" } else { "" }), .S(list)])
         } else {
-            awl.ui.note(mut a, "{s}", [.S(list)])
+            bawl.ui.note(mut a, "{s}", [.S(list)])
             a.agent.pending_note.print("[The user ran /undo. Your file changes from the newest turn that changed files were reverted:\n{s}\nThe files are back to how they were before that turn.]", [.S(list)])
         }
     } else if is_cmd(text, "/mode") {
-        let arg = awl.bytes.trim(text[5..], " ")
+        let arg = bawl.bytes.trim(text[5..], " ")
         if arg.len() == 0 {
-            awl.ui.note(mut a, "mode: {s} · Shift-Tab cycles it", [.S(awl.tools.mode_name(a.tools.mode))])
+            bawl.ui.note(mut a, "mode: {s} · Shift-Tab cycles it", [.S(bawl.tools.mode_name(a.tools.mode))])
             mode_list(mut a)
-        } else if awl.tools.parse_mode(arg) is .Some(m) {
+        } else if bawl.tools.parse_mode(arg) is .Some(m) {
             user_mode(mut a, m)
         } else {
-            awl.ui.note(mut a, "unknown mode: {s}", [.S(arg)])
+            bawl.ui.note(mut a, "unknown mode: {s}", [.S(arg)])
             mode_list(mut a)
         }
-    } else if is_cmd(text, "/network") || awl.bytes.eql(text, "/online") || awl.bytes.eql(text, "/offline") {
-        network_command(mut a, if awl.bytes.eql(text, "/online") { awl.bytes.b("on") } else if awl.bytes.eql(text, "/offline") { awl.bytes.b("off") } else { awl.bytes.trim(text[8..], " ") })
+    } else if is_cmd(text, "/network") || bawl.bytes.eql(text, "/online") || bawl.bytes.eql(text, "/offline") {
+        network_command(mut a, if bawl.bytes.eql(text, "/online") { bawl.bytes.b("on") } else if bawl.bytes.eql(text, "/offline") { bawl.bytes.b("off") } else { bawl.bytes.trim(text[8..], " ") })
     } else if is_cmd(text, "/model") {
-        let arg = awl.bytes.trim(text[6..], " ")
+        let arg = bawl.bytes.trim(text[6..], " ")
         if arg.len() == 0 && a.tui.have_editor {
             model_picker(mut a)
         } else if arg.len() > 0 {
             switch_model(mut a, arg, 0, .None)
         } else {
             let model = a.agent.cfg.model.clone()
-            awl.ui.note(mut a, "model: {s}  (/model NAME to switch)", [.S(model)])
+            bawl.ui.note(mut a, "model: {s}  (/model NAME to switch)", [.S(model)])
         }
     } else if is_cmd(text, "/advisor") {
-        let o = awl.buf.Buf.init(16 << 10)
-        awl.tools.advisor_command(mut a, awl.bytes.trim(text[8..], " "), mut o)
-        awl.ui.note(mut a, "{s}", [.S(o.items())])
-    } else if awl.bytes.eql(text, "/compact") {
-        if !awl.agent.compact_now(mut a) { awl.ui.note(mut a, "nothing to compact yet", []) }
-    } else if awl.bytes.eql(text, "/usage") {
-        let o = awl.buf.Buf.init(256 << 10)
-        awl.agent.usage_panel(a.agent, mut o, awl.sys.term_cols().to_u64())
+        let o = bawl.buf.Buf.init(16 << 10)
+        bawl.tools.advisor_command(mut a, bawl.bytes.trim(text[8..], " "), mut o)
+        bawl.ui.note(mut a, "{s}", [.S(o.items())])
+    } else if bawl.bytes.eql(text, "/compact") {
+        if !bawl.agent.compact_now(mut a) { bawl.ui.note(mut a, "nothing to compact yet", []) }
+    } else if bawl.bytes.eql(text, "/usage") {
+        let o = bawl.buf.Buf.init(256 << 10)
+        bawl.agent.usage_panel(a.agent, mut o, bawl.sys.term_cols().to_u64())
         bg_usage(a, mut o)
-        awl.ui.note(mut a, "{s}", [.S(o.items())])
-    } else if awl.bytes.eql(text, "/context") {
-        let o = awl.buf.Buf.init(64 << 10)
+        bawl.ui.note(mut a, "{s}", [.S(o.items())])
+    } else if bawl.bytes.eql(text, "/context") {
+        let o = bawl.buf.Buf.init(64 << 10)
         context_text(a, mut o)
-        awl.ui.note(mut a, "{s}", [.S(o.items())])
-    } else if awl.bytes.eql(text, "/diff") {
+        bawl.ui.note(mut a, "{s}", [.S(o.items())])
+    } else if bawl.bytes.eql(text, "/diff") {
         show_diff(mut a)
-    } else if awl.bytes.eql(text, "/rewind") {
-        if a.tui.have_editor { ed_rewind(mut a) } else { awl.ui.note(mut a, "/rewind needs a terminal", []) }
-    } else if is_cmd(text, "/agy") || awl.bytes.starts_with(text, "/agy\t") {
-        let arg = awl.bytes.trim(text[4..], " \t")
-        let o = awl.buf.Buf.init(64 << 10)
+    } else if bawl.bytes.eql(text, "/rewind") {
+        if a.tui.have_editor { ed_rewind(mut a) } else { bawl.ui.note(mut a, "/rewind needs a terminal", []) }
+    } else if is_cmd(text, "/agy") || bawl.bytes.starts_with(text, "/agy\t") {
+        let arg = bawl.bytes.trim(text[4..], " \t")
+        let o = bawl.buf.Buf.init(64 << 10)
         if arg.len() == 0 {
-            awl.tools.agy_info(mut a, mut o)
-        } else if is_cmd(arg, "model") || awl.bytes.starts_with(arg, "model\t") {
-            awl.tools.agy_model(mut a, awl.bytes.trim(arg[5..], " \t"), mut o)
+            bawl.tools.agy_info(mut a, mut o)
+        } else if is_cmd(arg, "model") || bawl.bytes.starts_with(arg, "model\t") {
+            bawl.tools.agy_model(mut a, bawl.bytes.trim(arg[5..], " \t"), mut o)
         } else {
             o.print("unknown: /agy {s} (/agy, or /agy model [NAME])", [.S(arg)])
         }
-        awl.ui.note(mut a, "{s}", [.S(awl.bytes.trim_right(o.items(), "\n"))])
+        bawl.ui.note(mut a, "{s}", [.S(bawl.bytes.trim_right(o.items(), "\n"))])
     } else if is_cmd(text, "/quota") {
-        let arg = awl.bytes.trim(text[6..], " \t")
-        let o = awl.buf.Buf.init(1 << 20)
-        if awl.bytes.eql(arg, "doctor") {
-            let r = try awl.quota.doctor(mut a, mut o)
+        let arg = bawl.bytes.trim(text[6..], " \t")
+        let o = bawl.buf.Buf.init(1 << 20)
+        if bawl.bytes.eql(arg, "doctor") {
+            let r = try bawl.quota.doctor(mut a, mut o)
             if r.is_err() { o.add("[interrupted]") }
-        } else if awl.quota.window_from_name(if arg.len() == 0 { awl.bytes.b("7d") } else { arg }) is .Some(w) {
-            let r = try awl.quota.panel(mut a, w, mut o)
+        } else if bawl.quota.window_from_name(if arg.len() == 0 { bawl.bytes.b("7d") } else { arg }) is .Some(w) {
+            let r = try bawl.quota.panel(mut a, w, mut o)
             if r.is_err() { o.add("[interrupted]") }
         } else {
             o.print("unknown: /quota {s} (/quota [24h|7d|30d], or /quota doctor)", [.S(arg)])
         }
-        awl.ui.note(mut a, "{s}", [.S(awl.bytes.trim_right(o.items(), "\n"))])
-    } else if awl.bytes.eql(text, "/mcp") {
-        awl.mcp.ready(mut a)
-        let o = awl.buf.Buf.init(64 << 10)
-        awl.mcp.info(a, mut o)
-        awl.ui.note(mut a, "{s}", [.S(o.items())])
-    } else if awl.bytes.eql(text, "/agents") {
-        if a.tui.have_editor { ed_dashboard(mut a) } else { awl.ui.note(mut a, "/agents needs a terminal", []) }
+        bawl.ui.note(mut a, "{s}", [.S(bawl.bytes.trim_right(o.items(), "\n"))])
+    } else if bawl.bytes.eql(text, "/mcp") {
+        bawl.mcp.ready(mut a)
+        let o = bawl.buf.Buf.init(64 << 10)
+        bawl.mcp.info(a, mut o)
+        bawl.ui.note(mut a, "{s}", [.S(o.items())])
+    } else if bawl.bytes.eql(text, "/agents") {
+        if a.tui.have_editor { ed_dashboard(mut a) } else { bawl.ui.note(mut a, "/agents needs a terminal", []) }
     } else if is_cmd(text, "/bg") {
-        bg_command(mut a, awl.bytes.trim(text[3..], " "))
-    } else if awl.bytes.eql(text, "/full") {
+        bg_command(mut a, bawl.bytes.trim(text[3..], " "))
+    } else if bawl.bytes.eql(text, "/full") {
         if a.screen.on {
             leave_full(mut a)
         } else {
             enter_full(mut a)
-            awl.ui.note(mut a, "full screen · PgUp/PgDn or the wheel scroll · drag copies, Shift-drag selects · /full again to leave", [])
+            bawl.ui.note(mut a, "full screen · PgUp/PgDn or the wheel scroll · drag copies, Shift-drag selects · /full again to leave", [])
         }
     } else if is_cmd(text, "/expand") {
-        awl.ui.expand(mut a, awl.bytes.parse_u64(awl.bytes.trim(text[7..], " "), 10) ?? 0)
+        bawl.ui.expand(mut a, bawl.bytes.parse_u64(bawl.bytes.trim(text[7..], " "), 10) ?? 0)
     } else if is_cmd(text, "/think") {
-        let arg = awl.bytes.trim(text[6..], " ")
-        if awl.bytes.eql(arg, "last") {
-            awl.ui.show_thoughts(mut a)
-        } else if awl.ui.ThinkView.from_name(arg) is .Some(v) {
-            awl.ui.set_think(mut a, v)
+        let arg = bawl.bytes.trim(text[6..], " ")
+        if bawl.bytes.eql(arg, "last") {
+            bawl.ui.show_thoughts(mut a)
+        } else if bawl.ui.ThinkView.from_name(arg) is .Some(v) {
+            bawl.ui.set_think(mut a, v)
             a.ui.think_chosen = true
-            awl.ui.note(mut a, "thinking {s}", [.S(v.tag_name())])
+            bawl.ui.note(mut a, "thinking {s}", [.S(v.tag_name())])
         } else {
-            awl.ui.note(mut a, "thinking {s} · /think off, peek or full · Ctrl-O cycles the view, thinking with it · /think last shows the last turn's thoughts", [.S(a.ui.think_view.tag_name())])
+            bawl.ui.note(mut a, "thinking {s} · /think off, peek or full · Ctrl-O cycles the view, thinking with it · /think last shows the last turn's thoughts", [.S(a.ui.think_view.tag_name())])
         }
     } else if is_cmd(text, "/view") {
-        let arg = awl.bytes.trim(text[5..], " ")
-        if awl.ui.View.from_name(arg) is .Some(v) {
-            awl.ui.set_view(mut a, v)
-            awl.ui.note(mut a, "view {s}{s}", [.S(awl.ui.view_name(v)), .S(if a.screen.on { "" } else { ", from here on" })])
+        let arg = bawl.bytes.trim(text[5..], " ")
+        if bawl.ui.View.from_name(arg) is .Some(v) {
+            bawl.ui.set_view(mut a, v)
+            bawl.ui.note(mut a, "view {s}{s}", [.S(bawl.ui.view_name(v)), .S(if a.screen.on { "" } else { ", from here on" })])
         } else {
-            awl.ui.note(mut a, "view {s} · /view compact, normal, detailed or behind (the scenes) · Ctrl-O cycles them", [.S(awl.ui.view_name(a.ui.view))])
+            bawl.ui.note(mut a, "view {s} · /view compact, normal, detailed or behind (the scenes) · Ctrl-O cycles them", [.S(bawl.ui.view_name(a.ui.view))])
         }
-    } else if awl.bytes.eql(text, "/theme") {
-        awl.ui.load_theme(mut a)
-        awl.ui.note(mut a, "theme reloaded", [])
-    } else if awl.bytes.eql(text, "/help") {
-        let home = awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.bytes.b("")
-        let spath = if home.len() > 1 && awl.bytes.starts_with(a.session.path, home) { awl.buf.format("~{s}", [.S(a.session.path[home.len()..])]) } else { a.session.path.clone() }
-        let pl = awl.buf.Buf.init(1 << 16)
-        awl.prompts.list(a, awl.agent.project_root(a.session.start_cwd), mut pl)
-        let o = awl.buf.Buf.init(64 << 10)
-        help_text(a, mut o, awl.sys.term_cols().to_u64(), pl.items(), spath)
-        awl.ui.raw(mut a, o.items())
+    } else if bawl.bytes.eql(text, "/theme") {
+        bawl.ui.load_theme(mut a)
+        bawl.ui.note(mut a, "theme reloaded", [])
+    } else if bawl.bytes.eql(text, "/help") {
+        let home = bawl.sys.getenv_in(a.sys.envp, "HOME") ?? bawl.bytes.b("")
+        let spath = if home.len() > 1 && bawl.bytes.starts_with(a.session.path, home) { bawl.buf.format("~{s}", [.S(a.session.path[home.len()..])]) } else { a.session.path.clone() }
+        let pl = bawl.buf.Buf.init(1 << 16)
+        bawl.prompts.list(a, bawl.agent.project_root(a.session.start_cwd), mut pl)
+        let o = bawl.buf.Buf.init(64 << 10)
+        help_text(a, mut o, bawl.sys.term_cols().to_u64(), pl.items(), spath)
+        bawl.ui.raw(mut a, o.items())
     } else {
         return .None
     }
     return .Some(false)
 }
 
-priv fn resume_command(mut a: awl.app.App, arg0: [u8]) needs { awl.os.Os } {
-    let ents: Vec<awl.session.Entry> = Vec.filled(40, awl.session.Entry {})
-    let n = awl.session.list(a, a.session.start_cwd, mut ents)
+priv fn resume_command(mut a: bawl.app.App, arg0: [u8]) needs { bawl.os.Os } {
+    let ents: Vec<bawl.session.Entry> = Vec.filled(40, bawl.session.Entry {})
+    let n = bawl.session.list(a, a.session.start_cwd, mut ents)
     let arg = arg0.to_vec()
     if arg.len() == 0 && n == 0 {
-        awl.ui.note(mut a, "no saved sessions for this folder", [])
+        bawl.ui.note(mut a, "no saved sessions for this folder", [])
         return
     }
     if arg.len() == 0 && a.tui.have_editor {
         let k = resume_picker(mut a, ents[0..n]) ?? return
-        arg = awl.buf.format("{d}", [.U(k + 1)])
+        arg = bawl.buf.format("{d}", [.U(k + 1)])
     }
     if arg.len() == 0 {
         for i in 0..n {
             let e = ents[i]
             let ab: [u8; 32] = [0; 32]
             let an = e.age(mut ab)
-            let here = awl.bytes.eql(e.file(), awl.bytes.basename(a.session.path))
-            awl.ui.note(mut a, "{d:>2}  {s:<10}  {s}{s}", [.U(i + 1), .S(ab[0..an]), .S(e.prompt()), .S(if here { "  (this one)" } else { "" })])
+            let here = bawl.bytes.eql(e.file(), bawl.bytes.basename(a.session.path))
+            bawl.ui.note(mut a, "{d:>2}  {s:<10}  {s}{s}", [.U(i + 1), .S(ab[0..an]), .S(e.prompt()), .S(if here { "  (this one)" } else { "" })])
         }
-        awl.ui.note(mut a, "/resume N to open one", [])
+        bawl.ui.note(mut a, "/resume N to open one", [])
         return
     }
-    let k = awl.bytes.parse_u64(arg, 10) ?? 0
+    let k = bawl.bytes.parse_u64(arg, 10) ?? 0
     if k == 0 || k > n {
-        awl.ui.note(mut a, "no session {s}; /resume lists them", [.S(arg)])
+        bawl.ui.note(mut a, "no session {s}; /resume lists them", [.S(arg)])
         return
     }
     let pb: [u8; 512] = [0; 512]
-    let pn = awl.session.path_of(a, ents[k - 1], mut pb) ?? return
+    let pn = bawl.session.path_of(a, ents[k - 1], mut pb) ?? return
     open_session(mut a, pb[0..pn])
 }
 
-priv fn context_text(a: awl.app.App, mut o: awl.buf.Buf) {
+priv fn context_text(a: bawl.app.App, mut o: bawl.buf.Buf) {
     o.print("context: {d:.1}k", [.F(a.agent.ctx_tokens.to_f64() / 1000.0)])
     if a.agent.ctx_limit > 0 { o.print(" of {d}k ({d}%)", [.U(a.agent.ctx_limit / 1000), .U(a.agent.ctx_tokens.wrapping_mul(100) / a.agent.ctx_limit)]) }
-    o.print(" · {d} messages · system prompt + tools {d:.1} KB · mode {s}", [.U(a.agent.n_msgs), .F(awl.agent.system_bytes(a).to_f64() / 1024.0), .S(awl.tools.mode_name(a.tools.mode))])
-    if !awl.bytes.eql(awl.agent.profile_name(a.agent), "none") { o.print(" · profile {s}", [.S(awl.agent.profile_name(a.agent))]) }
-    awl.agent.prompt_report(a.agent, mut o)
-    awl.agent.usage_report(a.agent, mut o)
+    o.print(" · {d} messages · system prompt + tools {d:.1} KB · mode {s}", [.U(a.agent.n_msgs), .F(bawl.agent.system_bytes(a).to_f64() / 1024.0), .S(bawl.tools.mode_name(a.tools.mode))])
+    if !bawl.bytes.eql(bawl.agent.profile_name(a.agent), "none") { o.print(" · profile {s}", [.S(bawl.agent.profile_name(a.agent))]) }
+    bawl.agent.prompt_report(a.agent, mut o)
+    bawl.agent.usage_report(a.agent, mut o)
     if a.tools.files_changed.count() > 0 {
         o.add("\nchanged: ")
         for i in 0..a.tools.files_changed.count() { o.print("{s}{s}", [.S(if i > 0 { ", " } else { "" }), .S(a.tools.files_changed.items[i])]) }
@@ -501,92 +501,92 @@ priv fn context_text(a: awl.app.App, mut o: awl.buf.Buf) {
     }
 }
 
-priv fn bg_command(mut a: awl.app.App, task: [u8]) needs { awl.os.Os } {
+priv fn bg_command(mut a: bawl.app.App, task: [u8]) needs { bawl.os.Os } {
     if task.len() == 0 {
-        awl.ui.note(mut a, "/bg TASK starts a background agent on TASK in this folder; ← shows it", [])
+        bawl.ui.note(mut a, "/bg TASK starts a background agent on TASK in this folder; ← shows it", [])
         return
     }
-    let end = awl.bytes.index_of_any(task, " \t\n") ?? task.len()
-    if awl.bytes.starts_with(task, "/skill:") && awl.skills.find(a, task[7..end]).is_none() {
-        awl.ui.note(mut a, "{s}: no such skill (/help lists the skills)", [.S(task[0..end])])
-    } else if awl.agents.spawn(a, task, .None, a.agent.cfg.model, a.tools.mode.tag_name()) {
-        awl.ui.note(mut a, "◆ background agent started · ← to watch it", [])
-        a.tui.watch_until = awl.sys.now_ns() + 15 * awl.sys.ns_per_s
+    let end = bawl.bytes.index_of_any(task, " \t\n") ?? task.len()
+    if bawl.bytes.starts_with(task, "/skill:") && bawl.skills.find(a, task[7..end]).is_none() {
+        bawl.ui.note(mut a, "{s}: no such skill (/help lists the skills)", [.S(task[0..end])])
+    } else if bawl.agents.spawn(a, task, .None, a.agent.cfg.model, a.tools.mode.tag_name()) {
+        bawl.ui.note(mut a, "◆ background agent started · ← to watch it", [])
+        a.tui.watch_until = bawl.sys.now_ns() + 15 * bawl.sys.ns_per_s
     } else {
-        awl.ui.err(mut a, "could not start a background agent", [])
+        bawl.ui.err(mut a, "could not start a background agent", [])
     }
 }
 
-priv fn recap(mut a: awl.app.App) needs { awl.os.Os } {
-    let said = awl.buf.Buf.init(1 << 20)
-    let reply = awl.buf.Buf.init(4 << 20)
-    awl.agent.last_exchange(a.agent, a.redact.on, mut said, mut reply)
-    let t = awl.bytes.trim(prompt_text(said.items()), " \n")
+priv fn recap(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let said = bawl.buf.Buf.init(1 << 20)
+    let reply = bawl.buf.Buf.init(4 << 20)
+    bawl.agent.last_exchange(a.agent, a.redact.on, mut said, mut reply)
+    let t = bawl.bytes.trim(prompt_text(said.items()), " \n")
     if t.len() > 0 {
         let end: u64 = 0
-        for _ in 0..10 { end = awl.bytes.index_of_scalar_pos(t, std.num.min(end + 1, t.len()), '\n') ?? t.len() }
-        awl.ui.user_echo(mut a, t[0..end])
-        if end < t.len() { awl.ui.note(mut a, "  … {d} more lines", [.U(awl.bytes.count(t[end + 1..], "\n") + 1)]) }
+        for _ in 0..10 { end = bawl.bytes.index_of_scalar_pos(t, std.num.min(end + 1, t.len()), '\n') ?? t.len() }
+        bawl.ui.user_echo(mut a, t[0..end])
+        if end < t.len() { bawl.ui.note(mut a, "  … {d} more lines", [.U(bawl.bytes.count(t[end + 1..], "\n") + 1)]) }
     }
-    if reply.len() > 0 { awl.ui.content(mut a, reply.items()) }
-    awl.ui.end_message(mut a)
+    if reply.len() > 0 { bawl.ui.content(mut a, reply.items()) }
+    bawl.ui.end_message(mut a)
 }
 
 /// The user picks the mode (/mode, Shift-Tab): the model hears of it with the next message.
-priv fn user_mode(mut a: awl.app.App, m: awl.tools.Mode) needs { awl.os.Os } {
-    awl.tools.set_mode(mut a, m, "user")
-    a.agent.mode_note = awl.bytes.b(match a.tools.mode {
+priv fn user_mode(mut a: bawl.app.App, m: bawl.tools.Mode) needs { bawl.os.Os } {
+    bawl.tools.set_mode(mut a, m, "user")
+    a.agent.mode_note = bawl.bytes.b(match a.tools.mode {
         .plan => "[Plan mode is on: files are read-only. Investigate, then propose a plan; the user will switch modes to let you carry it out.]",
         .ask => "[Mode is now supervised: you may change files and run commands; each one needs the user's approval.]",
         .edits => "[Mode is now auto-accept edits: you may change files; each command needs the user's approval.]",
         .auto => "[Mode is now auto: you may change files and run commands.]",
         .full => "[Mode is now full access: you may change files and run commands; a command with network: true runs without asking.]",
     }).to_vec()
-    awl.ui.note(mut a, "mode: {s}", [.S(awl.tools.mode_name(a.tools.mode))])
+    bawl.ui.note(mut a, "mode: {s}", [.S(bawl.tools.mode_name(a.tools.mode))])
 }
 
-/// /mode's list: the name, the AWL_MODE value, and what each mode allows.
-priv fn mode_list(mut a: awl.app.App) needs { awl.os.Os } {
-    let o = awl.buf.Buf.init(4096)
+/// /mode's list: the name, the BAWL_MODE value, and what each mode allows.
+priv fn mode_list(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let o = bawl.buf.Buf.init(4096)
     o.add("modes (/mode NAME; Shift-Tab cycles all but Full access):")
-    let all: [awl.tools.Mode; 5] = [.ask, .edits, .auto, .full, .plan]
-    for md in all { o.print("\n  {s} ({s}): {s}", [.S(awl.tools.mode_name(md)), .S(md.tag_name()), .S(awl.tools.mode_desc(md))]) }
-    awl.ui.note(mut a, "{s}", [.S(o.items())])
+    let all: [bawl.tools.Mode; 5] = [.ask, .edits, .auto, .full, .plan]
+    for md in all { o.print("\n  {s} ({s}): {s}", [.S(bawl.tools.mode_name(md)), .S(md.tag_name()), .S(bawl.tools.mode_desc(md))]) }
+    bawl.ui.note(mut a, "{s}", [.S(o.items())])
 }
 
 /// /network [on|off] (and /online, /offline): the host network for the session's commands. The user
-/// types it, so it is their approval; nothing the model writes reaches here. AWL_NETWORK=off wins.
-priv fn network_command(mut a: awl.app.App, arg: [u8]) needs { awl.os.Os } {
+/// types it, so it is their approval; nothing the model writes reaches here. BAWL_NETWORK=off wins.
+priv fn network_command(mut a: bawl.app.App, arg: [u8]) needs { bawl.os.Os } {
     if a.sandbox.no_net {
-        awl.ui.note(mut a, "AWL_NETWORK=off: commands cannot use the network in this session, and nobody can approve it", [])
+        bawl.ui.note(mut a, "BAWL_NETWORK=off: commands cannot use the network in this session, and nobody can approve it", [])
         return
     }
     if !a.sandbox.on {
-        awl.ui.note(mut a, "{s}", [.S(if a.sandbox.missing { "no bwrap: commands are refused" } else { "no sandbox (AWL_SANDBOX=off): commands already reach the network" })])
+        bawl.ui.note(mut a, "{s}", [.S(if a.sandbox.missing { "no bwrap: commands are refused" } else { "no sandbox (BAWL_SANDBOX=off): commands already reach the network" })])
         return
     }
-    let on = awl.bytes.eql(arg, "on")
-    if !on && !awl.bytes.eql(arg, "off") {
-        if arg.len() > 0 { awl.ui.note(mut a, "/network on or /network off", []) }
-        awl.ui.note(mut a, "network: {s} · /network on|off", [.S(if a.sandbox.net { "on, commands reach the host network" } else { "off, a command that needs it asks you" })])
+    let on = bawl.bytes.eql(arg, "on")
+    if !on && !bawl.bytes.eql(arg, "off") {
+        if arg.len() > 0 { bawl.ui.note(mut a, "/network on or /network off", []) }
+        bawl.ui.note(mut a, "network: {s} · /network on|off", [.S(if a.sandbox.net { "on, commands reach the host network" } else { "off, a command that needs it asks you" })])
         return
     }
     if on == a.sandbox.net {
-        awl.ui.note(mut a, "network: already {s}", [.S(arg)])
+        bawl.ui.note(mut a, "network: already {s}", [.S(arg)])
         return
     }
-    let ended = awl.tools.set_network(mut a, on)
+    let ended = bawl.tools.set_network(mut a, on)
     if a.agent.pending_note.len() > 0 { a.agent.pending_note.add("\n") }
     a.agent.pending_note.add(if on { "[The user turned the network on for this session: your commands reach the host network without asking (in plan mode they stay offline).]" } else { "[The user turned the network off: commands are offline again; one with network: true asks the user.]" })
     if ended > 0 { a.agent.pending_note.print("\n[The sandbox restarted for it, which ended your {d} background job{s}; start again what you still need.]", [.U(ended), .S(if ended == 1 { "" } else { "s" })]) }
-    awl.ui.note(mut a, "network {s}{s}", [.S(if on { "on: commands reach the host network without asking · /network off ends it" } else { "off: commands are offline" }), .S(if ended > 0 { " · the sandbox restarted, ending its background jobs" } else { "" })])
+    bawl.ui.note(mut a, "network {s}{s}", [.S(if on { "on: commands reach the host network without asking · /network off ends it" } else { "off: commands are offline" }), .S(if ended > 0 { " · the sandbox restarted, ending its background jobs" } else { "" })])
 }
 
 /// Shift-Tab (ESC [ Z): Supervised → Auto-accept edits → Auto → Plan → Supervised. It never enters
-/// Full access (only /mode full or AWL_MODE=full do); from Full access it goes to Supervised.
+/// Full access (only /mode full or BAWL_MODE=full do); from Full access it goes to Supervised.
 /// Each tool call reads the mode, so it works mid-turn too.
-priv fn cycle_mode(mut a: awl.app.App) needs { awl.os.Os } {
-    let next: awl.tools.Mode = match a.tools.mode {
+priv fn cycle_mode(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let next: bawl.tools.Mode = match a.tools.mode {
         .ask => .edits,
         .edits => .auto,
         .auto => .plan,
@@ -598,50 +598,50 @@ priv fn cycle_mode(mut a: awl.app.App) needs { awl.os.Os } {
 /// A user message as typed: without a leading [note] and the attached files.
 priv fn prompt_text(t0: [u8]) -> [u8] {
     let from: u64 = 0
-    if awl.bytes.starts_with(t0, "[") {
-        if awl.bytes.index_of(t0, "]\n\n") is .Some(k) { from = k + 3 }
+    if bawl.bytes.starts_with(t0, "[") {
+        if bawl.bytes.index_of(t0, "]\n\n") is .Some(k) { from = k + 3 }
     }
-    let to = awl.bytes.index_of_pos(t0, from, "\n\n<file path=\"") ?? t0.len()
+    let to = bawl.bytes.index_of_pos(t0, from, "\n\n<file path=\"") ?? t0.len()
     t0[from..to]
 }
 
 /// Continue the session at `p` here (the current one stays saved). Refused while another
-/// awl (a background agent, or a TUI in another terminal) has it open.
-priv fn open_session(mut a: awl.app.App, p: [u8]) needs { awl.os.Os } {
-    if awl.agents.busy_elsewhere(a, p) is .Some(o) {
-        awl.ui.note(mut a, "that session is in use by {s} (pid {d}); ← shows it", [.S(if o.kind == .bg { "a background agent" } else { "awl in another terminal" }), .I(o.pid.to_i64())])
+/// bawl (a background agent, or a TUI in another terminal) has it open.
+priv fn open_session(mut a: bawl.app.App, p: [u8]) needs { bawl.os.Os } {
+    if bawl.agents.busy_elsewhere(a, p) is .Some(o) {
+        bawl.ui.note(mut a, "that session is in use by {s} (pid {d}); ← shows it", [.S(if o.kind == .bg { "a background agent" } else { "bawl in another terminal" }), .I(o.pid.to_i64())])
         return
     }
-    // locked by an awl that keeps no status file (awl -p); the conversation open here is locked by
-    // this awl itself, and close below lets it go
-    if !awl.bytes.eql(p, a.session.path) && awl.session.locked(p) {
-        awl.ui.note(mut a, "{s}", [.S(awl.session.busy_note(p))])
+    // locked by a bawl that keeps no status file (bawl -p); the conversation open here is locked by
+    // this bawl itself, and close below lets it go
+    if !bawl.bytes.eql(p, a.session.path) && bawl.session.locked(p) {
+        bawl.ui.note(mut a, "{s}", [.S(bawl.session.busy_note(p))])
         return
     }
     let old = a.session.path.clone() // the conversation to go back to if `p` cannot be opened
-    awl.agent.clear(mut a)
-    awl.tools.end_prefixes(mut a)
-    awl.ui.clear_plan(mut a)
-    awl.session.close(mut a)
-    let r = try awl.agent.resume_(mut a, p)
+    bawl.agent.clear(mut a)
+    bawl.tools.end_prefixes(mut a)
+    bawl.ui.clear_plan(mut a)
+    bawl.session.close(mut a)
+    let r = try bawl.agent.resume_(mut a, p)
     let n: u64 = match r {
         .Ok(n) => n,
         .Err(e) => {
             // Busy: its writer took the lock after the check above
-            if e.e == .Busy { awl.ui.note(mut a, "{s}", [.S(awl.session.busy_note(p))]) } else { awl.ui.err(mut a, "cannot read {s}", [.S(p)]) }
+            if e.e == .Busy { bawl.ui.note(mut a, "{s}", [.S(bawl.session.busy_note(p))]) } else { bawl.ui.err(mut a, "cannot read {s}", [.S(p)]) }
             if old.len() == 0 {
-                awl.session.restart(mut a)
+                bawl.session.restart(mut a)
             } else {
-                let back = try awl.agent.resume_(mut a, old)
-                if back.is_err() { awl.session.restart(mut a) }
+                let back = try bawl.agent.resume_(mut a, old)
+                if back.is_err() { bawl.session.restart(mut a) }
             }
             return
         },
     }
     let tb: [u8; 160] = [0; 160]
     let sb: Vec<u8> = Vec.filled(16384, 0)
-    let t = awl.agents.title_of(a.redact.on, p, mut tb, mut sb)
-    awl.ui.note(mut a, "resumed {d} message{s} · {s}", [.U(n), .S(if n == 1 { "" } else { "s" }), .S(tb[t.a..t.b])])
-    if a.session.filled > 0 { awl.ui.note(mut a, "{d} call(s) had no result (awl was stopped while they ran): the model is told they may have run in part", [.U(a.session.filled)]) }
+    let t = bawl.agents.title_of(a.redact.on, p, mut tb, mut sb)
+    bawl.ui.note(mut a, "resumed {d} message{s} · {s}", [.U(n), .S(if n == 1 { "" } else { "s" }), .S(tb[t.a..t.b])])
+    if a.session.filled > 0 { bawl.ui.note(mut a, "{d} call(s) had no result (bawl was stopped while they ran): the model is told they may have run in part", [.U(a.session.filled)]) }
     recap(mut a)
 }

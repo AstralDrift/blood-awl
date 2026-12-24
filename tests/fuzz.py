@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Looks for a crash or a hang of the whole program. Usage: tests/fuzz.py [path/to/awl] [--seconds N] [--seed S]
+"""Looks for a crash or a hang of the whole program. Usage: tests/fuzz.py [path/to/bawl] [--seconds N] [--seed S]
 
 Three kinds of input, each made from a sound one by damaging it:
   reply    what a model server sends: status, headers, chunks, events, tool calls (read and todo alone)
-  session  a session file, read by `awl log` and continued by `awl -r`
+  session  a session file, read by `bawl log` and continued by `bawl -r`
   keys     keystrokes, pastes, mouse and window sizes in the TUI (never a `!`, which would run a command)
 
 Everything happens in a throwaway home. A finding is an exit by a signal or a panic, no end after 20 s, or a process
-still running 3 s after awl ended; its input
+still running 3 s after bawl ended; its input
 goes to blood-out/fuzz/ and the line printed names the seed that makes it again. Exit 1 when there is one.
 """
 import fcntl
@@ -42,7 +42,7 @@ def opt(name, default):
 seconds = int(opt("--seconds", "60"))
 first = int(opt("--seed", str(int(time.time()) % 10**8)))
 once = "--once" in args
-AWL = os.path.abspath(([a for a in args if not a.startswith("-")] or [os.path.join(ROOT, "blood-out", "awl")])[0])
+BAWL = os.path.abspath(([a for a in args if not a.startswith("-")] or [os.path.join(ROOT, "blood-out", "bawl")])[0])
 KEEP = os.path.join(ROOT, "blood-out", "fuzz")
 LIMIT = 20
 
@@ -157,15 +157,15 @@ def hang_up(s):
 
 
 def place():
-    d = tempfile.mkdtemp(prefix="awl-fuzz-", dir="/var/tmp")
+    d = tempfile.mkdtemp(prefix="bawl-fuzz-", dir="/var/tmp")
     os.makedirs(d + "/p")
     open(d + "/p/a.txt", "w").write("one\ntwo\n" * 50)
     keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}
-    return d, dict(keep, HOME=d, XDG_STATE_HOME=d + "/state", TERM="xterm-256color", AWL_MAX_STEPS="4", AWL_DEADLINE="15", EDITOR="true", AWL_TOOL_DIR=d)
+    return d, dict(keep, HOME=d, XDG_STATE_HOME=d + "/state", TERM="xterm-256color", BAWL_MAX_STEPS="4", BAWL_DEADLINE="15", EDITOR="true", BAWL_TOOL_DIR=d)
 
 
 def bad(rc, err):
-    return rc in (134, 139, 136, -6, -11, -8, -7, -4) or b"awl: panic" in err
+    return rc in (134, 139, 136, -6, -11, -8, -7, -4) or b"bawl: panic" in err
 
 
 def run(cmd, d, env, stdin=b""):
@@ -182,7 +182,7 @@ def run(cmd, d, env, stdin=b""):
 def fuzz_reply(r, d, env, log):
     s, port = serve(r, log)
     try:
-        return run([AWL, "-p", "go"], d, dict(env, AWL_URL="http://127.0.0.1:%d" % port))
+        return run([BAWL, "-p", "go"], d, dict(env, BAWL_URL="http://127.0.0.1:%d" % port))
     finally:
         hang_up(s)
 
@@ -196,16 +196,16 @@ def fuzz_session(r, d, env, log):
     r.random() < 0.3 and r.shuffle(lines)
     text = damage(r, b"".join(json.dumps(x).encode() + b"\n" for x in lines), 8)
     log.append(text)
-    os.makedirs(d + "/state/awl/sessions")
-    f = d + "/state/awl/sessions/20261212-100000-1.jsonl"
+    os.makedirs(d + "/state/bawl/sessions")
+    f = d + "/state/bawl/sessions/20261212-100000-1.jsonl"
     open(f, "wb").write(text)
     for cmd in (["log", f], ["log"], ["log", f, "--json"], ["log", "approvals"]):
-        why = run([AWL] + cmd, d, env)
+        why = run([BAWL] + cmd, d, env)
         if why:
             return " ".join(cmd) + ": " + why
     s, port = serve(r, log)
     try:
-        return run([AWL, "-r", f, "-p", "go on"], d, dict(env, AWL_URL="http://127.0.0.1:%d" % port))
+        return run([BAWL, "-r", f, "-p", "go on"], d, dict(env, BAWL_URL="http://127.0.0.1:%d" % port))
     finally:
         hang_up(s)
 
@@ -221,7 +221,7 @@ def fuzz_keys(r, d, env, log):
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(d + "/p")
-        os.execve(AWL, [AWL] + r.choice([[], [], ["--full"]]), dict(env, AWL_URL="http://127.0.0.1:%d" % port, AWL_DEADLINE=""))
+        os.execve(BAWL, [BAWL] + r.choice([[], [], ["--full"]]), dict(env, BAWL_URL="http://127.0.0.1:%d" % port, BAWL_DEADLINE=""))
     out, rc, end = b"", None, time.time() + 6
     log.append(b"")
     try:
@@ -263,7 +263,7 @@ def fuzz_keys(r, d, env, log):
 
 
 def left(d):
-    """What still runs in this home, 3 s after awl ended."""
+    """What still runs in this home, 3 s after bawl ended."""
     end = time.time() + 3
     while True:
         found = []

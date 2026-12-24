@@ -1,44 +1,44 @@
 /// Tests of src/sandbox_argv.blood: bubblewrap's options, the sockets and the terminals. Pinned
 /// ("golden") outputs: a change to one must be explained by an intended change of behaviour.
-namespace awl.sandbox
+namespace bawl.sandbox
 
 /// A folder of a test's own outside /tmp, where a home is hidden: the working folder. "": it is
 /// under /tmp (or /run) itself, or longer than `max`.
-priv fn argv_dir(name: [u8], max: u64) -> Vec<u8> needs { awl.os.Os } {
+priv fn argv_dir(name: [u8], max: u64) -> Vec<u8> needs { bawl.os.Os } {
     let cb: [u8; 4096] = [0; 4096]
-    if awl.os.L.getcwd(mut cb) == 0 { return Vec.new() }
-    let d = awl.buf.format("{s}/.{s}-{d}", [.S(awl.os.cstr(cb)), .S(name), .U(awl.os.L.getpid().to_u64())])
+    if bawl.os.L.getcwd(mut cb) == 0 { return Vec.new() }
+    let d = bawl.buf.format("{s}/.{s}-{d}", [.S(bawl.os.cstr(cb)), .S(name), .U(bawl.os.L.getpid().to_u64())])
     if under(d, "/tmp") || under(d, "/run") || d.len() > max { return Vec.new() }
     d
 }
-priv fn argv_join(d: [u8], sub: [u8]) -> Vec<u8> { awl.bytes.concat([d, sub]) }
-priv fn argv_mkdir(p: [u8]) needs { awl.os.Os } { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(p), 448) } // 0o700
-priv fn argv_at(m: awl.docker.Mounts, p: [u8]) -> u64 { m.find(p) ?? awl.bytes.never() }
+priv fn argv_join(d: [u8], sub: [u8]) -> Vec<u8> { bawl.bytes.concat([d, sub]) }
+priv fn argv_mkdir(p: [u8]) needs { bawl.os.Os } { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 448) } // 0o700
+priv fn argv_at(m: bawl.docker.Mounts, p: [u8]) -> u64 { m.find(p) ?? bawl.bytes.never() }
 
-test "sandbox: AWL_SANDBOX=docker mounts what bubblewrap would: the project, the guarded files read-only, an empty read-only home with its caches" {
-    provide { awl.os.Os } {
+test "sandbox: BAWL_SANDBOX=docker mounts what bubblewrap would: the project, the guarded files read-only, an empty read-only home with its caches" {
+    provide { bawl.os.Os } {
         // (not under /tmp: a home there is not hidden, commands write /tmp anyway)
-        let d = argv_dir("awl-docker-test", 3000)
+        let d = argv_dir("bawl-docker-test", 3000)
         if d.len() == 0 { return }
-        defer awl.testing.remove_tree(d)
+        defer bawl.testing.remove_tree(d)
         // (with the caches host_caches_ makes, so that all of it is removed after)
-        for p in ["", "/h", "/h/.cache", "/h/.cache/zig", "/h/.cache/pre-commit", "/h/.cache/awl-sandbox", "/h/.cache/awl-sandbox/zig", "/h/.ssh", "/h/p", "/h/p/.git", "/h/p/.git/hooks"] { argv_mkdir(argv_join(d, p)) }
-        for f in ["/h/.ssh/id", "/h/p/.git/config", "/h/p/AGENTS.md"] { awl.testing.write_file(argv_join(d, f), "") }
+        for p in ["", "/h", "/h/.cache", "/h/.cache/zig", "/h/.cache/pre-commit", "/h/.cache/bawl-sandbox", "/h/.cache/bawl-sandbox/zig", "/h/.ssh", "/h/p", "/h/p/.git", "/h/p/.git/hooks"] { argv_mkdir(argv_join(d, p)) }
+        for f in ["/h/.ssh/id", "/h/p/.git/config", "/h/p/AGENTS.md"] { bawl.testing.write_file(argv_join(d, f), "") }
         let h = argv_join(d, "/h")
         let r = argv_join(d, "/h/p")
-        let a = awl.app.App.new()
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         test_home(mut a, h, r, [])
         assert a.sandbox.closed
         a.sandbox.gitdir = argv_join(r, "/.git")
         let x = Args.init()
         options(mut a, mut x, false)
-        defer if x.git_fd > 0 { awl.sys.close(x.git_fd) }
-        let m = awl.docker.Mounts.init()
-        awl.docker.translate(a, x.v, mut m, "")
+        defer if x.git_fd > 0 { bawl.sys.close(x.git_fd) }
+        let m = bawl.docker.Mounts.init()
+        bawl.docker.translate(a, x.v, mut m, "")
         assert !x.overflow && !m.overflow
         let proj = argv_at(m, r)
-        assert !m.v[proj].tmpfs && !m.v[proj].ro && awl.bytes.eql(m.v[proj].src, r)
+        assert !m.v[proj].tmpfs && !m.v[proj].ro && bawl.bytes.eql(m.v[proj].src, r)
         for g in ["/.git/config", "/AGENTS.md", "/.git/hooks"] {
             let k = argv_at(m, argv_join(r, g))
             assert m.v[k].ro && !m.v[k].tmpfs
@@ -48,12 +48,12 @@ test "sandbox: AWL_SANDBOX=docker mounts what bubblewrap would: the project, the
         assert m.find(argv_join(h, "/.ssh")).is_none() // nothing of it there to hide
         // the host's zig cache swapped for commands' own, which is a mount point too; pre-commit's read-only
         let zc = argv_at(m, argv_join(h, "/.cache/zig"))
-        assert !m.v[zc].ro && awl.bytes.ends_with(m.v[zc].src, "/.cache/awl-sandbox/zig")
-        assert m.find(argv_join(h, "/.cache/awl-sandbox/zig")).is_some()
-        assert m.find(argv_join(h, "/.cache/awl-sandbox")).is_some()
+        assert !m.v[zc].ro && bawl.bytes.ends_with(m.v[zc].src, "/.cache/bawl-sandbox/zig")
+        assert m.find(argv_join(h, "/.cache/bawl-sandbox/zig")).is_some()
+        assert m.find(argv_join(h, "/.cache/bawl-sandbox")).is_some()
         assert m.v[argv_at(m, argv_join(h, "/.cache/pre-commit"))].ro
         assert !m.v[argv_at(m, "/tmp")].tmpfs
-        for y in m.v { assert !under(y.dst, "/proc") && !under(y.dst, "/dev") && !awl.bytes.eql(y.dst, "/") }
+        for y in m.v { assert !under(y.dst, "/proc") && !under(y.dst, "/dev") && !bawl.bytes.eql(y.dst, "/") }
     }
 }
 
@@ -64,58 +64,58 @@ priv fn setting_text(key: [u8], value: [u8], cap: u64) -> Vec<u8> {
 }
 
 test "sandbox: a git setting is written so that git reads the same value" {
-    assert awl.bytes.eql(setting_text("filter.a.b.clean", "x \"y\" \\ #z", 200), "[filter \"a.b\"]\n\tclean = \"x \\\"y\\\" \\\\ #z\"\n")
-    assert awl.bytes.eql(setting_text("user.name", "A\nB", 200), "[user]\n\tname = \"A\\nB\"\n")
+    assert bawl.bytes.eql(setting_text("filter.a.b.clean", "x \"y\" \\ #z", 200), "[filter \"a.b\"]\n\tclean = \"x \\\"y\\\" \\\\ #z\"\n")
+    assert bawl.bytes.eql(setting_text("user.name", "A\nB", 200), "[user]\n\tname = \"A\\nB\"\n")
     // no '.', and one byte too few
-    assert awl.bytes.eql(setting_text("user", "x", 200), "null")
-    assert awl.bytes.eql(setting_text("a.b", "c", 14), "[a]\n\tb = \"c\"\n") && awl.bytes.eql(setting_text("a.b", "c", 12), "null")
+    assert bawl.bytes.eql(setting_text("user", "x", 200), "null")
+    assert bawl.bytes.eql(setting_text("a.b", "c", 14), "[a]\n\tb = \"c\"\n") && bawl.bytes.eql(setting_text("a.b", "c", 12), "null")
 }
 
 /// only_sockets of the folder `d`.
-priv fn only(d: [u8]) -> bool needs { awl.os.Os } {
-    let fd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return false
-    defer awl.sys.close(fd)
+priv fn only(d: [u8]) -> bool needs { bawl.os.Os } {
+    let fd = bawl.sys.open(d, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(fd)
     only_sockets(fd)
 }
 /// A socket at `p`, bound: its descriptor.
-priv fn sock_at(p: [u8]) -> i32 needs { awl.os.Os } {
-    let fd = awl.os.L.socket(awl.os.AF_UNIX, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
-    assert awl.os.L.bind_un(fd, awl.os.SockAddrUn.of(p), 110) == 0
+priv fn sock_at(p: [u8]) -> i32 needs { bawl.os.Os } {
+    let fd = bawl.os.L.socket(bawl.os.AF_UNIX, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0)
+    assert bawl.os.L.bind_un(fd, bawl.os.SockAddrUn.of(p), 110) == 0
     fd
 }
 
 test "sandbox: a folder of nothing but sockets is one to hide whole" {
-    provide { awl.os.Os } {
-        let dir = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(dir)
+    provide { bawl.os.Os } {
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
         assert !only(dir) // empty: nothing to hide
-        for f in ["/a.sock", "/b.sock"] { awl.sys.close(sock_at(argv_join(dir, f))) }
+        for f in ["/a.sock", "/b.sock"] { bawl.sys.close(sock_at(argv_join(dir, f))) }
         assert only(dir)
         argv_mkdir(argv_join(dir, "/sub"))
         assert !only(dir) // a folder in it: shown, its sockets hidden one by one
-        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(argv_join(dir, "/sub")), awl.os.AT_REMOVEDIR)
-        awl.testing.write_file(argv_join(dir, "/file"), "")
+        let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(argv_join(dir, "/sub")), bawl.os.AT_REMOVEDIR)
+        bawl.testing.write_file(argv_join(dir, "/file"), "")
         assert !only(dir) // a file in it: shown
     }
 }
 
 /// mask_listed with these settings.
-priv fn listed_args(a: awl.app.App) -> Args needs { awl.os.Os } {
+priv fn listed_args(a: bawl.app.App) -> Args needs { bawl.os.Os } {
     let x = Args.init()
     mask_listed(a, mut x)
     x
 }
 
-test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any depth, unless AWL_SANDBOX_SOCKETS keeps it" {
-    provide { awl.os.Os } {
-        let d = argv_dir("awl-sock", 80) // (a socket path fits 107 bytes)
+test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any depth, unless BAWL_SANDBOX_SOCKETS keeps it" {
+    provide { bawl.os.Os } {
+        let d = argv_dir("bawl-sock", 80) // (a socket path fits 107 bytes)
         if d.len() == 0 { return }
-        defer awl.testing.remove_tree(d)
+        defer bawl.testing.remove_tree(d)
         for s in ["", "/a", "/a/b", "/a/b/c", "/a/b/c/d"] { argv_mkdir(argv_join(d, s)) }
         let p = argv_join(d, "/a/b/c/d/s.sock")
         let fd = sock_at(p)
-        defer awl.sys.close(fd)
-        let a = awl.app.App.new()
+        defer bawl.sys.close(fd)
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         test_home(mut a, "", "/nonexistent-root", [])
         let r = real_of(p) // (masked where it really is: the working folder may be reached through a link)
@@ -134,36 +134,36 @@ test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any 
         let x = Args.init()
         x.add_all(["bwrap", "--bind", rd, rd])
         mask_terms(mut a, mut x)
-        let m = awl.docker.Mounts.init()
-        awl.docker.translate(a, x.v, mut m, "") // AWL_SANDBOX=docker gets the same mask
-        assert awl.bytes.eql(m.v[argv_at(m, r)].src, "/dev/null")
+        let m = bawl.docker.Mounts.init()
+        bawl.docker.translate(a, x.v, mut m, "") // BAWL_SANDBOX=docker gets the same mask
+        assert bawl.bytes.eql(m.v[argv_at(m, r)].src, "/dev/null")
         assert a.sandbox.term_ids.len() == 1 // (the table read back)
         assert !terms(mut a, mut x, false, -1)
-        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0) // the server started again
+        let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0) // the server started again
         let fd2 = sock_at(p)
-        defer awl.sys.close(fd2)
+        defer bawl.sys.close(fd2)
         assert terms(mut a, mut x, false, -1)
     }
 }
 
-priv fn term_text(a: awl.app.App, i: u64) -> Vec<u8> needs { awl.os.Os } { term_at(a, i) ?? std.bytes.of_str("null") }
+priv fn term_text(a: bawl.app.App, i: u64) -> Vec<u8> needs { bawl.os.Os } { term_at(a, i) ?? std.bytes.of_str("null") }
 
 test "sandbox: where the terminals' control sockets are" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        awl.sys.set_envp(mut a, ["TMUX=/tmp/a,b/s,12,0", "HERDR_SOCKET_PATH=/x/h.sock", "XDG_CONFIG_HOME=/c", "TMUX_TMPDIR=rel"])
-        assert awl.bytes.eql(term_text(a, 0), "/c/herdr")
-        assert awl.bytes.eql(term_text(a, 2), "null") // (tmux takes no relative one either)
-        assert awl.bytes.eql(term_text(a, 5), "/x/h-client.sock")
-        assert awl.bytes.eql(term_text(a, 7), "/tmp/a,b/s")
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["TMUX=/tmp/a,b/s,12,0", "HERDR_SOCKET_PATH=/x/h.sock", "XDG_CONFIG_HOME=/c", "TMUX_TMPDIR=rel"])
+        assert bawl.bytes.eql(term_text(a, 0), "/c/herdr")
+        assert bawl.bytes.eql(term_text(a, 2), "null") // (tmux takes no relative one either)
+        assert bawl.bytes.eql(term_text(a, 5), "/x/h-client.sock")
+        assert bawl.bytes.eql(term_text(a, 7), "/tmp/a,b/s")
         a.sandbox.home = std.bytes.of_str("/home/u")
-        assert awl.bytes.eql(term_text(a, 1), "/home/u/.config/herdr") && awl.bytes.eql(term_text(a, 4), "/x/h.sock") && awl.bytes.eql(term_text(a, 6), "null")
-        assert awl.bytes.eql(term_text(a, 3), awl.buf.format("/tmp/tmux-{d}", [.U(awl.os.L.getuid().to_u64())]))
-        awl.sys.set_envp(mut a, ["TMUX=/s", "TMUX_TMPDIR=/t", "HERDR_SOCKET_PATH=/x/h"])
-        assert awl.bytes.eql(term_text(a, 7), "/s") && awl.bytes.eql(term_text(a, 5), "/x/h-client.sock")
-        assert awl.bytes.eql(term_text(a, 2), awl.buf.format("/t/tmux-{d}", [.U(awl.os.L.getuid().to_u64())]))
-        awl.sys.set_envp(mut a, ["TMUX=/s,1"])
-        assert awl.bytes.eql(term_text(a, 7), "/s")
+        assert bawl.bytes.eql(term_text(a, 1), "/home/u/.config/herdr") && bawl.bytes.eql(term_text(a, 4), "/x/h.sock") && bawl.bytes.eql(term_text(a, 6), "null")
+        assert bawl.bytes.eql(term_text(a, 3), bawl.buf.format("/tmp/tmux-{d}", [.U(bawl.os.L.getuid().to_u64())]))
+        bawl.sys.set_envp(mut a, ["TMUX=/s", "TMUX_TMPDIR=/t", "HERDR_SOCKET_PATH=/x/h"])
+        assert bawl.bytes.eql(term_text(a, 7), "/s") && bawl.bytes.eql(term_text(a, 5), "/x/h-client.sock")
+        assert bawl.bytes.eql(term_text(a, 2), bawl.buf.format("/t/tmux-{d}", [.U(bawl.os.L.getuid().to_u64())]))
+        bawl.sys.set_envp(mut a, ["TMUX=/s,1"])
+        assert bawl.bytes.eql(term_text(a, 7), "/s")
     }
 }
 
@@ -175,19 +175,19 @@ priv fn shown_args(mut out: Vec<Vec<u8>>, name: [u8], x: Args, d: [u8]) {
     let i: u64 = 1
     while i < x.v.len() {
         let how = x.v[i].clone()
-        let data = awl.bytes.ends_with(how, "-data")
-        let n: u64 = if data || awl.bytes.ends_with(how, "bind") { 2 } else if awl.bytes.starts_with(how, "--unshare") || awl.bytes.eql(how, "--new-session") || awl.bytes.eql(how, "--die-with-parent") { 0 } else { 1 }
-        if n > 0 && awl.bytes.starts_with(x.v[i + n], d) {
+        let data = bawl.bytes.ends_with(how, "-data")
+        let n: u64 = if data || bawl.bytes.ends_with(how, "bind") { 2 } else if bawl.bytes.starts_with(how, "--unshare") || bawl.bytes.eql(how, "--new-session") || bawl.bytes.eql(how, "--die-with-parent") { 0 } else { 1 }
+        if n > 0 && bawl.bytes.starts_with(x.v[i + n], d) {
             let l = how
-            if data { awl.bytes.append(mut l, " N") } else if n == 2 { awl.bytes.append(mut l, at_sign(x.v[i + 1], d)) }
-            awl.bytes.append(mut l, at_sign(x.v[i + n], d))
+            if data { bawl.bytes.append(mut l, " N") } else if n == 2 { bawl.bytes.append(mut l, at_sign(x.v[i + 1], d)) }
+            bawl.bytes.append(mut l, at_sign(x.v[i + n], d))
             out.push(l)
         }
         i += n + 1
     }
 }
 priv fn at_sign(s: [u8], d: [u8]) -> Vec<u8> {
-    if awl.bytes.starts_with(s, d) { awl.bytes.concat([" @", s[d.len()..]]) } else { awl.bytes.concat([" ", s]) }
+    if bawl.bytes.starts_with(s, d) { bawl.bytes.concat([" @", s[d.len()..]]) } else { bawl.bytes.concat([" ", s]) }
 }
 
 /// The command lines of the cases, as shown_args shows them.
@@ -211,9 +211,9 @@ priv fn options_text() -> Vec<Vec<u8>> {
         "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
         "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
         "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
-        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--bind @/h/.cache/bawl-sandbox @/h/.cache/bawl-sandbox",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/bawl-sandbox/zig",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/zig",
         "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
         "--remount-ro @/h",
         "read-only",
@@ -235,9 +235,9 @@ priv fn options_text() -> Vec<Vec<u8>> {
         "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
         "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
         "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
-        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--bind @/h/.cache/bawl-sandbox @/h/.cache/bawl-sandbox",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/bawl-sandbox/zig",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/zig",
         "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
         "--remount-ro @/h",
         "--remount-ro @/h/p",
@@ -268,9 +268,9 @@ priv fn options_text() -> Vec<Vec<u8>> {
         "--ro-bind @/h/p/.git/hooks @/h/p/.git/hooks",
         "--ro-bind @/h/p/AGENTS.md @/h/p/AGENTS.md",
         "--ro-bind @/h/p/.config/mise.toml @/h/p/.config/mise.toml",
-        "--bind @/h/.cache/awl-sandbox @/h/.cache/awl-sandbox",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/awl-sandbox/zig",
-        "--bind @/h/.cache/awl-sandbox/zig @/h/.cache/zig",
+        "--bind @/h/.cache/bawl-sandbox @/h/.cache/bawl-sandbox",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/bawl-sandbox/zig",
+        "--bind @/h/.cache/bawl-sandbox/zig @/h/.cache/zig",
         "--ro-bind @/h/.cache/pre-commit @/h/.cache/pre-commit",
         "--ro-bind /dev/null @/h/p/.env",
         "--tmpfs @/h/p/sub/dir",
@@ -283,27 +283,27 @@ priv fn options_text() -> Vec<Vec<u8>> {
 }
 
 test "golden: options: the mounts of the project and the home, in order, for three settings" {
-    provide { awl.os.Os } {
-        let d = argv_dir("awl-options-test", 2000) // (skipped under /tmp)
+    provide { bawl.os.Os } {
+        let d = argv_dir("bawl-options-test", 2000) // (skipped under /tmp)
         if d.len() == 0 { return }
-        defer awl.testing.remove_tree(d)
+        defer bawl.testing.remove_tree(d)
         for p in ["", "/h", "/h/.cache", "/h/.cache/zig", "/h/.ssh", "/h/show", "/h/show/in", "/h/.tool", "/h/.tool/bin", "/rw", "/st", "/shadow", "/win", "/h/p", "/h/p/.git", "/h/p/.git/hooks", "/h/p/.git/lfs", "/h/p/.git/worktrees", "/h/p/.git/worktrees/w1", "/h/p/.config", "/h/p/sub", "/h/p/sub/dir"] { argv_mkdir(argv_join(d, p)) }
-        for f in ["/h/.ssh/id", "/view", "/h/p/AGENTS.md", "/h/p/.config/mise.toml", "/h/p/sub/secret", "/h/p/.env"] { awl.testing.write_file(argv_join(d, f), "") }
-        awl.testing.write_file(argv_join(d, "/h/p/.git/config"), "[extensions]\n\tworktreeConfig = true\n")
-        awl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/gitdir"), "/nonexistent/w/.git\n")
-        awl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/commondir"), "../..\n")
+        for f in ["/h/.ssh/id", "/view", "/h/p/AGENTS.md", "/h/p/.config/mise.toml", "/h/p/sub/secret", "/h/p/.env"] { bawl.testing.write_file(argv_join(d, f), "") }
+        bawl.testing.write_file(argv_join(d, "/h/p/.git/config"), "[extensions]\n\tworktreeConfig = true\n")
+        bawl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/gitdir"), "/nonexistent/w/.git\n")
+        bawl.testing.write_file(argv_join(d, "/h/p/.git/worktrees/w1/commondir"), "../..\n")
         let got: Vec<Vec<u8>> = []
-        let a = awl.app.App.new()
+        let a = bawl.app.App.new()
         a.sandbox.enforce = true
         a.sandbox.home = argv_join(d, "/h")
         a.sandbox.root = argv_join(d, "/h/p")
-        a.sys.envp = [awl.bytes.concat(["PATH=/bin:", d, "/h/.tool/bin"])]
+        a.sys.envp = [bawl.bytes.concat(["PATH=/bin:", d, "/h/.tool/bin"])]
         find_mounts(mut a)
         a.sys.envp = []
         a.sandbox.gitdir = argv_join(d, "/h/p/.git")
         let x = Args.init()
         options(mut a, mut x, false)
-        awl.sys.close(x.git_fd)
+        bawl.sys.close(x.git_fd)
         assert x.has("--unshare-net")
         shown_args(mut got, "plain", x, d)
 
@@ -311,13 +311,13 @@ test "golden: options: the mounts of the project and the home, in order, for thr
         a.sandbox.extra_rw = argv_join(d, "/shadow")
         x = Args.init()
         options(mut a, mut x, true)
-        awl.sys.close(x.git_fd)
+        bawl.sys.close(x.git_fd)
         assert !x.has("--unshare-net")
         shown_args(mut got, "read-only", x, d)
 
         a.sandbox.ro_root = false
         a.sandbox.extra_rw = []
-        a.sys.envp = [awl.bytes.concat(["AWL_SANDBOX_WRITE=", d, "/rw"]), awl.bytes.concat(["AWL_SANDBOX_HOME=", d, "/h/show:", d, "/h/.ssh"]), std.bytes.of_str("AWL_SANDBOX_HIDE=.env:sub/dir:sub/secret")]
+        a.sys.envp = [bawl.bytes.concat(["BAWL_SANDBOX_WRITE=", d, "/rw"]), bawl.bytes.concat(["BAWL_SANDBOX_HOME=", d, "/h/show:", d, "/h/.ssh"]), std.bytes.of_str("BAWL_SANDBOX_HIDE=.env:sub/dir:sub/secret")]
         find_mounts(mut a)
         a.sandbox.sessions = argv_join(d, "/st")
         a.session.view_path = argv_join(d, "/view")
@@ -329,11 +329,11 @@ test "golden: options: the mounts of the project and the home, in order, for thr
         a.sandbox.locks.push(argv_join(d, "/h/p/sub"))
         x = Args.init()
         options(mut a, mut x, false)
-        awl.sys.close(x.git_fd)
+        bawl.sys.close(x.git_fd)
         shown_args(mut got, "hidden, shown, locked", x, d)
 
         let want = options_text()
-        for i in 0..std.num.min(got.len(), want.len()) { assert awl.bytes.eql(got[i], want[i]) }
+        for i in 0..std.num.min(got.len(), want.len()) { assert bawl.bytes.eql(got[i], want[i]) }
         assert got.len() == want.len()
     }
 }
@@ -347,7 +347,7 @@ test "Args: 2040 arguments, 131072 bytes; what does not fit is an overflow" {
     x.add("b")
     assert x.overflow && x.v.len() == 2040 && !x.has("b")
     let y = Args.init()
-    y.tmpfs(awl.golden.rep("x", 131071))
+    y.tmpfs(bawl.golden.rep("x", 131071))
     assert !y.overflow && y.v.len() == 2
     y.tmpfs("/late") // the whole group is left out
     assert y.overflow && y.v.len() == 2
@@ -355,11 +355,11 @@ test "Args: 2040 arguments, 131072 bytes; what does not fit is an overflow" {
 
 test "Name: 48 bytes are kept; join_ns leaves out a shared network" {
     let n = Name {}
-    n.set("awl-1-ff")
-    assert awl.bytes.eql(n.s(), "awl-1-ff")
-    n.set(awl.golden.rep("n", 60))
+    n.set("bawl-1-ff")
+    assert bawl.bytes.eql(n.s(), "bawl-1-ff")
+    n.set(bawl.golden.rep("n", 60))
     assert n.s().len() == 48
-    let a = awl.app.App.new()
+    let a = bawl.app.App.new()
     assert join_ns(a) == 0x70020000
     a.sandbox.net = true
     assert join_ns(a) == 0x30020000
@@ -373,30 +373,30 @@ test "pinned: only a bind's destination counts" {
 }
 
 test "above_stdio, kind_of" {
-    provide { awl.os.Os } {
+    provide { bawl.os.Os } {
         assert above_stdio(-1).is_none()
-        let fd = awl.sys.open("/dev/null", awl.os.O_RDONLY | awl.os.O_CLOEXEC, 0)?
+        let fd = bawl.sys.open("/dev/null", bawl.os.O_RDONLY | bawl.os.O_CLOEXEC, 0)?
         assert (above_stdio(fd) ?? 0) == fd
-        awl.sys.close(fd)
-        assert kind_of("/") == awl.os.S_IFDIR && kind_of("/proc/self") == awl.os.S_IFLNK && kind_of("/dev/null") == awl.os.S_IFCHR
-        assert kind_of("") == 0 && kind_of("/nonexistent-x") == 0 && kind_of(awl.golden.rep("/", 4200)) == 0
+        bawl.sys.close(fd)
+        assert kind_of("/") == bawl.os.S_IFDIR && kind_of("/proc/self") == bawl.os.S_IFLNK && kind_of("/dev/null") == bawl.os.S_IFCHR
+        assert kind_of("") == 0 && kind_of("/nonexistent-x") == 0 && kind_of(bawl.golden.rep("/", 4200)) == 0
     }
 }
 
 test "scan_sockets: a socket alone, a folder of them whole, one that is kept" {
-    provide { awl.os.Os } {
-        let d = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(d)
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
         for s in ["/some", "/only", "/some/deep"] { argv_mkdir(argv_join(d, s)) }
-        awl.testing.write_file(argv_join(d, "/some/file"), "")
-        for s in ["/some/a", "/only/b", "/some/deep/c"] { awl.sys.close(sock_at(argv_join(d, s))) }
-        let a = awl.app.App.new()
+        bawl.testing.write_file(argv_join(d, "/some/file"), "")
+        for s in ["/some/a", "/only/b", "/some/deep/c"] { bawl.sys.close(sock_at(argv_join(d, s))) }
+        let a = bawl.app.App.new()
         let x = Args.init()
         scan_sockets(a, mut x, d, 1, false, false)
         assert !x.has(argv_join(d, "/some/deep")) && !x.has(argv_join(d, "/some/deep/c")) // below the depth
         assert x.v.len() == 7 // --ro-bind /dev/null some/a, --perms 0700 --tmpfs only
         assert x.has(argv_join(d, "/some/a")) && x.has(argv_join(d, "/only")) && x.has("0700")
-        a.sandbox.keep_sockets = awl.bytes.concat(["/x:", d, "/only/b"])
+        a.sandbox.keep_sockets = bawl.bytes.concat(["/x:", d, "/only/b"])
         let y = Args.init()
         scan_sockets(a, mut y, d, 1, false, false)
         assert y.v.len() == 3 && y.has(argv_join(d, "/some/a"))

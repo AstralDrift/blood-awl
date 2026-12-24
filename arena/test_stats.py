@@ -19,7 +19,7 @@ def near(x, y, tol=0.002):
     return abs(x - y) <= tol
 
 
-lo, hi = stats.wilson(26, 40)  # the 2026-12-12 night: awl 26/40
+lo, hi = stats.wilson(26, 40)  # the 2026-12-12 night: bawl 26/40
 check("wilson 26/40", near(lo, 0.4954) and near(hi, 0.7795))
 check("wilson 0/10 starts at 0", stats.wilson(0, 10)[0] == 0 and near(stats.wilson(0, 10)[1], 0.2775))
 check("wilson 10/10 ends at 1", stats.wilson(10, 10)[1] == 1 and near(stats.wilson(10, 10)[0], 0.7225))
@@ -38,8 +38,8 @@ check("class no request", stats.failure_class({**row, "turns": 0}) == "infra")
 check("class runaway", stats.failure_class({**row, "why": "runaway: 9000 tokens in one reply", "timed_out": True}) == "runaway")
 check("class timeout", stats.failure_class({**row, "why": "timeout", "timed_out": True}) == "timeout")
 check("class check", stats.failure_class({**row, "why": "AssertionError"}) == "check")
-check("verdict noise", "within noise" in stats.verdict(1, 3, "awl", "pi") and stats.verdict(1, 3, "awl", "pi").startswith("pi 3"))
-check("verdict ahead", "ahead" in stats.verdict(9, 1, "awl", "pi"))
+check("verdict noise", "within noise" in stats.verdict(1, 3, "bawl", "pi") and stats.verdict(1, 3, "bawl", "pi").startswith("pi 3"))
+check("verdict ahead", "ahead" in stats.verdict(9, 1, "bawl", "pi"))
 check("verdict even", stats.verdict(2, 2).startswith("even"))
 # Harness Hub's scoring: macro average over benchmarks, bootstrap intervals, paired ties
 b1 = {"tb": {"a": [1, 1, 1], "b": [0, 0, 0], "c": [1, 0, 1]}, "swe": {"x": [1, 1, 0], "y": [0, 0, 0]}}

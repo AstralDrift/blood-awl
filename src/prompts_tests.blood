@@ -1,79 +1,79 @@
-/// Tests of awl.prompts. The expected values are pinned ("golden") outputs: a change to one must be
+/// Tests of bawl.prompts. The expected values are pinned ("golden") outputs: a change to one must be
 /// explained by an intended change of behaviour.
-namespace awl.prompts
+namespace bawl.prompts
 
 test "expand fills arguments" {
-    let b = awl.buf.Buf.init(4096)
+    let b = bawl.buf.Buf.init(4096)
     expand(b"fix $1 in $2, then $ARGUMENTS\n\n", "parse lib.zig", mut b)
-    assert awl.bytes.eql(b.items(), "fix parse in lib.zig, then parse lib.zig")
+    assert bawl.bytes.eql(b.items(), "fix parse in lib.zig, then parse lib.zig")
     b.reset()
     expand("review this\n", "focus on errors", mut b)
-    assert awl.bytes.eql(b.items(), "review this\n\nfocus on errors")
+    assert bawl.bytes.eql(b.items(), "review this\n\nfocus on errors")
     b.reset()
     expand(b"cost $5\n$ARGUMENTS\n", "", mut b)
-    assert awl.bytes.eql(b.items(), "cost") // a missing word is empty; trailing space dropped
+    assert bawl.bytes.eql(b.items(), "cost") // a missing word is empty; trailing space dropped
 }
 
 test "front matter gives the description" {
     let s = split(b"---\ndescription: \"say hi\"\nx: 1\n---\nhello $ARGUMENTS\n")
-    assert awl.bytes.eql(s.description, "say hi")
-    assert awl.bytes.eql(s.body, b"hello $ARGUMENTS\n")
-    assert awl.bytes.eql(split("plain").body, "plain")
+    assert bawl.bytes.eql(s.description, "say hi")
+    assert bawl.bytes.eql(s.body, b"hello $ARGUMENTS\n")
+    assert bawl.bytes.eql(split("plain").body, "plain")
 }
 
 test "xml attribute escaping" {
-    let b = awl.buf.Buf.init(256)
+    let b = bawl.buf.Buf.init(256)
     xml(mut b, "/a\"b/<c>&d")
-    assert awl.bytes.eql(b.items(), "/a&quot;b/&lt;c&gt;&amp;d")
+    assert bawl.bytes.eql(b.items(), "/a&quot;b/&lt;c&gt;&amp;d")
 }
 
 test "a skill's body: CRLF front matter dropped, `$` left alone" {
     let raw: Vec<u8> = b"---\r\nname: x\r\n---\r\nawk '{print $1}' \"$2\" $ARGUMENTS\r\n".to_vec()
     let n = lf(mut raw)
-    let body = awl.bytes.trim(split(raw[0..n]).body, " \t\r\n")
-    assert awl.bytes.eql(body, b"awk '{print $1}' \"$2\" $ARGUMENTS")
+    let body = bawl.bytes.trim(split(raw[0..n]).body, " \t\r\n")
+    assert bawl.bytes.eql(body, b"awk '{print $1}' \"$2\" $ARGUMENTS")
 }
 
 priv fn profile(match_: str, suffix: str) -> Profile { Profile { match_: std.bytes.of_str(match_), suffix: std.bytes.of_str(suffix), tools: [] } }
 
 test "profiles: the longest match wins, case ignored; none for another model" {
     let t: Vec<Profile> = [profile("qwen", "a"), profile("Qwen4-35B", "b"), profile("", "never")]
-    let i = pick(t, "local/qwen4-35b-a3b") ?? awl.bytes.never()
-    assert awl.bytes.eql(t[i].suffix, "b")
-    i = pick(t, "qwen3.8-27b") ?? awl.bytes.never()
-    assert awl.bytes.eql(t[i].suffix, "a")
+    let i = pick(t, "local/qwen4-35b-a3b") ?? bawl.bytes.never()
+    assert bawl.bytes.eql(t[i].suffix, "b")
+    i = pick(t, "qwen3.8-27b") ?? bawl.bytes.never()
+    assert bawl.bytes.eql(t[i].suffix, "a")
     assert pick(t, "deepseek-v4.1-flash").is_none()
     assert pick(profiles(), "any-model").is_none() // the built-in table is empty
 }
 
 test "profiles: a tool's description is replaced and escaped; the rest is untouched" {
-    let j = awl.buf.Buf.init(4096)
+    let j = bawl.buf.Buf.init(4096)
     j.add("x[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"Old \\\"one\\\".\",\"parameters\":{}}},{\"type\":\"function\",\"function\":{\"name\":\"bash\",\"description\":\"Run.\",\"parameters\":{}}}]")
     assert override_tool(mut j, 1, "read", "New \"two\"\nlines.")
-    assert awl.bytes.eql(j.items(), "x[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"New \\\"two\\\"\\nlines.\",\"parameters\":{}}},{\"type\":\"function\",\"function\":{\"name\":\"bash\",\"description\":\"Run.\",\"parameters\":{}}}]")
+    assert bawl.bytes.eql(j.items(), "x[{\"type\":\"function\",\"function\":{\"name\":\"read\",\"description\":\"New \\\"two\\\"\\nlines.\",\"parameters\":{}}},{\"type\":\"function\",\"function\":{\"name\":\"bash\",\"description\":\"Run.\",\"parameters\":{}}}]")
     assert !override_tool(mut j, 1, "agent", "x")
 }
 
 
 /// `n` pieces of `frags`, back to back.
-priv fn glue(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, n: u64, frags: [[u8]]) {
+priv fn glue(mut b: bawl.buf.Buf, mut g: bawl.golden.Lcg, n: u64, frags: [[u8]]) {
     for _ in 0..n { b.add(frags[g.rnd() % frags.len()]) }
 }
 
 priv fn yn(b: bool) -> str { if b { "y" } else { "n" } }
 
 test "golden: built-in texts, front matter, placeholders, profiles and tool texts" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let w = awl.buf.Buf.init(1 << 28)
-        let b = awl.buf.Buf.init(1 << 16)
-        let o = awl.buf.Buf.init(1 << 16)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let w = bawl.buf.Buf.init(1 << 28)
+        let b = bawl.buf.Buf.init(1 << 16)
+        let o = bawl.buf.Buf.init(1 << 16)
         for n in ["review", "init", "other", "", "a.b", "a/b"] {
             b.reset()
             let got = load(a, "/nowhere", n, mut b)
             w.print("{s} {s} {s}\n[{s}]\n", [.S(n), .S(yn(got)), .S(yn(built_in(n, b.items()))), .S(b.items())])
         }
-        let g = awl.golden.Lcg { x: 23 }
+        let g = bawl.golden.Lcg { x: 23 }
         for _ in 0..12000 {
             b.reset()
             if g.rnd() % 2 == 0 { b.add("---\n") }
@@ -85,7 +85,7 @@ test "golden: built-in texts, front matter, placeholders, profiles and tool text
             w.print("[{s}] [{s}]\n", [.S(s.description), .S(s.body)])
             o.reset()
             if g.rnd() % 4 == 0 { o.add("kept \n") }
-            let ab = awl.buf.Buf.init(4096)
+            let ab = bawl.buf.Buf.init(4096)
             let k = g.rnd() % 24
             glue(mut ab, mut g, k, [b"a", b"bc", b" ", b" ", b"\t", b"\n", b"d-e", b"$1", b"\r"])
             expand(s.body, ab.items(), mut o)
@@ -98,7 +98,7 @@ test "golden: built-in texts, front matter, placeholders, profiles and tool text
             glue(mut b, mut g, n, ["q", "WEN", "wen", "4", "-", "3", "Ds", "/", "Q"])
             if pick(table, b.items()) is .Some(p) { w.print("{d}\n", [.U(p)]) } else { w.add("-\n") }
         }
-        let long = awl.golden.rep("n", 70)
+        let long = bawl.golden.rep("n", 70)
         for _ in 0..6000 {
             b.reset()
             b.add("xy")
@@ -106,58 +106,58 @@ test "golden: built-in texts, front matter, placeholders, profiles and tool text
             glue(mut b, mut g, n, ["{\"name\":\"read\",\"description\":\"Old \\\"one\\\".\",\"p\":{}}", "{\"name\":\"bash\",\"description\":\"\"}", "\"name\":\"read\",\"description\":\"open \\", "\"", "\\", ","])
             let from = g.rnd() % 3
             let which = g.rnd() % 4
-            let name: [u8] = if which == 0 { awl.bytes.b("read") } else if which == 1 { awl.bytes.b("bash") } else if which == 2 { long[0..] } else { awl.bytes.b("agent") }
+            let name: [u8] = if which == 0 { bawl.bytes.b("read") } else if which == 1 { bawl.bytes.b("bash") } else if which == 2 { long[0..] } else { bawl.bytes.b("agent") }
             let done = override_tool(mut b, from, name, b"New \"two\"\n\xff\xc3\xa9")
             w.print("{s} {s}\n", [.S(yn(done)), .S(b.items())])
         }
         assert w.len() == 1053965
-        assert awl.golden.fnv1a(w.items()) == 17345347126930736549
+        assert bawl.golden.fnv1a(w.items()) == 17345347126930736549
     }
 }
 
 /// Write `data` to `base`/`sub`, its folders made.
-priv fn put(base: [u8], sub: [u8], data: [u8]) needs { awl.os.Os } {
+priv fn put(base: [u8], sub: [u8], data: [u8]) needs { bawl.os.Os } {
     for i in 0..sub.len() {
-        if sub[i] == '/' { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, sub[0..i])), 493) }
+        if sub[i] == '/' { let _ = bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(base, sub[0..i])), 493) }
     }
-    awl.testing.write_file(awl.testing.join(base, sub), data)
+    bawl.testing.write_file(bawl.testing.join(base, sub), data)
 }
 
 priv fn kind_name(k: Kind) -> str { match k { .prompt => "prompt", .builtin => "builtin", .skill => "skill" } }
 
 test "golden: prompt files, skills and built-ins expand and list" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let base = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(base)
-        let w = awl.buf.Buf.init(1 << 20)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let base = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(base)
+        let w = bawl.buf.Buf.init(1 << 20)
         // the skills that load, one a folder
-        let wide = awl.bytes.concat([awl.golden.rep("0123456789", 15), b"012345678\xc3\xa9 and more"])
+        let wide = bawl.bytes.concat([bawl.golden.rep("0123456789", 15), b"012345678\xc3\xa9 and more"])
         put(base, "d1/tdd/SKILL.md", b"---\nname: tdd\ndescription: \"Write <the> failing test\"\n---\n\nBody $1 $ARGUMENTS\n")
         put(base, "d5/caps/SKILL.md", "---\nname: Ca\"p&s\ndescription: the caps\n---\nx\n")
-        put(base, "d6/noname/SKILL.md", awl.bytes.concat(["---\ndescription: >\n  ", wide, "\n---\nx\n"]))
+        put(base, "d6/noname/SKILL.md", bawl.bytes.concat(["---\ndescription: >\n  ", wide, "\n---\nx\n"]))
         put(base, "d7/quiet/SKILL.md", "---\nname: quiet\ndescription: user only\ndisable-model-invocation: true\n---\nq\n")
         put(base, "d9/crlf/SKILL.md", b"---\r\nname: crlf\r\ndescription: a\x1b[2J\xc2\x9bb\tc\r\n---\r\nawk '{print $1}' \"$2\"\r\nend\r\n\r\n")
         put(base, "d11/gone/SKILL.md", "---\nname: gone\ndescription: d\n---\n")
-        put(base, "d11b/big/SKILL.md", awl.bytes.concat(["---\nname: big\ndescription: d\n---\n", awl.golden.rep("b", 1 << 20)]))
+        put(base, "d11b/big/SKILL.md", bawl.bytes.concat(["---\nname: big\ndescription: d\n---\n", bawl.golden.rep("b", 1 << 20)]))
         let ds: Vec<Vec<u8>> = []
-        for d in ["d1", "d5", "d6", "d7", "d9", "d11", "d11b"] { ds.push(awl.testing.join(base, d)) }
-        let head = awl.buf.Buf.init(1 << 20)
-        assert awl.skills.add(mut a, mut head, [ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6]]) == 6
-        assert awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(base, "d11/gone/SKILL.md")), 0) == 0
+        for d in ["d1", "d5", "d6", "d7", "d9", "d11", "d11b"] { ds.push(bawl.testing.join(base, d)) }
+        let head = bawl.buf.Buf.init(1 << 20)
+        assert bawl.skills.add(mut a, mut head, [ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6]]) == 6
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(base, "d11/gone/SKILL.md")), 0) == 0
 
-        let xdg = awl.buf.format("XDG_CONFIG_HOME={s}/cfg", [.S(base)])
+        let xdg = bawl.buf.format("XDG_CONFIG_HOME={s}/cfg", [.S(base)])
         a.sys.envp = [move xdg, std.bytes.of_str("HOME=/h")]
         put(base, "proj/.agents/prompts/fix.md", b"---\ndescription: \"fix\x1b[2J it\"\n---\nfix $1 in $2\n\n")
-        put(base, "cfg/awl/prompts/review.md", "my own review")
-        for n in ["a.md", ".md", "b.txt", "x.y.md"] { put(base, awl.bytes.concat(["many/", n]), "x") }
-        put(base, awl.bytes.concat(["many/", awl.golden.rep("n", 64), ".md"]), "x")
-        put(base, awl.bytes.concat(["many/", awl.golden.rep("n", 65), ".md"]), "x")
+        put(base, "cfg/bawl/prompts/review.md", "my own review")
+        for n in ["a.md", ".md", "b.txt", "x.y.md"] { put(base, bawl.bytes.concat(["many/", n]), "x") }
+        put(base, bawl.bytes.concat(["many/", bawl.golden.rep("n", 64), ".md"]), "x")
+        put(base, bawl.bytes.concat(["many/", bawl.golden.rep("n", 65), ".md"]), "x")
         put(base, "many/dir.md/f", "x")
-        w.print("{d} {d}\n", [.U(count(awl.testing.join(base, "many"))), .U(count(awl.testing.join(base, "none")))])
-        let root = awl.testing.join(base, "proj")
-        let line = awl.buf.Buf.init(1 << 20)
-        let desc = awl.buf.Buf.init(1 << 20)
+        w.print("{d} {d}\n", [.U(count(bawl.testing.join(base, "many"))), .U(count(bawl.testing.join(base, "none")))])
+        let root = bawl.testing.join(base, "proj")
+        let line = bawl.buf.Buf.init(1 << 20)
+        let desc = bawl.buf.Buf.init(1 << 20)
         let lines: Vec<Vec<u8>> = []
         for l in [
             b"/fix parse  lib.zig x"[..], b"/fix"[..], b"/review look\tat it "[..], b"/init"[..], b"/nope x"[..], b"/skill:tdd  a $1\n"[..], b"/skill:crlf"[..],
@@ -174,42 +174,42 @@ test "golden: prompt files, skills and built-ins expand and list" {
                 let r = try expand_line(a, root, l, mut line, mut desc)
                 let what: str = match r {
                     .Ok(k) => if k is .Some(kk) { kind_name(kk) } else { "null" },
-                    .Err(e) => awl.err.name(e.e),
+                    .Err(e) => bawl.err.name(e.e),
                 }
                 w.print("{s} [{s}] [{s}]\n", [.S(what), .S(desc.items()), .S(line.items())])
             }
         }
-        let o: Vec<u8> = Vec.filled(awl.bytes.replacement_size(w.items(), base, "/T"), 0)
-        let _ = awl.bytes.replace(w.items(), base, "/T", mut o)
+        let o: Vec<u8> = Vec.filled(bawl.bytes.replacement_size(w.items(), base, "/T"), 0)
+        let _ = bawl.bytes.replace(w.items(), base, "/T", mut o)
         assert o.len() == 3147
-        assert awl.golden.fnv1a(o) == 17394940923321362577
+        assert bawl.golden.fnv1a(o) == 17394940923321362577
     }
 }
 
 test "a folder path that does not fit is no folder; a prompt name is 64 bytes at most" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
         a.skills.project_trusted = true
         let d = dirs(a, "/p")
-        assert d.len() == 2 && awl.bytes.eql(d[0], "/p/.agents/prompts") && d[1].len() == 0
-        let d2 = dirs(a, awl.golden.rep("p", 4200 - 17))
+        assert d.len() == 2 && bawl.bytes.eql(d[0], "/p/.agents/prompts") && d[1].len() == 0
+        let d2 = dirs(a, bawl.golden.rep("p", 4200 - 17))
         assert d2[0].len() == 4199
-        let d3 = dirs(a, awl.golden.rep("p", 4200 - 15))
+        let d3 = dirs(a, bawl.golden.rep("p", 4200 - 15))
         assert d3[0].len() == 0
-        assert usable(awl.golden.rep("n", 64)) && !usable(awl.golden.rep("n", 65)) && !usable("") && !usable("a.b")
+        assert usable(bawl.golden.rep("n", 64)) && !usable(bawl.golden.rep("n", 65)) && !usable("") && !usable("a.b")
     }
 }
 
 test "a hidden prompt file is not read: the built-in of its name stands" {
-    provide { awl.os.Os } {
-        let a = awl.app.App.new()
-        let base = awl.testing.tmp_dir()
-        defer awl.testing.remove_tree(base)
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let base = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(base)
         put(base, ".agents/prompts/review.md", "mine")
         a.skills.project_trusted = true
-        let b = awl.buf.Buf.init(4096)
-        assert load(a, base, "review", mut b) && awl.bytes.eql(b.items(), "mine")
-        a.sandbox.hide.push(awl.testing.join(base, ".agents"))
+        let b = bawl.buf.Buf.init(4096)
+        assert load(a, base, "review", mut b) && bawl.bytes.eql(b.items(), "mine")
+        a.sandbox.hide.push(bawl.testing.join(base, ".agents"))
         b.reset()
         assert load(a, base, "review", mut b) && built_in("review", b.items())
     }
