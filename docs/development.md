@@ -106,6 +106,14 @@ Delete what is no longer used in the same change; the history keeps it. `AGENTS.
 - A sandbox promise in [safety.md](safety.md) gets a line in `tests/claims.txt` naming the
   check that proves it.
 
+## Proofs and numbers with a range
+
+- A rule that safety hangs on, and that depends on the order of events, is a pure piece of its own (`src/gate.blood`: when a key
+  answers a question). The program runs that piece, and a test walks every situation it can be in (`src/gate_tests.blood`: 15,508)
+  and prints the shortest way to a wrong one. Mistakes planted in the rule must be found, else the proof proves nothing.
+  It covers the rule, not the code around it: `early_answers` in `tests/tui.py` checks that in a real terminal.
+- A number that must not be zero, over 100 or without an end has a type in `src/num.blood`; one that may be does not compile.
+
 ## Token estimates
 
 bawl counts new tool results before the server does, on top of the server's last count (`Tally` in `src/agent_count.blood`: a
