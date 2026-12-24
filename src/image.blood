@@ -319,7 +319,8 @@ pub fn capture(mut a: bawl.app.App, argv: bawl.sys.Args, in_fd: i32, jail: bool,
         bawl.os.L.exit_now(127)
     }
     bawl.sys.close(p.w)
-    defer bawl.sys.close(p.r)
+    let fd = p.r
+    defer { bawl.sys.close(fd) }
     let deadline = bawl.sys.now_ns() + ms * bawl.sys.ns_per_ms
     let ok = true
     let cancelled = false
@@ -331,7 +332,7 @@ pub fn capture(mut a: bawl.app.App, argv: bawl.sys.Args, in_fd: i32, jail: bool,
             break
         }
         let fds: [bawl.os.PollFd; 2] = [
-            bawl.os.PollFd.in_(p.r),
+            bawl.os.PollFd.in_(fd),
             bawl.os.PollFd.in_(if int { a.sys.sigfd } else { -1 }), // < 0: poll skips it
         ]
         let r = try bawl.sys.check32(bawl.os.L.poll(mut fds, ((deadline - now) / bawl.sys.ns_per_ms + 1).to_i32()))
@@ -350,8 +351,15 @@ pub fn capture(mut a: bawl.app.App, argv: bawl.sys.Args, in_fd: i32, jail: bool,
             cancelled = true
             break
         }
-        let n = bawl.sys.read(p.r, mut chunk) ?? 0
-        if n == 0 { break }
+        if fd != p.r { break }
+        let n = bawl.sys.read(fd, mut chunk) ?? 0
+        if n == 0 { // it may close its output and go on
+            let pidfd = bawl.os.L.pidfd_open(pid, 0)
+            if pidfd < 0 { break }
+            fd = pidfd
+            bawl.sys.close(p.r)
+            continue
+        }
         if out.len() + n > cap {
             ok = false
             break

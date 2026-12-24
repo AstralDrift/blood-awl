@@ -151,21 +151,22 @@ pub fn run(mut a: bawl.app.App, cmd: [u8], mut out: [u8], mut err: [u8], mut err
     defer bawl.sys.close(po.r)
     defer bawl.sys.close(pe.r)
     let n: u64 = 0
+    let pidfd = bawl.os.L.pidfd_open(pid, 0)
+    defer { if pidfd >= 0 { bawl.sys.close(pidfd) } }
     let fd0 = po.r // -1 once at end of file (poll skips it)
     let fd1 = pe.r
+    let fd2 = pidfd // it may close its output and go on
     let ok = true
     let junk: [u8; 512] = [0; 512]
     let t0 = bawl.sys.now_ns()
-    while fd0 >= 0 || fd1 >= 0 {
+    while fd0 >= 0 || fd1 >= 0 || fd2 >= 0 {
         let left: i64 = 60000 - ((bawl.sys.now_ns() - t0) / bawl.sys.ns_per_ms).to_i64()
         if left <= 0 {
             ok = false
             break
         }
-        let sigfd = a.sys.sigfd
-        let p: [bawl.os.PollFd; 3] = [bawl.os.PollFd.in_(fd0), bawl.os.PollFd.in_(fd1), bawl.os.PollFd.in_(sigfd)]
-        let np: u64 = if sigfd >= 0 { 3 } else { 2 }
-        let got = try bawl.sys.check32(bawl.os.L.poll(mut p[0..np], left.to_i32()))
+        let p: [bawl.os.PollFd; 4] = [bawl.os.PollFd.in_(fd0), bawl.os.PollFd.in_(fd1), bawl.os.PollFd.in_(fd2), bawl.os.PollFd.in_(a.sys.sigfd)]
+        let got = try bawl.sys.check32(bawl.os.L.poll(mut p, left.to_i32()))
         let rc: i32 = 0
         match got {
             .Ok(v) => { rc = v },
@@ -176,11 +177,12 @@ pub fn run(mut a: bawl.app.App, cmd: [u8], mut out: [u8], mut err: [u8], mut err
             },
         }
         if rc == 0 { continue }
-        if sigfd >= 0 && p[2].revents != 0 {
+        if p[3].revents != 0 {
             bawl.sys.drain_signals(mut a)
             ok = false
             break
         }
+        if p[2].revents != 0 { fd2 = -1 }
         if fd0 >= 0 && p[0].revents != 0 {
             let room = n < out.len()
             let k = if room { bawl.sys.read(fd0, mut out[n..]) ?? 0 } else { bawl.sys.read(fd0, mut junk) ?? 0 }
@@ -192,7 +194,10 @@ pub fn run(mut a: bawl.app.App, cmd: [u8], mut out: [u8], mut err: [u8], mut err
             if k == 0 { fd1 = -1 } else if room { err_n += k }
         }
     }
-    if !ok { let _ = bawl.os.L.kill(-pid, bawl.os.SIGKILL) }
+    if !ok {
+        let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL) // it may not have called setsid yet
+        let _ = bawl.os.L.kill(-pid, bawl.os.SIGKILL)
+    }
     let status: i32 = 0
     let _ = bawl.os.L.wait4(pid, mut status, 0, 0)
     if !ok || status != 0 { return .None }

@@ -303,3 +303,23 @@ test "golden: the text functions and the held images, on made-up input" {
     assert o.len() == 466197
     assert bawl.golden.fnv1a(o.items()) == 7889224473751798517
 }
+
+test "capture: a tool that closes its output and goes on ends at the time limit" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let out = bawl.buf.Buf.init(4096)
+        let before = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        bawl.sys.close(before.r)
+        bawl.sys.close(before.w)
+        let t0 = bawl.sys.now_ns()
+        assert !capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "echo x; exec >&-; sleep 3"]), -1, false, false, mut out, 100, 200)?
+        assert bawl.sys.now_ns() - t0 < 2 * bawl.sys.ns_per_s
+        out.reset()
+        assert capture(mut a, bawl.sys.Args.of(["/bin/sh", "-c", "echo y; exec >&-; sleep 0.1"]), -1, false, false, mut out, 100, 5000)?
+        assert bawl.bytes.eql(out.items(), "y\n")
+        let after = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        assert after.r == before.r && after.w == before.w // nothing stayed open
+        bawl.sys.close(after.r)
+        bawl.sys.close(after.w)
+    }
+}

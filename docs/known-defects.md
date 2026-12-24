@@ -19,8 +19,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | ui `rowEnd` `askWords` | A question in a window of about 3 columns with a wide character in its text never ends. | run |
 | ui | A window of one row prints `ESC[18446744073709551615A`. | run |
 | ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
-| image | A clipboard tool that closes its output and keeps running blocks bawl past the time limit; Ctrl-C is not watched meanwhile. | read |
-| auth | Ctrl-C before the key command has called `setsid` finds no group to kill; bawl waits for the command. | read |
 | undo | With the 512 MB undo log full, a record can be cut short; later reads run past the end. | read |
 | agent | `elide` divides by zero on an empty conversation. No caller found that does it. | run |
 

@@ -48,6 +48,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - A sandbox that had to start twice, because a guarded file was replaced meanwhile, leaves no process behind.
 - A host name's address is taken only from the name server that was asked, for the name that was asked; an alias (CNAME) is
   followed by its name.
+- Ctrl-C and the time limits also end a key command that has only just started, and a key command, clipboard or PDF tool
+  that closed its output and goes on.
 
 ## v0.6.0 (2026-12-23)
 

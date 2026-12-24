@@ -318,3 +318,24 @@ test "what a key command writes to stderr is shown without the key in use or any
         }
     }
 }
+
+test "run: Ctrl-C ends a command that has only just started, and one that closed its output and goes on" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        bawl.sys.setup_signals(mut a)
+        let me = bawl.os.L.getpid()
+        let out: [u8; 64] = [0; 64]
+        let err: [u8; 64] = [0; 64]
+        let en: u64 = 0
+        for i in 0..51 {
+            let t0 = bawl.sys.now_ns()
+            if i < 50 { let _ = bawl.os.L.kill(me, bawl.os.SIGINT) }
+            let cmd = if i < 50 { b"sleep 3".to_vec() } else { bawl.buf.format("exec >&- 2>&-; sleep 0.2; kill -INT {d}; sleep 3", [.I(me.to_i64())]) }
+            assert run(mut a, cmd, mut out, mut err, mut en).is_none()
+            assert bawl.sys.now_ns() - t0 < 2 * bawl.sys.ns_per_s
+        }
+        bawl.sys.close(a.sys.sigfd)
+        bawl.sys.unblock_all()
+    }
+}
