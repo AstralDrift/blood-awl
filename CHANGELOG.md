@@ -52,6 +52,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   that closed its output and goes on.
 - A command or subagent that cannot start, as too many processes run, leaves no open file and no empty session behind.
 - A certificate bundle that holds only expired roots is reported as "no CA bundle found".
+- The size limit on what an MCP server returns covers its error messages and the addresses it names too, and a server that
+  has only just started is asked to end (SIGTERM) before it is killed.
 
 ## v0.6.0 (2026-12-23)
 

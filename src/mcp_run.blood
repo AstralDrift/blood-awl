@@ -424,7 +424,9 @@ pub fn call(mut a: bawl.app.App, i: u64, args0: [u8], mut out: bawl.buf.Buf) -> 
     }
     let m = r?
     if m.has_err {
-        out.print("MCP error from {s}: {s}", [.S(a.mcp.servers[si].name), .S(m.err)])
+        out.print("MCP error from {s}: ", [.S(a.mcp.servers[si].name)])
+        let cut = capped(a.redact.on, mut out, m.err, result_cap)
+        left_out(mut out, cut)
         return false
     }
     render(mut a, name, if m.has_result { m.result[0..] } else { bawl.bytes.b("{}") }, mut out)
@@ -454,8 +456,14 @@ pub fn render(mut a: bawl.app.App, name: [u8], result: [u8], mut out: bawl.buf.B
     let opened = bawl.js.J.open(content, true)
     if opened.is_none() { content = bawl.bytes.b("[]") }
     let l = opened ?? bawl.js.J.open(content, true) ?? bawl.bytes.never()
+    let most = base + result_cap + 4096 // with names and addresses
     while l.item(content) is .Some(sp) {
         let c = content[sp.a..sp.b]
+        parts += 1
+        if out.len() >= most {
+            cut += c.len()
+            continue
+        }
         if out.len() > base { out.byte('\n') }
         let ty = str_(get(c, "type") ?? bawl.bytes.b("")) ?? []
         let text: Vec<u8> = []
@@ -466,13 +474,12 @@ pub fn render(mut a: bawl.app.App, name: [u8], result: [u8], mut out: bawl.buf.B
         } else if bawl.bytes.eql(ty, "resource") {
             let res = get(c, "resource") ?? bawl.bytes.b("")
             text = str_(get(res, "text") ?? bawl.bytes.b("")) ?? []
-            if text.len() == 0 { out.print("[resource {s}]", [.S(str_(get(res, "uri") ?? bawl.bytes.b("")) ?? std.bytes.of_str("?"))]) }
+            if text.len() == 0 { cut += address(on, mut out, "resource", res, most) }
         } else if bawl.bytes.eql(ty, "resource_link") {
-            out.print("[link {s}]", [.S(str_(get(c, "uri") ?? bawl.bytes.b("")) ?? std.bytes.of_str("?"))])
+            cut += address(on, mut out, "link", c, most)
         } else { out.print("[{s} content, not shown]", [.S(bawl.text.cut(ty, 40))]) }
         let room = (base + result_cap).saturating_sub(out.len())
         cut += capped(on, mut out, text, room)
-        parts += 1
     }
     if parts == 0 {
         if structured is .Some(sc) {
@@ -480,9 +487,20 @@ pub fn render(mut a: bawl.app.App, name: [u8], result: [u8], mut out: bawl.buf.B
             cut += capped(on, mut out, result[sc.a..sc.b], room)
         }
     }
-    if cut > 0 { out.print("\n[… {d} bytes of the result left out …]", [.U(cut)]) }
+    left_out(mut out, cut)
     if out.len() == base { out.add(if is_error { "the tool reported an error, with no text" } else { "(no output)" }) }
     !is_error
+}
+
+priv fn address(on: bool, mut out: bawl.buf.Buf, what: [u8], part: [u8], most: u64) -> u64 {
+    out.print("[{s} ", [.S(what)])
+    let cut = capped(on, mut out, str_(get(part, "uri") ?? bawl.bytes.b("")) ?? std.bytes.of_str("?"), most.saturating_sub(out.len()))
+    out.byte(']')
+    cut
+}
+
+priv fn left_out(mut out: bawl.buf.Buf, cut: u64) {
+    if cut > 0 { out.print("\n[… {d} bytes of the result left out …]", [.U(cut)]) }
 }
 
 /// As much of `s` as fits in `room`; a key cut in two goes with the cut (bawl.redact.edge(on, ..)).
@@ -543,6 +561,10 @@ priv fn image(mut a: bawl.app.App, name: [u8], data: [u8], mut out: bawl.buf.Buf
     out.add("[image attached below]")
 }
 
+priv fn terminate(pid: i32) needs { bawl.os.Os } {
+    if bawl.os.L.kill(0 - pid, bawl.os.SIGTERM) != 0 { let _ = bawl.os.L.kill(pid, bawl.os.SIGTERM) } // no group: it has only just started
+}
+
 /// Stop `s`: its stdin and stdout closed, its process group sent SIGTERM, SIGKILL after a
 /// second. Its exit status. Called `stop_one(mut a.mcp.servers[si])`.
 priv fn stop_one(mut s: Server) -> Option<u32> needs { bawl.os.Os } {
@@ -555,7 +577,7 @@ priv fn stop_one(mut s: Server) -> Option<u32> needs { bawl.os.Os } {
         bawl.sys.close(s.from)
         s.from = -1
     }
-    let _ = bawl.os.L.kill(0 - s.pid, bawl.os.SIGTERM)
+    terminate(s.pid)
     let st: i32 = 0
     let end = bawl.sys.now_ns() + 1000 * bawl.sys.ns_per_ms
     let done = false
@@ -580,7 +602,7 @@ pub fn stop(mut a: bawl.app.App) needs { bawl.os.Os } {
         if s.pid != 0 {
             bawl.sys.close(s.to)
             s.to = -1
-            let _ = bawl.os.L.kill(0 - s.pid, bawl.os.SIGTERM)
+            terminate(s.pid)
         }
     }
     for i in 0..a.mcp.servers.len() { let _ = stop_one(mut a.mcp.servers[i]) }

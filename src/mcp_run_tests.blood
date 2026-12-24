@@ -232,3 +232,56 @@ test "unbase64: what is decoded, and a bad byte refused" {
     }
     assert unbase64(mut b, "!!").is_none() && unbase64(mut b, "Zm9v\nYmFy") == .Some(6)
 }
+
+test "render: names and addresses count toward the size cap, an error message has it too" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let o = bawl.buf.Buf.init(1 << 20)
+        let uri = bawl.golden.rep("u ", result_cap)
+        let contents: [Vec<u8>; 4] = [
+            bawl.bytes.concat(["{\"type\":\"resource_link\",\"uri\":\"", uri, "\"}"]),
+            bawl.bytes.concat(["{\"type\":\"resource\",\"resource\":{\"uri\":\"", uri, "\"}}"]),
+            bawl.bytes.concat(["{\"type\":\"audio\"}", bawl.golden.rep(",{\"type\":\"audio\"}", 5000)]),
+            bawl.bytes.concat(["{}", bawl.golden.rep(",{}", 2 * result_cap)]),
+        ]
+        for c in contents {
+            o.reset()
+            assert render(mut a, "s__t", bawl.bytes.concat(["{\"content\":[", c, "]}"]), mut o)
+            assert o.len() > result_cap && o.len() < result_cap + 5000
+            assert bawl.bytes.ends_with(o.items(), " bytes of the result left out …]")
+        }
+        o.reset()
+        assert render(mut a, "s__t", bawl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", bawl.golden.rep("z ", result_cap), "\"},{\"type\":\"resource_link\",\"uri\":\"https://x\"}]}"]), mut o)
+        assert has(o.items(), "\n[link https://x]\n[…")
+        o.reset() // a list closed by the wrong bracket ends there
+        assert render(mut a, "s__t", "{\"content\":[{\"type\":\"text\",\"text\":\"one\"}}", mut o)
+        // an error message
+        let to = bawl.sys.pipe(bawl.os.O_CLOEXEC | bawl.os.O_NONBLOCK)?
+        let f = bawl.os.L.memfd_create(bawl.sys.zs("answer"), bawl.os.MFD_CLOEXEC)
+        bawl.sys.write_all(f, bawl.bytes.concat(["{\"id\":1,\"error\":{\"message\":\"", bawl.golden.rep("e ", result_cap), "\"}}\n"]))?
+        let _ = bawl.os.L.lseek(f, 0, bawl.os.SEEK_SET)
+        let si = fake(mut a, "s", to.w, f, .ready)
+        a.mcp.tools.push(Tool { server: si, name: b"s__t".to_vec(), orig: b"t".to_vec(), desc: [], schema: b"{}".to_vec() })
+        o.reset()
+        assert !call(mut a, 0, "{}", mut o)?
+        for fd in [to.r, to.w, f] { bawl.sys.close(fd) }
+        assert bawl.bytes.starts_with(o.items(), "MCP error from s: e e ") && o.len() < result_cap + 200
+        assert bawl.bytes.ends_with(o.items(), " bytes of the result left out …]")
+    }
+}
+
+test "stop: a server that has only just been started gets SIGTERM" {
+    provide { bawl.os.Os } {
+        no_sigpipe()
+        let st = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(st)
+        let a = app_at(st)
+        let si = fake(mut a, "just", -1, -1, .off)
+        a.mcp.servers[si].path = b"/usr/bin/sleep".to_vec()
+        a.mcp.servers[si].argv = bawl.sys.Args.of(["sleep", "5"])
+        for _ in 0..50 {
+            assert spawn(mut a, si)
+            assert stop_one(mut a.mcp.servers[si]) == .Some(128 + 15)
+        }
+    }
+}

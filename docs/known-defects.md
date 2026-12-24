@@ -9,7 +9,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | Where | What happens | How sure |
 |---|---|---|
 | undo | /undo puts a file that a command deleted back as 0644 or 0755: a deleted 0600 file becomes readable by others. | read |
-| mcp | The 48 KB limit on a tool server's result covers its text only: an error message, a resource's or a link's address reaches the model at any length. | read |
 
 ## Crashes, hangs and memory errors
 
@@ -62,4 +61,3 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tools | With the sandbox off, a write through a link that leads nowhere says it worked, and makes the file `/nonexistent`. | run |
 | tools | Folders are made before the guarded check: a refused nested GEMINI.md leaves its new folder behind. | run |
 | tools | `read` with limit 0 prints `[lines 1-0 of 5; use offset=1 to continue]`. | run |
-| mcp | A server stopped before its child has called `setsid` gets no SIGTERM, only the SIGKILL a second later. | read |
