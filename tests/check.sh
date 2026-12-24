@@ -12,6 +12,9 @@ echo "    size $size B (reported, not checked)"
 
 file "$B" | grep -q 'statically linked' || fail "not static"
 ok "static"
+# Blood issue #2374: on Arch a build for musl can take the system's glibc and call it a success
+! grep -aq 'GNU C Library' "$B" || fail "linked with glibc, not musl"
+ok "musl"
 
 # awl ends on a fault with one line and exit 134, no stack trace: unwind tables would be dead bytes.
 if command -v readelf >/dev/null; then

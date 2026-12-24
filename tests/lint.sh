@@ -37,6 +37,11 @@ if blood $db check; then ok "blood check"; else fail "blood check"; fi
 if out=$(blood $db lint 2>&1 || true) && ! echo "$out" | grep -E 'warning lint\[|^error|rejected'; then ok "blood lint: no warning"
 else fail "blood lint has warnings"; fi
 
+# What Blood compiles and then runs wrong (its open issues): not here.
+# shellcheck disable=SC2046 # one path per word
+if python3 tests/bloodbugs.py $(find src -name '*.blood' ! -name buildinfo.blood); then ok "none of the forms Blood is known to compile wrong"
+else fail "a form Blood is known to compile wrong (tests/bloodbugs.py)"; fi
+
 # awl was written in Zig before (up to commit b41f3d0). Nothing here is explained by code nobody can open:
 # agents copy such comments. A user's Zig project and arena/tasks are another matter.
 z=0

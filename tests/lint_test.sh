@@ -76,6 +76,9 @@ fires "a type error" "blood check"
 printf 'test "nothing" {\n    let x: u64 = 1\n    let _ = x\n}\n' >>src/jint_tests.blood
 fires "a unit test without an expectation" "blood lint has warnings"
 
+echo 'priv fn planted(mut x: u64) { x += grown(mut x) }' >>src/jint.blood
+fires "a form Blood compiles wrong" "a form Blood is known to compile wrong"
+
 echo 'const x = 1;' >src/old.zig
 git add src/old.zig
 fires "a Zig source" "Zig sources are back"
