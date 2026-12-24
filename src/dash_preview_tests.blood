@@ -1,0 +1,132 @@
+/// Tests of awl.dash, unit 3 (src/dash_preview.blood). The whole view and the kid rows against the
+/// Zig code: src/dash_diff_tests.blood.
+namespace awl.dash
+
+test "kidRows: slow, stuck and failed look different; what does not fit is counted" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        for name in ["read the scheduler", "list the tests", "check the docs", "one more"] {
+            let k = Kid.init()
+            k.here = true
+            k.up = true
+            k.title = std.bytes.of_str(name)
+            k.info = awl.agents.Info { alive: true, kind: .sub, state: .running, step: 3, at: awl.sys.wall_sec(), secs: 41, doing: b"bash make test".to_vec(), ask: [] }
+            a.dash.kids.push(move k)
+        }
+        a.dash.kids[1].info.at -= 75
+        a.dash.kids[2].final = awl.agents.Final { state: .failed, why: b"boom".to_vec() }
+        let b = awl.buf.Buf.init(1 << 16)
+        assert kid_rows(a, mut b, 80, 4, "\n") == 4
+        assert awl.zig.eql(b.items(), awl.zig.concat([" ◆ read the scheduler  step 3 · bash make test · 41s\n",
+            " ◆ list the tests      step 3 · bash make test · 1m 56s · quiet 1m 15s\n",
+            " ◆ one more            step 3 · bash make test · 41s\n",
+            " ✗ check the docs      failed: boom\n"]))
+        b.reset() // narrow: the action is cut, the times stay
+        let _ = kid_rows(a, mut b, 55, 4, "\n")
+        assert awl.zig.index_of(b.items(), " ◆ list the tests      step 3 … · 1m 56s · quiet 1m 15s\n") != .None
+        b.reset()
+        assert kid_rows(a, mut b, 80, 2, "\n") == 2
+        assert awl.zig.ends_with(b.items(), "\n   … 3 more · ←\n")
+        b.reset() // a window too short for a row and the count of the rest: the timer line has the number
+        assert kid_rows(a, mut b, 80, 1, "\n") == 0
+    }
+}
+
+test "wrap: code keeps its indentation and its marks" {
+    let b = awl.buf.Buf.init(1 << 16)
+    wrap(mut b, 'a', "## Fix **it**\n```c\n#include <a.h>\n    x = `y` ** 2;\n\tz\n```\n- a\n  - b\n#206", 40, "", "")
+    assert awl.zig.eql(b.items(), "aFix it\nac\na#include <a.h>\na    x = `y` ** 2;\na        z\na\na- a\na  - b\na#206\n")
+}
+
+test "the preview of a session written with a key in it withholds the key" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.redact.on = true
+        let root = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(root)
+        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", root])]
+        awl.session.set_meta(mut a, "m", "/w")
+        let meta = a.session.start_meta.clone()
+        awl.session.create(mut a, meta)
+        awl.session.append(mut a, awl.zig.concat(["{\"role\":\"user\",\"content\":\"why does ", a_key(), " fail\"}\n"]))
+        let r = awl.agents.Row.init()
+        r.name = awl.zig.basename(a.session.path).to_vec()
+        load_preview(mut a, r)
+        assert awl.zig.eql(a.dash.pv.items(), b"uwhy does [REDACTED] fail\x00")
+        let es: [awl.session.Entry; 1] = [awl.session.Entry {}; 1] // what /resume lists
+        assert awl.session.list(a, "/w", mut es) == 1
+        assert awl.zig.eql(es[0].prompt(), "why does [REDACTED] fail")
+        // a name that the title's end cuts inside the key
+        let ob: [u8; 160] = [0; 160]
+        let sb: [u8; 512] = [0; 512]
+        assert awl.agents.put_sidecar(a.session.path, ".title", awl.zig.concat([awl.zigref.rep("a", 140), " ", a_key()]))
+        let t = awl.agents.title_of(true, a.session.path, mut ob, mut sb)
+        assert awl.zig.eql(ob[t.a..t.b], awl.zig.concat([awl.zigref.rep("a", 140), " [REDACTED]"]))
+        awl.session.close(mut a)
+    }
+}
+
+test "wrap breaks at spaces and keeps prefixes" {
+    let b = awl.buf.Buf.init(4096)
+    wrap(mut b, 'a', "one two three four five", 12, "", "")
+    assert awl.zig.eql(b.items(), "aone two\nathree four\nafive\n")
+    b.reset()
+    wrap(mut b, 'u', "fix the failing test", 12, "› ", "  ")
+    assert awl.zig.eql(b.items(), "u› fix the\nu  failing\nu  test\n")
+}
+
+test "strip_md and cut_lines as dash.zig has them" { // the expected texts are the Zig functions' own
+    let o = awl.buf.Buf.init(4096)
+    for s in ["## a **b** `c`", "#206", "###", "#", "# ", "a*b***c", "**", "`", "  ## x", "#\t a"] { o.print("[{s}]", [.S(strip_md(s))]) }
+    assert awl.zig.eql(o.items(), "[a b c][#206][###][#][][a*b*c][][][  ## x][#\t a]")
+    assert strip_md(awl.zigref.rep("x", 9000)).len() == strip_md_max
+    o.reset()
+    for n in 0..4u64 { o.print("[{s}]", [.S(cut_lines("a\nb\nc", n))]) }
+    assert awl.zig.eql(o.items(), "[a\nb\nc][a][a\nb][a\nb\nc]")
+}
+
+test "a session that names no folder shows its calls' paths as they are" { // Zig writes past its buffer there
+    let a = awl.app.App.new()
+    let l = "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"/w/a.c\\\"}\"}}]}"
+    preview_line(mut a, l, "")
+    preview_line(mut a, l, "")
+    preview_line(mut a, l, "/w")
+    assert awl.zig.eql(a.dash.pv.items(), b"tread /w/a.c  \xc3\x972\x00tread a.c\x00") && a.dash.last_tool_n == 1
+}
+
+test "the kids of a turn: ours by its process, at most 32, gone when they are seen no more" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let a = awl.app.App.new()
+        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", d])]
+        a.session.start_cwd = b"/w".to_vec()
+        let p = awl.testing.join(d, "k.jsonl")
+        awl.testing.write_file(p, "{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"/w\"}\n{\"role\":\"user\",\"content\":\"look\"}\n")
+        let pid = awl.os.L.fork()
+        if pid == 0 { awl.os.L.exit_now(0) }
+        let si = awl.os.SigInfo.zero()
+        assert awl.os.L.waitid(awl.os.P_PID, pid.to_u32(), mut si, awl.os.WEXITED | awl.os.WNOWAIT) == 0
+        assert ran(pid) && !ran(awl.os.L.getpid())
+        let s = awl.tools.Sub.init()
+        s.pid = awl.os.L.getpid() // it runs, and has not written its status yet
+        s.file = p.clone()
+        a.tools.subs = [s.clone()]
+        poll_kids(mut a, false)
+        assert a.dash.kids.len() == 1 && a.dash.kids[0].here && !a.dash.kids[0].up && a.dash.kids[0].seen && a.ui.subs == 1 && a.ui.bgs == 0
+        assert awl.zig.eql(a.dash.kids[0].path(), p)
+        let b = awl.buf.Buf.init(4096)
+        assert kid_rows(a, mut b, 40, 1, "\n") == 1 && awl.zig.eql(b.items(), " ◆ look  starting\n")
+        a.tools.subs[0].pid = pid // it has ended without an end record
+        poll_kids(mut a, false)
+        assert a.dash.kids.len() == 1 && !a.dash.kids[0].runs() && a.dash.kids[0].state() == .failed && a.ui.subs == 0
+        a.tools.subs = Vec.new()
+        poll_kids(mut a, false)
+        assert a.dash.kids.len() == 0
+        for i in 0..max_kids { assert kid_at(mut a, awl.buf.format("/x/{d}", [.U(i)])) == .Some(i) }
+        assert kid_at(mut a, "/x/more") == .None && kid_at(mut a, "/x/3") == .Some(3)
+        clear_kids(mut a)
+        assert a.dash.kids.len() == 0 && kid_at(mut a, awl.zigref.rep("x", 513)) == .None
+        let _ = awl.sys.wait_pid(pid)
+    }
+}

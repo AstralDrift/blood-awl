@@ -1,0 +1,173 @@
+/// Tests of awl.tui, unit 4 (src/tui_pick.blood): the Zig ones in the Zig order, then what neither they
+/// nor src/tui_editor_diff_tests.blood reach (that file compares pick, the model and session pickers,
+/// dash_key, poll_agents, near_command, score, help_text, plain and keylog with the Zig code).
+namespace awl.tui
+
+// zig: tui.zig:2202
+test "picker ranking" {
+    assert score("src/tui.zig", "TUI") == 4
+    assert score("src/my_tui.zig", "tui") == 3
+    assert score("tui/main.zig", "tui") == 2
+    assert score("tests/unit/i.py", "tui") == 1
+    assert score("README.md", "tui") == 0
+    assert score("anything", "") == 4
+}
+
+// zig: tui.zig:2271
+test "nearCommand: a typo finds its command, other words find none" {
+    assert awl.zig.eql(near_command("/hlep") ?? "", "/help")
+    assert awl.zig.eql(near_command("/contxt") ?? "", "/context")
+    assert awl.zig.eql(near_command("/res") ?? "", "/resume")
+    assert awl.zig.eql(near_command("/models") ?? "", "/model")
+    assert near_command("/frobnicate") == .None
+    assert near_command("/x") == .None
+    assert near_command("/bar") == .None
+}
+
+// zig: tui.zig:2421
+test "/help: every command described, nothing wider than the terminal" {
+    for i in 0..commands.len() { assert cmd_desc(i).len() > 0 && awl.zig.b(cmd_name(i))[0] == '/' }
+    let a = awl.app.App.new()
+    let widths: [u64; 5] = [60, 80, 99, 100, 160]
+    for w in widths {
+        let b = awl.buf.Buf.init(64 << 10)
+        help_text(a, mut b, w, "/review\treview the uncommitted changes (reads only)\n/init\twrite an AGENTS.md for this project\n", "~/.local/state/awl/sessions/20261212-055535-64096.jsonl")
+        let s = b.items()
+        let it = awl.zig.split_scalar('\n')
+        let rows: u64 = 0
+        while it.next(s) is .Some(r) {
+            let l = s[r.a..r.b]
+            assert cols_of(l) < w || awl.zig.starts_with(l, "session ")
+            rows += 1
+        }
+        for i in 0..commands.len() { assert awl.zig.index_of(s, cmd_desc(i)) != .None || w < 80 } // under 80 a description may wrap
+        for k in help_keys { assert awl.zig.index_of(s, k[0]) != .None }
+        for k in help_marks { assert awl.zig.index_of(s, k[0]) != .None }
+        assert awl.zig.index_of(s, "  /init           write an AGENTS.md") != .None
+        let help_row = s[awl.zig.index_of(s, "  /help ") ?? awl.zig.never()..]
+        let two_up = awl.zig.index_of(help_row[0..awl.zig.index_of_scalar(help_row, '\n') ?? help_row.len()], "this list   ") != .None
+        assert two_up == (w >= 100) // a second column of commands from 100 columns
+        if w == 80 { assert awl.zig.index_of(s, "  /resume [N]     open a saved conversation\n") != .None }
+        if w >= 80 { assert rows - help_marks.len() - 2 <= (if w >= 100 { 39u64 } else { 54u64 }) } // 80 columns: one row per command; 39 and 54 with /agy, /quota, /advisor, /mcp and /view
+    }
+}
+
+test "a list of more items than a picker shows: the first max_items, by tier, short paths first" {
+    let l: Vec<Vec<u8>> = []
+    for i in 0..5000u64 { l.push(awl.buf.format("dir{d}/a{s}", [.U(i), .S(if i % 2 == 0 { "" } else { "b" })])) }
+    let o = PickOpts.init()
+    let all = pick_filter(l, "", o)
+    assert all.len() == max_items && all[0] == 0 && all[4095] == 4095
+    o.paths = true
+    let s = pick_filter(l, "ab", o)
+    assert s.len() == 2048 && s[0] == 1 && s[1] == 3 && s[4] == 9 && s[5] == 11
+    o.match_ = [std.bytes.of_str("x"), std.bytes.of_str("ab")]
+    let two: Vec<Vec<u8>> = [std.bytes.of_str("ab"), std.bytes.of_str("no")]
+    let m = pick_filter(two, "ab", o)
+    assert m.len() == 1 && m[0] == 1
+}
+
+test "pick without an editor or without items gives nothing; poll_kids keeps its second" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let l: Vec<Vec<u8>> = [std.bytes.of_str("x")]
+        assert pick(mut a, "t", l, "", PickOpts.init()) == .None
+        a.tui.have_editor = true
+        let none: Vec<Vec<u8>> = []
+        assert pick(mut a, "t", none, "", PickOpts.init()) == .None && !a.tui.modal
+        a.tui.have_editor = false
+        assert dash_key(mut a, 0) == .eof
+        poll_kids(mut a)
+        let at = a.tui.kids_at
+        assert at > 0
+        poll_kids(mut a)
+        assert a.tui.kids_at == at
+    }
+}
+
+/// fd 0 becomes the reading end of a pipe; the writing end is returned. For a child only.
+priv fn stdin_pipe() -> i32 needs { awl.os.Os } {
+    let p = awl.os.Pipe.none()
+    let _ = awl.os.L.pipe2(mut p, awl.os.O_CLOEXEC)
+    let _ = awl.os.L.dup2(p.r, 0)
+    awl.sys.close(p.r)
+    p.w
+}
+
+/// `f` in a child of its own, so that fd 0 and 1 are too; its exit code.
+priv fn in_child(f: (mut awl.app.App) -> bool) -> i32 needs { awl.os.Os } {
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let null_ = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/null"), awl.os.O_WRONLY, 0)
+        let _ = awl.os.L.dup2(null_, 1)
+        let a = awl.app.App.new()
+        a.tui.have_editor = true
+        let ok = f(mut a)
+        awl.os.L.exit_now(if ok { 0 } else { 1 })
+    }
+    awl.sys.wait_pid(pid)
+}
+
+priv fn t_dash_wait(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let w = stdin_pipe()
+    let t0 = awl.sys.now_ns()
+    if dash_wait(mut a, 30) ?? true { return false } // the time is up
+    if awl.sys.now_ns() - t0 < 30 * awl.sys.ns_per_ms { return false }
+    awl.sys.setup_signals(mut a)
+    let _ = awl.os.L.kill(awl.os.L.getpid(), awl.os.SIGINT)
+    let r = try dash_wait(mut a, -1)
+    if r != .Err(awl.err.Err { e: .Interrupted }) { return false }
+    let _ = try awl.sys.write_all(w, "q")
+    if !(dash_wait(mut a, -1) ?? false) { return false }
+    dash_key(mut a, 0) == .char('q') && dash_key(mut a, 0) == .none
+}
+test "dash_wait: a key, the time, a signal" {
+    provide { awl.os.Os } { assert in_child(t_dash_wait) == 0 }
+}
+
+/// Answers every request with 404 (not retried).
+priv fn refusing_server(mut port: u16) -> i32 needs { awl.os.Os } {
+    let l = awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
+    let at = awl.os.SockAddrIn.v4([127, 0, 0, 1], 0)
+    let n: u32 = 16
+    let _ = awl.os.L.bind_in(l, at, n)
+    let _ = awl.os.L.listen(l, 8)
+    let _ = awl.os.L.getsockname_in(l, mut at, mut n)
+    port = (at.port_be >> 8) | (at.port_be << 8)
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0) // a test that fails leaves nobody behind
+        loop {
+            let c = awl.os.L.accept4(l, 0, 0, 0)
+            if c < 0 { break }
+            let b: [u8; 65536] = [0; 65536]
+            let _ = awl.sys.read(c, mut b) ?? 0
+            let _ = try awl.sys.write_all(c, "HTTP/1.1 404 Not Found\r\nContent-Length: 38\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"no such model !\"}}")
+            let _ = awl.os.L.shutdown(c, awl.os.SHUT_WR)
+            while (awl.sys.read(c, mut b) ?? 0) > 0 {} // all of the request: closing on unread bytes would reset the connection
+            awl.sys.close(c)
+        }
+        awl.os.L.exit_now(0)
+    }
+    awl.sys.close(l)
+    pid
+}
+priv fn t_plain(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    awl.sys.setup_signals(mut a) // as main does: no SIGPIPE
+    let port: u16 = 0
+    let pid = refusing_server(mut port)
+    a.agent.cfg.url.port = port
+    a.agent.cfg.model = std.bytes.of_str("m")
+    let w = stdin_pipe()
+    let _ = try awl.sys.write_all(w, " one prompt \r\n\n \t\nthe last, without its line break")
+    awl.sys.close(w)
+    let r = plain(mut a)
+    let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
+    let _ = awl.sys.wait_pid(pid)
+    let idx: [u64; 8] = [0; 8]
+    let n = awl.agent.user_messages(a.agent, mut idx)
+    r == 0 && n == 2 && awl.zig.index_of(awl.agent.message(a.agent, idx[0]), "\"one prompt\"") != .None && awl.zig.index_of(awl.agent.message(a.agent, idx[1]), "\"the last, without its line break\"") != .None
+}
+test "plain: each line that is not blank is a prompt, the last one too" {
+    provide { awl.os.Os } { assert in_child(t_plain) == 0 }
+}

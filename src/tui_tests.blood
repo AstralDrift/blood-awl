@@ -1,9 +1,9 @@
-/// Tests of awl.tui, unit 1 (src/tui.blood). SEED by the skeleton owner: what proves the State,
-/// the types and the const tables compile and run (a const table is only known good when a test
-/// reaches it). The Zig file has no test for this unit; the body porter adds its own.
+/// Tests of awl.tui, unit 1 (src/tui.blood): the State, the types and the const tables, then the
+/// terminal: on a pty of its own, every way out of the prompt puts it back. The Zig file has no test for
+/// this unit; its output is compared in src/tui_diff_tests.blood.
 namespace awl.tui
 
-test "tui skeleton: the state, the editor and the tables" {
+test "tui: the state, the editor and the tables" {
     let a = awl.app.App.new()
     assert !a.tui.have_orig && !a.tui.have_editor && a.tui.keylog_fd == -1 && a.tui.esc == .none
     assert a.tui.ed.foot && a.tui.ed.drawn_w == 80 && a.tui.ed.len == 0 && a.tui.ed.hpos == .None
@@ -39,7 +39,121 @@ priv fn seed_near(i: u64) -> Option<str> {
     .None
 }
 
-test "tui skeleton: a command's name through an Option" {
+test "tui: a command's name through an Option" {
     let n = seed_near(2) ?? ""
     assert awl.zig.eql(n, "/resume") && awl.zig.b(n)[0] == '/' && seed_near(99) == .None
+}
+
+/// What a child did on a pty of its own: its output, its wait status, and whether the terminal modes
+/// are what they were.
+priv struct Out { pub b: awl.buf.Buf, pub status: i32, pub same: bool }
+/// `how`: 0 Ctrl-D at the prompt, 1 SIGTERM, 2 SIGHUP, 3 a trap in raw mode, 4 a panic in full screen,
+/// 5 a trap in full screen after /full twice, 6 the terminal goes away.
+priv fn on_pty(how: u64) -> Option<Out> needs { awl.os.Os } {
+    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+    if pty < 0 { return .None } // no ptys here
+    let far = c_far_end(pty)
+    let ws = awl.os.Winsize { row: 24, col: 80, xpixel: 0, ypixel: 0 }
+    let _ = awl.os.L.ioctl_winsize(pty, awl.os.TIOCSWINSZ, mut ws)
+    let t = awl.os.Termios.zero()
+    let _ = awl.os.L.ioctl_termios(far, awl.os.TCGETS, mut t)
+    t.lflag = t.lflag | awl.os.ECHO | awl.os.ICANON | awl.os.ISIG
+    let _ = awl.os.L.ioctl_termios(far, awl.os.TCSETS, mut t)
+    let dir = awl.testing.tmp_dir()
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        for fd in [0i32, 1, 2] { let _ = awl.os.L.dup2(far, fd) }
+        awl.sys.close(far)
+        awl.sys.close(pty)
+        let a = awl.app.App.new()
+        a.sys.envp = [awl.zig.concat(["HOME=", dir]), awl.zig.concat(["XDG_STATE_HOME=", dir, "/st"]), b"PATH=/usr/bin:/bin".to_vec(), b"AWL_WELCOME=off".to_vec()]
+        a.session.start_cwd = dir.clone()
+        a.agent.cfg.model = b"m".to_vec()
+        a.ui.color = true
+        awl.sys.setup_signals(mut a)
+        if how >= 3 && how <= 5 { broken(mut a, how) }
+        awl.sys.exit(repl(mut a))
+    }
+    awl.sys.close(far)
+    let o = Out { b: awl.buf.Buf.init(1 << 20), status: 0, same: false }
+    let sent = false
+    loop {
+        if (awl.sys.read_into(mut o.b, pty, 4096) ?? 0u64) == 0 { break }
+        if !sent && awl.zig.index_of(o.b.items(), "\x1b[?1004h").is_some() && awl.zig.ends_with(o.b.items(), "C") { // the prompt is up
+            sent = true
+            if how == 0 { let _ = try awl.sys.write_all(pty, "\x04") }
+            if how == 1 { let _ = awl.os.L.kill(pid, awl.os.SIGTERM) }
+            if how == 2 { let _ = awl.os.L.kill(pid, awl.os.SIGHUP) }
+            if how == 6 { break }
+        }
+    }
+    if how == 6 { awl.sys.close(pty) }
+    o.status = awl.sys.wait_pid(pid)
+    awl.testing.remove_tree(dir)
+    if how == 6 { return .Some(move o) }
+    let name = awl.buf.format("/dev/pts/{d}", [.I(pts_no(pty))])
+    let again = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs(name), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+    let now = awl.os.Termios.zero()
+    let _ = awl.os.L.ioctl_termios(again, awl.os.TCGETS, mut now)
+    o.same = now.lflag == t.lflag && now.iflag == t.iflag && now.cc == t.cc
+    awl.sys.close(again)
+    awl.sys.close(pty)
+    return .Some(move o)
+}
+priv fn pts_no(m: i32) -> i64 needs { awl.os.Os } {
+    let v: i32 = 0
+    let _ = awl.os.L.ioctl_int(m, 0x80045430, mut v) // TIOCGPTN
+    v.to_i64()
+}
+priv fn broken(mut a: awl.app.App, how: u64) needs { awl.os.Os } {
+    let t = awl.os.Termios.zero()
+    a.tui.have_orig = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCGETS, mut t) == 0
+    a.tui.orig = t
+    let _ = awl.sys.term_guard(inverse)
+    set_mode(mut a, false)
+    if how >= 4 { enter_full(mut a) }
+    if how == 5 {
+        leave_full(mut a)
+        enter_full(mut a)
+    }
+    out(mut a, "\nBROKEN\n")
+    if how == 4 { awl.sys.panic("mmap") }
+    let none: Vec<u8> = []
+    if none[how] == 0 { awl.sys.exit(3) }
+}
+priv fn has(b: awl.buf.Buf, s: [u8]) -> bool { awl.zig.index_of(b.items(), s).is_some() }
+
+test "every way out of the prompt puts the terminal back: Ctrl-D, SIGTERM, SIGHUP" {
+    provide { awl.os.Os } {
+        for how in [0u64, 1, 2] {
+            let o = on_pty(how) ?? return
+            assert o.same
+            assert has(o.b, "\x1b[22;2t") && has(o.b, "awl · m · /help")
+            assert awl.zig.ends_with(o.b.items(), "\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[0m\x1b[23;2t")
+            let want: i32 = if how == 0 { 0 } else if how == 1 { 143 } else { 129 }
+            assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == want
+        }
+    }
+}
+
+test "a trap or a panic puts the terminal back too, full screen included" {
+    provide { awl.os.Os } {
+        for how in [3u64, 4, 5] {
+            let o = on_pty(how) ?? return
+            assert o.same
+            let at = awl.zig.index_of(o.b.items(), "BROKEN") ?? awl.sys.unreachable_()
+            let end = o.b.items()[at..]
+            assert awl.zig.index_of(end, "awl: panic: ").is_some()
+            assert awl.zig.index_of(end, inverse).is_some()
+            assert awl.zig.index_of(end, awl.zig.concat([mouse_off, "\x1b[?25h\x1b[?1049l"])).is_some() == (how >= 4)
+            assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == 134
+        }
+    }
+}
+
+test "the prompt ends when its terminal goes away" {
+    provide { awl.os.Os } {
+        let o = on_pty(6) ?? return
+        assert awl.os.WIFEXITED(o.status) && awl.os.WEXITSTATUS(o.status) == 0
+    }
 }

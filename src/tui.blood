@@ -1,5 +1,4 @@
-/// awl.tui: SKELETON of src/tui.zig (the interactive prompt and the turn driver). Types, State and
-/// final signatures; the bodies marked STUB are ported next, in five units:
+/// awl.tui: port of src/tui.zig (the interactive prompt and the turn driver), in five units:
 ///
 ///   src/tui.blood         tui.zig:1-651      types, State; terminal modes, full screen, repl, welcome, owl, footer
 ///   src/tui_turn.blood    tui.zig:653-1209   run_agent, Paste, ask_user, the pump and the type-ahead keys
@@ -16,7 +15,7 @@
 /// shown_line, looks_like_command, hist_push, is_image_path, prompt_text, lower, score,
 /// near_command, pad, cols_of, key_waits, in_burst, Paste.feed, the Editor methods).
 ///
-/// Changed from Zig (decided here; the body ports follow it):
+/// Changed from Zig:
 /// - The hooks tui installs are tags (awl.hooks): `a.sys.tick = .TuiPump`, `a.sys.event =
 ///   .TuiSelected`, `awl.sys.catch_quit(mut a, .TuiRestore)`, `awl.sys.watch_resize(mut a,
 ///   .TuiResized)`, `a.tools.ask = .TuiAskUser`, `a.agent.steer = .TuiTakeQueued`, `a.ui.redraw =
@@ -55,6 +54,9 @@
 ///   (a `[u8]` view of a const cannot be returned: BorrowedReturn). A `str` passes as a `[u8]`
 ///   argument; `awl.zig.b(cmd_name(i))[0]` where a byte is wanted. `near_command` gives a `str` too.
 /// - `Editor.layout(.., b: ?*Buf)` is `ed_layout(a, .., mut b, draw)`: `draw` false for Zig's null.
+/// - Zig's panic handler calls `restore`. Here a trap or panic writes what `repl`, `enter_full` and
+///   awl.dash.open registered with awl.sys.term_guard / term_step and puts the terminal's modes back; the
+///   full-screen transcript is not printed on the normal screen then.
 namespace awl.tui
 
 /// Full-screen mouse reports: buttons, drags (copy on select), SGR encoding. One list for every
@@ -313,47 +315,115 @@ pub fn new_state() -> State {
 /// Raw input the whole session, so keys typed while the agent works reach the
 /// editor unmangled. `signals` turns ISIG on while the agent runs: Ctrl-C then
 /// arrives as SIGINT on the signalfd and cancels the turn. Ctrl-\ quits nothing.
-// zig: tui.zig:30-44   STUB
+// zig: tui.zig:30-44
 priv fn set_mode(mut a: awl.app.App, signals: bool) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.have_orig { return }
+    let t = a.tui.orig
+    t.lflag = t.lflag & ~(awl.os.ECHO | awl.os.ICANON | awl.os.ISIG | awl.os.IEXTEN)
+    if signals { t.lflag = t.lflag | awl.os.ISIG }
+    t.iflag = t.iflag & ~(awl.os.IXON | awl.os.ICRNL)
+    t.cc[awl.os.VMIN] = 1
+    t.cc[awl.os.VTIME] = 0
+    t.cc[awl.os.VQUIT] = 0 // _POSIX_VDISABLE: no SIGQUIT (and core dump) mid-turn
+    let _ = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCSETS, mut t)
+    out(mut a, "\x1b[?2004h") // bracketed paste, asked for again each time: the shell turns it off around Ctrl-Z and fg
 }
 
+/// What `restore` writes last, and what a trap or panic writes in its place (awl.sys.term_guard).
+priv const inverse: str = "\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[0m"
+
 /// Put the terminal back the way we found it (also called on panic). Hook target (.TuiRestore).
-// zig: tui.zig:47-58   STUB
+// zig: tui.zig:47-58   (a panic does not come here: the registered inverse is written, see term_guard in repl)
 pub fn restore(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.have_orig { return }
+    if a.dash.on { awl.dash.close(mut a) } // the agents view's alternate screen
+    leave_full(mut a)
+    awl.selcopy.stop(mut a)
+    let kb: [u8; 256] = [0; 256]
+    while a.look.waiting && (awl.http.wait(mut a, awl.sys.stdin, 100) ?? false) {
+        if (read_keys(mut a, mut kb) ?? 0u64) == 0 { break }
+    }
+    a.sys.event = .None
+    let t = a.tui.orig
+    let _ = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCSETSW, mut t)
+    out(mut a, inverse)
+    if a.tui.title_on { out(mut a, "\x1b[23;2t") } // the title the terminal had before
+    awl.sys.term_unguard()
 }
 
 /// One read of the keyboard into `b`, the terminal's replies taken out (awl.look.take); the
 /// number of bytes (0: the terminal is gone; a read that was all replies gives one 0 byte).
-// zig: tui.zig:62-69   STUB
+// zig: tui.zig:62-69
 priv fn read_keys(mut a: awl.app.App, mut b: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    return 0
+    let n = awl.sys.read(awl.sys.stdin, mut b)?
+    if n == 0 { return 0 }
+    let k = awl.look.take(mut a.look, mut b, n)
+    if k > 0 { return k }
+    b[0] = 0
+    1
 }
 
 /// The terminal's title: a state mark (⋯ working, ? waiting for you) and the folder's name.
-// zig: tui.zig:74-94   STUB
+// zig: tui.zig:74-94
 priv fn set_title(mut a: awl.app.App, mark: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.title_on { return }
+    let nb = title_name(a.session.start_cwd)
+    out(mut a, awl.buf.format("\x1b]2;{s}{s}{s} · awl\x07", [.S(mark), .S(if mark.len() > 0 { " " } else { "" }), .S(nb)]))
 }
 
-// zig: tui.zig:96-99   STUB. `ui.sceneEnd(); sys.writeAll(sys.stdout, s) catch {}`.
+/// The folder's name as it goes into the title (Zig: inside setTitle).
+// zig: tui.zig:76-91
+priv fn title_name(cwd: [u8]) -> Vec<u8> {
+    let nb: Vec<u8> = []
+    let name = awl.zig.basename(cwd)
+    let i: u64 = 0
+    while i < name.len() && nb.len() + 4 < 128 { // the name goes inside an escape sequence: no controls, no bidi marks
+        let len = awl.utf8.seq_len_or(name[i], 1)
+        let ch = name[i..std.num.min(i + len, name.len())]
+        let bad = ch[0] < 0x20 || ch[0] == 0x7f || (ch.len() == 2 && ch[0] == 0xC2 && ch[1] < 0xA0) ||
+            (ch.len() == 3 && ch[0] == 0xE2 && ch[1] == 0x80 && ch[2] >= 0xAA && ch[2] <= 0xAE) ||
+            (ch.len() == 3 && ch[0] == 0xE2 && ch[1] == 0x81 && ch[2] >= 0xA6 && ch[2] <= 0xA9) || (len == 1 && ch[0] >= 0x80)
+        if !bad { awl.zig.append(mut nb, ch) }
+        i += ch.len()
+    }
+    nb
+}
+
+// zig: tui.zig:96-99
 priv fn out(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    awl.ui.scene_end(mut a)
+    let _ = try awl.sys.write_all(awl.sys.stdout, s)
+}
+
+/// `out` for a mode that a trap or panic has to undo with `off` (no Zig counterpart: its panic
+/// handler calls `restore`).
+priv fn out_undo(mut a: awl.app.App, on: [u8], off: [u8]) needs { awl.os.Os } {
+    awl.ui.scene_end(mut a)
+    if a.tui.have_orig && awl.sys.term_step(on, off) { return }
+    let _ = try awl.sys.write_all(awl.sys.stdout, on)
 }
 
 /// Full-screen mode on: the alternate screen, mouse reports with drags (SGR encoding), for the
 /// wheel and for copy on select.
-// zig: tui.zig:110-115   STUB
+// zig: tui.zig:110-115
 priv fn enter_full(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.screen.on { return }
+    out_undo(mut a, awl.zig.concat(["\x1b[?1049h", mouse_on, "\x1b[H\x1b[2J"]), awl.zig.concat([mouse_off, "\x1b[?25h\x1b[?1049l"]))
+    a.screen.on = true
+    a.ui.redraw = .TuiFullDraw
 }
 
 /// Back to the normal screen, and print there what was shown, so it stays in the scrollback.
-// zig: tui.zig:118-127   STUB
+// zig: tui.zig:118-127
 priv fn leave_full(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.screen.on { return }
+    a.screen.on = false
+    a.ui.redraw = .None
+    out(mut a, awl.zig.concat([mouse_off, "\x1b[?25h\x1b[?1049l"]))
+    let _ = try awl.sys.write_all(awl.sys.stdout, awl.screen.all(a.screen))
+    let t = awl.screen.all(a.screen)
+    if t.len() > 0 && t[t.len() - 1] != '\n' { out(mut a, "\r\n") }
+    awl.screen.reset(mut a.screen)
 }
 
 /// Zig: `S.cut` inside fullDraw: the row being composed ends here.
@@ -367,118 +437,491 @@ priv fn full_cut(b: awl.buf.Buf, mut ends: [u64; 128], mut n: u64) {
 
 /// Full-screen mode: compose the rows under the conversation (live area while a turn
 /// runs, the input, the status line) and draw. Hook target (.TuiFullDraw).
-// zig: tui.zig:131-197   STUB
+// zig: tui.zig:131-197
 pub fn full_draw(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let w = awl.sys.term_cols().to_u64()
+    let h = awl.sys.term_rows().to_u64()
+    let b = awl.buf.Buf.init(1 << 20)
+    let n: u64 = 0
+    let ends: [u64; 128] = [0; 128]
+    let at: [u64; 2] = [0; 2]
+    if a.ui.busy {
+        let lb = awl.buf.Buf.init(1 << 20)
+        at = awl.ui.region_(mut a, mut lb, w.saturating_sub(1), false, 0)
+        let all = lb.items()
+        let it = awl.zig.split_scalar('\n')
+        while it.next(all) is .Some(r) {
+            b.add(all[r.a..r.b])
+            full_cut(b, mut ends, mut n)
+        }
+    }
+    let cursor: Option<[u64; 2]> = .None
+    let typing = a.tui.have_editor && !a.ui.busy && a.tui.ed.foot
+    if typing {
+        let max_rows = std.num.max(h / 3, 3)
+        let lb = awl.buf.Buf.init(a.tui.ed.len * 2 + 4096)
+        let all_ = ed_layout(a, w, 0, 0, mut lb, false)
+        let lo: u64 = 0
+        let hi = all_.rows
+        if all_.rows > max_rows {
+            hi = std.num.min(all_.rows, std.num.max(all_.cur_row + 1, max_rows))
+            lo = hi - max_rows
+        }
+        let r = ed_layout(a, w, lo, hi, mut lb, true)
+        let all = lb.items()
+        let it = awl.zig.split_seq("\r\n")
+        let first = n
+        while it.next(all) is .Some(x) {
+            b.add(all[x.a..x.b])
+            full_cut(b, mut ends, mut n)
+        }
+        cursor = .Some([first + r.cur_row - lo, r.cur_col])
+    } else if a.ui.busy {
+        cursor = .Some(at)
+    } else {
+        b.print("{s}{s}{s}", [.S(awl.ui.accent(a)), .S(prompt), .S(awl.ui.plain(a))])
+        full_cut(b, mut ends, mut n)
+    }
+    if status_on(a) && !a.ui.busy {
+        footer(mut a, mut b, w.saturating_sub(1))
+        full_cut(b, mut ends, mut n)
+    }
+    let all = b.items()
+    let rows: Vec<[u8]> = []
+    let start: u64 = 0
+    for k in 0..n {
+        rows.push(awl.zig.b(all[start..ends[k]]))
+        start = ends[k]
+    }
+    let quiet = awl.ui.sty(a, .quiet)
+    if awl.ui.asking(a) { cursor = .None }
+    awl.screen.draw(mut a.screen, quiet, rows, cursor)
 }
 
 /// The prompt's rows while a turn runs. Hook target (.TuiBusyRows).
-// zig: tui.zig:199-210   STUB
+// zig: tui.zig:199-210
 pub fn busy_rows(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) -> u64 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return 0
+    b.print("{s}{s}{s}", [.S(if awl.ui.asking(a) { awl.ui.sty(a, .quiet) } else { awl.ui.accent(a) }), .S(prompt), .S(awl.ui.plain(a))])
+    let st = a.ui.draft.len().saturating_sub(w * 4)
+    while st < a.ui.draft.len() && ((a.ui.draft[st] & 0xC0) == 0x80 || cols_of(a.ui.draft[st..]) > w.saturating_sub(4)) { st += 1 }
+    for c in a.ui.draft[st..] { b.byte(if c == '\n' || c == '\t' { ' ' } else { c }) }
+    let at = indent.len() + cols_of(a.ui.draft[st..])
+    if status_on(a) {
+        b.byte('\n')
+        footer(mut a, mut b, w)
+    }
+    at
 }
 
 /// PgUp/PgDn and the mouse wheel scroll the full-screen view; End, scrolled up, returns to the
 /// newest output. `s` is a CSI sequence's body ("5~", "<64;10;3M"); true when it was one of these.
-// zig: tui.zig:214-247   STUB
+// zig: tui.zig:214-247   (a lone "<", which only a terminal that went away mid-sequence leaves, reads as a
+// report with no numbers; Zig slices it backwards)
 priv fn scroll_key(mut a: awl.app.App, s: [u8]) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return false
+    if !a.screen.on { return false }
+    let page = std.num.max(awl.sys.term_rows().to_u64() / 2, 1).to_i64()
+    if awl.zig.eql(s, "5~") {
+        awl.screen.scroll_by(mut a.screen, page)
+    } else if awl.zig.eql(s, "6~") {
+        awl.screen.scroll_by(mut a.screen, -page)
+    } else if a.screen.scroll > 0 && (awl.zig.eql(s, "F") || awl.zig.eql(s, "4~")) { // End
+        awl.screen.to_end(mut a.screen)
+    } else if s.len() > 0 && s[0] == '<' { // mouse "<button;x;y" M (press, drag) or m (release)
+        let m = s[1..std.num.max(s.len() - 1, 1)]
+        let it = awl.zig.split_scalar(';')
+        let p = it.next(m) ?? awl.zig.Span { a: 0, b: 0 }
+        let btn = awl.zig.parse_uint(m[p.a..p.b], 10, 255) ?? 255
+        p = it.next(m) ?? awl.zig.Span { a: 0, b: 0 }
+        let x = awl.zig.parse_u64(m[p.a..p.b], 10) ?? 0
+        p = it.next(m) ?? awl.zig.Span { a: 0, b: 0 }
+        let y = awl.zig.parse_u64(m[p.a..p.b], 10) ?? 0
+        let release = s[s.len() - 1] == 'm'
+        match btn {
+            64 => awl.screen.scroll_by(mut a.screen, 3), // wheel
+            65 => awl.screen.scroll_by(mut a.screen, -3),
+            0 => if release { // left button: press, drag, release copies what was selected
+                awl.screen.drag(mut a.screen, x, y)
+                let b = awl.buf.Buf.init(64 << 20)
+                awl.screen.selection(a.screen, mut b)
+                if b.len() > 0 { copy(mut a, b.items()) }
+            } else {
+                awl.screen.press(mut a.screen, x, y)
+            },
+            32 => awl.screen.drag(mut a.screen, x, y),
+            _ => {},
+        }
+        // the wheel reports take the mouse from the terminal, so a middle click arrives here instead of pasting
+        if awl.zig.starts_with(s, "<1;") && s[s.len() - 1] == 'M' {
+            awl.ui.note(mut a, "middle click pastes with Shift held (awl --full has the mouse, for the wheel and copy on select)", [])
+        }
+    } else {
+        return false
+    }
+    awl.ui.draw_now(mut a)
+    true
 }
 
 /// Put `t` on the clipboard (OSC 52) and say so: /copy and copy on select.
-// zig: tui.zig:250-254   STUB
+// zig: tui.zig:250-254
 priv fn copy(mut a: awl.app.App, t: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    awl.ui.clipboard(mut a, t)
+    let n = awl.zig.count(awl.zig.trim_right(t, "\n"), "\n") + 1
+    awl.ui.note(mut a, "copied {d} line{s} to the clipboard", [.U(n), .S(if n == 1 { "" } else { "s" })])
 }
 
 /// Copy on select has output: a selection made in this terminal goes on the clipboard, and the
 /// status line says so for 2 s. False while keys wait on the terminal: they are read first (a
 /// focus out among them drops the selection). Hook target (.TuiSelected).
-// zig: tui.zig:259-281   STUB
+// zig: tui.zig:259-281
 pub fn selected(mut a: awl.app.App) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return true
+    let r = selected_now(mut a)
+    a.sys.event_fd = awl.selcopy.poll_fd(a) // the selection being read, the watcher, or none (Zig: a defer)
+    r
+}
+// zig: tui.zig:260-280
+priv fn selected_now(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let kp: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(awl.sys.stdin)]
+    let keys = awl.os.L.poll(mut kp, 0) > 0 && kp[0].revents & awl.os.POLLIN != 0
+    match awl.selcopy.ready(mut a, keys) {
+        .none => { return true },
+        .later => { return false },
+        .too_large => { a.ui.sel_hint = b"selection too large to copy".to_vec() },
+        .copy => {
+            let t = a.selcopy.cap.items().to_vec()
+            awl.ui.clipboard(mut a, t)
+            let n = awl.selcopy.line_count(t)
+            a.ui.sel_hint = awl.buf.format("copied {d} line{s}", [.U(n), .S(if n == 1 { "" } else { "s" })])
+            awl.selcopy.done(mut a)
+        },
+    }
+    a.ui.sel_until = awl.sys.now_ns() + 2 * awl.sys.ns_per_s
+    if a.screen.on {
+        if !a.tui.modal { full_draw(mut a) }
+    } else if a.ui.busy {
+        awl.ui.tick(mut a)
+    } else if a.tui.have_editor {
+        if !a.tui.modal { ed_render(mut a) }
+    }
+    true
 }
 
 /// The interactive loop; the exit code. Piped stdin or stdout: `plain`.
-// zig: tui.zig:286-363   STUB
+// zig: tui.zig:286-363   (`repl_loop` is the part under Zig's `defer restore()`)
 pub fn repl(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return 0
+    if !awl.sys.isatty(awl.sys.stdin) || !awl.sys.isatty(awl.sys.stdout) { return plain(mut a) }
+    let t = awl.os.Termios.zero()
+    a.tui.have_orig = awl.os.L.ioctl_termios(awl.sys.stdin, awl.os.TCGETS, mut t) == 0
+    a.tui.orig = t
+    if a.tui.have_orig {
+        let _ = awl.sys.term_guard(inverse) // before raw mode: it keeps the modes the terminal has now
+        // The guard also handles Ctrl-Z: it writes the inverse, and when awl goes on it writes again every
+        // mode ever set, those left since too (the alternate screen after /full or the agents view). As in
+        // the Zig program, awl just stops, and the shell sees to the terminal.
+        let _ = awl.os.L.signal_default(awl.os.SIGTSTP)
+        let _ = awl.os.L.signal_default(awl.os.SIGCONT)
+        awl.sys.catch_quit(mut a, .TuiRestore)
+    }
+    let code = repl_loop(mut a)
+    restore(mut a)
+    code
+}
+
+// zig: tui.zig:291-362
+priv fn repl_loop(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
+    awl.selcopy.start(mut a) // copy on select: needs the focus reports (turned on after the welcome)
+    a.sys.event_fd = awl.selcopy.poll_fd(a)
+    a.sys.event = .TuiSelected
+    a.tui.title_on = if awl.sys.getenv_in(a.sys.envp, "AWL_TITLE") is .Some(v) { !awl.zig.eql(v, "off") } else { true }
+    if a.tui.title_on { out_undo(mut a, "\x1b[22;2t", "\x1b[23;2t") } // keep the terminal's title to put back
+    set_mode(mut a, false) // before anything is drawn: until then the kernel turns a typed Enter into LF
+    awl.ui.ask_colors(mut a)
+    if a.tui.start_full { enter_full(mut a) }
+    welcome(mut a)
+    // what loading the skills found wrong (a bad name, a hidden duplicate); control bytes already shown as ?
+    let notes = awl.skills.notes(a)
+    let nit = awl.zig.split_scalar('\n')
+    while nit.next(notes) is .Some(l) {
+        if l.b > l.a { awl.ui.note(mut a, "{s}", [.S(notes[l.a..l.b])]) }
+    }
+    awl.ui.gap(mut a)
+    if a.ui.row_log_on { // Zig's log is play.under itself
+        a.tui.play.under = a.ui.row_log
+        a.ui.row_log_on = false
+    }
+    if a.agent.resumed { recap(mut a) }
+    out(mut a, "\x1b[?1004h")
+    awl.sys.watch_resize(mut a, .TuiResized)
+    a.tui.ed = Editor.init()
+    a.tui.have_editor = true
+    a.ui.prompt_rows = .TuiBusyRows
+    a.ui.step_aside = .TuiStepAside
+    let hist = std.mem.replace(mut a.tui.ed.hist, awl.buf.Buf.init(0))
+    awl.session.load_history(a, mut hist)
+    a.tui.ed.hist = move hist
+    loop {
+        set_mode(mut a, false)
+        if a.tui.dash_busy { ed_resume_dash(mut a) } // ← was pressed during the turn: the view stays up
+        let line = if a.tui.cmd.len() > 0 { held_command(mut a) } else { ed_read(mut a) ?? return 0 }
+        set_mode(mut a, true)
+        if a.tui.wake_note.len() > 0 { // background work finished at an empty prompt: the model hears it now
+            let wn = std.mem.replace(mut a.tui.wake_note, awl.buf.Buf.init(awl.tools.out_cap + 4096))
+            awl.agent.withhold(mut a, mut wn)
+            let note = awl.zig.trim_right(wn.items(), "\n")
+            awl.ui.background(mut a, note)
+            awl.agent.wake(mut a, note)
+            run_agent(mut a)
+            continue
+        }
+        let text = awl.zig.trim(line, " \t\r\n")
+        if text.len() == 0 { continue }
+        if text[0] == '/' {
+            if command(mut a, text) is .Some(quit) {
+                if quit { return 0 }
+                continue
+            }
+        }
+        let expanded = awl.buf.Buf.init(8 << 20)
+        // A prompt command's body comes from a file, maybe the project's (.agents/prompts in a cloned
+        // repo): it is text for the model, never a `!` command to run here or `@` files to attach.
+        if text[0] == '/' && prompt_command(mut a, text, mut expanded) {
+            if expanded.len() == 0 { continue } // an unknown skill, or nothing to send
+            awl.agent.user(mut a, expanded.items())
+            run_agent(mut a)
+            continue
+        }
+        if text[0] == '/' && looks_like_command(text) {
+            let word = text[0..awl.zig.index_of_scalar(text, ' ') ?? text.len()]
+            if awl.skills.find(a, word[1..]).is_some() {
+                awl.ui.note(mut a, "unknown command {s} · the skill runs as /skill:{s}", [.S(word), .S(word[1..])])
+            } else if near_command(word) is .Some(c) {
+                awl.ui.note(mut a, "unknown command {s} · did you mean {s}? (/help lists them all)", [.S(word), .S(c)])
+            } else {
+                awl.ui.note(mut a, "unknown command {s} (/help lists them; a leading space sends the line as text)", [.S(word)])
+            }
+            continue
+        }
+        // One line: several that start with ! are pasted text (a markdown image), as they are mid-turn.
+        if text[0] == '!' && awl.zig.index_of_scalar(text, '\n').is_none() {
+            shell(mut a, text[1..])
+            continue
+        }
+        let msg = awl.buf.Buf.init(text.len() + (1 << 20))
+        msg.add(text)
+        attach(mut a, text, mut msg)
+        awl.agent.user(mut a, msg.items())
+        run_agent(mut a)
+    }
+    0
 }
 
 /// The project folder with ~ for $HOME. (Zig: `ob`; the folder itself when it does not fit.)
-// zig: tui.zig:366-371   STUB
+// zig: tui.zig:366-371
 priv fn home_dir(a: awl.app.App) -> Vec<u8> {
-    []
+    let dir = a.session.start_cwd[0..]
+    let home = awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.zig.b("")
+    if home.len() > 1 && awl.zig.starts_with(dir, home) && 1 + dir.len() - home.len() <= 512 { return awl.buf.format("~{s}", [.S(dir[home.len()..])]) }
+    dir.to_vec()
 }
 
 /// The checked-out branch (or short commit) of the git repo holding the project, read
 /// from .git/HEAD; "" outside a repo. At most branch_max bytes (Zig: `ob` is branch_b).
-// zig: tui.zig:375-395   STUB
+// zig: tui.zig:375-395
 priv fn git_branch(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
-    []
+    let root = awl.agent.project_root(a.session.start_cwd)
+    let pb: [u8; 4300] = [0; 4300]
+    let fb: [u8; 512] = [0; 512]
+    let pn = awl.buf.buf_print(mut pb, "{s}/.git/HEAD", [.S(root)]) ?? return []
+    let hr = try awl.sys.read_file(pb[0..pn], mut fb)
+    let hn = match hr {
+        .Ok(n) => n,
+        .Err(_) => { // a worktree or submodule: .git is a file naming the real git dir
+            let gb: [u8; 512] = [0; 512]
+            pn = awl.buf.buf_print(mut pb, "{s}/.git", [.S(root)]) ?? return []
+            let gn = awl.sys.read_file(pb[0..pn], mut gb) ?? return []
+            if !awl.zig.starts_with(gb[0..gn], "gitdir: ") { return [] }
+            let gd = awl.zig.trim(gb[8..gn], " \r\n")
+            let qn = if gd.len() > 0 && gd[0] == '/' {
+                awl.buf.buf_print(mut pb, "{s}/HEAD", [.S(gd)]) ?? return []
+            } else {
+                awl.buf.buf_print(mut pb, "{s}/{s}/HEAD", [.S(root), .S(gd)]) ?? return []
+            }
+            awl.sys.read_file(pb[0..qn], mut fb) ?? return []
+        },
+    }
+    let head = awl.zig.trim(fb[0..hn], " \r\n")
+    let ref = "ref: refs/heads/"
+    let name = if awl.zig.starts_with(head, ref) { head[ref.len()..] } else { head[0..std.num.min(head.len(), 7)] }
+    name[0..std.num.min(name.len(), branch_max)].to_vec()
 }
 
 /// Shown once at startup: on a fresh start in a terminal with room for it, the owl emblem
 /// (awl.owl), then the name, version and model, and one hint. AWL_WELCOME=off: one line.
-// zig: tui.zig:399-465   STUB
+// zig: tui.zig:399-465
 priv fn welcome(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let b = awl.buf.Buf.init(16 << 10)
+    if awl.sys.getenv_in(a.sys.envp, "AWL_WELCOME") is .Some(v) {
+        if awl.zig.eql(v, "off") {
+            b.print("awl · {s} · /help", [.S(a.agent.cfg.model)])
+            awl.ui.raw(mut a, b.items())
+            return
+        }
+    }
+    let fresh = !a.agent.resumed && a.agent.n_msgs <= 1
+    let ind = if fresh && awl.owl.fits(awl.sys.term_rows().to_u64(), awl.sys.term_cols().to_u64()) { "  " } else { "" }
+    if ind.len() > 0 {
+        if a.screen.on || a.ui.no_color {
+            awl.owl.print(mut a)
+        } else {
+            for _ in 0..awl.owl.h { awl.ui.raw(mut a, "") }
+            a.tui.play = Play {}
+            a.tui.have_play = true
+            a.ui.row_log = awl.ui.RowLog {}
+            a.ui.row_log_on = true
+        }
+        awl.ui.raw(mut a, "")
+    }
+    b.print("{s}{s}\x1b[1mawl{s} ${awl.build_options.version} · {s}{s}", [.S(ind), .S(awl.ui.accent(a)), .S(awl.ui.plain(a)), .S(if awl.sys.term_cols().to_u64() >= 32 + cols_of(a.agent.cfg.model) { "coding agent · " } else { "" }), .S(a.agent.cfg.model)])
+    awl.ui.raw(mut a, b.items())
+    b.reset()
+    let one: [awl.session.Entry; 1] = [awl.session.Entry {}; 1]
+    let l = if fresh { awl.session.list(a, a.session.start_cwd, mut one) } else { 0u64 }
+    if l > 0 { // the last conversation held here
+        let e = one[0]
+        let pr = e.prompt()
+        let pc = cut_cols(pr, awl.sys.term_cols().to_u64().saturating_sub(40))
+        let ab: [u8; 32] = [0; 32]
+        let an = e.age(mut ab)
+        b.print("{s}/resume 1 continues “{s}{s}” ({s})", [.S(ind), .S(pc), .S(if pc.len() < pr.len() { "…" } else { "" }), .S(ab[0..an])])
+    } else {
+        b.print("{s}/help for commands", [.S(ind)])
+        if awl.sys.term_cols() > 45 { b.add(" · Shift-Tab changes mode") }
+    }
+    awl.ui.raw(mut a, b.items())
+    if a.agent.project_agents_md {
+        b.reset()
+        b.print("{s}AGENTS.md loaded", [.S(ind)])
+        awl.ui.raw(mut a, b.items())
+    }
+    if a.skills.untrusted + a.skills.untrusted_prompts + a.skills.untrusted_agents > 0 { // the repository's own skills, prompts or AGENTS.md were not loaded
+        let ob: [u8; 96] = [0; 96]
+        let on = awl.skills.off_text(mut ob, a.skills.untrusted, a.skills.untrusted_prompts, a.skills.untrusted_agents)
+        b.reset()
+        b.print("{s}repo {s} off (untrusted)", [.S(ind), .S(ob[0..on])])
+        awl.ui.raw(mut a, b.items())
+    }
+    if a.sandbox.missing {
+        let why = if a.sandbox.backend == .docker { "no docker CLI: the model's commands are refused (install Docker, or AWL_SANDBOX=off)" } else { "no bwrap: the model's commands are refused (install bubblewrap, or AWL_SANDBOX=off)" }
+        awl.ui.note(mut a, "{s}", [.S(why)])
+    } else if !a.sandbox.on {
+        awl.ui.note(mut a, "no sandbox: commands run unconfined", [])
+    }
+    if awl.sandbox.unlockable(a) is .Some(why) { awl.ui.note_as(mut a, false, "the model's commands, write and edit do not run here: {s}", [.S(why)]) }
+    let hn = awl.sandbox.hidden_paths(a.sandbox).len()
+    if hn == 0 { return }
+    // each as resolved: started in a subfolder, `.env` is the project's (git root's) .env
+    b.reset()
+    for i in 0..hn {
+        if i == 8 {
+            b.print(" and {d} more", [.U(hn - 8)])
+            break
+        }
+        b.print("{s}{s}", [.S(if i > 0 { ", " } else { "" }), .S(awl.sandbox.hidden_paths(a.sandbox)[i])])
+    }
+    if !a.sandbox.enforce {
+        awl.ui.note(mut a, "AWL_SANDBOX_HIDE: read, write and edit refuse {s}; with AWL_SANDBOX=off commands can still read them", [.S(b.items())])
+    } else {
+        awl.ui.note(mut a, "AWL_SANDBOX_HIDE: hidden from the model: {s}", [.S(b.items())])
+    }
+    let links = awl.sandbox.hide_links(a)
+    if links.len() > 0 { awl.ui.note(mut a, "{s}", [.S(links)]) }
+    let in_git = awl.sandbox.hidden_in_git(a)
+    if in_git.len() > 0 { awl.ui.note(mut a, "{s}", [.S(in_git)]) }
+    if a.sandbox.on {
+        if awl.sandbox.hide_problem(a) is .Some(why) { awl.ui.note(mut a, "{s}", [.S(why)]) }
+    }
 }
 
 /// Zig: `Play.up(p, e, prompt_rows)`: how many rows up the emblem's top is, None when it does
 /// not fit any more. Reads a.tui.play and a.tui.ed; awl.ui.rows_now caches (so `mut a`).
-// zig: tui.zig:474-481   STUB
+// zig: tui.zig:474-481
 priv fn play_up(mut a: awl.app.App, prompt_rows: u64) -> Option<u64> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    let w = awl.sys.term_cols().to_u64()
+    if w < awl.owl.w + 2 || a.tui.play.under.n > a.tui.play.under.cols.len() { return .None }
+    let n = awl.owl.h
+    for i in 0..a.tui.play.under.n {
+        let c = a.tui.play.under.cols[i]
+        n += awl.ui.rows_now(mut a, c, w)
+    }
+    let dw = a.tui.ed.drawn_w
+    if n + prompt_rows * awl.ui.rows_now(mut a, dw, w) > awl.sys.term_rows().to_u64() { return .None }
+    return .Some(n + ed_up_now(mut a))
 }
 
-// zig: tui.zig:486-494   STUB
+// zig: tui.zig:486-494
 priv fn owl_paint(mut a: awl.app.App, t: u64) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.have_play || !a.tui.have_editor { return }
+    let b = awl.buf.Buf.init(16 << 10)
+    let low = a.tui.play.low
+    if play_up(mut a, low) is .Some(up) { awl.owl.paint(a, mut b, t, a.tui.play.was, up) }
+    a.tui.play.was = t
+    if b.len() > 0 { awl.sys.show(awl.sys.stdout, b.items()) }
 }
 
 /// Hook target (.TuiOwlEnd).
-// zig: tui.zig:496-499   STUB
+// zig: tui.zig:496-499
 pub fn owl_end(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    owl_paint(mut a, awl.owl.frames)
+    a.tui.have_play = false
 }
 
-// zig: tui.zig:501-505   STUB
+// zig: tui.zig:501-505
 priv fn owl_due(a: awl.app.App) -> Option<i32> needs { awl.os.Os } {
-    .None
+    if !a.tui.have_play { return .None }
+    let gone = awl.sys.now_ns().saturating_sub(a.tui.play.t0)
+    return .Some(((owl_ns - gone % owl_ns) / awl.sys.ns_per_ms + 1).to_i32())
 }
 
-// zig: tui.zig:507-514   STUB
+// zig: tui.zig:507-514
 priv fn owl_tick(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.have_play { return }
+    let t = awl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns
+    if t >= awl.owl.frames {
+        awl.ui.scene_end(mut a)
+        return
+    }
+    let waiting: i32 = 0
+    if awl.os.L.ioctl_int(awl.sys.stdout, awl.os.TIOCOUTQ, mut waiting) == 0 && waiting > 0 { return }
+    owl_paint(mut a, t)
 }
 
 /// Hook target (.TuiStepAside).
-// zig: tui.zig:516-518   STUB
+// zig: tui.zig:516-518
 pub fn step_aside(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.tui.have_editor && a.tui.ed.up && !a.tui.modal { ed_aside(mut a) }
 }
 
 /// Hook target (.TuiResized).
-// zig: tui.zig:520-524   STUB
+// zig: tui.zig:520-524
 pub fn resized(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.screen.on || a.ui.busy || a.tui.modal || a.dash.on { return }
+    awl.ui.scene_end(mut a)
+    if a.tui.have_editor && a.tui.ed.up { ed_render(mut a) }
 }
 
-// zig: tui.zig:526-533   STUB
+// zig: tui.zig:526-533
 priv fn mode_color(a: awl.app.App) -> Vec<u8> {
-    []
+    match a.tools.mode {
+        .ask | .edits => awl.ui.sty(a, .you),
+        .auto => awl.ui.sty(a, .quiet),
+        .full => awl.ui.sty(a, .bad),
+        .plan => awl.ui.sty(a, .live),
+    }
 }
 
 /// The start of `s` that fits `w` columns.
-// zig: tui.zig:536-538   STUB
+// zig: tui.zig:536-538
 priv fn cut_cols(s: [u8], w: u64) -> [u8] {
-    s[0..0]
+    if w == 0 { s[0..0] } else { s[0..awl.fit.prefix(s, w)] }
 }
 
 /// Zig's `status_items`: AWL_STATUS once a prompt read it, else the default list.
@@ -486,19 +929,124 @@ priv fn status_text(a: awl.app.App) -> Vec<u8> {
     if a.tui.has_status_items { a.tui.status_items.clone() } else { std.bytes.of_str(status_default) }
 }
 
-// zig: tui.zig:544-546   STUB
+// zig: tui.zig:544-546
 priv fn status_on(a: awl.app.App) -> bool {
-    true
+    !a.tui.has_status_items || (a.tui.status_items.len() > 0 && !awl.zig.eql(a.tui.status_items, "off"))
+}
+
+/// One item of the status line and its color (Zig: `text` and `color` inside footer). A text past
+/// Zig's `item_b` (512 bytes) is "".
+// zig: tui.zig:569-605
+priv struct Item { pub text: Vec<u8>, pub color: Vec<u8> }
+priv fn footer_item(mut a: awl.app.App, name: [u8]) -> Item needs { awl.os.Os } {
+    let m = awl.ui.sty(a, .quiet)
+    if awl.zig.eql(name, "model") { return Item { text: cut_cols(a.agent.cfg.model, 32).to_vec(), color: move m } }
+    if awl.zig.eql(name, "mode") { return Item { text: std.bytes.of_str(awl.tools.mode_name(a.tools.mode)), color: mode_color(a) } }
+    if awl.zig.eql(name, "think") { return Item { text: awl.buf.format("thinking {s}", [.S(a.ui.think_view.tag_name())]), color: move m } }
+    if awl.zig.eql(name, "view") { // and the thinking view, when it is not the view's own
+        let own = a.ui.think_view == awl.ui.view_think(a, a.ui.view)
+        return Item { text: awl.buf.format("view {s}{s}{s}", [.S(awl.ui.view_name(a.ui.view)), .S(if own { "" } else { " · thinking " }), .S(if own { "" } else { a.ui.think_view.tag_name() })]), color: move m }
+    }
+    if awl.zig.eql(name, "net") { return Item { text: awl.zig.b(if a.sandbox.on && a.sandbox.net { "network on" } else { "" }).to_vec(), color: awl.ui.sty(a, .you) } }
+    if awl.zig.eql(name, "branch") { return Item { text: if a.tui.branch.len() > 0 { awl.buf.format("⎇ {s}", [.S(a.tui.branch)]) } else { Vec.new() }, color: move m } }
+    if awl.zig.eql(name, "dir") { return Item { text: home_dir(a), color: move m } }
+    if awl.zig.eql(name, "session") { return Item { text: awl.zig.basename(a.session.path).to_vec(), color: move m } }
+    if awl.zig.eql(name, "tokens") {
+        let ib: [u8; 512] = [0; 512]
+        let n = awl.agent.usage_short(a.agent.token_use, mut ib)
+        return Item { text: ib[0..n].to_vec(), color: move m }
+    }
+    if awl.zig.eql(name, "agents") {
+        let s = a.tui.agent_sum
+        if s.waiting > 0 {
+            let running = if s.running > 0 { awl.buf.format(" · ◆ {d} running", [.U(s.running)]) } else { Vec.new() }
+            return Item { text: awl.buf.format("? {d} need{s} you{s} · ←", [.U(s.waiting), .S(if s.waiting == 1 { "s" } else { "" }), .S(running)]), color: awl.ui.sty(a, .you) }
+        }
+        if a.ui.busy || s.running + awl.tools.shell_jobs(mut a) == 0 { return Item { text: Vec.new(), color: move m } }
+        let ib: [u8; 512] = [0; 512]
+        let n = awl.ui.run_label(mut a, mut ib, "◆ ", 0, s.running)
+        return Item { text: ib[0..n].to_vec(), color: awl.ui.sty(a, .live) }
+    }
+    if awl.zig.eql(name, "ctx") {
+        let k = a.agent.ctx_tokens.to_f64() / 1000.0
+        if a.agent.ctx_limit == 0 { return Item { text: if a.agent.ctx_tokens == 0 { Vec.new() } else { awl.buf.format("context {d:.1}k, limit unknown", [.F(k)]) }, color: move m } }
+        let pct = a.agent.ctx_tokens.wrapping_mul(100) / a.agent.ctx_limit
+        // amber once old tool output starts being trimmed (60%), red near compaction (80%)
+        let color = if pct >= 80 { awl.ui.sty(a, .bad) } else if pct >= 60 { awl.ui.sty(a, .you) } else { move m }
+        return Item { text: awl.buf.format("context {d}% of {d}k", [.U(pct), .U(a.agent.ctx_limit / 1000)]), color: move color }
+    }
+    Item { text: Vec.new(), color: move m }
 }
 
 /// The status line into `b`. `mut a`: awl.tools.shell_jobs looks for jobs that ended.
-// zig: tui.zig:548-622   STUB
+// zig: tui.zig:548-622
 priv fn footer(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let m = awl.ui.sty(a, .quiet)
+    let right = std.num.min(w, if awl.sys.term_rows() > 8 { 103u64 } else { 40u64 })
+    b.add(indent)
+    let start = b.len()
+    let cols = indent.len()
+    if a.tui.esc_armed != 0 {
+        b.print("{s}esc again to rewind{s}", [.S(awl.ui.sty(a, .live)), .S(awl.ui.plain(a))])
+        return
+    }
+    let items = status_text(a)
+    let it = awl.zig.tokenize_scalar(',')
+    let first = true
+    if awl.sys.now_ns() < a.ui.sel_until {
+        b.print("{s}{s}", [.S(awl.ui.sty(a, .live)), .S(a.ui.sel_hint)])
+        cols += cols_of(a.ui.sel_hint)
+        first = false
+    }
+    while it.next(items) is .Some(r) {
+        let name = awl.zig.trim(items[r.a..r.b], " ")
+        let x = footer_item(mut a, name)
+        if x.text.len() == 0 { continue }
+        let sep: u64 = if first { 0 } else { 3 }
+        let tw = awl.utf8.count_or_len(x.text)
+        if cols + sep + tw > w { continue }
+        if awl.zig.eql(name, "ctx") && it.peek(items).is_none() && cols + 3 + tw <= right {
+            for _ in 0..right - tw - cols { b.byte(' ') }
+            b.print("{s}{s}", [.S(x.color), .S(x.text)])
+            break
+        }
+        if !first { b.print("{s} · ", [.S(m)]) }
+        b.add(x.color)
+        b.add(x.text)
+        cols += sep + tw
+        first = false
+    }
+    if b.len() > start { b.add(awl.ui.plain(a)) }
 }
 
 /// /usage's last part: the background agents started in this folder, and the tokens each has used
 /// (from their status files; an agent started before this awl had token counts shows none).
-// zig: tui.zig:626-651   STUB
+// zig: tui.zig:626-651   (the sums wrap, as in Zig's release build: the counts come from files)
 priv fn bg_usage(a: awl.app.App, mut o: awl.buf.Buf) needs { awl.os.Os } {
+    let n_bg: u64 = 0
+    let sum: [u64; 2] = [0, 0]
+    let ib: [u8; 16] = [0; 16]
+    let ob: [u8; 16] = [0; 16]
+    let rows = awl.agents.scan(a, .Some(a.session.start_cwd), 64)
+    for r in rows {
+        if !r.has_live || r.live.kind != .bg || r.live.tin.wrapping_add(r.live.tout) == 0 { continue }
+        if n_bg == 0 { o.add("\n\nbackground agents in this folder") }
+        let st = r.live.state.tag_name()
+        o.print("\n  {s}", [.S(st)])
+        for _ in 0..9u64.saturating_sub(st.len()) { o.byte(' ') }
+        let t = awl.fit.row(r.title(), 34)
+        o.add(t)
+        for _ in 0..34u64.saturating_sub(awl.fit.cols(t)) { o.byte(' ') }
+        let i = awl.agent.fmt_tokens(r.live.tin, mut ib)
+        let k = awl.agent.fmt_tokens(r.live.tout, mut ob)
+        o.print("  ↑{s} ↓{s}", [.S(ib[0..i]), .S(ob[0..k])])
+        sum[0] = sum[0].wrapping_add(r.live.tin)
+        sum[1] = sum[1].wrapping_add(r.live.tout)
+        n_bg += 1
+    }
+    if n_bg > 1 {
+        let i = awl.agent.fmt_tokens(sum[0], mut ib)
+        let k = awl.agent.fmt_tokens(sum[1], mut ob)
+        o.print("\n  all {d}: ↑{s} ↓{s}", [.U(n_bg), .S(ib[0..i]), .S(ob[0..k])])
+    }
 }

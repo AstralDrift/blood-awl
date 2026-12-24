@@ -13,6 +13,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -165,6 +166,8 @@ int awl_move_mount(int from_fd, const char *from, int to_fd, const char *to, uns
 #define SYS_pidfd_send_signal 424
 #endif
 int awl_pidfd_open(int pid, unsigned flags) { return (int)syscall(SYS_pidfd_open, pid, flags); }
+/* the default action again for a signal the Blood runtime put a handler on */
+int awl_signal_default(int sig) { return signal(sig, SIG_DFL) == SIG_ERR ? -1 : 0; }
 int awl_pidfd_send_signal(int pidfd, int sig) { return (int)syscall(SYS_pidfd_send_signal, pidfd, sig, NULL, 0); }
 /* seccomp(SECCOMP_SET_MODE_FILTER, 0, &prog): f is n sock_filter records of 8 bytes. */
 int awl_seccomp(const void *f, size_t n) {

@@ -403,3 +403,25 @@ test "terminal ioctls on a pty: kernel termios layout, window size, TIOCOUTQ" {
         assert L.close(m) == 0
     }
 }
+
+test "utimensat: a file of a given age" {
+    provide { Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let path = awl.testing.join(dir, "f")
+        awl.testing.write_file(path, "x")
+        let ts: [u8; 32] = [0; 32]
+        awl.zig.put_u64_le(mut ts, 0, 1000)
+        awl.zig.put_u64_le(mut ts, 16, 123456)
+        assert L.utimensat(AT_FDCWD, awl.sys.zs(path), ts, 0) == 0
+        let st = Statx.zero()
+        assert L.statx(AT_FDCWD, awl.sys.zs(path), 0, STATX_MTIME, mut st) == 0 && st.mtime_sec == 123456
+    }
+}
+
+test "signal_default: a signal acts as at the start again" {
+    provide { awl.os.Os } {
+        assert L.signal_default(SIGTSTP) == 0 && L.signal_default(SIGCONT) == 0
+        assert L.signal_default(SIGKILL) == -1 && L.errno() == EINVAL // its action cannot be set
+    }
+}

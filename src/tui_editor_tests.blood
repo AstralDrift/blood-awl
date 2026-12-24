@@ -1,0 +1,237 @@
+/// Tests of awl.tui, unit 5 (src/tui_editor.blood). The Zig file has none for this part. Keys, drawn
+/// rows, pickers, rewind and $EDITOR are compared with the Zig code in src/tui_editor_diff_tests.blood;
+/// here: the Editor's own methods, and what depends on time, on a folder's order or on a program
+/// that may be missing.
+namespace awl.tui
+
+test "Editor: insert, cut, delete, the characters and lines around the cursor" {
+    let ed = Editor.init()
+    ed.insert("ab漢\ncd")
+    assert ed.len == 8 && ed.cur == 8 && awl.zig.eql(ed.typed(), "ab漢\ncd") && ed.text.len() <= 4096
+    assert ed.prev(5) == 2 && ed.prev(0) == 0 && ed.next(2) == 5 && ed.next(8) == 8 && ed.next(99) == 8
+    assert ed.line_start() == 6 && ed.line_end() == 8
+    ed.cur = 2
+    assert ed.line_start() == 0 && ed.line_end() == 5
+    ed.delete()
+    assert awl.zig.eql(ed.typed(), "ab\ncd") && ed.cur == 2
+    ed.insert("")
+    ed.insert("X")
+    assert awl.zig.eql(ed.typed(), "abX\ncd") && ed.cur == 3
+    ed.cut(1, 4)
+    assert awl.zig.eql(ed.typed(), "acd") && ed.cur == 1
+    ed.set_text("new")
+    ed.delete()
+    assert awl.zig.eql(ed.typed(), "new") && ed.cur == 3
+}
+
+test "Editor.insert: what passes input_cap is counted, not kept" {
+    let ed = Editor.init()
+    ed.set_text(awl.zigref.rep("x", input_cap - 2))
+    ed.insert("abc")
+    assert ed.len == input_cap - 2 && ed.dropped == 3
+    ed.insert("ab")
+    ed.insert("c")
+    assert ed.len == input_cap && ed.dropped == 4 && ed.text.len() == input_cap
+}
+
+test "Editor.history: older, newer, past the newest; a buffer that does not end in 0" {
+    let ed = Editor.init()
+    ed.history(-1)
+    ed.history(1)
+    assert ed.len == 0 && ed.hpos == .None
+    ed.hist.add("one\0two\0")
+    ed.history(-1)
+    assert awl.zig.eql(ed.typed(), "two") && ed.hpos == .Some(4) && ed.cur == 3
+    ed.history(-1)
+    ed.history(-1)
+    assert awl.zig.eql(ed.typed(), "one") && ed.hpos == .Some(0)
+    ed.history(1)
+    assert awl.zig.eql(ed.typed(), "two")
+    ed.history(1)
+    assert ed.len == 0 && ed.hpos == .None
+    ed.hist.add("cut")
+    ed.history(-1)
+    ed.history(-1)
+    ed.history(1)
+    ed.history(1)
+    assert ed.len == 0
+}
+
+test "Editor.search_older: the query is kept, each match is older; an entry equal to the text is passed over" {
+    let ed = Editor.init()
+    ed.hist.add("make test\0ls\0make\0")
+    ed.set_text(" make ")
+    assert ed.search_older() && awl.zig.eql(ed.typed(), "make")
+    assert ed.search_older() && awl.zig.eql(ed.typed(), "make test") && ed.search_pos == 0
+    assert !ed.search_older()
+    let long = Editor.init()
+    long.set_text(awl.zigref.rep("q", 300))
+    assert !long.search_older() && long.search_n == .Some(256)
+}
+
+test "word_cols and common_len" {
+    assert word_cols("ab cd", 80) == 2 && word_cols("abcd", 3) == 3 && word_cols("漢字", 80) == 2 && word_cols("a漢", 80) == 2
+    assert word_cols("", 80) == 0 && word_cols("\tx", 80) == 0 && word_cols(b"a\xe6\xbc", 80) <= 2
+    assert common_len("abc", "abd") == 2 && common_len("", "x") == 0 && common_len("ab", "abc") == 2
+}
+
+/// The names of a folder as getdents gives them, a '/' after a folder's, two spaces after each.
+priv fn listed(dir: [u8], most: u64) -> Vec<u8> needs { awl.os.Os } {
+    let o: Vec<u8> = []
+    let fd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return o
+    let b: [u8; 8192] = [0; 8192]
+    let n: u64 = 0
+    let total: u64 = 0
+    loop {
+        let got = awl.sys.check(awl.os.L.getdents64(fd, mut b)) ?? 0
+        if got == 0 { break }
+        let off: u64 = 0
+        while off < got {
+            let name = awl.os.dirent_name(b, off)
+            if name[0] != '.' {
+                total += 1
+                if n < most {
+                    awl.zig.append(mut o, name)
+                    awl.zig.append(mut o, if awl.os.dirent_type(b, off) == awl.os.DT_DIR { "/  " } else { "  " })
+                    n += 1
+                }
+            }
+            off += awl.os.dirent_reclen(b, off)
+        }
+    }
+    awl.sys.close(fd)
+    if total > n { awl.zig.append(mut o, awl.buf.format("… {d} more", [.U(total - n)])) }
+    o
+}
+/// All white space gone: the note is wrapped to the window.
+priv fn squeezed(s: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = []
+    for c in s { if c > 32 { o.push(c) } }
+    o
+}
+priv fn t_listing(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let dir = awl.testing.tmp_dir()
+    defer awl.testing.remove_tree(dir)
+    for i in 0..60u64 { awl.testing.write_file(awl.testing.join(dir, awl.buf.format("{d}file", [.U(i)])), "") }
+    for i in 0..5u64 { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, awl.buf.format("{d}dir", [.U(i)]))), 0o700) }
+    a.tools.have_fd = false
+    a.ui.capture_on = true
+    a.ui.capture = awl.buf.Buf.init(1 << 16)
+    let word = awl.zig.concat(["@", dir, "/"])
+    a.tui.ed.insert(word)
+    ed_complete(mut a)
+    let ok = awl.zig.eql(a.tui.ed.typed(), word) && awl.zig.index_of(squeezed(a.ui.capture.items()), squeezed(listed(dir, 40))) != .None
+    a.tui.ed.insert("59")
+    ed_complete(mut a)
+    a.tui.ed.insert(awl.zig.concat(["@", dir, "/4d"]))
+    ed_complete(mut a)
+    ok && awl.zig.eql(a.tui.ed.typed(), awl.zig.concat([word, "59file @", dir, "/4dir/"]))
+}
+test "Tab after @part: several names are listed in the folder's order, 40 of them; one is completed" {
+    provide { awl.os.Os } { assert in_child(t_listing) == 0 }
+}
+
+priv fn t_picker(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let dir = awl.testing.tmp_dir()
+    defer awl.testing.remove_tree(dir)
+    let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "src")), 0o700)
+    for n in ["src/calc.py", "src/calculator_long.py", "other.txt"] { awl.testing.write_file(awl.testing.join(dir, n), "") }
+    let _ = awl.os.L.chdir(awl.sys.zs(dir))
+    a.tools.have_fd = true
+    a.sandbox.on = false
+    let w = stdin_pipe()
+    let _ = try awl.sys.write_all(w, "\r")
+    a.tui.ed.insert("look at @calc")
+    ed_complete(mut a)
+    awl.zig.eql(a.tui.ed.typed(), "look at @src/calc.py ")
+}
+test "Tab after @part that is no name here: the project's files, the shortest match first" {
+    provide { awl.os.Os } {
+        if !awl.sys.exists("/usr/bin/fd") { return } // the picker needs it
+        assert in_child(t_picker) == 0
+    }
+}
+
+priv fn t_woken(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let w = stdin_pipe()
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        awl.sys.sleep_ns(50 * awl.sys.ns_per_ms)
+        awl.os.L.exit_now(3)
+    }
+    let j = awl.tools.Job { pid: pid, id: 7 }
+    awl.zig.put_at(mut a.tools.jobs, 0, j, awl.tools.Job {})
+    if !ed_wakeable(a) { return false }
+    let r = ed_read(mut a) ?? return false
+    if r.len() != 0 || awl.zig.index_of(a.tui.wake_note.items(), "[background job 7 (") != .Some(0) || awl.zig.index_of(a.tui.wake_note.items(), "exited with code 3") == .None { return false }
+    // with a draft the wait does not wake; the end of the input is the end
+    a.tui.wake_note.reset()
+    a.tui.ed.insert("draft")
+    if ed_wakeable(a) || ed_woken(mut a) { return false }
+    awl.sys.close(w)
+    ed_byte(mut a) == .None
+}
+test "background work that ends at an empty prompt wakes it with its notice" {
+    provide { awl.os.Os } { assert in_child(t_woken) == 0 }
+}
+
+priv fn t_signal(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let _w = stdin_pipe()
+    awl.sys.setup_signals(mut a)
+    let me = awl.os.L.getpid()
+    let _ = awl.os.L.kill(me, awl.os.SIGINT)
+    if ed_byte(mut a) != .Some(3) { return false }
+    a.screen.on = true
+    let _ = awl.os.L.kill(me, awl.os.SIGINT)
+    if ed_byte(mut a) != .Some(3) { return false }
+    // the owl plays while no key comes, to its end
+    a.screen.on = false
+    a.tui.have_play = true
+    a.ui.scene = .TuiOwlEnd
+    a.tui.play.t0 = awl.sys.now_ns().saturating_sub(owl_ns * (awl.owl.frames - 2))
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        awl.sys.sleep_ns(400 * awl.sys.ns_per_ms)
+        let _ = awl.os.L.kill(me, awl.os.SIGINT)
+        awl.os.L.exit_now(0)
+    }
+    let c = ed_byte(mut a)
+    let _ = awl.sys.wait_pid(pid)
+    c == .Some(3) && !a.tui.have_play && a.ui.scene == .None
+}
+test "a Ctrl-C that arrives as SIGINT is the key; the owl plays to its end while no key comes" {
+    provide { awl.os.Os } { assert in_child(t_signal) == 0 }
+}
+
+priv fn t_dashboard(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let dir = awl.testing.tmp_dir()
+    defer awl.testing.remove_tree(dir)
+    let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "awl")), 0o700)
+    let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "awl/sessions")), 0o700)
+    a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", dir]), awl.zig.concat(["HOME=", dir])]
+    a.session.start_cwd = dir.clone()
+    a.agent.cfg.model = std.bytes.of_str("m")
+    awl.session.set_meta(mut a, "m", dir)
+    awl.session.restart(mut a)
+    awl.agent.user(mut a, "the older one")
+    let older = a.session.path.clone()
+    awl.session.restart(mut a)
+    a.agent.msgs.reset()
+    a.agent.n_msgs = 0
+    awl.agent.user(mut a, "the newer one")
+    let newer = a.session.path.clone()
+    let w = stdin_pipe()
+    for _ in 0..2 { // whichever is listed first: one of the two is not the one in use
+        let _ = try awl.sys.write_all(w, "\x1b[B\r")
+        ed_dashboard(mut a)
+        if a.tui.modal || a.tui.ed.row != 0 || a.tui.watch_until <= awl.sys.now_ns() { return false }
+        if awl.zig.eql(a.session.path, older) { return awl.zig.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.zig.eql(older, newer) }
+        let _ = try awl.sys.write_all(w, "\x1b[A\r")
+        ed_dashboard(mut a)
+        if awl.zig.eql(a.session.path, older) { return awl.zig.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.zig.eql(older, newer) }
+    }
+    false
+}
+test "the view opens the session that was chosen" {
+    provide { awl.os.Os } { assert in_child(t_dashboard) == 0 }
+}

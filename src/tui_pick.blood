@@ -1,52 +1,170 @@
-/// awl.tui, unit 4 of 5: SKELETON of tui.zig:1805-2496 (background agents seen from the prompt,
+/// awl.tui, unit 4 of 5: tui.zig:1805-2496 (background agents seen from the prompt,
 /// the dashboard's keys, the pickers, the model switch, /help, piped stdin, the key log). Types,
 /// State and the tables `commands`, `help_keys`, `help_marks` are in src/tui.blood (read its
-/// header). Tests: src/tui_pick_tests.blood.
+/// header). Tests: src/tui_pick_tests.blood, src/tui_editor_diff_tests.blood.
+///
+/// Changed from Zig (beyond src/tui.blood's header):
+/// - `pick` returns from several places with the terminal mode and `modal` put back: `pick` is that
+///   frame (Zig's two `defer`s), `pick_loop` the body, `pick_filter` its filter. `read_seq` is the
+///   loop that dashKey, pick and escape each have for a sequence's body.
+/// - The rows of one tier are sorted in a list of their own; the order is total (length, then place).
 namespace awl.tui
 
 // ---- background agents, seen from the prompt ----
 
 /// `mut a`: awl.tools.shell_jobs looks for jobs that ended.
-// zig: tui.zig:1813-1815   STUB
+// zig: tui.zig:1813-1815
 priv fn watching(mut a: awl.app.App) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return false
+    a.tui.agent_sum.running + a.tui.agent_sum.waiting + awl.tools.shell_jobs(mut a) > 0 || awl.sys.now_ns() < a.tui.watch_until
 }
 
 /// Read the agents' status files; print a note for each one that finished or needs an
 /// answer. True when the status line changed (or a note was printed).
-// zig: tui.zig:1819-1821   STUB
+// zig: tui.zig:1819-1821
 priv fn poll_agents(mut a: awl.app.App) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return false
+    poll_agents_as(mut a, false)
 }
 
 /// `quiet`: just catch up (the dashboard already showed what changed).
-// zig: tui.zig:1824-1854   STUB
+// zig: tui.zig:1824-1854
 priv fn poll_agents_as(mut a: awl.app.App, quiet: bool) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return false
+    a.tui.last_poll = awl.sys.now_ns()
+    let r = awl.agents.poll(mut a, .Some(8)) { mut _x, _p, _i => }
+    let n_jobs = awl.tools.shell_jobs(mut a)
+    let changed = r.sum.running != a.tui.agent_sum.running || r.sum.waiting != a.tui.agent_sum.waiting || n_jobs != a.tui.jobs_seen
+    a.tui.jobs_seen = n_jobs
+    a.tui.agent_sum = r.sum
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? return changed
+    if quiet { return changed }
+    for e in r.events {
+        let pb: [u8; 600] = [0; 600]
+        let pn = awl.buf.buf_print(mut pb, "{s}/{s}.jsonl", [.S(db[0..dn]), .S(e.name)]) ?? continue
+        let p = pb[0..pn]
+        let tb: [u8; 160] = [0; 160]
+        let sb: [u8; 16384] = [0; 16384]
+        let sp = awl.agents.title_of(a.redact.on, p, mut tb, mut sb)
+        let t = awl.fit.row(tb[sp.a..sp.b], 50)
+        match e.state {
+            .waiting => { awl.ui.note(mut a, "{s}? agent “{s}” needs your approval · ← to answer{s}", [.S(awl.ui.yellow(a)), .S(t), .S(awl.ui.plain(a))]) },
+            .done => { awl.ui.note(mut a, "{s}✓ agent “{s}” finished · ← to see it{s}", [.S(awl.ui.green(a)), .S(t), .S(awl.ui.plain(a))]) },
+            .failed | .timed_out => {
+                let fin = awl.agents.final_of(a.redact.on, p, true)
+                let why = fin.why.len() > 0
+                let what = if fin.state == .timed_out { "timed out" } else if why { "failed" } else { "ended unexpectedly" }
+                awl.ui.note(mut a, "{s}✗ agent “{s}” {s}{s}{s} · ← to see it{s}", [.S(awl.ui.red(a)), .S(t), .S(what), .S(if why { ": " } else { "" }), .S(awl.fit.row(fin.why, 100)), .S(awl.ui.plain(a))])
+            },
+            .stopped => { awl.ui.note(mut a, "■ agent “{s}” stopped", [.S(t)]) },
+            .idle | .running => {},
+        }
+    }
+    changed || r.events.len() > 0
 }
 
-// zig: tui.zig:1858-1862   STUB
+// zig: tui.zig:1858-1862
 priv fn poll_kids(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if awl.sys.now_ns().saturating_sub(a.tui.kids_at) < awl.sys.ns_per_s { return }
+    a.tui.kids_at = awl.sys.now_ns()
+    let bg = a.tui.agent_sum.running + a.tui.agent_sum.waiting > 0 || awl.sys.now_ns() < a.tui.watch_until
+    awl.dash.poll_kids(mut a, bg)
 }
 
 /// Wait for a dashboard key, or for a session-directory event. False: timeout or inotify
 /// (the view refreshes). Copy on select still runs through `a.sys.event`.
-// zig: tui.zig:1866-1890   STUB
+// zig: tui.zig:1866-1890
 priv fn dash_wait(mut a: awl.app.App, ms: i32) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    return false
+    let ino = awl.dash.wait_fd(a)
+    let deadline = awl.sys.now_ns() + std.num.max(ms, 0).to_u64() * awl.sys.ns_per_ms
+    loop {
+        let p: [awl.os.PollFd; 4] = [
+            awl.os.PollFd.in_(awl.sys.stdin),
+            awl.os.PollFd.in_(a.sys.sigfd),
+            awl.sys.event_poll(a),
+            awl.os.PollFd.in_(ino),
+        ]
+        let left: i32 = if ms < 0 { -1 } else { awl.zig.div_ceil(deadline.saturating_sub(awl.sys.now_ns()), awl.sys.ns_per_ms).to_i32() }
+        let r = try awl.sys.check32(awl.os.L.poll(mut p, left))
+        let n = match r {
+            .Ok(k) => k,
+            .Err(x) => {
+                if x.e == .Interrupted { continue }
+                fail x
+            },
+        }
+        if n == 0 { return false }
+        if p[2].revents != 0 { let _ = awl.sys.run_event(mut a) }
+        if p[1].revents != 0 {
+            awl.sys.drain_signals(mut a)
+            fail awl.err.Err { e: .Interrupted }
+        }
+        if p[0].revents != 0 { return true }
+        if p[3].revents != 0 { return false }
+    }
 }
 
 /// The dashboard reads keys through the editor's input buffer. This is the `next` of
 /// awl.dash.run / loop_ (Zig: `&dashKey`).
-// zig: tui.zig:1893-1945   STUB
+// zig: tui.zig:1893-1945
 priv fn dash_key(mut a: awl.app.App, ms: i32) -> awl.dash.Key needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .eof
+    if !a.tui.have_editor { return .eof }
+    if a.tui.ed.in_i == a.tui.ed.in_n {
+        let ready = if awl.dash.wait_fd(a) < 0 { awl.http.wait(mut a, awl.sys.stdin, ms) ?? return .eof } else { dash_wait(mut a, ms) ?? return .eof }
+        if !ready { return .none }
+    }
+    let c = ed_byte(mut a) ?? return .eof
+    if a.tui.ed.pasting {
+        let n = a.tui.paste.feed(c) ?? {
+            a.tui.ed.pasting = false
+            return .paste_end
+        }
+        if n == 0 { return .none }
+        let t = a.tui.paste.b[0]
+        return if t == '\n' { .enter } else { .char(t) }
+    }
+    match c {
+        27 => {
+            let c2 = ed_peek_soon(mut a) ?? return .esc
+            if c2 == 27 { // Esc Esc: two keys
+                a.tui.ed.in_i -= 1
+                return .esc
+            }
+            if c2 != '[' && c2 != 'O' { return .none } // Alt-x: not used here
+            let seq: [u8; 16] = [0; 16]
+            let k = read_seq(mut a, mut seq)
+            let sq = seq[0..k]
+            if awl.zig.eql(sq, "A") { return .up }
+            if awl.zig.eql(sq, "B") { return .down }
+            if awl.zig.eql(sq, "C") { return .right }
+            if awl.zig.eql(sq, "D") { return .left }
+            if awl.zig.eql(sq, "H") || awl.zig.eql(sq, "1~") { return .home }
+            if awl.zig.eql(sq, "F") || awl.zig.eql(sq, "4~") { return .end }
+            if awl.zig.eql(sq, "5~") { return .pgup }
+            if awl.zig.eql(sq, "6~") { return .pgdn }
+            if awl.zig.eql(sq, "3~") { return .del }
+            if awl.zig.eql(sq, "200~") {
+                a.tui.ed.pasting = true
+                return .paste_start
+            }
+            if awl.zig.eql(sq, "I") || awl.zig.eql(sq, "O") { awl.agents.set_focused(mut a, sq[0] == 'I') }
+            return .none
+        },
+        '\r' => { return if ed_burst(mut a) { .none } else { .enter } },
+        '\t' => { return .tab },
+        127 | 8 => { return .back },
+        _ => { return if c < 32 { .ctrl(c) } else { .char(c) } },
+    }
+}
+
+/// The body of an escape sequence, up to its final byte, into `seq`; how much of it fits (Zig: the
+/// loop in dashKey, pick and escape).
+priv fn read_seq(mut a: awl.app.App, mut seq: [u8]) -> u64 needs { awl.os.Os } {
+    let k: u64 = 0
+    while ed_byte(mut a) is .Some(x) {
+        if k < seq.len() { seq[k] = x }
+        k += 1
+        if x >= 0x40 && x <= 0x7e { break }
+    }
+    std.num.min(k, seq.len())
 }
 
 // ---- pickers: a filtered list chosen with the arrow keys ----
@@ -58,51 +176,317 @@ priv fn lower(c: u8) -> u8 {
 
 /// 4: the last path part of `s` starts with `q`; 3: contains it; 2: `s` contains it;
 /// 1: its letters appear in order; 0: no match. Case is ignored. (Zig: u3.)
-// zig: tui.zig:1959-1970   STUB
+// zig: tui.zig:1959-1970
 priv fn score(s: [u8], q: [u8]) -> u8 {
-    0
+    if q.len() == 0 { return 4 }
+    let base = if awl.zig.last_index_of_scalar(s, '/') is .Some(i) { s[i + 1..] } else { s }
+    if awl.zig.starts_with_ignore_case(base, q) { return 4 }
+    if awl.zig.index_of_ignore_case(base, q) != .None { return 3 }
+    if awl.zig.index_of_ignore_case(s, q) != .None { return 2 }
+    let j: u64 = 0
+    for c in s {
+        if j < q.len() && lower(c) == lower(q[j]) { j += 1 }
+    }
+    if j == q.len() { 1 } else { 0 }
 }
 
 /// Show `items` under `title`; typing filters, ↑↓ (or Tab, Ctrl-N/P) move, Enter picks,
 /// Esc or Ctrl-C cancels. Returns the index into `items`. Draws where the cursor is and
 /// erases itself before returning.
-// zig: tui.zig:1979-2116   STUB
+// zig: tui.zig:1979-2116
 priv fn pick(mut a: awl.app.App, title: [u8], items: [Vec<u8>], query: [u8], opts: PickOpts) -> Option<u64> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    if !a.tui.have_editor { return .None }
+    if items.len() == 0 { return .None }
+    set_mode(mut a, false)
+    if !a.screen.on { awl.ui.gap(mut a) }
+    a.tui.modal = true
+    let r = pick_loop(mut a, title, items, query, opts)
+    a.tui.modal = false
+    set_mode(mut a, true)
+    r
+}
+
+/// The items to show, best first: name matches, then path matches, then in-order letter matches.
+priv fn pick_filter(items: [Vec<u8>], q: [u8], opts: PickOpts) -> Vec<u16> {
+    let shown: Vec<u16> = []
+    let n = std.num.min(items.len(), max_items)
+    let sc: Vec<u8> = []
+    for i in 0..n { sc.push(if opts.match_.len() > 0 { score(opts.match_[i], q) } else { score(items[i], q) }) }
+    let wants: [u8; 4] = [4, 3, 2, 1]
+    for want in wants {
+        let tier: Vec<u16> = []
+        for i in 0..n { if sc[i] == want { tier.push(i.to_u16()) } }
+        if opts.paths && q.len() > 0 { // src/calc.py before src/__pycache__/calc.cpython-314.pyc
+            tier.sort_by { x, y =>
+                let lx = items[x.to_u64()].len()
+                let ly = items[y.to_u64()].len()
+                if lx < ly || (lx == ly && x < y) { std.Ordering.Less } else if x == y { std.Ordering.Equal } else { std.Ordering.Greater }
+            }
+        }
+        for i in tier { shown.push(i) }
+    }
+    shown
+}
+
+priv fn pick_loop(mut a: awl.app.App, title: [u8], items: [Vec<u8>], query: [u8], opts: PickOpts) -> Option<u64> needs { awl.os.Os } {
+    let q: [u8; 128] = [0; 128]
+    let qn = std.num.min(query.len(), 128)
+    awl.zig.copy(mut q[0..qn], query[0..qn])
+    let sel: u64 = if query.len() == 0 { std.num.min(opts.start, items.len() - 1) } else { 0 }
+    let top: u64 = 0
+    let cur_row: u64 = 0 // the cursor's row in the drawn block (the query line)
+    let drawn = false
+    let b = awl.buf.Buf.init(64 << 10)
+    if a.screen.on { // room at the foot of the screen
+        let h = awl.sys.term_rows().to_u64()
+        let top_row = h.saturating_sub(std.num.min(12u64, h.saturating_sub(2)))
+        b.print("\x1b[{d};1H\x1b[J\x1b[?25h", [.U(top_row)])
+        out(mut a, b.items())
+    }
+    loop {
+        // filter: name matches first, then path matches, then in-order letter matches
+        let shown = pick_filter(items, q[0..qn], opts)
+        let n = shown.len()
+        sel = std.num.min(sel, n.saturating_sub(1))
+        let vis = std.num.min(10u64, std.num.max(awl.sys.term_rows().to_u64().saturating_sub(4), 1))
+        if sel < top { top = sel }
+        if sel >= top + vis { top = sel + 1 - vis }
+        let w = awl.sys.term_cols().to_u64().saturating_sub(3)
+        b.reset()
+        if drawn && cur_row > 0 { b.print("\x1b[{d}A", [.U(cur_row)]) }
+        b.add("\r\x1b[J")
+        // the title stays on one row (the redraw counts on it): cut to the width
+        let tb: [u8; 512] = [0; 512]
+        let more: Vec<u8> = if n > top + vis { awl.buf.format(" · {d} more below", [.U(n - top - vis)]) } else { Vec.new() }
+        let hn = awl.buf.buf_print(mut tb, "{s} · {d} of {d} · ↑↓ Enter · Esc{s}", [.S(title), .U(n), .U(items.len()), .S(more)]) ?? 0
+        let head: Vec<u8> = if hn > 0 { tb[0..hn].to_vec() } else { title.to_vec() }
+        if cols_of(head) > w + 2 { // narrow: the count before the keys
+            hn = awl.buf.buf_print(mut tb, "{s} · {d} of {d}{s}", [.S(title), .U(n), .U(items.len()), .S(more)]) ?? 0
+            head = if hn > 0 { tb[0..hn].to_vec() } else { title.to_vec() }
+        }
+        b.print("{s}{s}{s}\r\n", [.S(awl.ui.muted(a)), .S(awl.fit.row(head, w + 2)), .S(awl.ui.plain(a))])
+        b.print("{s}› {s}{s}", [.S(awl.ui.accent(a)), .S(awl.ui.plain(a)), .S(q[0..qn])])
+        let row: u64 = 1
+        for k in top..std.num.min(n, top + vis) {
+            let it = awl.fit.row(items[shown[k].to_u64()], w)
+            if k == sel {
+                b.print("\r\n{s}▸ {s}{s}", [.S(awl.ui.accent(a)), .S(it), .S(awl.ui.plain(a))])
+            } else {
+                b.print("\r\n{s}  {s}{s}", [.S(awl.ui.muted(a)), .S(it), .S(awl.ui.plain(a))])
+            }
+            row += 1
+        }
+        if n == 0 {
+            b.print("\r\n{s}  no match{s}", [.S(awl.ui.muted(a)), .S(awl.ui.plain(a))])
+            row += 1
+        }
+        // park the cursor after the query
+        if row > 1 { b.print("\x1b[{d}A", [.U(row - 1)]) }
+        b.print("\r\x1b[{d}C", [.U(2 + qn)])
+        cur_row = 1
+        drawn = true
+        out(mut a, b.items())
+
+        let c = ed_byte(mut a) ?? 3
+        let pick_it = false
+        let cancel = false
+        if a.tui.ed.pasting { // pasted text filters; nothing in it picks or cancels
+            if a.tui.paste.feed(c) is .Some(tn) {
+                for i in 0..tn {
+                    let x = a.tui.paste.b[i]
+                    if x >= 32 && qn < 128 {
+                        q[qn] = x
+                        qn += 1
+                    }
+                }
+            } else {
+                a.tui.ed.pasting = false
+            }
+            sel = 0
+            top = 0
+            continue
+        }
+        match c {
+            '\r' => { pick_it = !ed_burst(mut a) },
+            3 | 7 => { cancel = true }, // Ctrl-C, Ctrl-G
+            '\t' | 14 => { sel += 1 }, // Tab, Ctrl-N
+            16 => { sel = sel.saturating_sub(1) }, // Ctrl-P
+            127 | 8 => {
+                while qn > 0 {
+                    qn -= 1
+                    if (q[qn] & 0xC0) != 0x80 { break }
+                }
+            },
+            21 => { qn = 0 }, // Ctrl-U
+            27 => {
+                let c2 = ed_peek_soon(mut a) ?? 0
+                if c2 != '[' && c2 != 'O' {
+                    cancel = true
+                } else {
+                    let seq: [u8; 8] = [0; 8]
+                    let k = read_seq(mut a, mut seq)
+                    let sq = seq[0..k]
+                    if awl.zig.eql(sq, "200~") {
+                        a.tui.ed.pasting = true
+                    } else if awl.zig.eql(sq, "A") || awl.zig.eql(sq, "Z") { // ↑, Shift-Tab
+                        sel = sel.saturating_sub(1)
+                    } else if awl.zig.eql(sq, "B") {
+                        sel += 1
+                    } else if awl.zig.eql(sq, "5~") {
+                        sel = sel.saturating_sub(vis)
+                    } else if awl.zig.eql(sq, "6~") {
+                        sel += vis
+                    }
+                }
+            },
+            _ => {
+                if c >= 32 && qn < 128 {
+                    q[qn] = c
+                    qn += 1
+                    sel = 0
+                    top = 0
+                }
+            },
+        }
+        if pick_it || cancel {
+            b.reset()
+            if cur_row > 0 { b.print("\x1b[{d}A", [.U(cur_row)]) }
+            b.add("\r\x1b[J")
+            out(mut a, b.items())
+            if cancel || n == 0 { return .None }
+            return .Some(shown[sel].to_u64())
+        }
+    }
 }
 
 /// /resume without a number: choose from this folder's sessions.
-// zig: tui.zig:2119-2135   STUB
+// zig: tui.zig:2119-2135
 priv fn resume_picker(mut a: awl.app.App, l: [awl.session.Entry]) -> Option<u64> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    let text = awl.buf.Buf.init(64 << 10)
+    let names: Vec<Vec<u8>> = []
+    let this: Vec<u8> = awl.zig.basename(a.session.path).to_vec()
+    for e in l {
+        let from = text.len()
+        let ab: [u8; 32] = [0; 32]
+        let an = e.age(mut ab)
+        text.print("{s:<11} {s}{s}", [.S(ab[0..an]), .S(e.prompt()), .S(if awl.zig.eql(e.file(), this) { "  (this one)" } else { "" })])
+        names.push(text.items()[from..].to_vec())
+    }
+    pick(mut a, "resume a conversation from this folder", names, "", PickOpts.init())
 }
 
 /// /model without a name (and Ctrl-P without AWL_MODELS): choose from the server's list.
-// zig: tui.zig:2138-2165   STUB
+// zig: tui.zig:2138-2165
 priv fn model_picker(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let l = awl.llm.models(mut a, a.agent.cfg.clone(), 1024) ?? {
+        let host = a.agent.cfg.url.host.clone()
+        awl.ui.note(mut a, "could not list models at {s}", [.S(host)])
+        return
+    }
+    let model = a.agent.cfg.model.clone()
+    if l.len() < 2 {
+        awl.ui.note(mut a, "model: {s} (the only one the server lists; /model NAME sets another)", [.S(model)])
+        return
+    }
+    let text = awl.buf.Buf.init(1 << 20)
+    let names: Vec<Vec<u8>> = []
+    let cur: u64 = 0
+    for k in 0..l.len() {
+        let from = text.len()
+        text.add(l[k].id)
+        if l[k].ctx > 0 { text.print("  {d}k", [.U(l[k].ctx / 1000)]) }
+        if awl.zig.eql(l[k].id, model) {
+            text.add("  (current)")
+            cur = k
+        }
+        names.push(text.items()[from..].to_vec())
+    }
+    let opts = PickOpts.init()
+    opts.start = cur
+    let k = pick(mut a, "switch model", names, "", opts) ?? return
+    switch_model(mut a, l[k].id, l[k].ctx, l[k].vision)
 }
 
 /// Switch model. `ctx` 0: ask the server for this model's window (kept as is when it
 /// does not say) and whether it takes images, so trimming, compaction and read follow the new model.
-// zig: tui.zig:2169-2185   STUB
+// zig: tui.zig:2169-2185
 priv fn switch_model(mut a: awl.app.App, id: [u8], ctx: u64, vision: Option<bool>) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    awl.agent.set_model(mut a, id)
+    if ctx > 0 {
+        a.agent.ctx_limit = ctx
+        awl.agent.listed_vision(mut a, vision)
+    } else {
+        let l = awl.llm.models(mut a, a.agent.cfg.clone(), 1024) ?? Vec.new()
+        for m in l {
+            if awl.zig.eql(m.id, a.agent.cfg.model) {
+                if m.ctx > 0 { a.agent.ctx_limit = m.ctx }
+                awl.agent.listed_vision(mut a, m.vision)
+            }
+        }
+    }
+    let model = a.agent.cfg.model.clone()
+    awl.ui.note(mut a, "model: {s}", [.S(model)])
 }
 
 /// Ctrl-P: the next model in AWL_MODELS (comma-separated), or the model picker.
-// zig: tui.zig:2188-2200   STUB
+// zig: tui.zig:2188-2200
 priv fn cycle_model(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    let list: Vec<u8> = []
+    if awl.sys.getenv_in(a.sys.envp, "AWL_MODELS") is .Some(l) {
+        list = l.to_vec()
+    } else {
+        model_picker(mut a)
+        return
+    }
+    let it = awl.zig.tokenize_scalar(',')
+    let first: Vec<u8> = []
+    let have_first = false
+    let take_next = false
+    while it.next(list) is .Some(r) {
+        let m = awl.zig.trim(list[r.a..r.b], " ")
+        if !have_first {
+            first = m.to_vec()
+            have_first = true
+        }
+        if take_next {
+            switch_model(mut a, m, 0, .None)
+            return
+        }
+        take_next = awl.zig.eql(m, a.agent.cfg.model)
+    }
+    if have_first { switch_model(mut a, first, 0, .None) }
 }
 
 /// The built-in command a mistyped `word` most likely meant: one it begins, or one a letter or
 /// two away ("/hlep", "/contxt"); None when nothing is close. A name of `commands`.
-// zig: tui.zig:2244-2269   STUB
+// zig: tui.zig:2244-2269
 priv fn near_command(word: [u8]) -> Option<str> {
-    .None
+    if word.len() < 3 || word.len() > 16 { return .None }
+    for i in 0..commands.len() { if awl.zig.starts_with(cmd_name(i), word) { return .Some(cmd_name(i)) } }
+    let best: Option<u64> = .None
+    let best_d: u64 = 3
+    for ci in 0..commands.len() {
+        // edit distance, one row at a time
+        let name = std.bytes.of_str(cmd_name(ci))
+        let row: [u64; 17] = [0; 17]
+        for j in 0..word.len() + 1 { row[j] = j }
+        for i in 1..name.len() + 1 {
+            let diag = row[0]
+            row[0] = i
+            for j in 1..word.len() + 1 {
+                let up = row[j]
+                row[j] = std.num.min(std.num.min(up, row[j - 1]) + 1, diag + (if name[i - 1] != word[j - 1] { 1u64 } else { 0u64 }))
+                diag = up
+            }
+        }
+        let d = row[word.len()]
+        if d < best_d && d * 2 < name.len() {
+            best = .Some(ci)
+            best_d = d
+        }
+    }
+    if best is .Some(i) { return .Some(cmd_name(i)) }
+    return .None
 }
 
 // zig: tui.zig:2315-2317
@@ -116,34 +500,175 @@ priv fn cols_of(s: [u8]) -> u64 {
 }
 
 /// `text` in muted, word-wrapped to `room` columns; later lines start after `hang` spaces.
-// zig: tui.zig:2324-2343   STUB
+// zig: tui.zig:2324-2343
 priv fn help_wrap(a: awl.app.App, mut b: awl.buf.Buf, text: [u8], hang: u64, room: u64) {
+    let used: u64 = 0
+    let it = awl.zig.tokenize_scalar(' ')
+    b.add(awl.ui.muted(a))
+    while it.next(text) is .Some(r) {
+        let word = text[r.a..r.b]
+        let wc = cols_of(word)
+        if used > 0 && used + 1 + wc > room {
+            b.byte('\n')
+            pad(mut b, hang)
+            b.add(awl.ui.muted(a))
+            used = 0
+        }
+        if used > 0 {
+            b.byte(' ')
+            used += 1
+        }
+        b.add(word)
+        used += wc
+    }
 }
 
 /// One /help row: `left` (and `arg`) in the text color, padded to `lw` columns, then `desc`.
-// zig: tui.zig:2346-2356   STUB
+// zig: tui.zig:2346-2356
 priv fn help_cell(a: awl.app.App, mut b: awl.buf.Buf, left: [u8], arg: [u8], lw: u64, desc: [u8], room: u64) {
+    b.add(awl.ui.sty(a, .text))
+    b.add(left)
+    let used = cols_of(left)
+    if arg.len() > 0 {
+        b.print(" {s}{s}", [.S(awl.ui.muted(a)), .S(arg)])
+        used += 1 + cols_of(arg)
+    }
+    pad(mut b, std.num.max(lw.saturating_sub(used), 1)) // a longer name still ends before its description
+    help_wrap(a, mut b, desc, 2 + lw, room)
 }
 
-// zig: tui.zig:2358-2361   STUB
+// zig: tui.zig:2358-2361
 priv fn help_head(a: awl.app.App, mut b: awl.buf.Buf, title: [u8]) {
+    if b.len() > 0 { b.byte('\n') }
+    b.print("{s}{s}{s}{s}{s}\n", [.S(awl.ui.plain(a)), .S(awl.ui.accent(a)), .S(if a.ui.color { "\x1b[1m" } else { "" }), .S(title), .S(awl.ui.plain(a))])
 }
 
 /// /help: keys and commands, each on its own row with what it does, laid out for `w` columns.
 /// `prompt_list`: "/name\tdescription" lines (awl.prompts.list); `spath`: the session file (a path
 /// to copy: it is left whole, on the last row).
-// zig: tui.zig:2366-2419   STUB
+// zig: tui.zig:2366-2419
 priv fn help_text(a: awl.app.App, mut b: awl.buf.Buf, w: u64, prompt_list: [u8], spath: [u8]) {
+    let kw: u64 = 19
+    let room = std.num.max(w.saturating_sub(2 + kw + 1), 20)
+    help_head(a, mut b, "keys")
+    for k in help_keys {
+        b.add("  ")
+        help_cell(a, mut b, k[0], "", kw, k[1], room)
+        b.byte('\n')
+    }
+    help_head(a, mut b, "marks")
+    for k in help_marks {
+        b.add("  ")
+        help_cell(a, mut b, k[0], "", kw, k[1], room)
+        b.byte('\n')
+    }
+    help_head(a, mut b, "commands")
+    let cw: u64 = 0
+    let dw: u64 = 0
+    let nc = commands.len()
+    for i in 0..nc {
+        let arg_n = cols_of(cmd_arg(i))
+        cw = std.num.max(cw, cols_of(cmd_name(i)) + (if arg_n > 0 { 1 + arg_n } else { 0 }) + 1)
+        dw = std.num.max(dw, cols_of(cmd_desc(i)))
+    }
+    if w > 2 + 2 * (cw + dw) + 3 { // two columns, read downwards
+        let half = (nc + 1) / 2
+        for i in 0..half {
+            b.add("  ")
+            help_cell(a, mut b, cmd_name(i), cmd_arg(i), cw, cmd_desc(i), dw)
+            if i + half < nc {
+                let c = i + half
+                pad(mut b, dw - cols_of(cmd_desc(i)) + 3)
+                help_cell(a, mut b, cmd_name(c), cmd_arg(c), cw, cmd_desc(c), dw)
+            }
+            b.byte('\n')
+        }
+    } else {
+        for i in 0..nc {
+            b.add("  ")
+            help_cell(a, mut b, cmd_name(i), cmd_arg(i), cw, cmd_desc(i), std.num.max(w.saturating_sub(2 + cw + 1), 20))
+            b.byte('\n')
+        }
+    }
+    help_head(a, mut b, "prompt commands")
+    let pw = cw
+    let it = awl.zig.split_scalar('\n')
+    while it.next(prompt_list) is .Some(r) {
+        let l = prompt_list[r.a..r.b]
+        pw = std.num.max(pw, std.num.min(cols_of(l[0..awl.zig.index_of_scalar(l, '\t') ?? 0]) + 2, 30))
+    }
+    it = awl.zig.split_scalar('\n')
+    while it.next(prompt_list) is .Some(r) {
+        let l = prompt_list[r.a..r.b]
+        let tab = awl.zig.index_of_scalar(l, '\t') ?? continue
+        b.add("  ")
+        help_cell(a, mut b, l[0..tab], "", pw, l[tab + 1..], std.num.max(w.saturating_sub(2 + pw + 1), 20))
+        b.byte('\n')
+    }
+    b.add("  ")
+    help_wrap(a, mut b, "your own: ~/.config/awl/prompts/NAME.md or .agents/prompts/NAME.md ($$ARGUMENTS fills in)", 2, std.num.max(w.saturating_sub(3), 20))
+    b.print("\n\n{s}session {s}", [.S(awl.ui.muted(a)), .S(spath)])
 }
 
 /// Piped stdin: one prompt per line.
-// zig: tui.zig:2442-2463   STUB
+// zig: tui.zig:2442-2463
 priv fn plain(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return 0
+    let buf = awl.buf.Buf.init(16 << 20)
+    let chunk: [u8; 65536] = [0; 65536]
+    loop {
+        let n = awl.sys.read(awl.sys.stdin, mut chunk) ?? 0
+        if n > 0 { buf.add(chunk[0..n]) }
+        loop {
+            let i = awl.zig.index_of_scalar(buf.items(), '\n') ?? {
+                if n > 0 || buf.len() == 0 { break }
+                buf.len()
+            }
+            let text: Vec<u8> = awl.zig.trim(buf.items()[0..i], " \t\r").to_vec()
+            if text.len() > 0 {
+                if text[0] == '/' {
+                    if command(mut a, text) == .Some(true) { return 0 }
+                } else {
+                    awl.agent.user(mut a, text)
+                    let _ = awl.agent.run(mut a)
+                }
+            }
+            let from = std.num.min(i + 1, buf.len())
+            let rest = buf.len() - from
+            let all = buf.items_mut()
+            awl.zig.copy_within(mut all, 0, from, rest)
+            buf.truncate(rest)
+        }
+        if n == 0 { return 0 }
+    }
 }
 
-// zig: tui.zig:2470-2496   STUB
+// zig: tui.zig:2470-2496
 priv fn keylog(mut a: awl.app.App, bytes: [u8]) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if !a.tui.has_keylog_path { return }
+    if a.tui.keylog_fd < 0 {
+        a.tui.keylog_fd = awl.sys.open(a.tui.keylog_path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 0o600) ?? {
+            a.tui.has_keylog_path = false
+            return
+        }
+        a.tui.keylog_t0 = awl.sys.now_ns()
+    }
+    let hex = awl.zig.b("0123456789abcdef")
+    a.tui.keylog_buf.truncate(0)
+    a.tui.keylog_buf.print("+{d}ms n={d} ", [.U((awl.sys.now_ns() - a.tui.keylog_t0) / awl.sys.ns_per_ms), .U(bytes.len())])
+    for c in bytes {
+        match c {
+            0x1b => { a.tui.keylog_buf.add("\\e") },
+            '\r' => { a.tui.keylog_buf.add("\\r") },
+            '\n' => { a.tui.keylog_buf.add("\\n") },
+            '\\' => { a.tui.keylog_buf.add("\\\\") },
+            x if x >= 0x20 && x <= 0x7e => { a.tui.keylog_buf.byte(x) },
+            _ => {
+                a.tui.keylog_buf.add("\\x")
+                a.tui.keylog_buf.byte(hex[(c >> 4).to_u64()])
+                a.tui.keylog_buf.byte(hex[(c & 15).to_u64()])
+            },
+        }
+    }
+    a.tui.keylog_buf.byte('\n')
+    let _ = try awl.sys.write_all(a.tui.keylog_fd, a.tui.keylog_buf.items())
 }

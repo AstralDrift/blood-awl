@@ -1,5 +1,4 @@
-/// awl.dash: SKELETON of src/dash.zig (the "agents & sessions" view and the kid rows). Types, State
-/// and final signatures; the bodies marked STUB are ported next, in three units:
+/// awl.dash: port of src/dash.zig (the "agents & sessions" view and the kid rows), in three files:
 ///
 ///   src/dash.blood          dash.zig:1-668      types, State, the watch, open/close, refresh, the list, keys, input
 ///   src/dash_draw.blood     dash.zig:670-1211   Out, ago/dur, Look, draw, list_line, hints, the shell jobs
@@ -15,7 +14,7 @@
 /// (cut_cols, ago, dur, wrap, strip_md, cut_lines, tail_path, watchable, job_look, log_stat, ran,
 /// Out.text, Out.pad) take no state.
 ///
-/// Changed from Zig (decided here; the body ports follow it):
+/// Changed from Zig:
 /// - `rows_mem` + `rows` are one `rows: Vec<awl.agents.Row>` (at most `max_rows`); `jobs_b` + `jobs`
 ///   are `jobs: Vec<awl.tools.JobView>`; `kids` + `kids_n` are `kids: Vec<Kid>` (at most `max_kids`).
 /// - `x_b` + `x_n` pairs are one `Vec<u8>`: `sel_name` (72), `filter` (128), `line` (8192), `flash`
@@ -29,8 +28,9 @@
 ///   is the index `ji` where the callee takes `mut a`, the borrowed view where it does not.
 /// - `Out` holds no `*Buf`: its methods take the buffer (`o.text(mut b, s, w)`). `Out.sgr` takes a
 ///   `Tone` instead of the colour's bytes, because Zig compares the POINTER of the colour with
-///   `ui.muted().ptr` (dash.zig:691, 963, 977, 1597). Only `.muted` is that pointer: `.quiet`
-///   (`ui.sty(.quiet)`) is another buffer in Zig and does not set `Out.quiet`. `Look.color` is a Tone.
+///   `ui.muted().ptr` (dash.zig:691, 963, 977, 1597). `Look.color` is a Tone. Two tones are the same
+///   pointer in Zig in two more cases, which `same_tone` reproduces: with colour off every colour is
+///   the one literal "", and under NO_COLOR the five theme colours are.
 /// - Everything that draws into `frame` takes `mut b: awl.buf.Buf` after the App; `draw` takes
 ///   `a.dash.frame` out, draws, and puts it back (CONVENTIONS 4.6).
 /// - Texts returned as "a slice of `buf` or a literal" are owners (`Vec<u8>`) and the `buf`
@@ -40,6 +40,11 @@
 ///   locals, so `wrap` and `strip_md` are pure. strip_md still cuts at `strip_md_max` bytes.
 /// - `Next` (a function pointer) is the closure parameter `(mut awl.app.App, i32) -> Key`; awl.tui
 ///   passes `awl.tui.dash_key`.
+/// - `open` registers what undoes it (awl.sys.term_step), so that a trap while the view is up leaves
+///   the alternate screen; Zig's panic path calls `close` (tui.zig:49).
+/// - Zig copies a session name of any length into `sel_name_b[72]` when the view opens, and a deleted
+///   session's title of any length into 160 bytes: here the text is kept whole.
+/// - `close` also empties `lines`: Zig leaves them pointing into the freed rows.
 /// - `cols` / `short` (aliases of fit.cols / fit.row) are not declared: call awl.fit.cols / row.
 namespace awl.dash
 
@@ -246,9 +251,11 @@ priv fn out(s: [u8]) needs { awl.os.Os } {
 }
 
 /// Zig: `flash(bad, comptime f, args)`. A text over flash_max bytes leaves the flash EMPTY.
-// zig: dash.zig:65-68   STUB
+// zig: dash.zig:65-68
 priv fn flash(mut a: awl.app.App, bad: bool, fmt: [u8], args: [awl.buf.Arg]) {
-    awl.app.clobber(mut a)
+    let s = awl.buf.format(fmt, args)
+    a.dash.flash = if s.len() > flash_max { Vec.new() } else { s }
+    a.dash.flash_bad = bad
 }
 
 /// The inotify fd the view waits on with the keys (-1: none).
@@ -259,97 +266,231 @@ pub fn wait_fd(a: awl.app.App) -> i32 {
 
 /// How long the key wait may sleep. Spinner frames stay at 100 ms. With inotify the idle
 /// wait is the scan fallback; without it, the old 400 ms poll.
-// zig: dash.zig:86-91   STUB
+// zig: dash.zig:86-91
 pub fn wait_ms(a: awl.app.App) -> i32 needs { awl.os.Os } {
+    if spinning(a) { return 100 }
+    if a.dash.pending.len() > 0 && awl.sys.now_ns() < a.dash.pending_until { return 300 } // a just-started agent: same as the old scan
+    if a.dash.ino >= 0 { return if a.dash.all_folders { 4000 } else { 2000 } }
     400
 }
 
-// zig: dash.zig:93-98   STUB
+// zig: dash.zig:93-98
 priv fn stop_watch(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.dash.ino >= 0 { awl.sys.close(a.dash.ino) }
+    a.dash.ino = -1
+    a.dash.watch_live = false
+    a.dash.watch_list = false
 }
 
-// zig: dash.zig:100-108   STUB
+// zig: dash.zig:100-108
 priv fn start_watch(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    stop_watch(mut a)
+    let db: [u8; 400] = [0; 400]
+    let dn = awl.session.dir_path(a, mut db) ?? return
+    let mask = awl.os.IN_CREATE | awl.os.IN_DELETE | awl.os.IN_MOVED_FROM | awl.os.IN_MOVED_TO | awl.os.IN_CLOSE_WRITE | awl.os.IN_MODIFY | awl.os.IN_DELETE_SELF | awl.os.IN_MOVE_SELF | awl.os.IN_ONLYDIR | awl.os.IN_DONT_FOLLOW
+    a.dash.ino = awl.agents.watch_dir(db[0..dn], mask)
 }
 
-// zig: dash.zig:110-114   STUB
+// zig: dash.zig:110-114
 priv fn listed_without_live(a: awl.app.App, live_name: [u8]) -> bool {
+    let stem = live_name[0..live_name.len() - 5]
+    for i in 0..a.dash.rows.len() {
+        if awl.zig.eql(awl.zig.stem(a.dash.rows[i].name), stem) { return !a.dash.rows[i].has_live }
+    }
     false
 }
 
-// zig: dash.zig:116-155   STUB
+// zig: dash.zig:116-155
 priv fn drain_watch(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    if a.dash.ino < 0 { return }
+    let rewatch = false
+    let b: [u8; 4096] = [0; 4096]
+    loop {
+        let rc = awl.os.L.read(a.dash.ino, mut b)
+        if rc < 0 {
+            if awl.os.e(rc) == awl.os.EINTR { continue }
+            break
+        }
+        if rc == 0 {
+            rewatch = true
+            a.dash.watch_list = true
+            a.dash.watch_live = true
+            break
+        }
+        let off: u64 = 0
+        while off + awl.os.INOTIFY_EVENT_SIZE <= rc.to_u64() {
+            let at = off
+            let mask = awl.os.inotify_mask(b, at)
+            off += awl.os.INOTIFY_EVENT_SIZE + awl.os.inotify_len(b, at)
+            if mask & (awl.os.IN_Q_OVERFLOW | awl.os.IN_DELETE_SELF | awl.os.IN_MOVE_SELF | awl.os.IN_IGNORED) != 0 {
+                a.dash.watch_list = true
+                a.dash.watch_live = true
+                if mask & (awl.os.IN_DELETE_SELF | awl.os.IN_MOVE_SELF | awl.os.IN_IGNORED) != 0 { rewatch = true }
+                continue
+            }
+            if awl.os.inotify_len(b, at) == 0 { continue }
+            let name = awl.os.inotify_name(b, at)
+            let created = mask & (awl.os.IN_CREATE | awl.os.IN_DELETE | awl.os.IN_MOVED_FROM | awl.os.IN_MOVED_TO) != 0
+            if awl.zig.ends_with(name, ".live") {
+                a.dash.watch_live = true
+                if created || listed_without_live(a, name) { a.dash.watch_list = true }
+            } else if created || awl.zig.ends_with(name, ".jsonl") || awl.zig.ends_with(name, ".title") {
+                a.dash.watch_list = true
+            }
+        }
+    }
+    if rewatch { start_watch(mut a) }
 }
 
-// zig: dash.zig:157-161   STUB. `open(); defer close(); return loop(next)`.
+// zig: dash.zig:157-161
 pub fn run(mut a: awl.app.App, next: (mut awl.app.App, i32) -> Key) -> Action needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .close
+    open(mut a)
+    let r = loop_(mut a, next)
+    close(mut a)
+    r
 }
 
 /// Keys from `next` until the view is done (it stays open: close() takes it down).
-// zig: dash.zig:164-170   STUB
+// zig: dash.zig:164-170
 pub fn loop_(mut a: awl.app.App, next: (mut awl.app.App, i32) -> Key) -> Action needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .close
+    loop {
+        draw(mut a)
+        let ms = wait_ms(a)
+        let k = next(mut a, ms)
+        if feed(mut a, k) is .Some(x) { return x }
+        refresh(mut a)
+    }
 }
 
 /// Take the screen and show the view.
-// zig: dash.zig:173-197   STUB
+// zig: dash.zig:173-197
 pub fn open(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    a.dash.on = true
+    a.dash.this_name = awl.zig.basename(a.session.path).to_vec()
+    awl.ui.scene_end(mut a)
+    let on = awl.zig.concat([if a.screen.on { "" } else { "\x1b[?1049h" }, "\x1b[?25l\x1b[H\x1b[2J"])
+    if !awl.sys.term_step(on, if a.screen.on { "\x1b[0m\x1b[?25h" } else { "\x1b[0m\x1b[?25h\x1b[?1049l" }) { out(on) }
+    a.dash.mode = .list
+    a.dash.zoom = false
+    a.dash.scroll = 0
+    a.dash.flash = Vec.new()
+    a.dash.pv_name = Vec.new()
+    a.dash.last_frame.reset()
+    a.dash.sel_name = a.dash.this_name.clone()
+    a.dash.sel_job = 0
+    a.dash.tail_key = [0; 4]
+    rescan(mut a)
+    if a.dash.n_lines > 1 && a.dash.lines[0].header == 1 { // something needs an answer: start there
+        a.dash.sel = 1
+        remember(mut a)
+    }
+    a.dash.last_scan = awl.sys.now_ns()
+    a.dash.last_live = a.dash.last_scan
+    start_watch(mut a)
 }
 
 /// Give the screen back.
-// zig: dash.zig:200-211   STUB
+// zig: dash.zig:200-211
 pub fn close(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    a.dash.on = false
+    stop_watch(mut a)
+    out("\x1b[0m\x1b[H\x1b[2J\x1b[?25h")
+    if !a.screen.on { out("\x1b[?1049l") }
+    a.dash.rows = Vec.new()
+    a.dash.n_lines = 0
+    a.dash.frame.free()
+    a.dash.last_frame.free()
+    a.dash.pv.free()
+    a.dash.tail.free()
+    a.dash.q_mem.free()
 }
 
 /// One key; an action when the view is done.
-// zig: dash.zig:214-220   STUB
+// zig: dash.zig:214-220
 pub fn feed(mut a: awl.app.App, k: Key) -> Option<Action> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    match k {
+        .none => .None,
+        .eof => .Some(.close),
+        _ => key(mut a, k),
+    }
 }
 
 /// Without a key loop of its own (a turn runs): read the live state and redraw.
-// zig: dash.zig:223-226   STUB
+// zig: dash.zig:223-226
 pub fn tick(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    refresh(mut a)
+    draw(mut a)
 }
 
 /// Re-read what moves: on a session-directory event, else on the old intervals as a fallback
 /// (a crash releases a lock without writing the status file).
-// zig: dash.zig:230-249   STUB
+// zig: dash.zig:230-249
 priv fn refresh(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    drain_watch(mut a)
+    let now = awl.sys.now_ns()
+    let was = a.dash.jobs.len()
+    a.dash.jobs = awl.tools.job_views(mut a, max_jobs)
+    if a.dash.jobs.len() != was { rebuild(mut a) }
+    let live_every: u64 = if a.dash.ino >= 0 { 2000 } else { 250 }
+    if a.dash.watch_live || a.dash.watch_list || now.saturating_sub(a.dash.last_live) > live_every * awl.sys.ns_per_ms {
+        a.dash.last_live = now
+        a.dash.watch_live = false
+        let db: [u8; 400] = [0; 400]
+        let dn = awl.session.dir_path(a, mut db) ?? 0
+        let on = a.redact.on
+        for r in mut a.dash.rows { if r.has_live { r.refresh_live(on, db[0..dn]) } }
+        rebuild(mut a)
+    }
+    let every: u64 = if a.dash.pending.len() > 0 && now < a.dash.pending_until { 300 } else if a.dash.all_folders { 4000 } else { 2000 }
+    if a.dash.watch_list || now.saturating_sub(a.dash.last_scan) > every * awl.sys.ns_per_ms {
+        a.dash.last_scan = now
+        a.dash.watch_list = false
+        rescan(mut a)
+    }
 }
 
 // ---- the list ----
 
-// zig: dash.zig:253-269   STUB
+// zig: dash.zig:253-269
 priv fn rescan(mut a: awl.app.App) needs { awl.os.Os } {
-    awl.app.clobber(mut a)
+    a.dash.jobs = awl.tools.job_views(mut a, max_jobs)
+    let cwd: Option<[u8]> = if a.dash.all_folders { .None } else { .Some(a.session.start_cwd) }
+    a.dash.rows = awl.agents.scan(a, cwd, max_rows)
+    if a.dash.pending.len() > 0 {
+        for i in 0..a.dash.rows.len() {
+            if awl.zig.starts_with(a.dash.rows[i].title, a.dash.pending) {
+                a.dash.sel_name = a.dash.rows[i].name.clone()
+                a.dash.sel_job = 0
+                a.dash.pending = Vec.new()
+                break
+            }
+        }
+        if awl.sys.now_ns() > a.dash.pending_until { a.dash.pending = Vec.new() }
+    }
+    rebuild(mut a)
 }
 
-// zig: dash.zig:271-273   STUB
+// zig: dash.zig:271-273
 priv fn is_this(a: awl.app.App, r: awl.agents.Row) -> bool {
-    false
+    awl.zig.eql(r.name, a.dash.this_name)
 }
 
 /// 0 needs you, 1 running, 2 the rest.
-// zig: dash.zig:276-281   STUB
+// zig: dash.zig:276-281
 priv fn group(a: awl.app.App, r: awl.agents.Row) -> u8 {
+    if !r.has_live || !r.live.alive || is_this(a, r) { return 2 }
+    if r.live.kind == .bg && r.live.state == .waiting { return 0 }
+    if r.live.state == .running || r.live.state == .waiting { return 1 }
     2
 }
 
 /// A subagent's session whose parent is in the list: it is shown under that one.
-// zig: dash.zig:284-288   STUB
+// zig: dash.zig:284-288
 priv fn under_parent(a: awl.app.App, r: awl.agents.Row) -> bool {
+    if r.parent.len() == 0 { return false }
+    for i in 0..a.dash.rows.len() {
+        if awl.zig.eql(a.dash.rows[i].name, r.parent) { return true }
+    }
     false
 }
 
@@ -359,84 +500,436 @@ priv fn watchable(r: awl.agents.Row) -> bool {
     r.has_live && r.live.alive && r.live.kind != .tui
 }
 
-// zig: dash.zig:295-299   STUB
+// zig: dash.zig:295-299
 priv fn matches(a: awl.app.App, r: awl.agents.Row) -> bool {
-    true
+    if a.dash.filter.len() == 0 { return true }
+    awl.zig.index_of_ignore_case(r.title, a.dash.filter) != .None || awl.zig.index_of_ignore_case(r.cwd, a.dash.filter) != .None
+}
+
+/// Zig: `lines[n_lines] = l; n_lines += 1;`.
+priv fn add_line(mut a: awl.app.App, l: Line) {
+    a.dash.lines[a.dash.n_lines] = l
+    a.dash.n_lines += 1
+}
+
+/// The order of the list, on indices into `rows` (Zig: `C.lt` in rebuild). A total order: it ends in the index.
+priv fn row_before(a: awl.app.App, x: u16, y: u16) -> bool {
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let gx = group(a, a.dash.rows[i])
+    let gy = group(a, a.dash.rows[j])
+    if gx != gy { return gx < gy }
+    let tx = is_this(a, a.dash.rows[i])
+    if tx != is_this(a, a.dash.rows[j]) { return tx }
+    if a.dash.rows[i].mtime != a.dash.rows[j].mtime { return a.dash.rows[i].mtime > a.dash.rows[j].mtime }
+    x < y
 }
 
 /// Group, filter and order the rows into `lines`; keep the selection on the same session.
-// zig: dash.zig:302-354   STUB. The comparator is a total order (it ends in the index).
+// zig: dash.zig:302-354
 priv fn rebuild(mut a: awl.app.App) {
-    awl.app.clobber(mut a)
+    let idx: Vec<u16> = []
+    for i in 0..a.dash.rows.len() {
+        if !under_parent(a, a.dash.rows[i]) && matches(a, a.dash.rows[i]) { idx.push(i.to_u16()) }
+    }
+    let k = idx.len()
+    awl.zig.sort_range(mut idx, 0, k) { x, y => row_before(a, x, y) }
+    a.dash.n_lines = 0
+    let prev: u8 = 255
+    for i in idx {
+        let g = group(a, a.dash.rows[i.to_u64()])
+        if g != prev {
+            if g == 2 { job_lines(mut a) } // what runs, then the sessions
+            add_line(mut a, Line { header: g + 1 })
+            prev = g
+        }
+        add_line(mut a, Line { row: i })
+        let j = a.dash.rows.len() // its subagents, oldest first (rows are newest first)
+        while j > 0 {
+            j -= 1
+            if a.dash.rows[j].parent.len() == 0 || !awl.zig.eql(a.dash.rows[j].parent, a.dash.rows[i.to_u64()].name) { continue }
+            add_line(mut a, Line { row: j.to_u16(), child: true })
+        }
+    }
+    if prev != 2 { job_lines(mut a) }
+    a.dash.sel = 0
+    let found = false
+    for i in 0..a.dash.n_lines {
+        let l = a.dash.lines[i]
+        let hit = if l.job != 0 || a.dash.sel_job != 0 { l.job != 0 && a.dash.jobs[l.job.to_u64() - 1].id == a.dash.sel_job } else { l.header == 0 && awl.zig.eql(a.dash.rows[l.row.to_u64()].name, a.dash.sel_name) }
+        if hit {
+            a.dash.sel = i
+            found = true
+            break
+        }
+    }
+    if !found {
+        while a.dash.sel < a.dash.n_lines && a.dash.lines[a.dash.sel].header != 0 { a.dash.sel += 1 }
+        remember(mut a)
+    }
 }
 
 /// The selected session: its index into `a.dash.rows` (Zig: `?*Row`).
-// zig: dash.zig:356-359   STUB
+// zig: dash.zig:356-359
 priv fn selected(a: awl.app.App) -> Option<u64> {
-    .None
+    let i = a.dash.sel
+    if i >= a.dash.n_lines || a.dash.lines[i].header != 0 || a.dash.lines[i].job != 0 { return .None }
+    return .Some(a.dash.lines[i].row.to_u64())
 }
 
 /// The selected job: its index into `a.dash.jobs` (Zig: `?*const JobView`).
-// zig: dash.zig:361-364   STUB
+// zig: dash.zig:361-364
 priv fn selected_job(a: awl.app.App) -> Option<u64> {
-    .None
+    let i = a.dash.sel
+    if i >= a.dash.n_lines || a.dash.lines[i].job == 0 { return .None }
+    return .Some(a.dash.lines[i].job.to_u64() - 1)
 }
 
-// zig: dash.zig:366-371   STUB
+// zig: dash.zig:366-371
 priv fn remember(mut a: awl.app.App) {
-    awl.app.clobber(mut a)
+    a.dash.sel_job = if selected_job(a) is .Some(j) { a.dash.jobs[j].id } else { 0 }
+    let r = selected(a) ?? return
+    a.dash.sel_name = a.dash.rows[r].name.clone()
 }
 
 /// Move the selection by `d` sessions (section titles are skipped).
-// zig: dash.zig:374-389   STUB
+// zig: dash.zig:374-389
 priv fn move_(mut a: awl.app.App, d: i64) {
-    awl.app.clobber(mut a)
+    let i = a.dash.sel.to_i64()
+    let n = a.dash.n_lines.to_i64()
+    let left = if d < 0 { 0 - d } else { d }
+    let step: i64 = if d < 0 { -1 } else { 1 }
+    while left > 0 {
+        let j = i + step
+        while j >= 0 && j < n && a.dash.lines[j.to_u64()].header != 0 { j += step }
+        if j < 0 || j >= n { break }
+        i = j
+        left -= 1
+    }
+    a.dash.sel = i.to_u64()
+    a.dash.scroll = 0
+    a.dash.q_top = 0
+    remember(mut a)
 }
 
-// zig: dash.zig:391-396   STUB
+// zig: dash.zig:391-396
 priv fn spinning(a: awl.app.App) -> bool {
+    if a.dash.busy { return true }
+    for i in 0..a.dash.rows.len() {
+        if a.dash.rows[i].has_live && a.dash.rows[i].live.alive && a.dash.rows[i].live.state == .running { return true }
+    }
+    for i in 0..a.dash.jobs.len() { if a.dash.jobs[i].end == 0 { return true } }
     false
 }
 
 /// The spinner's frame now (owned: it becomes a Look's icon).
-// zig: dash.zig:398-400   STUB
+// zig: dash.zig:398-400
 priv fn spin_frame() -> Vec<u8> needs { awl.os.Os } {
-    []
+    std.bytes.of_str(spinner[awl.sys.now_ns() / (100 * awl.sys.ns_per_ms) % spinner.len()])
 }
 
 // ---- keys ----
 
-// zig: dash.zig:404-540   STUB
+/// Zig: `rows[ri].path(&buf)` with a buffer of 600 bytes.
+priv fn row_path(a: awl.app.App, ri: u64) -> Vec<u8> {
+    let pb: [u8; 600] = [0; 600]
+    let n = a.dash.rows[ri].path(a, mut pb)
+    pb[0..n].to_vec()
+}
+
+// zig: dash.zig:404-540
 priv fn key(mut a: awl.app.App, k: Key) -> Option<Action> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    if k == .paste_start || k == .paste_end {
+        a.dash.pasting = k == .paste_start
+        return .None
+    }
+    // pasted text fills an input line; in the list its letters are not keys (y would answer an agent, x stop one)
+    if a.dash.pasting && (a.dash.mode == .list || a.dash.mode == .confirm_delete || a.dash.mode == .confirm_stop) { return .None }
+    if a.dash.mode != .list { return input_key(mut a, k) }
+    if selected_job(a) is .Some(j) { if job_key(mut a, k, j) { return .None } }
+    let r = selected(a)
+    match k {
+        .up => move_(mut a, -1),
+        .down => move_(mut a, 1),
+        .pgup => {
+            if a.dash.zoom && a.dash.q_over {
+                a.dash.q_top = a.dash.q_top.saturating_sub(10)
+            } else if a.dash.zoom {
+                a.dash.scroll += 10
+            } else { move_(mut a, -10) }
+        },
+        .pgdn => {
+            if a.dash.zoom && a.dash.q_over {
+                a.dash.q_top += 10
+            } else if a.dash.zoom {
+                a.dash.scroll = a.dash.scroll.saturating_sub(10)
+            } else { move_(mut a, 10) }
+        },
+        .home => move_(mut a, 0 - max_rows.to_i64()),
+        .end => move_(mut a, max_rows.to_i64()),
+        .left => {
+            if !a.dash.zoom { return .Some(.close) }
+            a.dash.zoom = false
+        },
+        .esc => {
+            if a.dash.zoom {
+                a.dash.zoom = false
+            } else if a.dash.filter.len() > 0 {
+                a.dash.filter = Vec.new()
+                rebuild(mut a)
+            } else { return .Some(.close) }
+        },
+        .ctrl(c) => { if c == 3 { return .Some(.close) } },
+        .tab => {
+            a.dash.all_folders = !a.dash.all_folders
+            rescan(mut a)
+        },
+        .enter | .right => { if r is .Some(x) { return key_open(mut a, x) } },
+        .back | .del => {
+            if r is .Some(x) {
+                if is_this(a, a.dash.rows[x]) || (a.dash.rows[x].has_live && a.dash.rows[x].live.alive) {
+                    flash(mut a, true, "in use: stop it first", [])
+                } else { start_input(mut a, .confirm_delete, "") }
+            }
+        },
+        .char(c) => { return key_char(mut a, c, r) },
+        _ => {},
+    }
+    .None
+}
+/// The arm `.enter, .right` of key (zig: dash.zig:454-476). `x`: index into a.dash.rows.
+priv fn key_open(mut a: awl.app.App, x: u64) -> Option<Action> needs { awl.os.Os } {
+    if is_this(a, a.dash.rows[x]) { return .Some(.close) }
+    if a.dash.lines[a.dash.sel].child { // a subagent's session is its parent's to continue: watch it here
+        a.dash.zoom = !a.dash.zoom
+        a.dash.scroll = 0
+        return .None
+    }
+    if a.dash.rows[x].has_live && a.dash.rows[x].live.alive {
+        if a.dash.rows[x].live.kind == .bg {
+            a.dash.zoom = !a.dash.zoom
+            a.dash.scroll = 0
+        } else {
+            let pid = a.dash.rows[x].live.pid.to_i64()
+            flash(mut a, true, "open in another terminal (pid {d})", [.I(pid)])
+        }
+        return .None
+    }
+    if a.dash.busy {
+        flash(mut a, true, "this session is still working: open another when its turn ends", [])
+        return .None
+    }
+    return .Some(.open(row_path(a, x)))
+}
+/// The arm `.char` of key (zig: dash.zig:482-535). `r`: the selected session.
+priv fn key_char(mut a: awl.app.App, c: u8, r: Option<u64>) -> Option<Action> needs { awl.os.Os } {
+    if c == 'q' { return .Some(.close) }
+    if c == ' ' {
+        a.dash.zoom = !a.dash.zoom
+        a.dash.scroll = 0
+        return .None
+    }
+    if c == 'k' { move_(mut a, -1) }
+    if c == 'j' { move_(mut a, 1) }
+    if c == '/' {
+        let f = a.dash.filter.clone()
+        start_input(mut a, .search, f)
+    }
+    if c == 'n' { start_input(mut a, .new_agent, "") }
+    let x = r ?? return .None
+    let is_child = a.dash.lines[a.dash.sel].child
+    let alive = a.dash.rows[x].has_live && a.dash.rows[x].live.alive
+    let pid = a.dash.rows[x].live.pid
+    if c == 'm' {
+        if is_this(a, a.dash.rows[x]) {
+            flash(mut a, true, "this is the session at your prompt: type there", [])
+        } else if is_child {
+            flash(mut a, true, "a subagent is continued by its parent only", [])
+        } else if alive && a.dash.rows[x].live.kind == .tui {
+            flash(mut a, true, "open in another terminal (pid {d}): type there", [.I(pid.to_i64())])
+        } else { start_input(mut a, .message, "") }
+    } else if c == 'r' {
+        let t = a.dash.rows[x].title.clone()
+        start_input(mut a, .rename, t)
+    } else if c == 'f' {
+        if is_child {
+            flash(mut a, true, "a subagent is continued by its parent only", [])
+            return .None
+        }
+        if a.dash.busy {
+            flash(mut a, true, "this session is still working: fork when its turn ends", [])
+            return .None
+        }
+        let src = row_path(a, x)
+        let t = a.dash.rows[x].title.clone()
+        if fork(mut a, src, t) is .Some(p) { return .Some(.open(p)) }
+        flash(mut a, true, "could not fork", [])
+    } else if c == 'x' {
+        if watchable(a.dash.rows[x]) && pid > 0 {
+            let _ = awl.os.L.kill(pid, awl.os.SIGINT)
+            let t = awl.fit.row(a.dash.rows[x].title, 40)
+            flash(mut a, false, "stopping “{s}”…", [.S(t)])
+        } else { flash(mut a, true, "not running", []) }
+    } else if c == 'y' || c == 'd' || c == 'a' {
+        if alive && a.dash.rows[x].live.state == .waiting {
+            let p = row_path(a, x)
+            if c != 'd' && !question_seen(mut a, p) {
+                a.dash.zoom = true // nobody allows what was not on the screen, nor with a double press or a held key
+                a.dash.q_opened = awl.sys.now_ns()
+                a.dash.q_top = 0
+                flash(mut a, true, "read the question first: y then allows it", [])
+                return .None
+            }
+            let _ = awl.agents.put_sidecar(p, ".answer", if c == 'y' { "y" } else if c == 'a' { "a" } else { "n" })
+            a.dash.q_top = 0
+            flash(mut a, false, "{s}", [.S(if c == 'd' { "denied" } else { "allowed" })])
+        } else if c == 'd' {
+            flash(mut a, true, "nothing to deny (⌫ deletes)", [])
+        }
+    }
+    .None
+}
+/// The question the session at `p` waits on is the one the preview shows, and y did not open it just now
+/// (zig: the negated condition of dash.zig:512).
+priv fn question_seen(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
+    if awl.sys.now_ns().saturating_sub(a.dash.q_opened) < 500 * awl.sys.ns_per_ms || a.dash.q_drawn == 0 { return false }
+    awl.agents.read_question(p, mut a.dash.q_mem)
+    a.dash.q_drawn == awl.zig.wyhash(1, a.dash.q_mem.items())
 }
 
-// zig: dash.zig:542-546   STUB
+// zig: dash.zig:542-546
 priv fn start_input(mut a: awl.app.App, m: Mode, text: [u8]) {
-    awl.app.clobber(mut a)
+    a.dash.mode = m
+    a.dash.line = text[0..std.num.min(text.len(), line_max)].to_vec()
 }
 
-// zig: dash.zig:548-593   STUB
+// zig: dash.zig:548-593
 priv fn input_key(mut a: awl.app.App, k: Key) -> Option<Action> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    let confirm = a.dash.mode == .confirm_delete || a.dash.mode == .confirm_stop
+    match k {
+        .esc | .left => {
+            if a.dash.mode == .search {
+                a.dash.filter = Vec.new()
+                rebuild(mut a)
+            }
+            a.dash.mode = .list
+            return .None
+        },
+        .ctrl(c) => {
+            if c == 3 {
+                a.dash.mode = .list
+                return .None
+            }
+            if c == 21 { a.dash.line = Vec.new() } // Ctrl-U
+        },
+        .back => {
+            while a.dash.line.len() > 0 {
+                let n = a.dash.line.len() - 1
+                let c = a.dash.line[n]
+                a.dash.line.truncate(n)
+                if c & 0xC0 != 0x80 { break }
+            }
+        },
+        .enter => {
+            if a.dash.pasting {
+                add_input(mut a, '\n')
+            } else if confirm { // "y deletes · any other key keeps it": Enter keeps it
+                a.dash.mode = .list
+                return .None
+            } else { return submit(mut a) }
+        },
+        .char(c) => {
+            if confirm {
+                if c == 'y' || c == 'Y' { return submit(mut a) }
+                a.dash.mode = .list
+                return .None
+            }
+            add_input(mut a, c)
+        },
+        .tab => add_input(mut a, ' '),
+        _ => {},
+    }
+    if a.dash.mode == .search {
+        a.dash.filter = a.dash.line[0..std.num.min(a.dash.line.len(), filter_max)].to_vec()
+        rebuild(mut a)
+    }
+    .None
 }
 
-// zig: dash.zig:595-600   STUB
+// zig: dash.zig:595-600
 priv fn add_input(mut a: awl.app.App, c: u8) {
-    awl.app.clobber(mut a)
+    if a.dash.line.len() < line_max { a.dash.line.push(c) }
 }
 
-// zig: dash.zig:602-647   STUB
+// zig: dash.zig:602-647
 priv fn submit(mut a: awl.app.App) -> Option<Action> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    let m = a.dash.mode
+    a.dash.mode = .list
+    let text: Vec<u8> = awl.zig.trim(a.dash.line, " \n\t").to_vec()
+    let r = selected(a)
+    let mode = a.tools.mode.tag_name()
+    match m {
+        .list | .search => {},
+        .confirm_stop => stop_selected(mut a),
+        .new_agent => {
+            if text.len() > 0 {
+                if awl.agents.spawn(a, text, .None, a.agent.cfg.model, mode) {
+                    flash(mut a, false, "◆ started a background agent · it shows up here in a moment", [])
+                    let n = std.num.min(text.len(), pending_max)
+                    while n > 0 && text[n - 1] & 0x80 != 0 { n -= 1 } // never half a character
+                    let p: Vec<u8> = text[0..n].to_vec()
+                    for i in 0..n { if p[i] == '\n' || p[i] == '\t' { p[i] = ' ' } }
+                    a.dash.pending = move p
+                    a.dash.pending_until = awl.sys.now_ns() + 6 * awl.sys.ns_per_s
+                } else { flash(mut a, true, "could not start an agent", []) }
+            }
+        },
+        .message => {
+            if r is .Some(x) { if text.len() > 0 { send(mut a, x, text) } }
+        },
+        .rename => {
+            if r is .Some(x) {
+                let _ = awl.agents.put_sidecar(row_path(a, x), ".title", text)
+                rescan(mut a)
+            }
+        },
+        .confirm_delete => {
+            if r is .Some(x) {
+                let t = awl.fit.row(a.dash.rows[x].title, 40)
+                awl.agents.remove(row_path(a, x))
+                move_(mut a, 1)
+                rescan(mut a)
+                flash(mut a, false, "deleted “{s}”", [.S(t)])
+            }
+        },
+    }
+    .None
+}
+/// The arm `.message` of submit (zig: dash.zig:626-633). `x`: index into a.dash.rows.
+priv fn send(mut a: awl.app.App, x: u64, text: [u8]) needs { awl.os.Os } {
+    let p = row_path(a, x)
+    if a.dash.rows[x].has_live && a.dash.rows[x].live.alive && a.dash.rows[x].live.kind == .bg {
+        if awl.agents.send_inbox(p, text) { flash(mut a, false, "sent · it reads it before its next step", []) } else { flash(mut a, true, "could not send", []) }
+    } else if awl.agents.spawn(a, text, .Some(p), a.agent.cfg.model, a.tools.mode.tag_name()) {
+        let t = awl.fit.row(a.dash.rows[x].title, 40)
+        flash(mut a, false, "◆ continuing “{s}” in the background", [.S(t)])
+    } else { flash(mut a, true, "could not start an agent", []) }
 }
 
 /// Copy a session to a new file (named for now) with the title "… (fork)". Returns its path.
-// zig: dash.zig:650-668   STUB
+// zig: dash.zig:650-668
 priv fn fork(mut a: awl.app.App, src: [u8], title: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    return .None
+    let body = awl.buf.Buf.init(256 << 20)
+    let f = awl.sys.open(src, awl.os.O_CLOEXEC, 0) ?? return .None
+    loop {
+        let got = awl.sys.read_into(mut body, f, 1 << 16) ?? 0
+        if got == 0 { break }
+    }
+    awl.sys.close(f)
+    let nf = awl.session.new_file(mut a) ?? return .None
+    defer awl.sys.close(nf.fd)
+    let r = try awl.sys.write_all(nf.fd, body.items())
+    if r.is_err() { return .None }
+    let _ = awl.agents.put_sidecar(nf.path, ".title", awl.buf.format("{s} (fork)", [.S(cut_cols(title, 150))]))
+    return .Some(nf.path.clone())
 }
