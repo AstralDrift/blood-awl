@@ -110,6 +110,11 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - A request that bawl puts right itself (a fresh token, a smaller reply limit, an image left out) spends no retry.
 - With `BAWL_SWITCH_REASONING=drop`, a resume finds the last model switch behind a session line of over 1 MB, such as an image's.
 - The table of `/usage` keeps its columns whatever a prompt holds.
+- A write that is refused or fails says why in every case (a folder in its place, a name over 255 bytes, a link that leads
+  nowhere) and leaves no new folder behind. File names of up to 255 bytes work.
+- `fetch` follows a redirect to `HTTP://…` in capitals, and refuses one to another scheme (`ftp:`, `mailto:`) by its name.
+- A call of fetch, advisor or agy without its required field is told which one; `read` with limit 0 says that it shows nothing.
+- After a command with a sandbox of its own (Plan mode, the network) the model is no longer told of a background job that is not there.
 
 ## v0.6.0 (2026-12-23)
 

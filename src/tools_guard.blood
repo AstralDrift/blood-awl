@@ -28,6 +28,7 @@ priv fn real_path(path: [u8]) -> Vec<u8> needs { bawl.os.Os } {
 /// write/edit outside what the sandbox allows: refuse, and say what is writable.
 priv fn outside(mut a: bawl.app.App, path: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let abs = real_path(path)
+    if dead_link(path, mut out) { return true }
     if bawl.sandbox.user_hidden(a, abs) {
         out.print("not written: {s} {s}", [.S(path), .S(bawl.sandbox.why_hidden(a, abs, 4400))])
         refuse(mut a, .sandbox)
@@ -36,6 +37,24 @@ priv fn outside(mut a: bawl.app.App, path: [u8], mut out: bawl.buf.Buf) -> bool 
     if bawl.sandbox.writable(a, abs) { return false }
     out.print("not written: {s} is outside the sandbox (writable: the project {s}, /tmp, build caches; the user can add BAWL_SANDBOX_WRITE=dir)", [.S(abs), .S(a.sandbox.root)])
     refuse(mut a, .sandbox)
+    true
+}
+
+priv fn dead_link(path: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    let ab: [u8; 4096] = [0; 4096]
+    let n = bawl.sandbox.absolute(path, workdir(), mut ab)
+    let to: [u8; 1] = [0; 1]
+    if bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(ab[0..n]), mut to) < 0 { return false }
+    match try bawl.sys.open(ab[0..n], bawl.os.O_PATH | bawl.os.O_CLOEXEC, 0) {
+        .Ok(fd) => {
+            bawl.sys.close(fd)
+            return false
+        },
+        .Err(x) => {
+            let why = if x.e == .NotFound { std.bytes.of_str("to a file that does not exist") } else { bawl.buf.format("that cannot be followed ({s})", [.S(bawl.os.errno_name(bawl.sys.last_errno()))]) }
+            out.print("not written: {s} is a link {s}; write to the path it should lead to, or remove the link first", [.S(path), .S(why)])
+        },
+    }
     true
 }
 
@@ -305,6 +324,10 @@ priv fn fetch_reply(mut a: bawl.app.App, mut resp: bawl.http.Response, u: bawl.h
             let _ = fetch_err(mut out, url, "more than 5 redirects")
             return .failed
         }
+        if has_scheme(resp.location) && !is_web(resp.location) {
+            out.print("not fetched: {s} redirects (HTTP {d}) to {s}, which is not an http:// or https:// URL", [.S(url), .U(status.to_u64()), .S(resp.location)])
+            return .failed
+        }
         let dest = redirect_to(url, resp.location)
         if dest.len() > 2048 {
             let _ = fetch_err(mut out, url, "redirect URL too long")
@@ -337,13 +360,21 @@ priv fn fetch_broken(x: bawl.err.Err, mut out: bawl.buf.Buf, url: [u8], why: [u8
     return .failed
 }
 
+priv fn is_web(url: [u8]) -> bool { bawl.bytes.starts_with_ignore_case(url, "http://") || bawl.bytes.starts_with_ignore_case(url, "https://") }
+
+priv fn has_scheme(s: [u8]) -> bool {
+    if s.len() == 0 || !bawl.bytes.is_alphabetic(s[0]) { return false }
+    for c in s { if !bawl.bytes.is_alphanumeric(c) && c != '+' && c != '-' && c != '.' { return c == ':' } }
+    false
+}
+
 /// Where the Location `loc` of a reply to `url` leads. Absolute only by its scheme (a query such as
 /// /login?next=https://x stays relative); "//host/path" keeps the scheme and goes to that host.
 priv fn redirect_to(url: [u8], loc: [u8]) -> Vec<u8> {
     let u_s = url[0..bawl.bytes.index_of_scalar(url, '#') ?? url.len()]
     let host_at = (bawl.bytes.index_of(u_s, "://") ?? bawl.bytes.never()) + 3
     let slash = bawl.bytes.index_of_scalar_pos(u_s, host_at, '/') ?? u_s.len()
-    if bawl.bytes.starts_with_ignore_case(loc, "http://") || bawl.bytes.starts_with_ignore_case(loc, "https://") { return loc.to_vec() }
+    if is_web(loc) { return loc.to_vec() }
     if bawl.bytes.starts_with(loc, "//") { return bawl.bytes.concat([u_s[0..host_at - 3], ":", loc]) }
     if bawl.bytes.starts_with(loc, "/") { return bawl.bytes.concat([u_s[0..slash], loc]) }
     let dir = if slash < u_s.len() { bawl.bytes.last_index_of_scalar(u_s, '/') ?? bawl.bytes.never() } else { slash }
@@ -530,7 +561,7 @@ priv fn bad_args(mut a: bawl.app.App, mut out: bawl.buf.Buf, name: [u8], args: [
         out.print("invalid arguments for {s}: not valid JSON (was the call cut off?)", [.S(name)])
         return r.clone()
     }
-    let need: Vec<str> = if bawl.bytes.eql(name, "write") { ["path", "content"] } else if bawl.bytes.eql(name, "edit") || bawl.bytes.eql(name, "read") { ["path"] } else if bawl.bytes.eql(name, "bash") { ["command"] } else if bawl.bytes.eql(name, "todo") { ["items"] } else { [] }
+    let need: Vec<str> = if bawl.bytes.eql(name, "write") { ["path", "content"] } else if bawl.bytes.eql(name, "edit") || bawl.bytes.eql(name, "read") { ["path"] } else if bawl.bytes.eql(name, "bash") { ["command"] } else if bawl.bytes.eql(name, "todo") { ["items"] } else if bawl.bytes.eql(name, "fetch") { ["url"] } else if bawl.bytes.eql(name, "advisor") { ["question"] } else if bawl.bytes.eql(name, "agy") { ["prompt"] } else { [] }
     let m: Vec<u8> = [] // the longest list has 60
     for k in need {
         if bawl.bytes.index_of(args, bawl.bytes.concat(["\"", k, "\""])) is .Some(_) { continue }

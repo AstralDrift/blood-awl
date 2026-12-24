@@ -30,10 +30,3 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
-| tools | After a plan-mode or network command, "a process it started in the background still has this output open" can appear although the command started nothing. | run |
-| tools | `fetch`: a redirect to `HTTP://...` in capitals ends in "not an http:// or https:// URL"; one to another scheme (`ftp://x/`) is taken for a relative path. | run |
-| tools | A missing required field of fetch, advisor or agy is reported as "a field has the wrong type". | run |
-| tools | When the last step of a write fails, the message names the error of an earlier call: writing over a folder says `NOTDIR`. | run |
-| tools | With the sandbox off, a write through a link that leads nowhere says it worked, and makes the file `/nonexistent`. | run |
-| tools | Folders are made before the guarded check: a refused nested GEMINI.md leaves its new folder behind. | run |
-| tools | `read` with limit 0 prints `[lines 1-0 of 5; use offset=1 to continue]`. | run |
