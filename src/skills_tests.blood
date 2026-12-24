@@ -186,7 +186,7 @@ test "golden: skills on disk are found, listed, noted and counted" {
         let f = find(a, "tdd") ?? bawl.sys.unreachable_()
         w.print("{s} {s}\n", [.S(f.desc), .S(if find(a, "td").is_none() { "-" } else { "?" })])
 
-        // more than the list, then more than the table takes (which ones: the folder's order, so only counts)
+        // more than the list, then more than the table takes
         for k in [33u64, 35, 514] {
             for i in 0..k { put(base, bawl.buf.format("s{d}/k{d:0>3}/SKILL.md", [.U(k), .U(i)]), "---\ndescription: d\n---\n") }
             let d = bawl.testing.join(base, bawl.buf.format("s{d}", [.U(k)]))
@@ -211,6 +211,23 @@ test "golden: skills on disk are found, listed, noted and counted" {
         let o = plain_base(w.items(), base)
         assert o.len() == 1671
         assert bawl.golden.fnv1a(o) == 2292565538976784149
+    }
+}
+
+test "skills are read in the byte order of their folder names" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let base = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(base)
+        for n in ["tidy", "Zed", "a-b", "tdd", "a", "ét", "tdd-2"] { put(base, bawl.buf.format("{s}/SKILL.md", [.S(n)]), "---\nname: tdd\ndescription: d\n---\n") }
+        let fd = bawl.sys.open(base, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)?
+        defer bawl.sys.close(fd)
+        let seen: Vec<u8> = []
+        for n in folders(fd) { bawl.bytes.append(mut seen, bawl.bytes.concat([n, " "])) }
+        assert bawl.bytes.eql(seen, b"Zed a a-b tdd tdd-2 tidy \xc3\xa9t ")
+        let head = bawl.buf.Buf.init(4096)
+        assert count(mut a, base) == 1 && add(mut a, mut head, [base]) == 1
+        assert bawl.bytes.eql(all(a)[0].path, bawl.testing.join(base, "Zed/SKILL.md")) // of one name, the first folder's is used
     }
 }
 

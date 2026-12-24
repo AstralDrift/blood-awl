@@ -246,92 +246,99 @@ pub fn add(mut a: bawl.app.App, mut head: bawl.buf.Buf, dirs: [[u8]]) -> u64 nee
 }
 
 /// One folder of add(); with `quiet` (count()) nothing is listed, noted or shown.
-// `quiet`: nothing listed, noted or shown to the sandbox.
 priv fn scan(mut a: bawl.app.App, mut head: bawl.buf.Buf, quiet: bool, dir: [u8], mut listed: [u64; 2]) needs { bawl.os.Os } {
     let dfd = bawl.sys.open(dir, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
     defer bawl.sys.close(dfd)
-    let b: [u8; 8192] = [0; 8192]
     let listed_dir = false
+    for folder in folders(dfd) {
+        let pb: [u8; 1024] = [0; 1024]
+        let pn = bawl.buf.buf_print(mut pb, "{s}/{s}/SKILL.md", [.S(dir), .S(folder)]) ?? continue
+        let path = pb[0..pn]
+        if bawl.sandbox.user_hidden(a, path) { continue } // BAWL_SANDBOX_HIDE: not listed, not read
+        let fb: [u8; 4096] = [0; 4096] // the frontmatter sits at the top
+        let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? continue
+        let st = bawl.os.Statx.zero()
+        let id: [u64; 2] = [0, 0]
+        if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_INO, mut st) == 0 {
+            id = [(st.dev_major.to_u64() << 32) | st.dev_minor.to_u64(), st.ino]
+        }
+        let tn = bawl.sys.read(fd, mut fb) ?? 0
+        bawl.sys.close(fd)
+        if !quiet { bawl.sandbox.show_skill(mut a, path[0..path.len() - 9]) } // less "/SKILL.md"
+        let db: [u8; 1024] = [0; 1024]
+        let m = parse(fb[0..tn], mut db) ?? continue
+        if m.name.len() == 0 { m.name = folder.clone() } // the Agent Skills layout: the folder names it
+        if !valid_name(m.name) {
+            // Still usable when it can be typed after /skill: (pi loads such names too).
+            let typable = m.name.len() <= 64
+            if typable { for c in m.name { if c <= ' ' || c >= 0x7f { typable = false } } }
+            if !quiet {
+                note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(bawl.bytes.first(m.name, 80)), .S(if typable { bawl.bytes.b("") } else { bawl.bytes.b("; not loaded") })])
+            }
+            if !typable { continue }
+        }
+        let dn = clean(mut db, m.desc)
+        m.desc = db[0..dn].to_vec()
+        let won: Option<u64> = .None
+        for i in 0..a.skills.table.len() {
+            if bawl.bytes.eql(a.skills.table[i].name, m.name) {
+                won = .Some(i)
+                break
+            }
+        }
+        if won is .Some(i) { // the same file by another link is no clash
+            if !quiet && (id[1] == 0 || a.skills.table[i].id != id) {
+                let used = a.skills.table[i].path.clone()
+                note(mut a, "skill {s}: {s} is used, {s} is hidden", [.S(m.name), .S(used), .S(path)])
+            }
+            continue
+        }
+        let room = a.skills.table.len() < table_cap && a.skills.stored + m.name.len() + m.desc.len() + path.len() <= store_cap
+        if !room {
+            a.skills.dropped += 1
+            if !quiet { note(mut a, "skill {s}: not loaded, bawl keeps {d} skills", [.S(path), .U(table_cap)]) }
+            continue
+        }
+        let k_name = keep(mut a, m.name) ?? bawl.bytes.never()
+        let k_desc = keep(mut a, m.desc) ?? bawl.bytes.never()
+        let k_path = keep(mut a, path) ?? bawl.bytes.never()
+        a.skills.table.push(Skill { name: move k_name, desc: move k_desc, path: move k_path, id })
+        if quiet { continue }
+        if !m.model { continue }
+        if listed[0] == max_skills {
+            listed[1] += 1
+            continue
+        }
+        if listed[0] == 0 { bawl.buf.escape(mut head, "\n\n# Skills\nWhen a task matches a skill below, read its SKILL.md with the read tool (limit 2000) before you start, then follow it.") }
+        // `dir` and `folder` are inside a path of at most 1024 bytes, so the two lines below always fit.
+        if !listed_dir {
+            bawl.buf.escape(mut head, bawl.buf.format("\nIn {s}/<name>/SKILL.md:", [.S(dir)]))
+            listed_dir = true
+        }
+        let desc = cut(m.desc, max_desc)
+        // The model reads <dir>/<name>/SKILL.md: a folder named otherwise is given.
+        let named: Vec<u8> = if bawl.bytes.eql(folder, m.name) { [] } else { bawl.buf.format(" (folder {s})", [.S(folder)]) }
+        bawl.buf.escape(mut head, bawl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { bawl.bytes.b("…") } else { bawl.bytes.b("") })]))
+        listed[0] += 1
+    }
+}
+
+/// The names in the open folder `dfd`, in byte order: the order of the disk differs by machine.
+priv fn folders(dfd: i32) -> Vec<Vec<u8>> needs { bawl.os.Os } {
+    let names: Vec<Vec<u8>> = []
+    let b: [u8; 8192] = [0; 8192]
     loop {
         let got = bawl.sys.check(bawl.os.L.getdents64(dfd, mut b)) ?? break
         if got == 0 { break }
         let off: u64 = 0
         while off < got {
-            let at = off
-            off += bawl.os.dirent_reclen(b, at)
-            let folder = bawl.os.dirent_name(b, at)
-            if folder.len() == 0 || folder[0] == '.' { continue }
-            let pb: [u8; 1024] = [0; 1024]
-            let pn = bawl.buf.buf_print(mut pb, "{s}/{s}/SKILL.md", [.S(dir), .S(folder)]) ?? continue
-            let path = pb[0..pn]
-            if bawl.sandbox.user_hidden(a, path) { continue } // BAWL_SANDBOX_HIDE: not listed, not read
-            let fb: [u8; 4096] = [0; 4096] // the frontmatter sits at the top
-            let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? continue
-            let st = bawl.os.Statx.zero()
-            let id: [u64; 2] = [0, 0]
-            if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_INO, mut st) == 0 {
-                id = [(st.dev_major.to_u64() << 32) | st.dev_minor.to_u64(), st.ino]
-            }
-            let tn = bawl.sys.read(fd, mut fb) ?? 0
-            bawl.sys.close(fd)
-            if !quiet { bawl.sandbox.show_skill(mut a, path[0..path.len() - 9]) } // less "/SKILL.md"
-            let db: [u8; 1024] = [0; 1024]
-            let m = parse(fb[0..tn], mut db) ?? continue
-            if m.name.len() == 0 { m.name = folder.to_vec() } // the Agent Skills layout: the folder names it
-            if !valid_name(m.name) {
-                // Still usable when it can be typed after /skill: (pi loads such names too).
-                let typable = m.name.len() <= 64
-                if typable { for c in m.name { if c <= ' ' || c >= 0x7f { typable = false } } }
-                if !quiet {
-                    note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(bawl.bytes.first(m.name, 80)), .S(if typable { bawl.bytes.b("") } else { bawl.bytes.b("; not loaded") })])
-                }
-                if !typable { continue }
-            }
-            let dn = clean(mut db, m.desc)
-            m.desc = db[0..dn].to_vec()
-            let won: Option<u64> = .None
-            for i in 0..a.skills.table.len() {
-                if bawl.bytes.eql(a.skills.table[i].name, m.name) {
-                    won = .Some(i)
-                    break
-                }
-            }
-            if won is .Some(i) { // the same file by another link is no clash
-                if !quiet && (id[1] == 0 || a.skills.table[i].id != id) {
-                    let used = a.skills.table[i].path.clone()
-                    note(mut a, "skill {s}: {s} is used, {s} is hidden", [.S(m.name), .S(used), .S(path)])
-                }
-                continue
-            }
-            let room = a.skills.table.len() < table_cap && a.skills.stored + m.name.len() + m.desc.len() + path.len() <= store_cap
-            if !room {
-                a.skills.dropped += 1
-                if !quiet { note(mut a, "skill {s}: not loaded, bawl keeps {d} skills", [.S(path), .U(table_cap)]) }
-                continue
-            }
-            let k_name = keep(mut a, m.name) ?? bawl.bytes.never()
-            let k_desc = keep(mut a, m.desc) ?? bawl.bytes.never()
-            let k_path = keep(mut a, path) ?? bawl.bytes.never()
-            a.skills.table.push(Skill { name: move k_name, desc: move k_desc, path: move k_path, id })
-            if quiet { continue }
-            if !m.model { continue }
-            if listed[0] == max_skills {
-                listed[1] += 1
-                continue
-            }
-            if listed[0] == 0 { bawl.buf.escape(mut head, "\n\n# Skills\nWhen a task matches a skill below, read its SKILL.md with the read tool (limit 2000) before you start, then follow it.") }
-            // `dir` and `folder` are inside a path of at most 1024 bytes, so the two lines below always fit.
-            if !listed_dir {
-                bawl.buf.escape(mut head, bawl.buf.format("\nIn {s}/<name>/SKILL.md:", [.S(dir)]))
-                listed_dir = true
-            }
-            let desc = cut(m.desc, max_desc)
-            // The model reads <dir>/<name>/SKILL.md: a folder named otherwise is given.
-            let named: Vec<u8> = if bawl.bytes.eql(folder, m.name) { [] } else { bawl.buf.format(" (folder {s})", [.S(folder)]) }
-            bawl.buf.escape(mut head, bawl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { bawl.bytes.b("…") } else { bawl.bytes.b("") })]))
-            listed[0] += 1
+            let name = bawl.os.dirent_name(b, off)
+            off += bawl.os.dirent_reclen(b, off)
+            if name.len() > 0 && name[0] != '.' { names.push(name.to_vec()) }
         }
     }
+    names.sort_by { x, y => std.slice.cmp(x, y) }
+    names
 }
 
 pub fn cut(s: [u8], w: u64) -> [u8] {

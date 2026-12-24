@@ -453,8 +453,8 @@ gone when bawl exits.
   outside the spec (1-64 of a-z, 0-9, single inner hyphens) is warned about, and dropped when it could
   not be typed after `/skill:`; when two skills share a name the first wins (the project's before
   yours) and the note at start names both files; the same file reached through two links is one
-  skill. bawl loads 512 skills; past that, which ones are left depends on directory order, and the
-  note at start names the first of them by path (as many as fit in 4 KB) and counts the rest. The
+  skill. bawl reads them in the byte order of their folder names and loads 512; past that, the
+  note at start names the first left out by path (as many as fit in 4 KB) and counts the rest. The
   system prompt lists 32 and says how many more there are. Control bytes in a name or description show as `?` wherever they are printed.
 
 ### Your own system prompt

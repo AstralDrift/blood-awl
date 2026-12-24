@@ -69,6 +69,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   each one's end is told once. Token counts no model can have, in a subagent's session file, no longer end bawl.
 - `bawl log --approvals` puts approvals of calls that name nothing in one row.
 - `/bg` and the agents view start an agent on a task of any length; over 128 KB it said "started" and nothing ran.
+- Skills are read and listed in the order of their folder names, the same on every machine: in `/`, on Tab and in the system
+  prompt. Of more than 32 or 512, which ones were listed or loaded depended on the disk.
 
 ## v0.6.0 (2026-12-23)
 
