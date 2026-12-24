@@ -63,13 +63,16 @@ move a published tag.
 To check reproducibility without publishing, run the Release workflow by hand
 (workflow_dispatch) on a branch. Run by hand on a tag, it publishes.
 
-## Changing the Blood version
+## Staying on the newest Blood
 
-1. `blood toolchain install X.Y.Z`, and set `toolchain` in `package.blood` and the version in
-   [development.md](development.md). CI, the hook and the release read `package.blood`.
-2. Copy its TLS package: `scripts/xtls-vendor.sh PATH/TO/blood` from a checkout of tag `vX.Y.Z`. The script stops when
-   a patch no longer fits.
-3. `./dev verify --all`. Read the release's `UPGRADE.md` for what no longer compiles.
+`.github/workflows/blood.yml` looks for a new release every six hours, tries awl with it, and ends red when there is
+one. Then:
+
+    ./dev blood                      # the pin in package.blood, and the copy of its TLS package
+    ./dev verify --all
+    tests/push_check.sh --install    # the hook runs the compiler it found at install
+
+When something no longer compiles, the release's `UPGRADE.md` says what changed.
 
 ## Repository settings
 

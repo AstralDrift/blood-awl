@@ -1,13 +1,13 @@
 # Developing awl
 
-awl is written in [Blood](https://github.com/anomalyco/blood), an early language whose version `package.blood`
-pins. It is developed and tested on Arch Linux, which Omarchy is built on.
+awl is written in [Blood](https://github.com/anomalyco/blood), an early language, and stays on its newest release:
+`package.blood` pins it, and `blood` fetches that version by itself. It is developed and tested on Arch Linux, which Omarchy is built on.
 
 ## Setup
 
     sudo pacman -S --needed clang musl bubblewrap git python openssl file binutils ripgrep fd poppler hyperfine shellcheck ruff actionlint
     curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-    sh install.sh --version 0.0.22 && export PATH="$HOME/.blood/bin:$PATH"
+    sh install.sh && export PATH="$HOME/.blood/bin:$PATH"
     tests/push_check.sh --install    # once per clone: the commit-msg and pre-push hooks
     ./dev build                      # blood-out/awl
 

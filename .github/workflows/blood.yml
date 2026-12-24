@@ -1,0 +1,64 @@
+name: Blood
+
+# awl stays on the newest release of Blood. Every six hours: is there a newer one? Then this moves a scratch
+# checkout to it and runs everything there. Nothing is pushed. A run that finds a newer release ends red
+# either way, so that GitHub tells the owner: `latest` says whether awl works with it.
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      behind: ${{ steps.check.outputs.behind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        run: |
+          rc=0
+          scripts/blood-latest.sh --check || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          echo "behind=$rc" >>"$GITHUB_OUTPUT"
+
+  try:
+    needs: check
+    if: needs.check.outputs.behind == '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [lint, test, check, e2e core, e2e tui1, e2e tui2, sandbox]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # lint compares with main
+      - name: Move to the newest Blood
+        run: scripts/blood-latest.sh
+      - name: The sandbox inside the container needs user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: ./dev arch ${{ matrix.run }}
+
+  latest:
+    needs: [check, try]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: awl is on the newest Blood
+        env:
+          CHECK: ${{ needs.check.result }}
+          BEHIND: ${{ needs.check.outputs.behind }}
+          TRY: ${{ needs.try.result }}
+        run: |
+          [ "$CHECK" = success ] || { echo "::error::could not find out which release is the newest"; exit 1; }
+          [ "$BEHIND" = 1 ] || exit 0
+          if [ "$TRY" = success ]; then echo "::error::A newer Blood is out and awl passes everything with it: run ./dev blood, then push"
+          else echo "::error::A newer Blood is out and awl does not pass with it yet: see the jobs above"; fi
+          exit 1
