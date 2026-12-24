@@ -20,10 +20,10 @@ shift
 
 if [ -n "${ARCH_DATE:-}" ]; then echo "Server=https://archive.archlinux.org/repos/$ARCH_DATE/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist; fi
 sed -i 's/^#*ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
-packages=(clang musl git which file binutils python hyperfine) # to build, and tests/check.sh
+packages=(clang musl git which file binutils python hyperfine bubblewrap) # to build, and tests/check.sh
 if [ -z "${ARCH_DATE:-}" ]; then
   # to run awl; what its tests drive; the toolchains the sandbox suite builds with; the linters
-  packages+=(bubblewrap ripgrep fd poppler
+  packages+=(ripgrep fd poppler
     python-pip openssl util-linux iproute2 procps-ng tmux diffutils curl jq
     rust go nodejs npm zig
     shellcheck ruff actionlint)
