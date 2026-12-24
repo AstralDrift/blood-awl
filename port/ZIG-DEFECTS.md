@@ -29,6 +29,7 @@ only, so check it first.
 | Where | What happens | How sure | In the port |
 |---|---|---|---|
 | quota.zig:393 | `awl quota` ends with a segmentation fault when Google reports no use in the period (`1..n` with n = 0). | run | shows zeros |
+| dash.zig:1447 | Previewing a session whose first line names no folder, with a tool call that has a path or a command, ends awl with a segmentation fault (an empty text is searched for). | run | paths shown unchanged |
 | screen.zig:460 `at` | A press or drag after lines were cut away and before the next draw reads past `starts` and `text`. | run (Debug) | selects nothing |
 | ui.zig:1841, 1876 | Broken UTF-8 that swallows a `*` in a table cell makes a width wrap below zero; the loop then runs about 2^64 times. | run | same |
 | ui.zig `rowEnd`, `askWords` | A question in a window of about 3 columns with a wide character in its text never ends. | run | same |
@@ -36,6 +37,8 @@ only, so check it first.
 | ui.zig:1144, 1157 | A window of one row prints `ESC[18446744073709551615A`. | run | same |
 | ui.zig:691 | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read | same |
 | lex.zig `next` | A line that ends in `/*` reads one byte past it. The byte is not used. | run | not read |
+| dash.zig:636-637 | A deleted session's title is copied into 160 bytes; tabs and combining accents make up to 188. | read (the length: run) | kept whole |
+| dash.zig:187 | A session file's name over 72 bytes runs past `sel_name_b`. | read | kept whole |
 | image.zig:333-335 | A clipboard tool that closes its output and keeps running blocks awl past the time limit; Ctrl-C is not watched meanwhile. | read | same |
 | auth.zig:162 | Ctrl-C before the key command has called `setsid` finds no group to kill; awl waits for the command. | read | same |
 | undo.zig:98-103 | With the 512 MB undo log full, a record can be cut short; later reads run past the end. | read | same |
@@ -50,6 +53,16 @@ only, so check it first.
 | Where | What happens | How sure | In the port |
 |---|---|---|---|
 | undo.zig:286-291 | Two names are formatted into one buffer: git's index is written under a wrong name, is never handed to the next session, and each first snapshot reads everything again. | run | same |
+| dash.zig:1424, 1612 | A NUL in the model's text splits the preview's entry and the next byte becomes its style: text of the model's can be shown as the user's words. | run | same |
+| agents.zig:1077, dash.zig:727 | An awl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) | same |
+| dash.zig:1151, 977 | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run | same |
+| tui.zig:1223 | In a repository with no commit yet, `/diff` leaves out what is staged. | run | same |
+| tui.zig:608 | The status line counts characters, not columns: wide ones push it past the row. | read | same |
+| tui.zig:1097 | Escape pressed twice so fast that both arrive in one read is swallowed: the turn is not interrupted. | read | same |
+| tui.zig:776 | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read | same |
+| tui.zig:2727-2729 | A stray first byte of a UTF-8 character takes the next 1 to 3 keys as text, Escape and Ctrl keys too. | run | same |
+| tui.zig:1907 | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run | same |
+| tui.zig:2875-2877 | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read | same |
 | diff.zig:347 `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run | same |
 | log.zig:1368-1370 | Approvals without a key are stored under "?" and looked up under the empty key: the report repeats `?  1` rows. | run | same |
 | quota.zig `into` | Names are stored cut at 120 bytes and compared whole: a longer model name gets a new row each time. | read | same |
