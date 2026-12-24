@@ -183,22 +183,12 @@ priv fn about_thinking(a: bawl.app.App) -> bool {
     bawl.bytes.index_of_ignore_case(a.llm.detail, "reasoning").is_some() || bawl.bytes.index_of_ignore_case(a.llm.detail, "thinking").is_some()
 }
 
-/// Where `,"reasoning_effort":"…"` is in the request head: its start and end.
-priv fn effort_at(h: [u8]) -> Option<[u64; 2]> {
-    let i = bawl.bytes.index_of(h, ",\"reasoning_effort\":\"") ?? return .None
-    let end = bawl.bytes.index_of_scalar_pos(h, i + 21, '"') ?? return .None
-    return .Some([i, end + 1])
-}
-
 /// The server refused the request because of reasoning_effort: stop sending it.
 priv fn drop_reasoning(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     let d: Vec<u8> = a.llm.detail.clone()
     if bawl.bytes.index_of_ignore_case(d, "reasoning").is_none() { return false }
-    let at = effort_at(a.agent.head.items()) ?? return false
-    let len = a.agent.head.len()
-    let h = a.agent.head.items_mut()
-    bawl.bytes.copy_within(mut h, at[0], at[1], len - at[1])
-    a.agent.head.set_len(len - (at[1] - at[0]))
+    if part(a.agent, .effort).len() == 0 { return false }
+    set_part(mut a.agent, .effort, "")
     bawl.ui.note(mut a, "the server does not take reasoning_effort ({s}); continuing without it", [.S(bawl.text.cut(d, 120))])
     true
 }
@@ -225,15 +215,15 @@ priv fn refresh_key(mut a: bawl.app.App, force: bool) needs { bawl.os.Os } {
     }
 }
 
-/// `bawl.llm.stream` of the request: the head (without its bytes cut[0]..cut[1]), the conversation, `tail`.
+/// `bawl.llm.stream` of the request: the head (without its bytes `cut`), the conversation, `tail`.
 /// The big buffers are out of the App for its duration, and back on every way out of it.
-priv fn stream_now(mut a: bawl.app.App, cut: [u64; 2], with_msgs: bool, tail: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
+priv fn stream_now(mut a: bawl.app.App, cut: bawl.bytes.Span, with_msgs: bool, tail: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
     let cfg = a.agent.cfg.clone()
     let head = std.mem.replace(mut a.agent.head, bawl.buf.Buf.init(1 << 20))
     let msgs = std.mem.replace(mut a.agent.msgs, bawl.buf.Buf.init(1 << 30))
     let turn = std.mem.replace(mut a.agent.turn, bawl.llm.Turn.init())
     let conv: [u8] = if with_msgs { msgs.items() } else { bawl.bytes.b("") }
-    let r = try bawl.llm.stream(mut a, cfg, [head.items()[0..cut[0]], head.items()[cut[1]..], conv, tail], mut turn)
+    let r = try bawl.llm.stream(mut a, cfg, [head.items()[0..cut.a], head.items()[cut.b..], conv, tail], mut turn)
     a.agent.head = move head
     a.agent.msgs = move msgs
     a.agent.turn = move turn
@@ -268,10 +258,9 @@ priv fn stream_retrying(mut a: bawl.app.App, with_msgs: bool, tail: [u8]) needs 
         let t0 = bawl.sys.now_ns()
         // A no-think request leaves reasoning_effort out once the server's template raised on the pair (no_think_effort)
         let no_think = bawl.bytes.index_of(tail, "\"enable_thinking\":false").is_some()
-        let at = effort_at(a.agent.head.items())
-        let with_effort = at.is_some() && !(no_think && a.agent.no_think_effort)
-        let whole = [a.agent.head.len(), a.agent.head.len()]
-        let cut: [u64; 2] = if with_effort { whole } else { at ?? whole }
+        let cut = part(a.agent, .effort)
+        let with_effort = cut.len() > 0 && !(no_think && a.agent.no_think_effort)
+        if with_effort { cut.a = cut.b }
         let r = try stream_now(mut a, cut, with_msgs, tail)
         let e: bawl.err.E = match r {
             .Ok(_) => {

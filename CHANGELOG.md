@@ -73,6 +73,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   prompt. Of more than 32 or 512, which ones were listed or loaded depended on the disk.
 - An `AGENTS.md` that is left out because all of them together pass 24 KB, or that cannot be read, is now said at start;
   only the model was told.
+- `/model`, and a server that refuses `reasoning_effort`, change only what bawl wrote itself in the request. A prompt file
+  with a line `Model: NAME` had that line changed in place of bawl's; with the effort off, one in a tool server's schema was cut
+  out and the request was no longer valid.
 
 ## v0.6.0 (2026-12-23)
 

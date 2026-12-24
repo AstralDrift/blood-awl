@@ -127,6 +127,12 @@ pub struct GitHead {
     pub commit: u64 = 0
 }
 
+/// What a later step replaces in State.head, in the order it stands there: only what init wrote as such, never a text of
+/// a prompt file or a tool's schema that looks like it.
+@derive(Copy, Eq)
+pub enum Part { model, effort, mcp, name }
+priv fn Part.index(p: Part) -> u64 { match p { .model => 0, .effort => 1, .mcp => 2, .name => 3 } }
+
 /// Where each turn of this run started: its first message and its /undo group (for rewind).
 @derive(Copy, Eq)
 pub struct Start {
@@ -216,6 +222,8 @@ pub struct State {
     pub max_steps: u64 = 10000
     /// {"model":…,"tools":[…],"messages":[{system}
     pub head: bawl.buf.Buf
+    /// Where each Part is in `head`.
+    pub parts: [bawl.bytes.Span; 4] = [bawl.bytes.Span { a: 0, b: 0 }; 4]
     /// ,{msg},{msg}…
     pub msgs: bawl.buf.Buf
     pub turn: bawl.llm.Turn
@@ -460,9 +468,29 @@ priv fn head_print(mut head: bawl.buf.Buf, f: [u8], args: [bawl.buf.Arg]) {
     if fits(4608, f, args) is .Some(t) { bawl.buf.escape(mut head, t) }
 }
 
+/// What `head` holds from byte `from` on is part `p`.
+priv fn end_part(mut s: State, p: Part, from: u64) { s.parts[p.index()] = bawl.bytes.Span { a: from, b: s.head.len() } }
+
+priv fn part(s: State, p: Part) -> bawl.bytes.Span { s.parts[p.index()] }
+
+priv fn set_part(mut s: State, p: Part, text: [u8]) {
+    let at = part(s, p)
+    let h = bawl.buf.Buf.init(std.num.max(s.head.cap, s.head.len() + text.len()))
+    h.add(s.head.items()[0..at.a])
+    h.add(text)
+    h.add(s.head.items()[at.b..])
+    s.head = move h
+    s.parts[p.index()].b = at.a + text.len()
+    for i in p.index() + 1..s.parts.len() {
+        let was = s.parts[i]
+        s.parts[i] = bawl.bytes.Span { a: was.a - at.len() + text.len(), b: was.b - at.len() + text.len() }
+    }
+}
+
 pub fn init(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
     a.agent.head.add("{\"model\":")
     bawl.buf.str_(mut a.agent.head, a.agent.cfg.model)
+    end_part(mut a.agent, .model, "{\"model\":".len())
     a.agent.head.add(",\"stream\":true,\"stream_options\":{\"include_usage\":true}")
     // Reasoning level. Default medium, as pi sends: Local AI's Qwen defaults to xhigh,
     // which wrote about twice the tokens per turn for the same work. BAWL_REASONING=off
@@ -481,12 +509,14 @@ pub fn init(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
     let listed = a.agent.listed_vision
     listed_vision(mut a, listed)
     let re: Vec<u8> = if a.agent.has_effort { a.agent.effort.clone() } else { setting(a, "BAWL_REASONING") ?? b"medium".to_vec() }
-    if bawl.bytes.index_of_any(re, "\"\\") != .None { // a JSON string as written: effort_at() finds its end
+    let effort_from = a.agent.head.len()
+    if bawl.bytes.index_of_any(re, "\"\\") != .None {
         bawl.ui.note(mut a, "effort {s} not sent: it has a quote or backslash", [.S(re)])
     } else if re.len() > 0 && !bawl.bytes.eql(re, "off") {
         a.agent.head.add(",\"reasoning_effort\":")
         bawl.buf.str_(mut a.agent.head, re)
     }
+    end_part(mut a.agent, .effort, effort_from)
     // Output cap per reply (BAWL_MAX_TOKENS, 0 = none). Generous on purpose: heavy
     // thinkers (Nanbeige4.3 ran past pi's 16384 on one reply) must not be cut off, and the
     // model card suggests up to 65536 for agent loops. The cap is only a backstop against a
@@ -524,6 +554,7 @@ pub fn init(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
     if picked is .Some(k) {
         for i in 0..table[k].tools.len() { let _ = bawl.prompts.override_tool(mut head, tools_at, table[k].tools[i].name, table[k].tools[i].description) }
     }
+    a.agent.parts[Part.mcp.index()] = bawl.bytes.Span { a: head.len(), b: head.len() }
     head.add("],\"messages\":[{\"role\":\"system\",\"content\":\"")
     bawl.buf.escape(mut head, prompt_base_text(a.agent))
     let more = a.agent.prompt_more.text.clone()
@@ -534,7 +565,11 @@ pub fn init(mut a: bawl.app.App, cwd: [u8]) needs { bawl.os.Os } {
         bawl.buf.escape(mut head, sfx)
     }
     let day = bawl.bytes.epoch_ymd(bawl.sys.wall_sec().to_u64())
-    head_print(mut head, "\nWorking directory: {s}\nModel: {s}\nDate: {d}-{d:0>2}-{d:0>2}", [.S(cwd), .S(a.agent.cfg.model), .U(day.year), .U(day.month), .U(day.day)])
+    head_print(mut head, "\nWorking directory: {s}\nModel: ", [.S(cwd)])
+    let name_from = head.len()
+    bawl.buf.escape(mut head, a.agent.cfg.model)
+    a.agent.parts[Part.name.index()] = bawl.bytes.Span { a: name_from, b: head.len() }
+    head_print(mut head, "\nDate: {d}-{d:0>2}-{d:0>2}", [.U(day.year), .U(day.month), .U(day.day)])
     let ob: [u8; 4096] = [0; 4096]
     let nb: [u8; 160] = [0; 160]
     if os_name(mut ob, mut nb) is .Some(n) {
@@ -587,11 +622,6 @@ priv fn os_name(mut fb: [u8], mut dst: [u8]) -> Option<u64> needs { bawl.os.Os }
 
 /// Switch models for the next request (the conversation is kept).
 pub fn set_model(mut a: bawl.app.App, name: [u8]) needs { bawl.os.Os } {
-    // The system prompt's "Model:" fact names the old model: find it before cfg.model changes.
-    let from = bawl.buf.Buf.init(1 << 16) // a start-up model name has no length cap
-    bawl.buf.escape(mut from, "\nModel: ")
-    bawl.buf.escape(mut from, a.agent.cfg.model)
-    bawl.buf.escape(mut from, "\n")
     let from_n = std.num.min(a.agent.cfg.model.len(), 256)
     let from_name = a.agent.cfg.model[0..from_n].to_vec()
     let k = std.num.min(name.len(), model_max)
@@ -606,21 +636,12 @@ pub fn set_model(mut a: bawl.app.App, name: [u8]) needs { bawl.os.Os } {
         if a.agent.switch_drop { drop_switch_reasoning(mut a.agent) }
     }
     let cwd = a.session.start_cwd.clone()
-    let rest = bawl.bytes.index_of(a.agent.head.items(), ",\"stream\":") ?? {
-        bawl.session.set_meta(mut a, model, cwd)
-        return
+    if a.agent.head.len() > 0 {
+        let text = bawl.buf.Buf.init(model.len() * 6 + 2)
+        bawl.buf.str_(mut text, model)
+        set_part(mut a.agent, .model, text.items())
+        set_part(mut a.agent, .name, text.items()[1..text.len() - 1])
     }
-    let tail = a.agent.head.items()[rest..].to_vec()
-    a.agent.head.reset()
-    a.agent.head.add("{\"model\":")
-    bawl.buf.str_(mut a.agent.head, model)
-    if bawl.bytes.index_of(tail, from.items()) is .Some(i) {
-        a.agent.head.add(tail[0..i])
-        bawl.buf.escape(mut a.agent.head, "\nModel: ")
-        bawl.buf.escape(mut a.agent.head, model)
-        bawl.buf.escape(mut a.agent.head, "\n")
-        a.agent.head.add(tail[i + from.len()..])
-    } else { a.agent.head.add(tail) }
     bawl.session.set_meta(mut a, model, cwd)
 }
 

@@ -151,7 +151,9 @@ priv fn skeleton_reach(mut a: bawl.app.App) needs { bawl.os.Os } fails { bawl.er
     if drop_images(mut a, mut st) { n += 1 }
     cap_images(mut a)
     if about_thinking(a) { n += 1 }
-    if effort_at("h") is .Some(at) { n += at[0] }
+    set_part(mut a.agent, .effort, "")
+    end_part(mut a.agent, .effort, 0)
+    n += part(a.agent, .effort).len()
     if drop_reasoning(mut a) { n += 1 }
     n += retry_wait(0, .None) ?? 0
     stream_retrying(mut a, true, "]}")?
@@ -312,13 +314,114 @@ test "git head: branch and commit from a git directory, loose or packed, worktre
     }
 }
 
+/// A head of a test's own, with its parts where init would have put them.
+priv fn put_head(mut a: bawl.app.App, text: [u8]) {
+    a.agent.head.reset()
+    a.agent.head.add(text)
+    let end: u64 = 0
+    let marks: [[str; 3]; 4] = [["{\"model\":", "", ","], ["", ",\"reasoning_effort\":\"", ","], ["", "", "],\"messages\":["], ["\\nModel: ", "", "\\n"]]
+    for i in 0..4 {
+        let from = bawl.bytes.index_of_pos(text, end, bawl.bytes.concat([marks[i][0], marks[i][1]]))
+        let to = from
+        if from is .Some(k) { to = bawl.bytes.index_of_pos(text, k + marks[i][0].len() + marks[i][1].len(), marks[i][2]) }
+        a.agent.parts[i] = bawl.bytes.Span { a: end, b: end }
+        if to is .Some(b) {
+            a.agent.parts[i] = bawl.bytes.Span { a: if i == 2 { b } else { (from ?? 0) + marks[i][0].len() }, b }
+            end = b
+        }
+    }
+}
+
 test "a model switch rewrites the request's model and the system prompt's Model: fact" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
-        a.agent.head.add("{\"model\":\"a\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: a\\nDate: 1\"}")
+        put_head(mut a, "{\"model\":\"a\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: a\\nDate: 1\"}")
         a.agent.cfg.model = b"a".to_vec()
         set_model(mut a, "b/c")
         assert bawl.bytes.eql(a.agent.head.items(), "{\"model\":\"b/c\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: b/c\\nDate: 1\"}")
+    }
+}
+
+test "an MCP server's tools join the tools; a refused effort goes, whatever a schema or a prompt file says" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.redact.on = false
+        let schema = ",{\"x\":[],\"reasoning_effort\":\"low\",\"y\":[],\"messages\":[]}"
+        a.agent.cfg.model = b"m".to_vec()
+        a.agent.have_prompt_base = true
+        a.agent.prompt_base.text = b"],\"messages\":[\nModel: m\n,\"reasoning_effort\":\"low\"".to_vec()
+        a.agent.cfg.key = .None
+        a.llm.detail = b"reasoning is not supported".to_vec()
+        for effort in ["off", "low"] {
+            a.agent.has_effort = true
+            a.agent.effort = std.bytes.of_str(effort)
+            a.agent.head.reset()
+            init(mut a, "/nonexistent")
+            set_part(mut a.agent, .mcp, schema)
+            assert drop_reasoning(mut a) == bawl.bytes.eql(effort, "low") && !drop_reasoning(mut a)
+            let h = a.agent.head.items()
+            assert bawl.js.validate(bawl.bytes.concat([h, "]}"])) && bawl.bytes.count(h, schema) == 1
+            assert bawl.bytes.starts_with(h, "{\"model\":\"m\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":     65536,\"tools\":[")
+            assert bawl.bytes.index_of(h, "\\nModel: m\\n,\\\"reasoning_effort\\\":\\\"low\\\"\\nWorking directory: /nonexistent\\nModel: m\\nDate: ") != .None
+        }
+    }
+}
+
+/// One start in `d`/p with `model`, and a tool server's `mcp`.
+priv fn fresh_head(mut a: bawl.app.App, d: [u8], model: [u8], mcp: [u8]) needs { bawl.os.Os } {
+    a.agent.head.reset()
+    a.agent.cfg.model = model.to_vec()
+    init(mut a, bawl.bytes.concat([d, "/p"]))
+    set_part(mut a.agent, .mcp, mcp)
+}
+
+test "a model switch: the head is a fresh start's, whatever markers and Model: lines the texts hold (random chains)" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.skills.project_trusted = true
+        let home = bawl.bytes.concat(["HOME=", d, "/home"])
+        let conf = bawl.bytes.concat(["XDG_CONFIG_HOME=", d, "/cfg"])
+        bawl.sys.set_envp(mut a, [std.bytes.to_str(home)?, std.bytes.to_str(conf)?])
+        let models = ["qwen3.8-27b", "a", "x/muse-glimmer-1.5", "q\"uo\\te", "tools", ""]
+        let bits: [[u8]; 22] = [
+            "\nModel: qwen3.8-27b\n", "\nModel: a\n", "\nModel: \n", "Model: ", "\n", "\"", "\\", "\\\"", "\\n", b"\x1b]0;x\x07", b"\x00", b"\xff", "é", "words ",
+            "],\"messages\":[{\"role\":\"system\",\"content\":\"", ",\"tools\":[", ",\"reasoning_effort\":\"low\"", ",\"stream\":true,\"stream_options\":{\"include_usage\":true}",
+            ",\"max_tokens\":     65536", "\"}", "\nWorking directory: /\nModel: a\nDate: 1", base_prompt,
+        ]
+        let efforts = ["off", "", "low", "xhigh", "a\"b", "c\\", "medium"]
+        let r = bawl.golden.Lcg { x: 259 }
+        for case in 0..40u64 {
+            let texts: Vec<Vec<u8>> = []
+            for _ in 0..4 {
+                let x: Vec<u8> = []
+                for _ in 0..r.rnd() % 7 { bawl.bytes.append(mut x, bits[r.rnd() % 22]) }
+                texts.push(move x)
+            }
+            a.agent.have_prompt_base = r.rnd() % 2 == 0
+            a.agent.prompt_base.text = texts[0].clone()
+            a.agent.prompt_more.text = texts[1].clone()
+            a.agent.has_effort = true
+            a.agent.effort = std.bytes.of_str(efforts[r.rnd() % 7])
+            put_in(d, "p/AGENTS.md", texts[2])
+            put_in(d, "p/.agents/skills/s/SKILL.md", bawl.bytes.concat(["---\nname: s\ndescription: |\n  d ", texts[3], "\n---\n"]))
+            let mcp: [u8] = if r.rnd() % 2 == 0 { "" } else { ",{\"examples\":[{\"model\":\"a\",\"stream\":true,\"reasoning_effort\":\"low\",\"tools\":[],\"messages\":[{\"role\":\"system\",\"content\":\"\\nModel: a\\n\"}]}]}" }
+            let want: Vec<Vec<u8>> = []
+            for m in models {
+                fresh_head(mut a, d, m, mcp)
+                want.push(a.agent.head.items().to_vec())
+                assert bawl.js.validate(bawl.bytes.concat([a.agent.head.items(), "]}"]))
+            }
+            fresh_head(mut a, d, models[case % 6], mcp)
+            for _ in 0..12 {
+                let k = r.rnd() % 6
+                set_model(mut a, models[k])
+                assert bawl.bytes.eql(a.agent.head.items(), want[k])
+            }
+        }
     }
 }
 
