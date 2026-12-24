@@ -37,8 +37,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
 | log | Approvals without a key are stored under "?" and looked up under the empty key: the report repeats `? 1` rows. | run |
-| quota `into` | Names are stored cut at 120 bytes and compared whole: a longer model name gets a new row each time. | read |
-| quota `readQuotas` | `pageToken` goes into the address without encoding. | read |
 | tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
 | session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
 | session | A first line over 8192 bytes is cut and is no longer JSON; `newChild` can then leave an empty file behind. | run |

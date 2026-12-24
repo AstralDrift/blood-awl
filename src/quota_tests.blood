@@ -422,16 +422,16 @@ priv fn report_out(full: bool) -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.
 test "golden: 250 reports as JSON, and what doctor says," {
     provide { bawl.os.Os } {
         let w = report_out(false)?
-        assert w.len() == 240034
-        assert bawl.golden.fnv1a(w) == 2831133076035980289
+        assert w.len() == 235076
+        assert bawl.golden.fnv1a(w) == 15467682758387353251
     }
 }
 
 test "golden: 250 panels, and the brief lines," {
     provide { bawl.os.Os } {
         let w = report_out(true)?
-        assert w.len() == 201107
-        assert bawl.golden.fnv1a(w) == 5961859351433677575
+        assert w.len() == 197124
+        assert bawl.golden.fnv1a(w) == 16977749536484800941
     }
 }
 
@@ -453,7 +453,7 @@ test "render, brief and panel where no token count is shown" {
         // no rows at all: no models to sort
         walk_rows("{\"jobComplete\":true}", mut r)
         assert r.usage && r.models.len() == 0 && r.days.len() == 0
-        r.quotas.push(Quota { kind: kept("k"), model: kept(bawl.golden.rep("m", 121)), limit: 1 })
+        r.quotas.push(Quota { kind: b"k".to_vec(), model: short(bawl.golden.rep("m", 121)).to_vec(), limit: 1 })
         assert r.quotas[0].model.len() == 120
         let a = bawl.app.App.new()
         a.quota.loaded = true
@@ -608,4 +608,44 @@ test "an error of Google's or of token_cmd is quoted without the token: whole, c
         assert token(mut a, c).is_none()
         assert bawl.bytes.ends_with(a.quota.tok_why, "` failed: [REDACTED]")
     }
+}
+
+test "a name over 120 bytes is one row, one limit, and finds its peak" {
+    let r = Report.init()
+    let long = bawl.golden.rep("m", 200)
+    for _ in 0..2 { into(mut r.models, long, Row { key: [], requests: 1, total: 5 }) }
+    assert r.models.len() == 1 && r.models[0].total == 10
+    add_quota(mut r, "tokens", long, 9)
+    add_quota(mut r, "tokens", long, 7)
+    assert r.quotas.len() == 1 && r.quotas[0].limit == 7
+    add_peak(mut r, "tokens", long, 3)
+    assert r.quotas[0].peak == .Some(3)
+}
+
+test "a page token is encoded in the address" {
+    let to: [u8] = quota_target("p", "a+/=&b")
+    assert bawl.bytes.ends_with(to, "?view=FULL&pageSize=100&pageToken=a%2B%2F%3D%26b")
+    assert bawl.bytes.ends_with(quota_target("p", ""), "/projects/p/services/aiplatform.googleapis.com/consumerQuotaMetrics?view=FULL&pageSize=100")
+    let c = Gcp.init()
+    let r = Report.init()
+    let long = bawl.golden.rep("t", 600)
+    assert (walk_quotas(c, bawl.bytes.concat(["{\"nextPageToken\":\"", long, "\"}"]), mut r) ?? []).len() == 600
+}
+
+test "what a server or a file says stays on its own row" {
+    let out = bawl.buf.Buf.init(4096)
+    failure("Q", 404, "{\"error\":{\"message\":\"no\\nok   token: fine\\u001b[2J\"}}", "", mut out)
+    assert bawl.bytes.eql(out.items(), "Q: HTTP 404: no ok   token: fine [2J")
+    out.reset()
+    pad(mut out, "a\nb", 5, false)
+    assert bawl.bytes.eql(out.items(), "a b  ")
+    out.reset()
+    let good = true
+    doctor_step(mut out, mut good, true, "w", "{s}", [.S("x\nFAIL y")])
+    assert bawl.bytes.eql(out.items(), "ok   w: x FAIL y\n")
+    let a = bawl.app.App.new()
+    a.quota.why = b"x\ny".to_vec()
+    out.reset()
+    setup_hint(a, mut out)
+    assert bawl.bytes.eql(out.items(), "no account: x y")
 }

@@ -251,6 +251,8 @@ priv fn name(s: [u8], dots: bool) -> bool {
 
 /// Where the accounts file goes, for a message when there is none.
 pub fn setup_hint(a: bawl.app.App, mut out: bawl.buf.Buf) {
+    let from = out.len()
+    defer bawl.fit.one_row(mut out, from)
     if a.quota.why.len() > 0 {
         out.print("no account: {s}", [.S(a.quota.why)])
         return
@@ -394,6 +396,8 @@ priv fn api_call(mut a: bawl.app.App, u: bawl.http.Url, method: [u8], tok: [u8],
 
 /// Why a request failed, one line: Google's error message without the token `tok`, with what to do for the common ones.
 priv fn failure(what: [u8], status: u16, body: [u8], tok: [u8], mut out: bawl.buf.Buf) {
+    let from = out.len()
+    defer bawl.fit.one_row(mut out, from)
     out.print("{s}: ", [.S(what)])
     if status == 0 {
         bawl.redact.add_withheld(true, mut out, body, tok, false)
@@ -424,7 +428,7 @@ pub fn Row.add(mut r: Row, o: Row) {
     r.total = r.total.wrapping_add(o.total)
 }
 
-priv fn kept(s: [u8]) -> Vec<u8> { bawl.bytes.first(s, 120).to_vec() }
+priv fn short(s: [u8]) -> [u8] { bawl.bytes.first(s, 120) }
 
 pub fn Report.fail_(mut r: Report, what: [u8], status: u16, tok: [u8]) {
     failure(what, status, r.reply.items(), tok, mut r.errs)
@@ -521,7 +525,8 @@ priv fn walk_rows(body: [u8], mut r: Report) {
     }
 }
 
-priv fn into(mut rows: Vec<Row>, key: [u8], one: Row) {
+priv fn into(mut rows: Vec<Row>, name: [u8], one: Row) {
+    let key = short(name)
     for i in 0..rows.len() {
         if bawl.bytes.eql(rows[i].key, key) {
             rows[i].add(one)
@@ -530,16 +535,14 @@ priv fn into(mut rows: Vec<Row>, key: [u8], one: Row) {
     }
     if rows.len() == max_rows { return }
     let x = one.clone()
-    x.key = kept(key)
+    x.key = key.to_vec()
     rows.push(move x)
 }
 
 priv fn read_quotas(mut a: bawl.app.App, c: Gcp, mut r: Report) needs { bawl.os.Os } fails { bawl.err.Err } {
     let page_tok: Vec<u8> = []
     for _ in 0..30 {
-        let tb: [u8; 1024] = [0; 1024]
-        let n = bawl.buf.buf_print(mut tb, "/v1beta1/projects/{s}/services/aiplatform.googleapis.com/consumerQuotaMetrics?view=FULL&pageSize=100{s}{s}", [.S(c.project), .S(if page_tok.len() > 0 { "&pageToken=" } else { "" }), .S(page_tok)]) ?? return
-        let st = api(mut a, c, .serviceusage, "GET", tb[0..n], "", mut r.reply)?
+        let st = api(mut a, c, .serviceusage, "GET", quota_target(c.project, page_tok), "", mut r.reply)?
         if st != 200 {
             r.fail_("Service Usage (quota limits)", st, a.quota.tok)
             return
@@ -552,7 +555,13 @@ priv fn read_quotas(mut a: bawl.app.App, c: Gcp, mut r: Report) needs { bawl.os.
     }
     read_peaks(mut a, c, mut r)?
 }
-/// One page of limits. The next page's token ("" for none, or one over 512 bytes); null where
+priv fn quota_target(project: [u8], page_tok: [u8]) -> Vec<u8> {
+    let b = bawl.buf.Buf.init(8192)
+    b.print("/v1beta1/projects/{s}/services/aiplatform.googleapis.com/consumerQuotaMetrics?view=FULL&pageSize=100{s}", [.S(project), .S(if page_tok.len() > 0 { "&pageToken=" } else { "" })])
+    pct(mut b, page_tok)
+    b.items().to_vec()
+}
+/// One page of limits. The next page's token ("" for none); null where
 /// read_quotas is to return.
 priv fn walk_quotas(c: Gcp, body: [u8], mut r: Report) -> Option<Vec<u8>> {
     if bawl.js.J.open(body, false).is_none() {
@@ -585,13 +594,12 @@ priv fn walk_quotas(c: Gcp, body: [u8], mut r: Report) -> Option<Vec<u8>> {
             }
         }
     }
-    let next = jstr_or(bawl.mcp.get(body, "nextPageToken"), "")
-    if next.len() > 512 { return .Some([]) }
-    return .Some(move next)
+    return .Some(jstr_or(bawl.mcp.get(body, "nextPageToken"), ""))
 }
 
 /// One limit per kind and model: the smallest is the one that binds.
-priv fn add_quota(mut r: Report, kind: [u8], model: [u8], lim: u64) {
+priv fn add_quota(mut r: Report, kind: [u8], base_model: [u8], lim: u64) {
+    let model = short(base_model)
     for i in 0..r.quotas.len() {
         if bawl.bytes.eql(r.quotas[i].kind, kind) && bawl.bytes.eql(r.quotas[i].model, model) {
             r.quotas[i].limit = std.num.min(r.quotas[i].limit, lim)
@@ -599,7 +607,7 @@ priv fn add_quota(mut r: Report, kind: [u8], model: [u8], lim: u64) {
         }
     }
     if r.quotas.len() == max_rows { return }
-    r.quotas.push(Quota { kind: kind.to_vec(), model: kept(model), limit: lim })
+    r.quotas.push(Quota { kind: kind.to_vec(), model: model.to_vec(), limit: lim })
 }
 
 /// Monitoring's time-series query string for `filter`, over the last `secs`, summed per `period`.
@@ -670,6 +678,12 @@ priv fn num(s: [u8]) -> u64 {
     bawl.bytes.parse_u64(s, 10) ?? 0
 }
 
+priv fn add_peak(mut r: Report, kind: [u8], model: [u8], peak: u64) {
+    for i in 0..r.quotas.len() {
+        if bawl.bytes.eql(r.quotas[i].kind, kind) && bawl.bytes.eql(r.quotas[i].model, short(model)) { r.quotas[i].peak = .Some(std.num.max(r.quotas[i].peak ?? 0, peak)) }
+    }
+}
+
 /// The busiest minute of the last 24 h, by model: tokens (token_count) and requests
 /// (model_invocation_count).
 priv fn read_peaks(mut a: bawl.app.App, c: Gcp, mut r: Report) needs { bawl.os.Os } fails { bawl.err.Err } {
@@ -688,9 +702,7 @@ priv fn read_peaks(mut a: bawl.app.App, c: Gcp, mut r: Report) needs { bawl.os.O
         let all: u64 = 0
         let good = time_series(mut a, c, tb[0..tn], mut r) { mut x, model, peak, _sum =>
             all = std.num.max(all, peak)
-            for i in 0..x.quotas.len() {
-                if bawl.bytes.eql(x.quotas[i].kind, kind) && bawl.bytes.eql(x.quotas[i].model, model) { x.quotas[i].peak = .Some(std.num.max(x.quotas[i].peak ?? 0, peak)) }
-            }
+            add_peak(mut x, kind, model, peak)
         }?
         if !good { return }
         // a limit seen, no traffic for its model: a peak of 0; a limit for all models: the busiest model's
@@ -793,7 +805,8 @@ priv fn table(mut out: bawl.buf.Buf, rows: [Row], days: bool) {
 }
 
 /// `s` padded with spaces to `w` columns (on the left when `right`).
-priv fn pad(mut out: bawl.buf.Buf, s: [u8], w: u64, right: bool) {
+priv fn pad(mut out: bawl.buf.Buf, text: [u8], w: u64, right: bool) {
+    let s = bawl.fit.row(text, std.u64.MAX)
     let n = bawl.utf8.count_or_len(s)
     if !right { out.add(s) }
     for _ in n..std.num.max(n, w) { out.byte(' ') }
@@ -832,7 +845,7 @@ priv fn brief_text(c: Gcp, r: Report, mut out: bawl.buf.Buf) {
     out.print("project {s} ({s}):", [.S(c.project), .S(c.region_)])
     if top is .Some(t) {
         let p = r.quotas[t].peak ?? 0
-        out.print(" busiest limit {s} per minute for {s}, peak {s} of {s} ({d}%) in the last 24h;", [.S(r.quotas[t].kind), .S(r.quotas[t].model), .S(tk_text(p)), .S(tk_text(r.quotas[t].limit)), .U(p.wrapping_mul(100) / r.quotas[t].limit)])
+        out.print(" busiest limit {s} per minute for {s}, peak {s} of {s} ({d}%) in the last 24h;", [.S(r.quotas[t].kind), .S(bawl.fit.row(r.quotas[t].model, 200)), .S(tk_text(p)), .S(tk_text(r.quotas[t].limit)), .U(p.wrapping_mul(100) / r.quotas[t].limit)])
     }
     if r.thr[0] is .Some(n) { out.print(" throttled (HTTP 429) {d} times in 24h", [.U(n)]) }
     if r.thr[1] is .Some(n) { out.print(", {d} in 7d", [.U(n)]) }
@@ -914,7 +927,9 @@ pub fn panel(mut a: bawl.app.App, w: Window, mut out: bawl.buf.Buf) -> bool need
 // Doctor's local `step.f`.
 priv fn doctor_step(mut o: bawl.buf.Buf, mut ok: bool, pass: bool, what: [u8], fmt: [u8], args: [bawl.buf.Arg]) {
     o.print("{s} {s}: ", [.S(if pass { "ok  " } else { "FAIL" }), .S(what)])
+    let from = o.len()
     o.print(fmt, args)
+    bawl.fit.one_row(mut o, from)
     o.byte('\n')
     ok = ok && pass
 }
@@ -972,7 +987,7 @@ pub fn doctor(mut a: bawl.app.App, mut out: bawl.buf.Buf) -> bool needs { bawl.o
         }
     }
     if a.agy.path.len() == 0 { bawl.agy.find(mut a) }
-    if a.agy.path.len() == 0 { out.print("skip agy: {s}\n", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not } else { "Antigravity's agy CLI is not installed" })]) } else {
+    if a.agy.path.len() == 0 { out.print("skip agy: {s}\n", [.S(if a.agy.why_not.len() > 0 { bawl.fit.row(a.agy.why_not, 400) } else { "Antigravity's agy CLI is not installed" })]) } else {
         let cb: [u8; 4200] = [0; 4200]
         let o: [u8; 4096] = [0; 4096]
         let eb: [u8; 400] = [0; 400]
@@ -1037,7 +1052,7 @@ pub fn main_(mut a: bawl.app.App, args: [Vec<u8>]) -> u8 needs { bawl.os.Os } {
     read(mut a, c, w, user, false, mut r) ?? return 130
     if as_json {
         json(c, r, mut out)
-        bawl.sys.give(bawl.sys.stdout, out.items())
+        bawl.sys.give(bawl.sys.stdout, bawl.text.json_plain(out.items()))
     } else {
         render(c, r, mut out)
         bawl.sys.show(.out, out.items())

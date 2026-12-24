@@ -54,6 +54,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - A certificate bundle that holds only expired roots is reported as "no CA bundle found".
 - The size limit on what an MCP server returns covers its error messages and the addresses it names too, and a server that
   has only just started is asked to end (SIGTERM) before it is killed.
+- `bawl quota`: a model name over 120 bytes has one row and finds its peak, and a long list of limits is read to its end.
+- What a server, a path or a setting says stays on its own row in what bawl prints before a session, in `bawl quota` and in
+  `bawl log`'s errors; `--output-format json` and `bawl quota --json` hold no control characters.
 
 ## v0.6.0 (2026-12-23)
 
