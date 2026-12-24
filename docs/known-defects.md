@@ -22,7 +22,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | agents | A bawl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) |
 | dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
-| tui | The status line counts characters, not columns: wide ones push it past the row. | read |
 | tui | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read |
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |

@@ -442,10 +442,11 @@ pub fn full_draw(mut a: bawl.app.App) needs { bawl.os.Os } {
 /// The prompt's rows while a turn runs. Hook target (.TuiBusyRows).
 pub fn busy_rows(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) -> u64 needs { bawl.os.Os } {
     b.print("{s}{s}{s}", [.S(if bawl.ui.asking(a) { bawl.ui.sty(a, .quiet) } else { bawl.ui.accent(a) }), .S(prompt), .S(bawl.ui.plain(a))])
-    let st = a.ui.draft.len().saturating_sub(w * 4)
-    while st < a.ui.draft.len() && ((a.ui.draft[st] & 0xC0) == 0x80 || cols_of(a.ui.draft[st..]) > w.saturating_sub(4)) { st += 1 }
-    for c in a.ui.draft[st..] { b.byte(if c == '\n' || c == '\t' { ' ' } else { c }) }
-    let at = indent.len() + cols_of(a.ui.draft[st..])
+    let d = a.ui.draft.clone()
+    for i in 0..d.len() { if d[i] == '\n' { d[i] = ' ' } }
+    let st = d.len().saturating_sub(w * 4)
+    while st < d.len() && ((d[st] & 0xC0) == 0x80 || bawl.fit.add_typed(mut bawl.buf.Buf.init(w * 16), d[st..]) > w.saturating_sub(4)) { st += 1 }
+    let at = indent.len() + bawl.fit.add_typed(mut b, d[st..])
     if status_on(a) {
         b.byte('\n')
         footer(mut a, mut b, w)
@@ -710,7 +711,7 @@ priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
     let b = bawl.buf.Buf.init(16 << 10)
     if bawl.sys.getenv_in(a.sys.envp, "BAWL_WELCOME") is .Some(v) {
         if bawl.bytes.eql(v, "off") {
-            b.print("bawl · {s} · /help", [.S(a.agent.cfg.model)])
+            b.print("bawl · {s} · /help", [.S(bawl.fit.row(a.agent.cfg.model, 512))])
             bawl.ui.raw(mut a, b.items())
             return
         }
@@ -729,7 +730,7 @@ priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
         }
         bawl.ui.raw(mut a, "")
     }
-    b.print("{s}{s}\x1b[1mbawl{s} ${bawl.build_options.version} · {s}{s}", [.S(ind), .S(bawl.ui.red(a)), .S(bawl.ui.plain(a)), .S(if bawl.sys.term_cols().to_u64() >= 32 + cols_of(a.agent.cfg.model) { "coding agent · " } else { "" }), .S(a.agent.cfg.model)])
+    b.print("{s}{s}\x1b[1mbawl{s} ${bawl.build_options.version} · {s}{s}", [.S(ind), .S(bawl.ui.red(a)), .S(bawl.ui.plain(a)), .S(if bawl.sys.term_cols().to_u64() >= 32 + cols_of(a.agent.cfg.model) { "coding agent · " } else { "" }), .S(bawl.fit.row(a.agent.cfg.model, 512))])
     bawl.ui.raw(mut a, b.items())
     b.reset()
     let one: [bawl.session.Entry; 1] = [bawl.session.Entry {}; 1]
@@ -740,7 +741,7 @@ priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
         let pc = cut_cols(pr, bawl.sys.term_cols().to_u64().saturating_sub(40))
         let ab: [u8; 32] = [0; 32]
         let an = e.age(mut ab)
-        b.print("{s}/resume 1 continues “{s}{s}” ({s})", [.S(ind), .S(pc), .S(if pc.len() < pr.len() { "…" } else { "" }), .S(ab[0..an])])
+        b.print("{s}/resume 1 continues “{s}{s}” ({s})", [.S(ind), .S(bawl.fit.row(pc, pc.len())), .S(if pc.len() < pr.len() { "…" } else { "" }), .S(ab[0..an])])
     } else {
         b.print("{s}/help for commands", [.S(ind)])
         if bawl.sys.term_cols() > 45 { b.add(" · Shift-Tab changes mode") }
@@ -940,17 +941,16 @@ priv fn footer(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) needs { bawl.os
         let x = footer_item(mut a, name)
         if x.text.len() == 0 { continue }
         let sep: u64 = if first { 0 } else { 3 }
-        let tw = bawl.utf8.count_or_len(x.text)
+        let tw = bawl.fit.cols(x.text)
         if cols + sep + tw > w { continue }
         if bawl.bytes.eql(name, "ctx") && it.peek(items).is_none() && cols + 3 + tw <= right {
             for _ in 0..right - tw - cols { b.byte(' ') }
-            b.print("{s}{s}", [.S(x.color), .S(x.text)])
+            b.print("{s}{s}", [.S(x.color), .S(bawl.fit.row(x.text, tw))])
             break
         }
         if !first { b.print("{s} · ", [.S(m)]) }
         b.add(x.color)
-        b.add(x.text)
-        cols += sep + tw
+        cols += sep + bawl.fit.add_row(mut b, x.text, tw)
         first = false
     }
     if b.len() > start { b.add(bawl.ui.plain(a)) }

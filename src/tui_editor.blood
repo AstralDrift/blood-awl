@@ -652,7 +652,7 @@ priv fn ed_complete(mut a: bawl.app.App) needs { bawl.os.Os } {
             break
         }
         let e = names[from..end]
-        list.add(if e[e.len() - 1] == '/' { e } else { e[0..e.len() - 1] }) // keep '/' on directories
+        list.add(bawl.fit.row(if e[e.len() - 1] == '/' { e } else { e[0..e.len() - 1] }, 256)) // keep '/' on directories
         list.add("  ")
         from = end
     }
@@ -912,11 +912,10 @@ priv fn word_cols(s: [u8], max: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < s.len() && n < max && s[i] != ' ' && s[i] != '\n' && s[i] != '\t' {
-        let k = std.num.min(bawl.utf8.seq_len_or(s[i], 1), s.len() - i)
-        let cw = bawl.width.cells(s[i..i + k])
-        if cw == 2 { return std.num.max(n, cw) }
-        n += cw
-        i += k
+        let p = bawl.fit.typed(s, i)
+        if p.cols == 2 { return std.num.max(n, p.cols) }
+        n += p.cols
+        i += p.len
     }
     n
 }
@@ -952,8 +951,8 @@ priv fn ed_layout(a: bawl.app.App, w: u64, lo: u64, hi: u64, mut b: bawl.buf.Buf
             i += 1
             continue
         }
-        let n = std.num.min(bawl.utf8.seq_len_or(c, 1), len - i)
-        let cw: u64 = if c == '\t' { 1 } else { bawl.width.cells(a.tui.ed.text[i..i + n]) }
+        let p = bawl.fit.typed(a.tui.ed.text[0..len], i)
+        let cw = p.cols
         let from = if i > 0 && c != ' ' && a.tui.ed.text[i - 1] == ' ' { word_cols(a.tui.ed.text[i..len], w) } else { cw }
         if c == ' ' && col + 1 >= w {
             i += 1
@@ -971,8 +970,8 @@ priv fn ed_layout(a: bawl.app.App, w: u64, lo: u64, hi: u64, mut b: bawl.buf.Buf
                 res.cur_col = col
             }
         }
-        if draw && layout_shows(row, lo, hi) { if c == '\t' { b.add(" ") } else { b.add(a.tui.ed.text[i..i + n]) } }
-        i += n
+        if draw && layout_shows(row, lo, hi) { bawl.fit.add_piece(mut b, p, a.tui.ed.text, i) }
+        i += p.len
         col += cw
     }
     res.rows = row + 1

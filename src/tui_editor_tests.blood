@@ -98,9 +98,33 @@ test "Editor.search_older: the query is kept, each match is older; an entry equa
     assert !long.search_older() && long.search_n == .Some(256)
 }
 
+test "the prompt, the draft and the status line show no byte that drives the terminal" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let evil = bawl.bytes.concat([b"a\x1b]52;c;aGk=\x07b\xc2\x9b2J\xffc", "漢"])
+        a.tui.ed.set_text(evil)
+        let b = bawl.buf.Buf.init(4096)
+        let r = ed_layout(a, 80, 0, 1, mut b, true)
+        assert bawl.bytes.eql(b.items(), " › a?]52;c;aGk=?b?2J?c漢") && r.cur_col == 3 + 21
+        a.ui.draft = evil.clone()
+        a.tui.has_status_items = true
+        a.tui.status_items = b"model,branch".to_vec()
+        a.agent.cfg.model = b"m\x1b[2Jx".to_vec()
+        a.tui.branch = bawl.bytes.concat([b"main\x1b[2J", bawl.golden.rep("漢", 8)])
+        b.truncate(0)
+        assert busy_rows(mut a, mut b, 60) == 3 + 21
+        assert bawl.bytes.index_of(b.items(), "a?]52;c;aGk=?b?2J?c漢\n") != .None
+        let row = b.items()[(bawl.bytes.last_index_of_scalar(b.items(), '\n') ?? 0) + 1..]
+        assert bawl.bytes.index_of(row, "m [2Jx") != .None && bawl.bytes.index_of(row, "main [2J漢") != .None && bawl.width.cells_of(row) <= 60
+        b.truncate(0)
+        footer(mut a, mut b, 37) // counted by columns, the branch does not fit
+        assert bawl.bytes.index_of(b.items(), "m [2Jx") != .None && bawl.bytes.index_of(b.items(), "main") == .None
+    }
+}
+
 test "word_cols and common_len" {
     assert word_cols("ab cd", 80) == 2 && word_cols("abcd", 3) == 3 && word_cols("漢字", 80) == 2 && word_cols("a漢", 80) == 2
-    assert word_cols("", 80) == 0 && word_cols("\tx", 80) == 0 && word_cols(b"a\xe6\xbc", 80) <= 2
+    assert word_cols("", 80) == 0 && word_cols("\tx", 80) == 0 && word_cols(b"a\xe6\xbc", 80) == 3 // each byte shows as ?
     assert common_len("abc", "abd") == 2 && common_len("", "x") == 0 && common_len("ab", "abc") == 2
 }
 
