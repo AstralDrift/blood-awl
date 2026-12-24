@@ -74,8 +74,8 @@ priv fn next_name(d: [u8], mut pos: u64) -> Option<Name> {
 // Runs `race_hook`.
 /// The folder that holds `path`, opened one part at a time from the working directory and never
 /// through a link, so what follows acts in that folder even if a link is swapped in on the way
-/// meanwhile. `make`: create missing folders.
-priv fn open_parent(mut a: bawl.app.App, path: [u8], make: bool) -> Option<i32> needs { bawl.os.Os } {
+/// meanwhile. `make`: create missing folders, with the permissions they had in `modes`.
+priv fn open_parent(mut a: bawl.app.App, path: [u8], make: bool, modes: Modes) -> Option<i32> needs { bawl.os.Os } {
     if !plain_path(path) { return .None }
     let fd = bawl.sys.open(a.undo.work, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return .None
     let it = bawl.bytes.split_scalar('/')
@@ -86,8 +86,13 @@ priv fn open_parent(mut a: bawl.app.App, path: [u8], make: bool) -> Option<i32> 
         let _ = bawl.sys.z(mut cb, path[part.a..part.b])
         let rc = bawl.os.L.openat(fd, cb, flags, 0)
         if make && bawl.os.e32(rc) == bawl.os.ENOENT {
-            let _ = bawl.os.L.mkdirat(fd, cb, 493)
+            let mode = (modes.mode_of(path[0..part.b], 0o777) ?? 0) | 0o700
+            let made = bawl.os.L.mkdirat(fd, cb, mode & 0o777) == 0
             rc = bawl.os.L.openat(fd, cb, flags, 0)
+            if made && rc >= 0 && mode & (modes.mask | 0o3000) != 0 && bawl.os.L.fchmod(rc, mode) != 0 {
+                bawl.sys.close(rc)
+                rc = -1
+            }
         }
         bawl.sys.close(fd)
         if rc < 0 { return .None }
@@ -106,9 +111,9 @@ priv fn leaf_of(path: [u8], mut buf: [u8]) -> u64 {
 }
 
 /// Write `bytes` at `path` as git mode `mode` (100644, 100755, 120000: a link), whole: a new
-/// file renamed over the old. Keeps an existing file's permissions but for the executable bits.
-priv fn put_back(mut a: bawl.app.App, path: [u8], mode: [u8], bytes: [u8]) -> bool needs { bawl.os.Os } {
-    let dfd = open_parent(mut a, path, true) ?? return false
+/// file renamed over the old, readable by no one who could not read it before or cannot now.
+priv fn put_back(mut a: bawl.app.App, path: [u8], mode: [u8], bytes: [u8], modes: Modes, mut told: str) -> bool needs { bawl.os.Os } {
+    let dfd = open_parent(mut a, path, true, modes) ?? return false
     defer bawl.sys.close(dfd)
     let leaf: [u8; 256] = [0; 256]
     let _ = leaf_of(path, mut leaf)
@@ -118,16 +123,17 @@ priv fn put_back(mut a: bawl.app.App, path: [u8], mode: [u8], bytes: [u8]) -> bo
     if bawl.bytes.eql(mode, "120000") {
         if bytes.len() >= 4096 || bawl.os.L.symlinkat(bawl.sys.zs(bytes), dfd, tmp) != 0 { return false }
     } else {
-        let perm: u32 = 420
+        let exec = bawl.bytes.eql(mode, "100755")
+        let was = modes.mode_of(path, if exec { 0o777 } else { 0o666 })
+        if was == .None { told = " (its permissions are not known: only you can read it now)" }
+        let perm = was ?? 0o600
         let st = bawl.os.Statx.zero()
-        if bawl.os.L.statx(dfd, leaf, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_MODE | bawl.os.STATX_TYPE, mut st) == 0 && bawl.os.S_ISREG(st.mode) { perm = st.mode.to_u32() & 511 }
-        // 0o444 is 292, 0o111 is 73
-        perm = if bawl.bytes.eql(mode, "100755") { perm | ((perm & 292) >> 2) } else { perm & ~73u32 }
-        let fd = bawl.os.L.openat(dfd, tmp, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 384)
+        if bawl.os.L.statx(dfd, leaf, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_MODE | bawl.os.STATX_TYPE, mut st) == 0 && bawl.os.S_ISREG(st.mode) { perm = perm & st.mode.to_u32() }
+        perm = if exec { perm | ((perm & 0o444) >> 2) } else { perm & ~0o111u32 }
+        let fd = bawl.os.L.openat(dfd, tmp, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, perm & 0o600)
         if fd < 0 { return false }
         let wrote = try bawl.sys.write_all(fd, bytes)
-        let ok = !wrote.is_err()
-        let _ = bawl.os.L.fchmod(fd, perm)
+        let ok = !wrote.is_err() && bawl.os.L.fchmod(fd, perm) == 0
         bawl.sys.close(fd)
         if !ok {
             let _ = bawl.os.L.unlinkat(dfd, tmp, 0)
@@ -141,7 +147,7 @@ priv fn put_back(mut a: bawl.app.App, path: [u8], mode: [u8], bytes: [u8]) -> bo
 
 /// Remove `path` (a file or link) in its folder, opened as open_parent does. False if it is not there.
 priv fn remove_at(mut a: bawl.app.App, path: [u8], dir: bool) -> bool needs { bawl.os.Os } {
-    let dfd = open_parent(mut a, path, false) ?? return false
+    let dfd = open_parent(mut a, path, false, Modes { known: false, mask: 0, unusual: Map.new() }) ?? return false
     defer bawl.sys.close(dfd)
     let leaf: [u8; 256] = [0; 256]
     let _ = leaf_of(path, mut leaf)
@@ -176,7 +182,7 @@ priv fn rec_tree(s: State, off: u64, last: bool) -> [u8; 40] {
 // What the first tree of the shell record at `off` left out.
 priv fn read_left(s: State, off: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let lb: [u8; 700] = [0; 700]
-    let n = left_file(s, mut lb, at(s.log.items(), off))
+    let n = list_file(s, mut lb, "left", at(s.log.items(), off).bytes)
     read_all(lb[0..n])
 }
 
@@ -246,7 +252,10 @@ priv fn shell_undo(mut a: bawl.app.App, first: u64, tn: u32, mut plan: Plan, mut
     }
     let have_left: Vec<bool> = Vec.filled(nr, false)
     let lefts: Vec<Vec<u8>> = Vec.new()
-    for i in 0..nr { lefts.push(Vec.new()) }
+    for i in 0..nr {
+        lefts.push(Vec.new())
+        plan.modes.push(.None)
+    }
     // decide once per path, in path order
     let items: Vec<Item> = Vec.new()
     for i in 0..plan.paths.len() {
@@ -273,6 +282,7 @@ priv fn shell_undo(mut a: bawl.app.App, first: u64, tn: u32, mut plan: Plan, mut
             }
             act = if covered(lefts[e.ri], p) { .existed } else { .remove }
         }
+        if (act == .restore || act == .skip) && plan.modes[e.ri].is_none() { plan.modes[e.ri] = .Some(read_modes(a.undo, at(a.undo.log.items(), rec).bytes)) }
         items.push(Item { path: p, act: act, mode: e.mode, sha: e.sha, ri: e.ri })
     }
     items.sort_by(|x: Item, y: Item| -> std.Ordering { std.slice.cmp(x.path, y.path) })
@@ -363,8 +373,10 @@ priv fn shell_undo(mut a: bawl.app.App, first: u64, tn: u32, mut plan: Plan, mut
             out.print("could not restore {s}\n", [.S(x.path)])
             break
         }
-        if put_back(mut a, x.path, x.mode, body) {
-            if n < list_max { out.print("restored {s}\n", [.S(x.path)]) }
+        let told: str = ""
+        let put = if plan.modes[x.ri] is .Some(m) { put_back(mut a, x.path, x.mode, body, m, mut told) } else { false }
+        if put {
+            if n < list_max { out.print("restored {s}{s}\n", [.S(x.path), .S(told)]) }
             n += 1
         } else {
             out.print("could not restore {s}\n", [.S(x.path)])

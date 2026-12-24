@@ -57,6 +57,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `bawl quota`: a model name over 120 bytes has one row and finds its peak, and a long list of limits is read to its end.
 - What a server, a path or a setting says stays on its own row in what bawl prints before a session, in `bawl quota` and in
   `bawl log`'s errors; `--output-format json` and `bawl quota --json` hold no control characters.
+- `/undo` and `/rewind` give a file or folder that a command deleted its permissions back. If they are not known, only you can read the file, and `/undo` says so.
 
 ## v0.6.0 (2026-12-23)
 

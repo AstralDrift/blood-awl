@@ -8,7 +8,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| undo | /undo puts a file that a command deleted back as 0644 or 0755: a deleted 0600 file becomes readable by others. | read |
 
 ## Crashes, hangs and memory errors
 

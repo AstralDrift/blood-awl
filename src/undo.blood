@@ -21,7 +21,7 @@ pub const restore_max: u64 = 268435456        // 256 << 20: bytes one undo puts 
 pub enum Shell { unknown, on, off }
 
 pub struct State {
-    /// Records, newest last: turn u32, kind u8, path_len u16, len u32, path, bytes (little
+    /// Records, newest last: turn u32, kind u8, path_len u16, len u32, `Was` 2 u16, path, bytes (little
     /// endian). kind 0: the file did not exist, 1: its bytes, 2: the turn's shell trees (no
     /// path; bytes: first tree, last tree, u32 left_seq).
     pub log: bawl.buf.Buf
@@ -71,15 +71,24 @@ pub fn new_state() -> State {
     }
 }
 
+/// The permissions a saved file had, and what those of its folders in the project have in common.
+@derive(Copy, Eq)
+pub struct Was {
+    pub file: u32
+    pub folders: u32
+}
+
 /// One record of the log. `path` and `bytes` are views of the bytes `at` was given.
 pub struct Rec {
     pub turn: u32
     pub existed: bool
     pub shell: bool
+    pub was: Was
     pub path: [u8]
     pub bytes: [u8]
     pub end: u64
 }
+priv const hdr_len: u64 = 15
 
 @derive(Copy, Eq)
 pub enum Probe { gone, small, big, unreadable }
@@ -122,10 +131,12 @@ pub struct Plan {
     pub infos: Vec<Info>
     /// The index: open addressing over a power of two, 0 is empty, else i + 1.
     pub slots: Vec<u64>
+    /// By `Info.ri`.
+    pub modes: Vec<Option<Modes>>
     /// The trees' diffs.
     pub d: bawl.buf.Buf
 }
-pub fn Plan.init() -> Plan { Plan { paths: [], infos: [], slots: [], d: bawl.buf.Buf.init(268435456) } }
+pub fn Plan.init() -> Plan { Plan { paths: [], infos: [], slots: [], modes: [], d: bawl.buf.Buf.init(268435456) } }
 // The slot that holds `path`, or the empty one where it belongs. `slots` is never full.
 priv fn plan_slot(slots: [u64], paths: [Vec<u8>], path: [u8]) -> u64 {
     let mask = slots.len() - 1
@@ -193,9 +204,9 @@ pub fn newest(a: bawl.app.App) -> u32 {
 /// Shell trees count once commands changed something between them.
 priv fn live(r: Rec) -> bool { !r.shell || !bawl.bytes.eql(r.bytes[0..40], r.bytes[40..80]) }
 
-// `write(mut a, path, parts, mut out) -> bool` is bawl.tools.write.
+// `write(mut a, path, parts, was, mut out) -> bool` is bawl.tools.write_as.
 /// Undo every turn from `from` on, newest first (rewind). Returns files restored or removed.
-pub fn undo_from(mut a: bawl.app.App, from: u32, write: (mut bawl.app.App, [u8], [[u8]], mut bawl.buf.Buf) -> bool, mut out: bawl.buf.Buf) -> u64 needs { bawl.os.Os } {
+pub fn undo_from(mut a: bawl.app.App, from: u32, write: (mut bawl.app.App, [u8], [[u8]], Option<Was>, mut bawl.buf.Buf) -> bool, mut out: bawl.buf.Buf) -> u64 needs { bawl.os.Os } {
     let n: u64 = 0
     // a turn whose commands' part could not be undone is passed over on the next call (give_up)
     let guard: u64 = 0
@@ -210,12 +221,30 @@ pub fn undo_from(mut a: bawl.app.App, from: u32, write: (mut bawl.app.App, [u8],
 priv fn at(b: [u8], off: u64) -> Rec {
     let pl = b[off + 5].to_u64() | (b[off + 6].to_u64() << 8)
     let n = u32_le(b, off + 7).to_u64()
-    let p = off + 11
-    Rec { turn: u32_le(b, off), existed: b[off + 4] == 1, shell: b[off + 4] == 2, path: b[p..p + pl], bytes: b[p + pl..p + pl + n], end: p + pl + n }
+    let p = off + hdr_len
+    let was = Was { file: u16_le(b, off + 11), folders: u16_le(b, off + 13) }
+    Rec { turn: u32_le(b, off), existed: b[off + 4] == 1, shell: b[off + 4] == 2, was: was, path: b[p..p + pl], bytes: b[p + pl..p + pl + n], end: p + pl + n }
 }
 
 priv fn u32_le(b: [u8], i: u64) -> u32 {
     b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)
+}
+
+priv fn u16_le(b: [u8], i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) }
+
+priv fn folders_mode(s: State, rel: [u8]) -> u32 needs { bawl.os.Os } {
+    let outside = bawl.bytes.starts_with(rel, "/")
+    let last = bawl.bytes.last_index_of_scalar(rel, '/') ?? return 0o777
+    let both: u32 = 0o777
+    for i in (if outside { last } else { 0 })..last + 1 {
+        if rel[i] != '/' { continue }
+        let dir = rel[0..std.num.max(i, 1)]
+        let p = if outside || s.work.len() == 0 { dir.to_vec() } else { bawl.bytes.concat([s.work, "/", dir]) }
+        let st = bawl.os.Statx.zero()
+        if bawl.os.L.statx(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0, bawl.os.STATX_MODE, mut st) != 0 { return 0o700 }
+        both = both & st.mode.to_u32()
+    }
+    both
 }
 
 /// Save `path` as it is now, unless this turn already saved it. Returns false when
@@ -232,7 +261,7 @@ pub fn snapshot(mut a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
         off = r.end
     }
     let start = a.undo.log.len()
-    let hdr: [u8; 11] = [0; 11]
+    let hdr: [u8; 15] = [0; 15]
     bawl.bytes.put_u32_le(mut hdr, 0, a.undo.turn)
     bawl.bytes.put_u16_le(mut hdr, 5, path.len().to_u16())
     // NONBLOCK: a FIFO at this path must not hang the snapshot waiting for a writer
@@ -249,8 +278,10 @@ pub fn snapshot(mut a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
     }
     defer bawl.sys.close(fd)
     let st = bawl.os.Statx.zero()
-    if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_SIZE, mut st) != 0 || st.size > max_file { return false }
+    if bawl.os.L.statx(fd, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_SIZE | bawl.os.STATX_MODE, mut st) != 0 || st.size > max_file { return false }
     hdr[4] = 1
+    bawl.bytes.put_u16_le(mut hdr, 11, st.mode & 0o777)
+    bawl.bytes.put_u16_le(mut hdr, 13, folders_mode(a.undo, key).to_u16())
     a.undo.log.add(hdr)
     a.undo.log.add(path)
     let dst = a.undo.log.extend(st.size)
@@ -271,7 +302,7 @@ pub fn snapshot(mut a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
 /// Undo the newest turn that changed files. Lists what happened in `out`; returns the
 /// number of files restored or removed (0: nothing to undo). When git fails before anything
 /// changed, nothing changes and the turn stays (see shell_undo).
-pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], mut bawl.buf.Buf) -> bool, mut out: bawl.buf.Buf) -> u64 needs { bawl.os.Os } {
+pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], Option<Was>, mut bawl.buf.Buf) -> bool, mut out: bawl.buf.Buf) -> u64 needs { bawl.os.Os } {
     if a.undo.shell == .off && !a.undo.shell_said {
         out.print("(changes made by commands are not tracked in this session: {s})\n", [.S(a.undo.shell_why)])
         a.undo.shell_said = true
@@ -306,12 +337,18 @@ pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], mut baw
         off = r.end
         if r.turn != last || r.shell { continue } // shell trees: done above
         // saved after a command first changed the file: that command's tree is older
-        if plan.find(rel_path(a.undo, r.path)) is .Some(i) {
-            if plan.infos[i].rec is .Some(c) { if here > c { continue } }
+        let rel = rel_path(a.undo, r.path)
+        if plan.find(rel) is .Some(i) {
+            if plan.infos[i].rec is .Some(c) {
+                if here > c { continue }
+                if r.existed && !guarded(a, rel) {
+                    if plan.modes[plan.infos[i].ri] is .Some(m) { bawl.sys.close(open_parent(mut a, rel, true, m) ?? -1) }
+                }
+            }
         }
         if r.existed {
             tmp.reset()
-            if write(mut a, r.path, [r.bytes], mut tmp) {
+            if write(mut a, r.path, [r.bytes], .Some(r.was), mut tmp) {
                 out.print("restored {s}\n", [.S(r.path)])
                 n += 1
             } else {
@@ -330,14 +367,16 @@ pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], mut baw
             }
         }
     }
-    // each command's list of what its first tree left out
+    // each command's lists: what its first tree left out, the permissions
     off = start
     while off < log.len() {
         let r = at(log.items(), off)
         if r.shell {
             let lb: [u8; 700] = [0; 700]
-            let _ = left_file(a.undo, mut lb, r)
-            let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, lb, 0)
+            for list in ["left", "modes"] {
+                let _ = list_file(a.undo, mut lb, list, r.bytes)
+                let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, lb, 0)
+            }
         }
         off = r.end
     }
@@ -386,8 +425,8 @@ priv fn in_shadow(s: State, mut buf: [u8], name: [u8]) -> u64 {
     bawl.buf.buf_print_z(mut buf, "{s}/{s}", [.S(s.shadow), .S(name)]) ?? 0
 }
 
-// `<shadow>/s-<pid>-name` into `buf`, NUL after it; the length (0: no room).
-/// This session's own file in the shadow repository (its index, excludes, stdin for git).
+/// This session's own file in the shadow repository (its index, excludes, stdin for git):
+/// `<shadow>/s-<pid>-name` into `buf`, NUL after it; the length (0: no room).
 priv fn own(s: State, mut buf: [u8], name: [u8]) -> u64 needs { bawl.os.Os } {
     buf[0] = 0
     bawl.buf.buf_print_z(mut buf, "{s}/s-{d}-{s}", [.S(s.shadow), .I(bawl.os.L.getpid().to_i64()), .S(name)]) ?? 0
@@ -828,7 +867,6 @@ priv fn empty_dir(s: State, rel: [u8]) -> bool needs { bawl.os.Os } {
     true
 }
 
-// The turn's newest shell record: its offset in the log.
 priv fn shell_rec(s: State, tn: u32) -> Option<u64> {
     let b = s.log.items()
     let o: u64 = 0
@@ -841,10 +879,76 @@ priv fn shell_rec(s: State, tn: u32) -> Option<u64> {
     found
 }
 
-// The file that holds what a shell record's first tree left out, into
-// `buf` (NUL after it); the length.
-priv fn left_file(s: State, mut buf: [u8], r: Rec) -> u64 needs { bawl.os.Os } {
-    own(s, mut buf, bawl.buf.format("left-{d}", [.U(u32_le(r.bytes, 80).to_u64())]))
+// A shell record's "left" (what its first tree left out) or "modes" into `buf`; the length.
+priv fn list_file(s: State, mut buf: [u8], list: [u8], bytes: [u8]) -> u64 needs { bawl.os.Os } {
+    own(s, mut buf, bawl.buf.format("{s}-{d}", [.S(list), .U(u32_le(bytes, 80).to_u64())]))
+}
+
+priv fn umask() -> u32 needs { bawl.os.Os } {
+    let m = bawl.os.L.umask(0o77)
+    let _ = bawl.os.L.umask(m)
+    m
+}
+
+priv fn add_unusual_mode(mut out: bawl.buf.Buf, dfd: i32, path: [u8], mask: u32) needs { bawl.os.Os } {
+    let zb: [u8; 4096] = [0; 4096]
+    let _ = bawl.sys.z(mut zb, path)
+    let st = bawl.os.Statx.zero()
+    let mode: u32 = 0
+    if bawl.os.L.statx(dfd, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_MODE | bawl.os.STATX_TYPE, mut st) == 0 {
+        let folder = bawl.os.S_ISDIR(st.mode)
+        if !folder && !bawl.os.S_ISREG(st.mode) { return }
+        mode = st.mode.to_u32() & (if folder { 0o3777 } else { 0o777 })
+        if mode == (if folder || mode & 0o100 != 0 { 0o777 } else { 0o666 }) & ~mask { return }
+    }
+    out.print("{o} {s}\x00", [.U(mode.to_u64()), .S(path)])
+}
+
+/// "<octal> <path>\0" for each file of `tracked` and each folder above one that has not what the umask gives; 0: not known.
+priv fn record_modes(s: State, tracked: [u8], file: [u8], deadline: u64) -> bool needs { bawl.os.Os } {
+    let out = bawl.buf.Buf.init(268435456)
+    let dfd = bawl.sys.open(s.work, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return false
+    defer bawl.sys.close(dfd)
+    let mask = umask()
+    let last: [u8] = ""
+    let n: u64 = 0
+    let it = bawl.bytes.tokenize_scalar(0)
+    while it.next(tracked) is .Some(sp) {
+        if n % 256 == 0 && bawl.sys.now_ns() > deadline { return false }
+        n += 1
+        let p = tracked[std.num.min(sp.a + 2, sp.b)..sp.b]
+        for i in 0..p.len() {
+            if p[i] == '/' && !bawl.bytes.starts_with(last, p[0..i + 1]) { add_unusual_mode(mut out, dfd, p[0..i], mask) }
+        }
+        add_unusual_mode(mut out, dfd, p, mask)
+        last = p
+    }
+    !out.full() && write_file(file, out.items(), false)
+}
+
+pub struct Modes {
+    pub known: bool
+    pub mask: u32
+    pub unusual: Map<Vec<u8>, u32>
+}
+priv fn read_modes(s: State, bytes: [u8]) -> Modes needs { bawl.os.Os } {
+    let m = Modes { known: false, mask: umask(), unusual: Map.new() }
+    let lb: [u8; 700] = [0; 700]
+    let n = list_file(s, mut lb, "modes", bytes)
+    let text = read_all(lb[0..n]) ?? return m
+    let it = bawl.bytes.tokenize_scalar(0)
+    while it.next(text) is .Some(sp) {
+        let e = text[sp.a..sp.b]
+        let k = bawl.bytes.index_of_scalar(e, ' ') ?? return m
+        m.unusual.insert(e[k + 1..].to_vec(), (bawl.bytes.parse_u64(e[0..k], 8) ?? return m).to_u32())
+    }
+    m.known = true
+    m
+}
+pub fn Modes.mode_of(m: Modes, path: [u8], usual: u32) -> Option<u32> {
+    if !m.known { return .None }
+    let mode = m.unusual.lookup(path.to_vec()) ?? return .Some(usual & ~m.mask)
+    if mode == 0 { .None } else { .Some(mode) }
 }
 
 /// Before a command: the working directory as it is. A turn keeps one record per stretch of
@@ -863,36 +967,42 @@ pub fn shell_before(mut a: bawl.app.App) needs { bawl.os.Os } {
     }
     let lo = bawl.buf.Buf.init(268435456)
     let until = bawl.sys.now_ns() + next_ms * bawl.sys.ns_per_ms
-    if run_git(mut a, ["ls-files", "-z", "-o", "--directory"], .None, mut lo, true, until) != .Some(0) { return stop_shell(mut a, "git could not list what the snapshot leaves out") }
+    if run_git(mut a, ["ls-files", "-z", "-t", "-o", "-c", "--directory"], .None, mut lo, true, until) != .Some(0) { return stop_shell(mut a, "git could not list what the snapshot leaves out") }
     // an empty folder is kept as "dir": it was there, but nothing in it was
     let it = bawl.bytes.split_scalar(0)
     let w: u64 = 0
+    let tracked = lo.len()
     while it.next(lo.items()) is .Some(sp) {
-        if sp.len() == 0 { continue }
-        let e = lo.items()[sp.a..sp.b]
-        let keep = if e[e.len() - 1] == '/' && empty_dir(a.undo, e) { sp.len() - 1 } else { sp.len() }
-        bawl.bytes.copy_within(mut lo.items_mut(), w, sp.a, keep)
+        if sp.len() < 3 { continue }
+        if lo.items()[sp.a] != '?' {
+            tracked = sp.a
+            break
+        }
+        let e = lo.items()[sp.a + 2..sp.b]
+        let keep = if e[e.len() - 1] == '/' && empty_dir(a.undo, e) { e.len() - 1 } else { e.len() }
+        bawl.bytes.copy_within(mut lo.items_mut(), w, sp.a + 2, keep)
         lo.set(w + keep, 0)
         w += keep + 1
     }
-    lo.truncate(w)
     a.undo.left_seq += 1
     let bytes: [u8; 84] = [0; 84]
     bawl.bytes.copy(mut bytes[0..40], tb)
     bawl.bytes.copy(mut bytes[40..80], tb)
     bawl.bytes.put_u32_le(mut bytes, 80, a.undo.left_seq)
     let lb: [u8; 700] = [0; 700]
-    let n = left_file(a.undo, mut lb, Rec { turn: a.undo.turn, existed: false, shell: true, path: "", bytes: bytes, end: 0 })
-    if !write_file(lb[0..n], lo.items(), false) { return stop_shell(mut a, "could not write to the shadow repository") }
+    let n = list_file(a.undo, mut lb, "left", bytes)
+    if !write_file(lb[0..n], lo.items()[0..w], false) { return stop_shell(mut a, "could not write to the shadow repository") }
+    n = list_file(a.undo, mut lb, "modes", bytes)
+    if !record_modes(a.undo, lo.items()[tracked..], lb[0..n], until) { let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, lb, 0) }
     let start = a.undo.log.len()
-    let hdr: [u8; 11] = [0; 11]
+    let hdr: [u8; 15] = [0; 15]
     bawl.bytes.put_u32_le(mut hdr, 0, a.undo.turn)
     hdr[4] = 2
     bawl.bytes.put_u16_le(mut hdr, 5, 0)
     bawl.bytes.put_u32_le(mut hdr, 7, 84)
     a.undo.log.add(hdr)
     a.undo.log.add(bytes)
-    if a.undo.log.len() != start + 11 + 84 { a.undo.log.truncate(start) } // log full
+    if a.undo.log.len() != start + hdr_len + 84 { a.undo.log.truncate(start) } // log full
 }
 
 /// After a command: where the turn's stretch of commands has got to.
@@ -906,7 +1016,7 @@ pub fn shell_after(mut a: bawl.app.App) needs { bawl.os.Os } {
 // The last tree of the shell record at `o`.
 priv fn set_last(mut log: bawl.buf.Buf, o: u64, tb: [u8; 40]) {
     let b = log.items_mut()
-    bawl.bytes.copy(mut b[o + 51..o + 91], tb)
+    bawl.bytes.copy(mut b[o + hdr_len + 40..o + hdr_len + 80], tb)
 }
 
 /// Snapshot the working directory for a change note, without recording an /undo tree.

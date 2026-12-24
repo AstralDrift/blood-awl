@@ -43,7 +43,7 @@ test "a turn's commands: undo restores an edited and a deleted file, removes a c
         let tmp = bawl.buf.Buf.init(4096)
         new_turn(mut a)
         assert snapshot(mut a, f.path("both.txt")) // an edit first: its saved bytes are the oldest
-        let _ = fake_write(mut a, f.path("both.txt"), ["edited\n"], mut tmp)
+        let _ = fake_write(mut a, f.path("both.txt"), ["edited\n"], .None, mut tmp)
         shell_before(mut a)
         f.sh("printf 'two\\n' >edit.txt; printf 'by a command\\n' >both.txt; rm del.txt link; chmod -x x.sh; mkdir -p n/m; echo new >n/m/new.txt")
         shell_after(mut a)
@@ -159,7 +159,7 @@ test "6: an edit's path spelled another way is the same file" {
         shell_after(mut a)
         let odd = bawl.buf.format("{s}/src//../src/a.txt", [.S(f.d)])
         assert snapshot(mut a, odd) // saved after the first tree: that tree is older
-        let _ = fake_write(mut a, odd, ["edited\n"], mut tmp)
+        let _ = fake_write(mut a, odd, ["edited\n"], .None, mut tmp)
         shell_after(mut a) // the tools move the last tree after a write or edit
         let out = bawl.buf.Buf.init(4096)
         assert undo(mut a, fake_write, mut out) == 1
@@ -247,7 +247,7 @@ test "R5: command, write, command back: the file is as before the turn, not as t
         f.sh("echo v1 >p.txt")
         shell_after(mut a)
         assert snapshot(mut a, f.path("p.txt"))
-        let _ = fake_write(mut a, f.path("p.txt"), ["v2\n"], mut tmp)
+        let _ = fake_write(mut a, f.path("p.txt"), ["v2\n"], .None, mut tmp)
         shell_before(mut a)
         f.sh("echo v0 >p.txt; echo z >other.txt")
         shell_after(mut a)
@@ -289,7 +289,7 @@ test "rewind goes on past a turn whose commands could not be undone" {
         new_turn(mut a)
         let from = a.undo.turn
         assert snapshot(mut a, f.path("a.txt"))
-        let _ = fake_write(mut a, f.path("a.txt"), ["two\n"], mut tmp)
+        let _ = fake_write(mut a, f.path("a.txt"), ["two\n"], .None, mut tmp)
         new_turn(mut a)
         shell_before(mut a)
         f.sh("echo new >b.txt")
@@ -373,7 +373,7 @@ test "refs/undo keeps what undo overwrote, as it was at undo time, and what it w
         f.sh("echo v2 >k")
         shell_after(mut a)
         assert snapshot(mut a, f.path("k"))
-        let _ = fake_write(mut a, f.path("k"), ["edited-after-command\n"], mut tmp)
+        let _ = fake_write(mut a, f.path("k"), ["edited-after-command\n"], .None, mut tmp)
         let out = bawl.buf.Buf.init(4096)
         let _ = undo(mut a, fake_write, mut out)
         let o = bawl.buf.Buf.init(1048576)
@@ -544,5 +544,63 @@ test "a changed file in a guarded folder is left alone" {
         assert f.turn_undo(mut a, "echo bad >.agents/x; echo 1 >b", mut out) == 1
         assert bawl.bytes.eql(out.items(), "left alone (guarded): .agents/x\nrestored b\n")
         assert f.holds(".agents/x", "bad\n")?
+    }
+}
+
+test "permissions: what a command deleted or made again comes back no wider than it was, its folders too" {
+    provide { bawl.os.Os } {
+        let _ = bawl.os.L.umask(0o022)
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "perm")? { return }
+        defer f.deinit(mut a)
+        f.sh(bawl.bytes.concat(["umask 022; echo secret >key; chmod 600 key; echo a >again; chmod 640 again; echo b >open; echo c >tool; chmod 700 tool; echo d >wide; chmod 666 wide; ",
+            "echo e >read; chmod 400 read; mkdir -p priv/sub team; echo f >priv/sub/f; chmod 700 priv; echo g >team/g; chmod 2775 team; ln -s key link"]))
+        let out = bawl.buf.Buf.init(4096)
+        assert f.turn_undo(mut a, "rm -rf key open tool wide read priv team link; umask 022; rm again; echo x >again", mut out) == 9
+        assert !said(out, "permissions")
+        assert perm_of(f.path("key")) == 0o600 && perm_of(f.path("again")) == 0o640 && perm_of(f.path("open")) == 0o644 && perm_of(f.path("tool")) == 0o700
+        assert perm_of(f.path("wide")) == 0o666 && perm_of(f.path("read")) == 0o400 && perm_of(f.path("priv")) == 0o700 && perm_of(f.path("priv/sub")) == 0o755
+        assert perm_of(f.path("priv/sub/f")) == 0o644 && perm_of(f.path("team")) == 0o2775 && perm_of(f.path("team/g")) == 0o644
+    }
+}
+
+test "permissions: a file an edit saved and a command then deleted comes back with its own, its folder too" {
+    provide { bawl.os.Os } {
+        let _ = bawl.os.L.umask(0o022)
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "perm-edit")? { return }
+        defer f.deinit(mut a)
+        f.sh("umask 022; mkdir priv; echo secret >priv/key; chmod 600 priv/key; chmod 700 priv; echo a >again; chmod 600 again")
+        let tmp = bawl.buf.Buf.init(4096)
+        new_turn(mut a)
+        for n in ["priv/key", "again"] {
+            assert snapshot(mut a, f.path(n))
+            let _ = fake_write(mut a, f.path(n), ["edited\n"], .None, mut tmp)
+        }
+        shell_before(mut a)
+        f.sh("umask 022; rm -rf priv again; echo x >again")
+        shell_after(mut a)
+        let out = bawl.buf.Buf.init(4096)
+        assert undo(mut a, fake_write, mut out) == 2
+        assert f.holds("priv/key", "secret\n")?
+        assert perm_of(f.path("priv/key")) == 0o600 && perm_of(f.path("priv")) == 0o700 && perm_of(f.path("again")) == 0o600
+    }
+}
+
+test "permissions: when they were not recorded, a deleted file comes back for its owner only, and undo says so" {
+    provide { bawl.os.Os } {
+        let _ = bawl.os.L.umask(0o022)
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "perm-none")? { return }
+        defer f.deinit(mut a)
+        f.sh("mkdir d; echo one >d/gone; echo secret >again; echo c >tool; chmod 700 tool; chmod 600 again")
+        let out = bawl.buf.Buf.init(4096)
+        assert f.turn_undo(mut a, "umask 022; rm -r d again; echo x >again; echo x >tool; chmod 755 tool; rm ../$(basename $$PWD).state/undo/*/s-*-modes-*", mut out) == 3
+        assert perm_of(f.path("d/gone")) == 0o600 && perm_of(f.path("d")) == 0o700 && perm_of(f.path("again")) == 0o600 && perm_of(f.path("tool")) == 0o700
+        let says = " (its permissions are not known: only you can read it now)\n"
+        assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["restored again", says, "restored d/gone", says, "restored tool", says]))
     }
 }

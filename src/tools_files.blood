@@ -478,12 +478,12 @@ priv fn scanned(raw: [u8], pages: u64) -> bool {
 /// The folders above `path` (resolved: no link in it), made one inside the other and never
 /// through a link: a command that swaps a folder for a link while write runs gets no folder
 /// made where its link points.
-priv fn mkdirs(path: [u8]) needs { bawl.os.Os } {
+priv fn mkdirs(path: [u8], perm: u32) needs { bawl.os.Os } {
     let fd = bawl.sys.open("/", bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0) ?? return
-    bawl.sys.close(mkdirs_in(fd, path))
+    bawl.sys.close(mkdirs_in(fd, path, perm))
 }
 /// mkdirs' walk from the root's `fd`: the fd it got to, the only one still open.
-priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { bawl.os.Os } {
+priv fn mkdirs_in(root: i32, path: [u8], perm: u32) -> i32 needs { bawl.os.Os } {
     let fd = root
     let slash = bawl.bytes.last_index_of_scalar(path, '/') ?? return fd
     let dirs = path[0..slash]
@@ -491,7 +491,7 @@ priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { bawl.os.Os } {
     while it.next(dirs) is .Some(r) {
         if r.b - r.a >= 256 { return fd }
         let nz = bawl.sys.zs(dirs[r.a..r.b])
-        let _ = bawl.os.L.mkdirat(fd, nz, 493)
+        let _ = bawl.os.L.mkdirat(fd, nz, perm)
         let next = bawl.os.L.openat(fd, nz, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0)
         if next < 0 { return fd }
         bawl.sys.close(fd)
@@ -505,7 +505,8 @@ priv fn mkdirs_in(root: i32, path: [u8]) -> i32 needs { bawl.os.Os } {
 /// or ".." in the model's path, or one a background job plants between the check and the write,
 /// cannot move the target. The temp name is random and opened O_EXCL|O_NOFOLLOW, so a planted
 /// link cannot catch it either.
-priv fn write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+priv fn write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } { write_as(mut a, path, parts, .None, mut out) }
+priv fn write_as(mut a: bawl.app.App, path: [u8], parts: [[u8]], was: Option<bawl.undo.Was>, mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
     let ab: [u8; 4096] = [0; 4096]
     let rb: [u8; 4096] = [0; 4096]
     let an = bawl.sandbox.absolute(path, workdir(), mut ab)
@@ -517,7 +518,7 @@ priv fn write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut out: bawl.buf.
     if bawl.sandbox.user_hidden(a, real) { return err_msg(mut a, mut out, "write", path, .Hidden) } // (undo's writes come here too)
     if bawl.sandbox.unlockable(a) is .Some(why) { return not_locked(mut a, mut out, "written", why) }
     if !bawl.sandbox.writable(a, real) { return err_msg(mut a, mut out, "write", path, .Access) } // before any folder is made
-    mkdirs(real)
+    mkdirs(real, if was is .Some(w) { w.folders | 0o700 } else { 0o755 })
     let dir: [u8] = if slash == 0 { "/" } else { real[0..slash] }
     let dr = try bawl.sys.open(dir, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)
     let dfd = match dr {
@@ -542,11 +543,11 @@ priv fn write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut out: bawl.buf.
     let rnd: [u8; 4] = [0; 4]
     bawl.sys.random(mut rnd)
     let tmp = bawl.buf.format("{s}.bawl-{x}", [.S(leaf), .U(std.bytes.load_u32_le(rnd, 0).to_u64())]) // (at most 268 bytes)
-    let fmode: u32 = 420
+    let fmode: u32 = if was is .Some(w) { w.file } else { 0o644 }
     let zl = bawl.sys.zs(leaf)
     let zt = bawl.sys.zs(tmp)
     let st = bawl.os.Statx.zero()
-    if bawl.os.L.statx(dfd, zl, 0, bawl.os.STATX_MODE, mut st) == 0 { fmode = (st.mode & 4095).to_u32() }
+    if bawl.os.L.statx(dfd, zl, 0, bawl.os.STATX_MODE, mut st) == 0 { fmode = st.mode.to_u32() & (if was is .Some(w) { w.file } else { 0o7777 }) }
     let fr = try bawl.sys.check32(bawl.os.L.openat(dfd, zt, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, fmode))
     let fd = match fr {
         .Ok(x) => x,

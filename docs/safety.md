@@ -171,6 +171,7 @@
   over 5 s (the session's first: the folder is then skipped for a day, as no command of that
   session had run yet) or 2 s (later ones), and in `-p` runs. `/undo` says once
   when the session does not track commands.
+  A deleted file or folder gets its permissions back; when they are not known, the file is readable for you only, and undo says so.
 - **Four permission modes**, least to most allowed. `/mode NAME` picks one (Shift-Tab cycles all but Full access); `BAWL_MODE` sets
   the first (the value in brackets; the name works too: `supervised`, `auto-accept-edits`, `full-access`).
 

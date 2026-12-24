@@ -576,3 +576,31 @@ test "read: a PDF's text by pages; a scan's pages as images, three a call, eight
         assert bawl.bytes.eql(out.items(), bawl.bytes.concat([scan, "not shown: ", bawl.image.no_vision]))
     }
 }
+
+test "undo's writes: a missing file and its folders get the permissions they had, one that is there none it had not" {
+    provide { bawl.os.Os } {
+        let _ = bawl.os.L.umask(0o022)
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let out = bawl.buf.Buf.init(4096)
+        let there: [u32; 5] = [0, 0, 0, 0o644, 0o600]
+        let was: [Option<bawl.undo.Was>; 5] = [.Some(bawl.undo.Was { file: 0o600, folders: 0o700 }), .Some(bawl.undo.Was { file: 0o400, folders: 0o500 }), .None,
+            .Some(bawl.undo.Was { file: 0o600, folders: 0o700 }), .Some(bawl.undo.Was { file: 0o644, folders: 0o755 })]
+        let modes: [u32; 5] = [0o600, 0o400, 0o644, 0o600, 0o600]
+        let folders: [u32; 5] = [0o700, 0o700, 0o755, 0o755, 0o755]
+        for i in 0..5 {
+            let top = bawl.testing.join(d, bawl.buf.format("w{d}", [.U(i)]))
+            let f = bawl.testing.join(top, "in/key")
+            if there[i] != 0 {
+                assert write(mut a, f, ["other"], mut out) && bawl.os.L.fchmodat(bawl.os.AT_FDCWD, bawl.sys.zs(f), there[i], 0) == 0
+            }
+            assert write_as(mut a, f, ["secret"], was[i], mut out) && file_is(f, "secret")
+            for p in [f.clone(), bawl.testing.join(top, "in"), top] {
+                let st = bawl.os.Statx.zero()
+                assert bawl.os.L.statx(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0, bawl.os.STATX_MODE, mut st) == 0
+                assert st.mode.to_u32() & 0o7777 == (if p.len() == f.len() { modes[i] } else { folders[i] })
+            }
+        }
+    }
+}

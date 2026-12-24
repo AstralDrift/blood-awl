@@ -4,9 +4,10 @@
 namespace bawl.undo
 
 // The `write` of the tests: the parts, one after the other, into `path`.
-priv fn fake_write(mut a: bawl.app.App, path: [u8], parts: [[u8]], mut why: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
-    let fd = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_CLOEXEC, 420) ?? return false
+priv fn fake_write(mut a: bawl.app.App, path: [u8], parts: [[u8]], was: Option<Was>, mut why: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    let fd = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_CLOEXEC, if was is .Some(w) { w.file } else { 0o644 }) ?? return false
     defer bawl.sys.close(fd)
+    if was is .Some(w) { if bawl.os.L.fchmod(fd, w.file) != 0 { return false } }
     for p in parts {
         let r = try bawl.sys.write_all(fd, p)
         if r.is_err() { return false }
@@ -61,6 +62,11 @@ priv fn file_is(path: [u8], want: [u8]) -> bool needs { bawl.os.Os } fails { baw
     let n = bawl.sys.read_file(path, mut rb)?
     bawl.bytes.eql(rb[0..n], want)
 }
+priv fn perm_of(path: [u8]) -> u32 needs { bawl.os.Os } {
+    let st = bawl.os.Statx.zero()
+    if bawl.os.L.statx(bawl.os.AT_FDCWD, bawl.sys.zs(path), 0, bawl.os.STATX_MODE, mut st) != 0 { return 0 }
+    st.mode.to_u32() & 0o7777
+}
 pub fn Fix.has(f: Fix, name: [u8]) -> bool needs { bawl.os.Os } { bawl.sys.exists(f.path(name)) }
 // `<d>/<name>`, an owner.
 pub fn Fix.path(f: Fix, name: [u8]) -> Vec<u8> { bawl.buf.format("{s}/{s}", [.S(f.d), .S(name)]) }
@@ -102,18 +108,18 @@ test "undo restores the newest turn, then the one before" {
         let p = bawl.buf.format("{s}/a.txt", [.S(dir)])
         let new = bawl.buf.format("{s}/new.txt", [.S(dir)])
         let tmp = bawl.buf.Buf.init(4096)
-        let _ = fake_write(mut a, p, ["one\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["one\n"], .None, mut tmp)
 
         new_turn(mut a) // turn 1: a.txt one -> two
         assert snapshot(mut a, p)
-        let _ = fake_write(mut a, p, ["two\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["two\n"], .None, mut tmp)
         new_turn(mut a) // turn 2: a.txt two -> three (saved once), new.txt created
         assert snapshot(mut a, p)
-        let _ = fake_write(mut a, p, ["three\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["three\n"], .None, mut tmp)
         assert snapshot(mut a, p)
-        let _ = fake_write(mut a, p, ["four\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["four\n"], .None, mut tmp)
         assert snapshot(mut a, new)
-        let _ = fake_write(mut a, new, ["x"], mut tmp)
+        let _ = fake_write(mut a, new, ["x"], .None, mut tmp)
 
         let out = bawl.buf.Buf.init(4096)
         assert undo(mut a, fake_write, mut out) == 2
@@ -181,15 +187,15 @@ test "a file named two ways in one turn is saved once: /undo puts back the turn'
             let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(dir), bawl.os.AT_REMOVEDIR)
         }
         let tmp = bawl.buf.Buf.init(4096)
-        let _ = fake_write(mut a, p, ["v0\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["v0\n"], .None, mut tmp)
 
         new_turn(mut a)
         assert snapshot(mut a, p)
-        let _ = fake_write(mut a, p, ["v1\n"], mut tmp)
+        let _ = fake_write(mut a, p, ["v1\n"], .None, mut tmp)
         assert snapshot(mut a, dot)
-        let _ = fake_write(mut a, dot, ["v2\n"], mut tmp)
+        let _ = fake_write(mut a, dot, ["v2\n"], .None, mut tmp)
         assert snapshot(mut a, link)
-        let _ = fake_write(mut a, link, ["v3\n"], mut tmp)
+        let _ = fake_write(mut a, link, ["v3\n"], .None, mut tmp)
         // relative to the working directory, as the model usually names it
         a.undo.work = dir.clone()
         assert snapshot(mut a, "a.txt")
@@ -209,7 +215,7 @@ test "what a first tree leaves out is kept in the shadow repository, not in the 
         f.sh(r#"echo 'ign*/' >.gitignore; i=0; while [ $i -lt 300 ]; do mkdir ign$i; echo x >ign$i/f; i=$((i+1)); done"#)
         new_turn(mut a)
         shell_before(mut a)
-        assert a.undo.log.len() == 11 + 84
+        assert a.undo.log.len() == hdr_len + 84
     }
 }
 
@@ -371,7 +377,7 @@ test "snapshot: a record's bytes; what cannot be saved leaves none" {
         assert snapshot(mut a, bawl.testing.join(d, "f"))
         let n = d.len() + 2
         let b = a.undo.log.items()
-        assert b.len() == 11 + n + 2
+        assert b.len() == hdr_len + n + 2
         assert b[0] == 2 && b[1] == 1 && b[2] == 0 && b[3] == 0 && b[4] == 1 && b[5] == n.to_u8() && b[6] == 0 && b[7] == 2 && b[8] == 0
         let r = at(b, 0)
         assert r.turn == 258 && r.existed && !r.shell && bawl.bytes.eql(r.path, bawl.testing.join(d, "f")) && bawl.bytes.eql(r.bytes, "ab") && r.end == b.len()
@@ -445,5 +451,19 @@ test "a State: every flag as it starts, git_name, current, copy_last" {
         let other: [u8; 40] = [1; 40]
         append_changes(mut a, mut out, tb, other, read_a) // off: nothing
         assert out.len() == 0
+    }
+}
+
+test "permissions: a saved file's folders count together, the ones above the project not" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "perm-folders")? { return }
+        defer f.deinit(mut a)
+        f.sh("umask 022; mkdir -p a/b/c; chmod 750 a; chmod 705 a/b; chmod 700 .")
+        assert folders_mode(a.undo, "a/b/c/f") == 0o700 && folders_mode(a.undo, "a/f") == 0o750 && folders_mode(a.undo, "f") == 0o777
+        assert folders_mode(a.undo, "gone/f") == 0o700 && folders_mode(a.undo, f.path("a/b/c/f")) == 0o755 && folders_mode(a.undo, "/f") & 0o700 == 0o700
+        a.undo.work.clear()
+        assert folders_mode(a.undo, "src/f") == perm_of("src") // before a command: from where bawl runs
     }
 }
