@@ -109,6 +109,36 @@ test "restart_copy, load: no file; a file that cannot be written is read and sai
     }
 }
 
+/// The counts load gives the replies of a session with these lines: "in out model;" each.
+priv fn counts_of(lines: [u8]) -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
+    let a = bawl.app.App.new()
+    let d = bawl.testing.tmp_dir()
+    defer bawl.testing.remove_tree(d)
+    let p = bawl.testing.join(d, "s.jsonl")
+    bawl.testing.write_file(p, bawl.bytes.concat(["{\"awl\":\"1\",\"model\":\"m\",\"cwd\":\"/w\"}\n", lines]))
+    let o: Vec<u8> = []
+    let _ = load(mut a, p) { mut _, m, r =>
+        if bawl.bytes.starts_with(m, "{\"role\":\"assistant\"") { bawl.bytes.append(mut o, bawl.buf.format("{d} {d} {s};", [.U(r.in_), .U(r.out), .S(if r.model == bawl.bytes.wyhash(0, "m/1") { "m/1" } else { "?" })])) }
+    }?
+    close(mut a)
+    o
+}
+
+test "load: a reply has the count of the request before it, when the server counted this conversation" {
+    provide { bawl.os.Os } {
+        let asst = "{\"role\":\"assistant\",\"content\":\"x\"}\n"
+        let user = "{\"role\":\"user\",\"content\":\"go\"}\n"
+        let req = "{\"awl\":\"request\",\"t\":\"x\",\"ms\":1,\"model\":\"m/1\",\"in\":500,\"out\":7,\"cached\":3}\n"
+        assert bawl.bytes.eql(counts_of(bawl.bytes.concat([user, req, asst, user, asst]))?, "500 7 m/1;0 0 ?;")
+        for no in [",\"estimated\":true", ",\"error\":\"Closed\"", ",\"purpose\":\"summary\""] {
+            assert bawl.bytes.eql(counts_of(bawl.bytes.concat([user, req[0..req.len() - 2], no, "}\n", asst]))?, "0 0 ?;")
+        }
+        // after a reset the server counted a shorter conversation than the file holds
+        assert bawl.bytes.eql(counts_of(bawl.bytes.concat([user, req, asst, "{\"awl\":\"context\",\"t\":\"x\",\"action\":\"reset\"}\n", user, req, asst]))?, "500 7 m/1;0 0 ?;")
+        assert bawl.bytes.eql(counts_of(bawl.bytes.concat([user, "{\"awl\":\"request\",\"model\":\"b\",\"in\":99999999999,\"out\":2}\n", asst]))?, "4294967295 2 ?;")
+    }
+}
+
 test "Entry: its file, prompt, age and path" {
     provide { bawl.os.Os } {
         let e = Entry {}

@@ -188,7 +188,7 @@ priv fn rc_picture(mut r: bawl.golden.Lcg, mut b: bawl.buf.Buf) {
 
 priv fn rc_state(mut a: bawl.app.App, mut r: bawl.golden.Lcg, mut out: bawl.buf.Buf, op: u64) {
     let turn = turn_from(a, r.rnd() % 12)
-    out.print("\n== {d}: n {d} img {d} {d} ctx {d} head {d} turn {d}\n", [.U(op), .U(a.agent.n_msgs), .U(a.agent.img_n), .U(a.agent.img_bytes), .U(a.agent.ctx_tokens), .U(a.agent.head.len()), .U(turn.to_u64())])
+    out.print("\n== {d}: n {d} img {d} {d} ctx {d} head {d} turn {d}\n", [.U(op), .U(a.agent.n_msgs), .U(a.agent.img_n), .U(a.agent.img_bytes), .U(ctx_tokens(a.agent)), .U(a.agent.head.len()), .U(turn.to_u64())])
     out.add(a.agent.msgs.items())
     out.byte('\n')
     for i in 0..a.agent.n_msgs {
@@ -339,7 +339,7 @@ priv fn rc_run(to: u64, huge: bool) -> bawl.buf.Buf needs { bawl.os.Os } {
                 // one in eight as no server means them: the reckoning wraps
                 let up = if r.rnd() % 8 == 0 && huge { 40 + r.rnd() % 24 } else { 0u64 }
                 a.agent.ctx_limit = ((1 + r.rnd() % 20000) << up) | 1
-                a.agent.ctx_tokens = a.agent.ctx_limit.wrapping_mul(r.rnd() % 11) / 10
+                a.agent.tally = Tally { tokens: a.agent.ctx_limit.wrapping_mul(r.rnd() % 11) / 10, base: a.agent.history, upto: a.agent.n_msgs }
                 if a.agent.n_msgs > 0 { elide(mut a) }
             } else if op == 13 {
                 let i = r.rnd() % 30
@@ -383,16 +383,16 @@ priv fn rc_run(to: u64, huge: bool) -> bawl.buf.Buf needs { bawl.os.Os } {
 test "golden: 20 conversations, their files and their resumes" {
     provide { bawl.os.Os } {
         let o = rc_run(20, false)
-        assert o.len() == 3476925
-        assert bawl.golden.fnv1a(o.items()) == 1989236048351108253
+        assert o.len() == 3477311
+        assert bawl.golden.fnv1a(o.items()) == 9379334139629438139
     }
 }
 
 test "golden: 20 conversations with token counts that wrap" {
     provide { bawl.os.Os } {
         let o = rc_run(20, true)
-        assert o.len() == 3714098
-        assert bawl.golden.fnv1a(o.items()) == 15466313061753448568
+        assert o.len() == 3718429
+        assert bawl.golden.fnv1a(o.items()) == 3554055051611401691
     }
 }
 
@@ -466,7 +466,7 @@ test "a conversation past the 16384 messages that are indexed goes on, whole" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         for _ in 0..max_index + 3 { add(mut a, "{\"role\":\"user\",\"content\":\"x\"}", bawl.session.Rec { n: 1 }) }
-        assert a.agent.n_msgs == max_index + 3 && a.agent.offs.len() == max_index && a.agent.recs.len() == max_index
+        assert a.agent.n_msgs == max_index + 3 && a.agent.offs.len() == max_index + 1 && a.agent.recs.len() == max_index
         assert a.agent.msgs.len() == (max_index + 3) * 30
         assert message(a.agent, max_index).len() == 0 && message(a.agent, max_index - 2).len() == 29
         rewind(mut a, max_index) // not indexed: nothing to drop

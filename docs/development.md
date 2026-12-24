@@ -28,11 +28,12 @@ does: several check how fast Ctrl-C and start-up are, and fail on a loaded machi
 | `./dev lint` | `blood check` and `blood lint`; the project's rules (`tests/lint.sh`): every `BAWL_*` setting is in [settings.md](settings.md) and `bawl -h`, [safety.md](safety.md) and `tests/claims.txt` change together, comments and dropped errors do not grow, no credentials tracked; commit messages; shellcheck, ruff, actionlint |
 | `./dev test` | the unit tests, `src/*_tests.blood`. `./dev test -k TEXT` or a file name for some. Blood runs a test again only when something it reaches changed |
 | `./dev check` | the binary is static, starts in under 3 ms and peaks under 8 MB over a scripted 50-turn session, and ends with one `bawl: panic:` line and exit 134 when memory runs out; size and idle memory are reported, not checked |
-| `./dev e2e` | `tests/e2e.sh`: `bawl -p` against the fake server, then the TUI through a pseudo-terminal (`tests/tui.py`); then `tests/embed.sh`: the contract in [embedding.md](embedding.md) |
+| `./dev e2e` | `tests/e2e.sh`: `bawl -p` against the fake server, with `tests/context.py` (bursts of tool results in windows of 32K, 128K and 512K, against a server that counts each request and refuses one over its window), then the TUI through a pseudo-terminal (`tests/tui.py`); then `tests/embed.sh`: the contract in [embedding.md](embedding.md) |
 | `./dev sandbox` | `tests/sandbox.sh`: a fake model tries each way out of the sandbox through bawl's real tools; `tests/nosandbox.sh`: the sandbox off, or unable to start |
 | `tests/arena.sh` | the benchmark scripts, offline |
 
-One suite alone, against any binary: `bash tests/sandbox.sh path/to/bawl`, `python3 tests/tui.py path/to/bawl`.
+One suite alone, against any binary: `bash tests/sandbox.sh path/to/bawl`, `python3 tests/tui.py path/to/bawl`,
+`python3 tests/context.py path/to/bawl 128K` (the checks with 128K in their name).
 To look at the TUI yourself, or let an agent look: `tests/screen.sh` types into it and prints what is on the screen.
 
 A golden test pins what a function gives for thousands of made-up inputs as one checksum
@@ -104,6 +105,33 @@ Delete what is no longer used in the same change; the history keeps it. `AGENTS.
   not a check.
 - A sandbox promise in [safety.md](safety.md) gets a line in `tests/claims.txt` naming the
   check that proves it.
+
+## Token estimates
+
+bawl counts new tool results before the server does, on top of the server's last count (`Tally` in `src/agent_count.blood`: a
+count, the size of the conversation it covers, and an estimate of what came since). Until a
+server has counted a request, everything is bytes / 4, and a refusal is the safety net. The server's count is taken as
+it is, unless it falls under half of the last one taken although the conversation only grew (`take_count`, the one place
+that decides, live and for a resumed session). Thinking does not count as a fall, since a chat template may drop it, and
+after a fresh context, `/rewind`, `/model` or a resume the comparison starts over. A server that leaves cached tokens out
+can still look nearly empty: it refuses a request, bawl takes that prompt for a window full, makes room and goes on.
+A count holds for the model that made it: with `-c` and another model bawl estimates until the new one has counted, and
+after `/model` the rate of the old model's last count stands until then, so that a smaller window is not overfilled. After
+a fresh context, what is kept counts at the rate of the last count.
+
+The estimate for new text counts words, not bytes (`Words`), since that is how a tokenizer cuts: up to 8 letters, a digit,
+3 bytes past ASCII, two signs, or a run of blanks or of one sign (one for every 32) is a word, and one blank is none. A
+word takes what the words of the last request took, 0.8 to 3 tokens.
+No weight for a byte fits: o200k takes 1.3 bytes a token in base64 and 11 in
+deeply indented JSON, 3 for `ABC` in a table and 1 in a key, and what separates them is where the words end.
+
+Measured with o200k and Tekken (Mistral) on 15 kinds of text, the rate taken from code: 0.7 to 1.3 times the tokens for
+code, prose, JSON (compact, indented, deep), logs, padded logs, `sqlite3` tables, Chinese and words in capitals; 0.65 to
+0.9 for hexdumps and base64, where a burst can pass the window: the server refuses that one request and bawl
+makes room, as it does for any refusal. For columns of numbers it is 0.95 with Tekken, which gives each digit a token,
+and 1.6 with o200k, which gives three digits one: there a burst of them starts a fresh context early, from about two
+thirds of the window. A digit counts as one all the same, since many open models (Mistral, Qwen) take it so. `max_tokens` leaves
+room for a quarter more than the estimate of what is new.
 
 ## Small and light
 

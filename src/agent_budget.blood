@@ -109,13 +109,13 @@ pub fn sub_share(a: bawl.app.App, k: u64) -> u64 {
 
 /// Cut a tool result that would leave no room for the final report (`calls`: results still to come,
 /// this one included). Only the last step before it has one to cut: budget_room keeps step_results for
-/// each. `o` is not a place of `a`.
-priv fn cut_result(a: bawl.app.App, mut o: bawl.buf.Buf, calls: u64) {
+/// each. `o` is not a place of `a`. How many of its bytes are still the tool's.
+priv fn cut_result(a: bawl.app.App, mut o: bawl.buf.Buf, calls: u64) -> u64 {
     let t = budget_left(a.agent).saturating_sub(report_out)
     let by_rate = if a.agent.seen_tokens > 0 { t.wrapping_mul(a.agent.seen_bytes) / a.agent.seen_tokens } else { std.u64.MAX }
     let fit = std.num.min(t.wrapping_mul(3), by_rate) // prompt_est's inverse
     let room = fit.saturating_sub(report_bytes(a) + calls * 400)
-    if room / 6 >= o.len() { return } // escaped, a byte is at most 6
+    if room / 6 >= o.len() { return o.len() } // escaped, a byte is at most 6
     let used: u64 = 0
     let i: u64 = 0
     let over = false
@@ -132,11 +132,12 @@ priv fn cut_result(a: bawl.app.App, mut o: bawl.buf.Buf, calls: u64) {
         }
         i += 1
     }
-    if !over { return }
+    if !over { return o.len() }
     while i > 0 && o.items()[i] & 0xC0 == 0x80 { i -= 1 }
     if i > 0 && o.items()[i - 1] == '\n' { i -= 1 } // the note brings its own line end
     o.truncate(i)
     o.add("\n[bawl: the rest of this result is left out: the run's token budget (BAWL_BUDGET_TOKENS) has room only for the final report.]")
+    i
 }
 
 /// Once, on a tool result: the budget's wrap-up note, as the deadline's.
@@ -159,7 +160,7 @@ priv fn wrap_budget(mut a: bawl.app.App, mut o: bawl.buf.Buf) needs { bawl.os.Os
 /// With BAWL_DEADLINE the time has its limit: "[time 3m12s of 15m, …]". With BAWL_BUDGET_TOKENS or
 /// BAWL_METER=full the run's tokens follow: "…, tokens 1.2M of 3M]", "…, tokens 1.2M (in 1.2M, cached
 /// 1.1M, out 22k), cost $0.84]". `o` is not a place of `s`.
-priv fn budget(s: State, mut o: bawl.buf.Buf, ns: u64) {
+priv fn budget(s: State, mut o: bawl.buf.Buf, ns: u64, used: u64) {
     let tb: [u8; 24] = [0; 24]
     let db: [u8; 24] = [0; 24]
     let tn = dur(mut tb, ns / bawl.sys.ns_per_s, false)
@@ -174,7 +175,7 @@ priv fn budget(s: State, mut o: bawl.buf.Buf, ns: u64) {
     if s.ctx_limit > 0 {
         let cb: [u8; 24] = [0; 24]
         let lb: [u8; 24] = [0; 24]
-        let cn = tokens(s.ctx_tokens, mut cb)
+        let cn = tokens(used, mut cb)
         let ln = tokens(s.ctx_limit, mut lb)
         o.print(", context {s} of {s}", [.S(cb[0..cn]), .S(lb[0..ln])])
     }

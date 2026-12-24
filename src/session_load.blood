@@ -136,6 +136,19 @@ priv fn slurp(f: i32, mut mb: bawl.buf.Buf) -> bool needs { bawl.os.Os } fails {
     }
 }
 
+/// A `request` record's tokens are the server's count of the conversation as it stands in the file.
+priv fn counted(request: [u8]) -> bool {
+    for x in [",\"estimated\":true", ",\"error\":", ",\"purpose\":\"summary\""] { if bawl.bytes.index_of(request, x) != .None { return false } }
+    true
+}
+
+/// The hash of the model a `request` record names.
+priv fn model_in(request: [u8]) -> u64 {
+    let key: [u8] = ",\"model\":\""
+    let from = (bawl.bytes.index_of(request, key) ?? return 0) + key.len()
+    bawl.bytes.wyhash(0, request[from..bawl.bytes.index_of_scalar_pos(request, from, '"') ?? request.len()])
+}
+
 /// Feed each message line of `p` to `on_msg`, with where it is. Reopens the file for append
 /// and writes the view. A line that is not a message (meta, torn by a crash) is skipped but
 /// keeps its number; a torn last line gets its newline so the next record starts clean.
@@ -164,6 +177,8 @@ pub fn load(mut a: bawl.app.App, p: [u8], on_msg: (mut bawl.app.App, [u8], Rec) 
     let all = mb.items()
     let text = if all.len() > 0 && all[all.len() - 1] == '\n' { all[0..all.len() - 1] } else { all }
     let it = bawl.bytes.split_scalar('\n')
+    let rewritten = false
+    let request: [u8] = ""
     let by_bawl = false // the line before is the `prompt` record of a message bawl wrote
     while it.next(text) is .Some(sp) {
         if text.len() == 0 { break }
@@ -171,6 +186,8 @@ pub fn load(mut a: bawl.app.App, p: [u8], on_msg: (mut bawl.app.App, [u8], Rec) 
         a.session.lines += 1
         let was = by_bawl
         by_bawl = bawl.bytes.starts_with(line, "{\"awl\":\"prompt\",") && bawl.bytes.ends_with(line, ",\"by\":\"awl\"}")
+        if bawl.bytes.starts_with(line, "{\"awl\":\"context\",") { rewritten = true }
+        if bawl.bytes.starts_with(line, "{\"awl\":\"request\",") { request = if rewritten { "" } else { line } }
         if !parser.step(line) { continue }
         let due = bawl.bytes.split_scalar('\n') // results the calls before this message never got
         while due.next(parser.due.items()) is .Some(d) {
@@ -187,6 +204,12 @@ pub fn load(mut a: bawl.app.App, p: [u8], on_msg: (mut bawl.app.App, [u8], Rec) 
         r.n = n
         r.todo = is_todo(parser.view())
         r.bawl = was
+        if bawl.bytes.eql(parser.view().role, "assistant") && counted(request) {
+            r.in_ = std.num.min(field(request, ",\"in\":"), std.u32.MAX.to_u64())
+            r.out = std.num.min(field(request, ",\"out\":"), std.u32.MAX.to_u64())
+            r.model = model_in(request)
+        }
+        request = bawl.bytes.b("")
         on_msg(mut a, line, r)
         count += 1
     }

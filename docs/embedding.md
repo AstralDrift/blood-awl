@@ -296,7 +296,8 @@ Notes bawl adds at the end of a result, each on its own line, for the model's sa
 `[bawl: you have made this exact call N times …]`, `[bawl stopped your reply here: at most 16 tool calls
 run per reply …]`, `[bawl: N steps are left in this run. …]`, `[bawl: T are left before this run's deadline
 stops its tools. …]` (once, at `BAWL_DEADLINE_WRAP`), `[bawl: N tokens, room for about K more replies at this context size, are left
-before this run's token budget stops its tools. …]` (once), `[bawl: the rest of this result is left out: the run's
+before this run's token budget stops its tools. …]` (once), `[bawl: the context is nearly full. …]` (once per context, 10 points
+before `BAWL_RESET_AT`), `[bawl: the rest of this result is left out: the run's
 token budget (BAWL_BUDGET_TOKENS) …]` (the last results before the final report), `[bawl: that timeout was the time this run has
 left (BAWL_DEADLINE), …]` (a bash command still running when the deadline cut its timeout), and
 `[bawl withheld N credentials (KINDS) from this output; …]` when credentials in the output were replaced

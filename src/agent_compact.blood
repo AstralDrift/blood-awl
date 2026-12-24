@@ -60,9 +60,6 @@ priv fn add_text(mut w: bawl.buf.Buf, s: [u8]) {
     w.add(s[from..])
 }
 
-/// The prompt is at or past the reset point.
-priv fn over_reset(s: State) -> bool { s.ctx_limit > 0 && s.ctx_tokens.wrapping_mul(100) >= s.ctx_limit.wrapping_mul(s.reset_at) }
-
 /// Message `i` of the kept user messages (0: the newest).
 pub fn Said.at(w: Said, i: u64) -> [u8] { w.b.items()[if i == 0 { 0 } else { w.ends[i - 1] }..w.ends[i]] }
 
@@ -166,7 +163,7 @@ priv fn defuse(mut w: bawl.buf.Buf, s: [u8]) {
 /// (the task), then as many of the newest messages as fit. .None: there is none, and the history stays.
 priv fn summarize(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let n_msgs = a.agent.n_msgs
-    let budget_c = if a.agent.ctx_limit > 0 { a.agent.ctx_limit.wrapping_mul(2) } else { a.agent.msgs.len() / 3 } // ~half the window in chars
+    let budget_c = if a.agent.ctx_limit > 0 { a.agent.ctx_limit.saturating_mul(2) } else { a.agent.msgs.len() / 3 } // ~half the window in chars
     let first = bawl.buf.Buf.init(1 << 24)
     serialize(message(a.agent, 0), mut first)
     let start = n_msgs
@@ -213,19 +210,34 @@ priv fn summarize(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     return .Some(move summary)
 }
 
-/// When the prompt is still over the reset point (BAWL_RESET_AT, 85% of the window) after elision (or the
-/// server said it is too long: `force`), start a fresh context: first user message, then one note that
+/// Start a fresh context of at most `most` tokens: first user message, then one note that
 /// names the session view (where every earlier message is, verbatim) with the latest checklist, the
 /// files read/changed, the progress (see progress) and the user's messages that were dropped (see Said),
-/// then the newest messages from an assistant message on (so every tool result keeps its call). No model
+/// then the newest messages from an assistant message on (so every tool result keeps its call), the last step always. No model
 /// request: the model greps the view for what it needs. In compact mode (or with no view) the note is a
 /// summary the model writes from the conversation serialized to text instead.
-priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
+priv fn compact(mut a: bawl.app.App, most: u64) -> bool needs { bawl.os.Os } {
     if a.agent.n_msgs < 4 || a.agent.n_msgs > max_index { return false }
-    if !force && !over_reset(a.agent) { return false }
+    // Keep the newest ~25% of the window (or of the current history when the window is unknown).
+    let used = ctx_tokens(a.agent)
+    let keep = std.num.min((if a.agent.ctx_limit > 0 { a.agent.ctx_limit } else { used }) / 4, most / 2)
+    let all = all_of(a.agent).weight()
+    let k = a.agent.n_msgs
+    let kept: u64 = 0
+    while k > 1 {
+        kept = kept.saturating_add(scaled(size_of(message(a.agent, k - 1)).weight(), used, all))
+        if kept > keep { break }
+        k -= 1
+    }
+    while k < a.agent.n_msgs && !bawl.bytes.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
+    let step = last_step(a.agent)
+    if step > 0 && step + 1 < a.agent.n_msgs && scaled(size_of(message(a.agent, step)).weight(), used, all) <= keep {
+        if a.agent.recs[step + 1].bawl || bawl.bytes.starts_with(message(a.agent, step + 1), tool_prefix) { k = std.num.min(k, step) }
+    }
+    if k <= 1 || (k == 2 && a.agent.recs[1].bawl) { return false }
     let view: Vec<u8> = a.session.view_path.clone()
     let retrieve = a.agent.ctx_mode == .fresh && view.len() > 0
-    let ctx_k = a.agent.ctx_tokens / 1000
+    let ctx_k = used / 1000
     let limit_k = a.agent.ctx_limit / 1000
     if retrieve {
         bawl.ui.note(mut a, "context reset: {d}k of {d}k tokens; earlier work stays in {s} for the model to search", [.U(ctx_k), .U(limit_k), .S(view)])
@@ -244,17 +256,6 @@ priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
         if r is .Ok(t) { hold(mut a.agent.note_todo, t.content) }
         break
     }
-    // Keep the newest ~25% of the window (or of the current history when the window is unknown).
-    let keep_bytes = if a.agent.ctx_limit > 0 { a.agent.ctx_limit } else { a.agent.msgs.len() / 4 }
-    let k = n_msgs
-    let kept: u64 = 0
-    while k > 1 {
-        let est = msg_est(message(a.agent, k - 1))
-        if kept + est > keep_bytes { break }
-        kept += est + 1
-        k -= 1
-    }
-    while k < n_msgs && !bawl.bytes.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
     // The user's messages among the dropped ones, then those the last note held: the model must still know what
     // it is doing, and the newest alone may be a "yes". A summary gets them too: it is written from the newest
     // half of the window, which may start after them.
@@ -269,7 +270,6 @@ priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
         said.add(t.content)
     }
     for q in 0..a.agent.note_said.n { said.add(a.agent.note_said.at(q)) }
-    // The note (retrieval) or the summary message.
     let text = bawl.buf.Buf.init(summary.len() + a.agent.note_todo.len() + said.b.len() + 64 * 1024) // file lists 26 KB, progress 400 B, tags of 64 messages
     if retrieve {
         text.print(reset_note, [.S(view)])
@@ -307,7 +307,6 @@ priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
     sm.add("{\"role\":\"user\",\"content\":")
     bawl.buf.str_(mut sm, text.items())
     sm.byte('}')
-    // Rebuild.
     let nb = bawl.buf.Buf.init(a.agent.msgs.cap)
     let offs: Vec<u64> = []
     let recs: Vec<bawl.session.Rec> = []
@@ -330,7 +329,6 @@ priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
         nb.add(message(a.agent, j))
     }
     let dropped = k - 1
-    let before = est_bytes(a.agent, a.agent.msgs.len()) // images counted as their estimate, here and after
     a.agent.msgs = move nb
     a.agent.n_msgs = offs.len()
     a.agent.offs = move offs
@@ -339,8 +337,11 @@ priv fn compact(mut a: bawl.app.App, force: bool) -> bool needs { bawl.os.Os } {
     bawl.reads.clear(mut a)
     a.agent.n_starts = 0 // message numbers changed: rewind can no longer tie turns to file changes
     a.agent.starts = []
-    a.agent.ctx_tokens = if before > 0 { a.agent.ctx_tokens.wrapping_mul(est_bytes(a.agent, a.agent.msgs.len())) / before } else { 0 }
-    let ctx = a.agent.ctx_tokens
+    a.agent.tight_said = false
+    forget_counts(mut a.agent)
+    estimate(mut a.agent)
+    refit(mut a, most)
+    let ctx = ctx_tokens(a.agent)
     if bawl.session.event(mut a, "context", bawl.sys.wall_ms()) {
         a.session.rec.print(",\"action\":\"{s}\",\"dropped\":{d},\"tokens\":{d}", [.S(if retrieve { "reset" } else { "summary" }), .U(dropped), .U(ctx)])
         bawl.session.event_end(mut a)

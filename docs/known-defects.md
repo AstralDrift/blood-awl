@@ -17,7 +17,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | ui `rowEnd` `askWords` | A question in a window of about 3 columns with a wide character in its text never ends. | run |
 | ui | A window of one row prints `ESC[18446744073709551615A`. | run |
 | ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
-| agent | `elide` divides by zero on an empty conversation. No caller found that does it. | run |
 
 ## Wrong results
 
@@ -37,10 +36,7 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
 | session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
 | agy | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read |
-| agent | A forced compaction can replace 0 messages and still add its note: the conversation grows, it says "compacted: 0 older messages replaced", and the run then fails. | run |
 | agent | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read |
-| agent | When a "too long" refusal leads to a summary request that fails too, the error shown is the summary's. | read |
-| agent | Sums and products of a server's token counts wrap: about 2^64 input tokens pass the "prompt too long" check, and huge counts or windows give a wrong answer. | run |
 | agent | With a note waiting, note and prompt together are cut at 128 KB: the end of a long prompt of the user's is lost without a word. | read |
 | agent | With a mode note set, waiting notes over 64 KB are cut without a word. | read |
 | agent | A session line over 1 MB (an image) ends the search for a model switch: after a resume the old model's reasoning can be sent to the new one. | read |

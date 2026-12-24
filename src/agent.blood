@@ -4,7 +4,7 @@
 ///
 /// Types, constants and `State` live in THIS file, with the prompt files, init, the model, the start
 /// record, git head, AGENTS.md and resume. The rest of `namespace bawl.agent` is in src/agent_usage,
-/// agent_conv, agent_budget, agent_run, agent_request and agent_compact.
+/// agent_count, agent_conv, agent_budget, agent_room, agent_run, agent_request and agent_compact.
 ///
 /// PARAMETER STYLE. Functions that write several modules' state, wait, print or record take
 /// `mut a: bawl.app.App`. Helpers that touch ONLY this module's state take `s: State` / `mut s: State`
@@ -69,7 +69,6 @@ priv const said_close: str = "\n</user-message>\n"
 priv const compact_instructions: str = "The conversation below is about to exceed the context window. Write a summary that lets you\ncontinue the task without it. Use exactly these sections:\n## Goal\n## Constraints & Preferences\n## Progress\n### Done\n### In Progress\n### Blocked\n## Key Decisions\n## Next Steps\n## Critical Context\nBe concrete: file names, function names, commands, error messages, values. Do not call tools.\n\n<conversation>\n"
 priv const reset_note: str = "[Context reset: the context window filled up, so the earlier messages of this task were dropped from your context, not summarized. All of them are in the plain-text log {s}: each message starts with a line {{\"n\":…,\"role\":…}} and its text follows unchanged. Before you redo anything, grep that file for the exact errors, paths, values and decisions you need, then read around a hit with offset and limit.]"
 
-// ---- types ----
 
 /// Tokens this bawl process has used, over every model request (steps, compaction summaries, final
 /// reports, retries that streamed something). The server's usage counts when it sends them; a reply
@@ -120,7 +119,6 @@ pub struct PromptFile {
 pub fn PromptFile.init() -> PromptFile { PromptFile { path: [], text: [] } }
 
 /// What `git_head` found: the lengths of the branch and the commit it wrote into its two buffers.
-// The anonymous result struct
 @derive(Copy, Eq)
 pub struct GitHead {
     pub branch: u64 = 0
@@ -166,7 +164,6 @@ pub enum CtxMode { compact, fresh }
 pub fn CtxMode.tag_name(m: CtxMode) -> str { match m { .compact => "compact", .fresh => "fresh" } }
 
 /// The user's messages, newest first: the newest whole, the earlier ones in `left` bytes together.
-// Methods: src/agent_compact.blood
 pub struct Said {
     pub b: bawl.buf.Buf
     pub ends: [u64; 64] = [0; 64]
@@ -177,7 +174,6 @@ pub fn Said.init(left: u64) -> Said { Said { b: bawl.buf.Buf.init(1 << 28), left
 
 /// How one tool call went, for its `tool` record: when it started, how long it took (the wait for
 /// an approval included), how it ended and who decided that.
-// Methods: src/agent_conv.blood
 @derive(Copy)
 pub struct ToolEv {
     pub t: i64
@@ -190,26 +186,23 @@ pub struct ToolEv {
     pub early: Option<u64> = .None
     /// an BAWL_PLAN step of the call before it: its number, from 1
     pub then: Option<u64> = .None
+    /// the bytes at the result's end that are bawl's own lines
+    pub foot: u32 = 0
 }
 pub fn ToolEv.init(t: i64) -> ToolEv { ToolEv { t } }
 
 /// BAWL_PLAN: the steps of a bash call's `then` that ran. A local of run_steps.
-// Methods: src/agent_run.blood
 pub struct Thens {
     pub n: u64 = 0
     /// Every step ran, and each header shows its command whole: the call's then can leave the history.
     pub whole: bool = false
-    /// Pushed, so `evs.len() == n`.
     pub evs: Vec<ToolEv>
     pub ran: Vec<bawl.summary.Ran>
-    /// each step's output in the result text
     pub at: Vec<[u64; 2]>
-    /// each step's arguments: a span of `a.agent.thens_args_buf`
     pub args: Vec<bawl.bytes.Span>
 }
 pub fn Thens.init() -> Thens { Thens { evs: [], ran: [], at: [], args: [] } }
 
-// ---- state ----
 
 pub struct State {
     pub cfg: bawl.llm.Cfg
@@ -224,15 +217,27 @@ pub struct State {
     pub head: bawl.buf.Buf
     /// Where each Part is in `head`.
     pub parts: [bawl.bytes.Span; 4] = [bawl.bytes.Span { a: 0, b: 0 }; 4]
-    /// ,{msg},{msg}…
     pub msgs: bawl.buf.Buf
     pub turn: bawl.llm.Turn
     pub out: bawl.buf.Buf
     /// A bash call with BAWL_PLAN steps: its result and theirs, each under a header.
     pub res_plan: bawl.buf.Buf
-    pub ctx_tokens: u64 = 0
-    /// from the server; 0 = unknown
+    /// The size of every message, those past the index too.
+    pub history: Size = Size {}
+    pub tally: Tally = Tally {}
+    pub seen_rate: Option<Rate> = .None
+    /// No reply of this server's had a count yet.
+    pub never_counts: bool = false
+    /// The last count taken; 0 when the conversation is another since.
+    pub last_count: u64 = 0
+    pub reply_counted: bool = false
+    /// The window in use (apply_window); 0 = unknown
     pub ctx_limit: u64 = 0
+    pub listed_window: u64 = 0
+    pub named: Named = Named {}
+    /// The largest prompt this model's server took.
+    pub most_taken: u64 = 0
+    pub tight_said: bool = false
     pub token_use: Usage
     /// A ring of max_reqs written at n_reqs % max_reqs (bawl.bytes.put_at).
     pub hist_req: Vec<Req>
@@ -244,9 +249,7 @@ pub struct State {
     pub n_msgs: u64 = 0
     /// A session was resumed (-c, -r): the welcome is then no fresh start, however few messages it holds.
     pub resumed: bool = false
-    /// Start offset of each message in `msgs` (at its leading comma).
     pub offs: Vec<u64>
-    /// Where each message is in the session file and its view.
     pub recs: Vec<bawl.session.Rec>
     /// The per-model profile in use (BAWL_PROFILE): its match, "file", "off"; EMPTY is "none"
     /// (profile_name).
@@ -262,7 +265,6 @@ pub struct State {
     /// Images in the conversation: their data URLs' bytes, and how many.
     pub img_bytes: u64 = 0
     pub img_n: u64 = 0
-    /// elide()'s and strip_images' offsets, kept only if they go ahead.
     pub new_offs: Vec<u64>
     /// Said to the model with the next user message (e.g. what /undo restored).
     pub pending_note: bawl.buf.Buf
@@ -270,7 +272,6 @@ pub struct State {
     pub mode_note: Vec<u8>
     /// Wait for background jobs and agents when the model's reply ends (-p, --bg, --sub).
     pub wait_jobs: bool = false
-    /// Pushed up to starts_max, valid for i < n_starts.
     pub starts: Vec<Start>
     pub n_starts: u64 = 0
     /// BAWL_DEADLINE (--deadline): seconds each run may take (0: none), or `deadline_at`, an end in Unix seconds.
@@ -301,10 +302,8 @@ pub struct State {
     pub seen_bytes: u64 = 1
     /// Messages the user typed while the agent worked; taken before each later step.
     pub steer: bawl.hooks.Steer = .None
-    /// The last run, for the summary line and notifications.
     pub run_secs: f64 = 0.0
     pub mcp_added: bool = false
-    /// The arguments of the `then` steps; reset per call.
     pub thens_args_buf: bawl.buf.Buf
     pub repeats_call_h: [u64; 64] = [0; 64]
     pub repeats_out_h: [u64; 64] = [0; 64]
@@ -359,7 +358,6 @@ pub fn new_state() -> State {
         prompt_base: PromptFile.init()
         prompt_more: PromptFile.init()
         new_offs: []
-        // room for a background agent's answer
         pending_note: bawl.buf.Buf.init((64 << 10) + bawl.tools.out_cap)
         mode_note: []
         starts: []
@@ -385,7 +383,6 @@ pub fn prompt_base_text(s: State) -> Vec<u8> {
     std.bytes.of_str(base_prompt)
 }
 
-// ---- the prompt files, init, the model, the start record, git, AGENTS.md ----
 
 /// The text of the last reply (a subagent's answer when its run is done): empty when that reply had
 /// none, not the text of an earlier reply, as ui.reply keeps. Empty while `turn` is taken out.
@@ -432,7 +429,6 @@ pub fn load_prompt(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } 
 }
 
 /// The file at `path`, whole; .None, and `why` (after `label`), when it cannot be read or is over prompt_max.
-// prompt_why: 4300 bytes
 priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptFile> needs { bawl.os.Os } {
     let b: Vec<u8> = Vec.filled(prompt_max + 1, 0) // one more, to see a file that is over
     let n = bawl.sys.read_file(path, mut b) ?? {
@@ -628,12 +624,15 @@ pub fn set_model(mut a: bawl.app.App, name: [u8]) needs { bawl.os.Os } {
     let model = name[0..k].to_vec()
     let changed = !bawl.bytes.eql(a.agent.cfg.model, model)
     a.agent.cfg.model = model.clone()
+    if changed { a.agent.most_taken = 0 }
+    apply_window(mut a.agent)
     listed_vision(mut a, .None) // another model may see: try again (BAWL_VISION=0 still holds)
     a.agent.no_think_effort = false // another model's template may take the pair
     a.agent.images_ok = false
     if changed {
         switch_record(mut a, from_name, model)
         if a.agent.switch_drop { drop_switch_reasoning(mut a.agent) }
+        if a.agent.n_msgs > 0 { recall(mut a.agent) }
     }
     let cwd = a.session.start_cwd.clone()
     if a.agent.head.len() > 0 {
@@ -770,7 +769,10 @@ priv fn read_git(p: [u8], mut buf: [u8]) -> u64 needs { bawl.os.Os } fails { baw
     n
 }
 
-pub fn compact_now(mut a: bawl.app.App) -> bool needs { bawl.os.Os } { compact(mut a, true) }
+pub fn compact_now(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    let most = reset_point(a.agent)
+    compact(mut a, most)
+}
 
 pub fn system_bytes(a: bawl.app.App) -> u64 { a.agent.head.len() }
 
@@ -883,7 +885,6 @@ priv fn failure(a: bawl.app.App, e: bawl.err.E) -> Vec<u8> {
     }
 }
 
-/// `on`: a.redact.on.
 priv fn decode(on: bool, mut b: bawl.buf.Buf, json: [u8]) {
     b.truncate(0)
     let k = b.extend(json.len())
@@ -913,6 +914,6 @@ pub fn resume_(mut a: bawl.app.App, path: [u8]) -> u64 needs { bawl.os.Os } fail
     a.agent.resumed = true
     drop_old_reasoning(mut a.agent)
     if a.agent.switch_drop { drop_reasoning_before_last_switch(mut a.agent, path) }
-    a.agent.ctx_tokens = est_bytes(a.agent, a.agent.head.len() + a.agent.msgs.len()) / 4 // an estimate until the next reply says: a session over the window resets before its first request
+    recall(mut a.agent)
     n
 }

@@ -1,0 +1,93 @@
+/// Tests of src/agent_room.blood. Whole runs are in tests/context.py.
+namespace bawl.agent
+
+test "cutMiddle: whole lines from both ends, and where the rest is" {
+    let a = bawl.app.App.new()
+    a.session.view_path = b"/s/view-1.txt".to_vec()
+    let line = "one line\n"
+    let at = bawl.session.Rec { at: 11, len: 200 }
+    let o = bawl.buf.Buf.init(1 << 20)
+    let cut = cut_middle(a, mut o, bawl.golden.rep(line, 200), 120 + 28, at)
+    assert bawl.bytes.eql(o.items(), bawl.bytes.concat([bawl.golden.rep(line, 7), "[bawl: 1719 bytes of this result are left out here: the context has no room for them. The whole result is in /s/view-1.txt lines 11-210: read on there (offset=18, limit=193).]\n", bawl.golden.rep(line, 2)]))
+    let again = bawl.buf.Buf.init(1 << 20)
+    cut = cut_middle(a, mut again, o.items(), 120 + 14, bawl.session.Rec { cut, ..at })
+    assert bawl.bytes.eql(again.items(), bawl.bytes.concat([bawl.golden.rep(line, 3), "[bawl: 1764 bytes of this result are left out here: the context has no room for them. The whole result is in /s/view-1.txt lines 11-210: read on there (offset=14, limit=197).]\n", line]))
+    assert cut.gone == 1764
+    o.reset()
+    let _ = cut_middle(a, mut o, bawl.bytes.concat(["short\n", bawl.golden.rep("é", 4000)]), 120 + 80, bawl.session.Rec {})
+    assert bawl.bytes.eql(o.items(), bawl.bytes.concat(["short\n", bawl.golden.rep("é", 87), "\n[bawl: 7766 bytes of this result are left out here: the context has no room for them. Run it again for a smaller part.]\n", bawl.golden.rep("é", 30)]))
+}
+
+test "the count after images are left out: the note in their place is no new text" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        add(mut a, "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"two\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}", bawl.session.Rec {})
+        a.agent.tally = Tally { tokens: 5000, base: a.agent.history, upto: 1 }
+        assert strip_images(mut a.agent, .all, image_no_room, 0) == 2
+        assert ctx_tokens(a.agent) == 5000
+    }
+}
+
+test "the context figure of bawl's own last line is written anew, a tool's line like it is not" {
+    let a = bawl.app.App.new()
+    a.agent.tally.tokens = 7000
+    let b = bawl.buf.Buf.init(4096)
+    let before = "[time 1s, context 1 of 9]\n\n[bawl: note]\n[time 3m, context "
+    b.add(before[0..26])
+    refigure(a.agent, mut b, bawl.bytes.concat([before[26..], "5k of 10k, tokens 2 of 3]"]))
+    assert bawl.bytes.eql(b.items(), bawl.buf.format("{s}{d} of 10k, tokens 2 of 3]", [.S(before), .U(7040 + words_in(before, false))]))
+    b.reset()
+    refigure(a.agent, mut b, "[time 3m]")
+    assert bawl.bytes.eql(b.items(), "[time 3m]")
+}
+
+/// A user's message and an assistant's with `n` calls, each answered with `size` letters and bawl's line.
+priv fn burst(mut a: bawl.app.App, n: u64, size: u64) needs { bawl.os.Os } {
+    add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", bawl.session.Rec {})
+    add(mut a, "{\"role\":\"assistant\",\"content\":\"\"}", bawl.session.Rec {})
+    estimate(mut a.agent)
+    let text = bawl.golden.rep("word ", size / 5)
+    let foot = "\n[time 1s, context 9 of 9k]"
+    for i in 0..n {
+        add(mut a, bawl.buf.format("{s}\"c{d}\",\"content\":\"{s}\\n[time 1s, context 9 of 9k]\"}}", [.S(tool_prefix), .U(i), .S(text)]), bawl.session.Rec { foot: foot.len().to_u32() })
+    }
+}
+
+test "make_room: the last step stays, its results cut to fit; the run goes on after a refusal while something was cut" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.agent.cap_max = 65536
+        set_window(mut a.agent, 8192)
+        burst(mut a, 4, 20000)
+        assert must_reset(a.agent, 0) && make_room(mut a, false, false)
+        assert !must_reset(a.agent, 0) && a.agent.n_msgs == 6
+        for i in 2..6 {
+            let m = message(a.agent, i)
+            let whole = i == 2 // in the order of the calls, while there is room
+            assert bawl.js.validate(m) && bawl.bytes.ends_with(m, " of 9k]\"}") && (a.agent.recs[i].cut.gone == 0) == whole
+            assert bawl.bytes.count(m, "left out here") == if whole { 0u64 } else { 1 }
+        }
+        assert !make_room(mut a, false, false) // there is room
+        a.llm.detail = b"too long".to_vec()
+        assert make_room(mut a, true, false) && make_room(mut a, true, false)
+        for _ in 0..8 { let _ = make_room(mut a, true, false) }
+        a.agent.cap_now = least_reply(a.agent, 8192)
+        assert !make_room(mut a, true, false) // nothing left to give
+    }
+}
+
+test "elide on an empty conversation, and a reset with nothing to drop, do nothing and say nothing" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.capture_on = true
+        a.agent.elide_on = true
+        set_window(mut a.agent, 1000)
+        a.agent.tally.tokens = 990
+        elide(mut a)
+        clear(mut a)
+        burst(mut a, 3, 100)
+        a.agent.recs[1].bawl = true // the user's message, a reset's note, then the last step
+        assert !compact(mut a, 100) && a.ui.capture.len() == 0 && a.agent.n_msgs == 5
+    }
+}

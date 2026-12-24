@@ -1,0 +1,271 @@
+/// bawl.agent: how many tokens the conversation holds: the server's last count and an estimate by words of what came
+/// since; the model's window; a request's max_tokens. Tests: src/agent_count_tests.blood, tests/context.py.
+namespace bawl.agent
+
+priv const max_window: u64 = 1 << 40
+
+/// What a text of the conversation is measured by. `reasoning`: the words of it a chat template may leave out.
+@derive(Copy, Eq)
+pub struct Size { pub bytes: u64 = 0, pub words: u64 = 0, pub images: u64 = 0, pub reasoning: u64 = 0 }
+
+pub fn Size.plus(a: Size, b: Size) -> Size {
+    Size { bytes: a.bytes + b.bytes, words: a.words + b.words, images: a.images + b.images, reasoning: a.reasoning + b.reasoning }
+}
+
+pub fn Size.minus(a: Size, b: Size) -> Size {
+    Size { bytes: a.bytes.saturating_sub(b.bytes), words: a.words.saturating_sub(b.words), images: a.images.saturating_sub(b.images), reasoning: a.reasoning.saturating_sub(b.reasoning) }
+}
+
+pub fn Size.weight(s: Size) -> u64 { s.words + s.images * bawl.image.est_bytes / 4 }
+
+@derive(Copy, Eq)
+pub struct Rate { pub tokens: u64, pub weight: u64 = 1 }
+
+/// The tokens of the messages before `upto`, whose size is `base`. `guessed` of them no server counted.
+@derive(Copy, Eq)
+pub struct Tally { pub tokens: u64 = 0, pub guessed: u64 = 0, pub base: Size = Size {}, pub upto: u64 = 0 }
+
+/// The window a refusal of `model` (a hash) named: `sure` once it was named twice, on `trial` for the prompt under way.
+@derive(Copy, Eq)
+pub struct Named { pub model: u64 = 0, pub window: u64 = 0, pub sure: bool = false, pub trial: bool = false }
+
+@derive(Copy, Eq)
+pub enum Kind { none, lower, upper, digit, wide, blank, sign }
+
+@derive(Copy)
+pub struct Words { pub kind: Kind = .none, pub len: u64 = 0, pub last: u8 = 0, pub same: u64 = 0 }
+
+/// 1 when byte `c` starts a word. `sign`: it is one whatever byte it is.
+pub fn Words.next(mut w: Words, c: u8, sign: bool) -> u64 {
+    let was = w.kind
+    w.kind = if sign { .sign } else if bawl.bytes.is_lower(c) { .lower } else if bawl.bytes.is_upper(c) { .upper } else if bawl.bytes.is_digit(c) { .digit } else if c == ' ' { .blank } else if c >= 0x80 { .wide } else { .sign }
+    let on = w.kind == was || (w.kind == .lower && was == .upper)
+    w.same = if on && c == w.last { w.same + 1 } else { 1 }
+    w.last = c
+    let starts = if w.kind == .blank { w.same == 2 || w.same % 32 == 0 } else if w.kind == .sign && w.same > 1 { w.same % 32 == 0 } else {
+        w.len = if on { w.len + 1 } else { 1 }
+        let most: u64 = match w.kind { .lower | .upper => 8, .wide => 3, .sign => 2, _ => 1 }
+        (w.len - 1) % most == 0
+    }
+    if starts { 1 } else { 0 }
+}
+
+/// The words of `text`. `json`: it is the inside of a JSON string, whose escapes are one sign each.
+priv fn words_in(text: [u8], json: bool) -> u64 {
+    let w = Words {}
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let escaped = json && text[i] == '\\' && i + 1 < text.len()
+        if escaped { i += 1 }
+        n += w.next(text[i], escaped)
+        i += 1
+    }
+    n
+}
+
+priv fn size_of(json: [u8]) -> Size {
+    let r = bawl.image.url_bytes(json)
+    let bytes = json.len().saturating_sub(r.bytes)
+    if r.n > 0 { return Size { bytes, words: bytes / 4, images: r.n } }
+    let s = Size { bytes, words: words_in(json, true) }
+    if bawl.bytes.starts_with(json, "{\"role\":\"assistant\"") {
+        if bawl.bytes.index_of(json, REASONING_KEY) is .Some(k) { s.reasoning = words_in(json[k + REASONING_KEY.len()..reasoning_end(json, k)], true) }
+    }
+    s
+}
+
+/// Where the string of a message's `reasoning_content`, whose key starts at byte `k`, ends: its closing quote.
+priv fn reasoning_end(m: [u8], k: u64) -> u64 {
+    let j = k + REASONING_KEY.len()
+    while j < m.len() && m[j] != '"' { j += if m[j] == '\\' { 2 } else { 1 } }
+    std.num.min(j, m.len())
+}
+
+priv fn all_of(s: State) -> Size { size_of(s.head.items()).plus(s.history) }
+
+priv fn shrunk_by(mut s: State, cut: Size) {
+    s.history = s.history.minus(cut)
+    s.tally.base = s.tally.base.minus(cut)
+    s.last_count = 0
+}
+
+/// n * by / per, the largest number when it is over that.
+priv fn scaled(n: u64, by: u64, per: u64) -> u64 {
+    let p = std.num.max(per, 1)
+    (n / p).saturating_mul(by).saturating_add((n % p).saturating_mul(by) / p)
+}
+
+/// Take the server's count of a prompt of size `at`. Not one under half of the count before it (some servers leave cached
+/// tokens out), unless that much less thinking explains it.
+priv fn take_count(mut s: State, prompt: u64, at: Size) -> bool {
+    if prompt == 0 || prompt.saturating_add(new_tokens(s, Size { words: at.reasoning })) < s.last_count / 2 { return false }
+    s.seen_rate = .Some(Rate { tokens: prompt, weight: at.weight() })
+    s.last_count = prompt
+    true
+}
+
+priv fn likely(s: State, at: Size) -> u64 {
+    let r = s.seen_rate ?? return (at.bytes + at.images * bawl.image.est_bytes) / 4
+    scaled(at.weight(), r.tokens, r.weight)
+}
+
+priv fn new_rate(s: State) -> u64 {
+    let r = s.seen_rate ?? return 1000
+    std.num.clamp(scaled(1000, r.tokens, r.weight), 800, 3000)
+}
+
+priv fn new_tokens(s: State, at: Size) -> u64 { at.words * new_rate(s) / 1000 + at.images * bawl.image.est_bytes / 4 }
+
+priv fn text_tokens(s: State, text: [u8]) -> u64 { words_in(text, false) * new_rate(s) / 1000 }
+
+/// The tokens of the conversation now: what the server counted, and an estimate of what came since.
+pub fn ctx_tokens(s: State) -> u64 { s.tally.tokens.saturating_add(new_tokens(s, s.history.minus(s.tally.base))) }
+
+/// Estimate the messages before `n`, whose size is `at`, from where the tally ends.
+priv fn guess(mut s: State, at: Size, n: u64) {
+    if s.tally.tokens == s.tally.guessed { s.tally = Tally {} }
+    let more = likely(s, if s.tally.tokens > 0 { at.minus(s.tally.base) } else { size_of(s.head.items()).plus(at) })
+    s.tally = Tally { tokens: s.tally.tokens.saturating_add(more), guessed: s.tally.guessed.saturating_add(more), base: at, upto: n }
+}
+
+priv fn estimate(mut s: State) {
+    s.tally = Tally {}
+    guess(mut s, s.history, s.n_msgs)
+}
+
+/// The tally of a conversation that was loaded, cut back or given to another model: from the last count of this model's.
+priv fn recall(mut s: State) {
+    s.tally = Tally {}
+    s.last_count = 0
+    let start = size_of(s.head.items())
+    let model = model_hash(s)
+    let at = Size {}
+    let reply = Tally { base: s.history, upto: s.n_msgs }
+    for i in 0..std.num.min(s.n_msgs, max_index) {
+        let before = start.plus(at)
+        at = at.plus(size_of(message(s, i)))
+        if !bawl.bytes.starts_with(message(s, i), "{\"role\":\"assistant\"") { continue }
+        reply = Tally { base: at, upto: i + 1 }
+        let r = s.recs[i]
+        if r.in_ > 0 && r.model == model && take_count(mut s, r.in_, before) { s.tally = Tally { tokens: r.in_.saturating_add(r.out), base: at, upto: i + 1 } }
+    }
+    if s.tally.upto < reply.upto { guess(mut s, reply.base, reply.upto) }
+}
+
+/// The counts in the records are of a conversation that is no more.
+priv fn forget_counts(mut s: State) { for i in 0..s.recs.len() { s.recs[i].in_ = 0 } }
+
+priv fn count_reply(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let sent = all_of(a.agent)
+    let prompt = a.agent.turn.prompt_tokens
+    let out = a.agent.turn.completion_tokens
+    a.agent.reply_counted = take_count(mut a.agent, prompt, sent)
+    a.agent.never_counts = !a.agent.reply_counted && a.agent.seen_rate == .None
+    if a.agent.reply_counted {
+        a.agent.tally = Tally { tokens: prompt.saturating_add(out), base: a.agent.history, upto: a.agent.n_msgs }
+    } else {
+        guess(mut a.agent, a.agent.history, a.agent.n_msgs)
+    }
+    if prompt > 0 { window_held(mut a, prompt) }
+}
+
+priv fn count_pushed(mut s: State) {
+    if !s.reply_counted {
+        guess(mut s, s.history, s.n_msgs)
+        return
+    }
+    s.tally.base = s.history
+    s.tally.upto = s.n_msgs
+    if s.n_msgs > max_index { return }
+    let i = s.n_msgs - 1
+    s.recs[i].model = model_hash(s)
+    s.recs[i].in_ = s.turn.prompt_tokens
+    s.recs[i].out = s.turn.completion_tokens
+}
+
+
+priv fn model_hash(s: State) -> u64 { bawl.bytes.wyhash(0, s.cfg.model) }
+
+/// The window of the model in use, as the server's list or BAWL_CTX says; 0: unknown.
+pub fn set_window(mut s: State, n: u64) {
+    s.listed_window = std.num.min(n, max_window)
+    apply_window(mut s)
+}
+
+priv fn apply_window(mut s: State) {
+    let by_name = s.named.window > 0 && s.named.model == model_hash(s) && (s.listed_window == 0 || s.named.window < s.listed_window)
+    s.ctx_limit = if by_name { s.named.window } else { s.listed_window }
+}
+
+/// The window bawl keeps to in this run: the listed one while the named one is on trial.
+priv fn window(s: State) -> u64 { if s.named.trial && s.named.model == model_hash(s) { s.listed_window } else { s.ctx_limit } }
+
+/// A request was refused as too long: keep to the window the refusal names, unless that cannot be right.
+priv fn learn_window(mut a: bawl.app.App) needs { bawl.os.Os } {
+    a.agent.named.trial = false
+    let n = said_window(a.llm.detail) ?? return
+    let listed = a.agent.listed_window
+    if n <= a.agent.most_taken || n < likely(a.agent, size_of(a.agent.head.items())).saturating_add(1024) || (listed > 0 && n >= listed) { return }
+    let model = model_hash(a.agent)
+    if n == a.agent.named.window && a.agent.named.model == model {
+        a.agent.named.sure = true
+        return
+    }
+    a.agent.named = Named { model, window: n }
+    apply_window(mut a.agent)
+    bawl.ui.note(mut a, "the server says its context window is {d} tokens; bawl keeps to that now", [.U(n)])
+}
+
+priv fn window_held(mut a: bawl.app.App, prompt: u64) needs { bawl.os.Os } {
+    a.agent.most_taken = std.num.max(a.agent.most_taken, prompt)
+    let named = a.agent.named
+    if named.window == 0 || named.model != model_hash(a.agent) || prompt <= named.window { return }
+    bawl.ui.note(mut a, "the server took {d} tokens, more than the window of {d} it named; bawl no longer keeps to that", [.U(prompt), .U(named.window)])
+    a.agent.named = Named {}
+    apply_window(mut a.agent)
+}
+
+priv fn said_window(d: [u8]) -> Option<u64> {
+    for key in ["context length is ", "context length of ", "context size ("] {
+        let at = (bawl.bytes.index_of_ignore_case(d, key) ?? continue) + key.len()
+        let e = at
+        while e < d.len() && bawl.bytes.is_digit(d[e]) { e += 1 }
+        let n = bawl.bytes.parse_u64(d[at..e], 10) ?? continue
+        return if n > max_window { .None } else { .Some(n) }
+    }
+    return .None
+}
+
+
+priv fn margin(w: u64) -> u64 { std.num.min(256, w / 32) }
+
+/// The smallest max_tokens worth a request: a fresh context comes before a smaller one.
+priv fn least_reply(s: State, w: u64) -> u64 { std.num.min(s.cap_max.to_u64(), std.num.min(4096, std.num.max(std.num.min(1024, w / 8), w / 16))) }
+
+/// Servers refuse prompt + max_tokens > context (SGLang: "Requested token count exceeds the model's
+/// maximum context length"): before each request, the cap, or the room left when that is less.
+/// `bytes`: the request's, for a server that has counted none yet.
+priv fn fit_cap(mut s: State, bytes: u64, with_msgs: bool, tail: [u8]) {
+    if s.cap_max == 0 { return }
+    let most = s.cap_max.to_u64()
+    let w = window(s)
+    if w == 0 {
+        set_cap(mut s, most)
+        return
+    }
+    let prompt = if s.seen_rate == .None { bytes / if s.never_counts { 3 } else { 2 } } else if !with_msgs {
+        likely(s, size_of(s.head.items()).plus(size_of(tail))).saturating_mul(5) / 4
+    } else {
+        ctx_tokens(s).saturating_add(new_tokens(s, s.history.minus(s.tally.base)) / 4).saturating_add(s.tally.guessed / 5)
+    }
+    let real = if with_msgs { least_prompt(s) } else { 0 }
+    set_cap(mut s, std.num.min(most, std.num.max(w.saturating_sub(std.num.max(prompt, real).saturating_add(margin(w))), least_reply(s, w))))
+}
+
+/// What the text alone comes to when the server's count is far under it: cached tokens were left out.
+priv fn least_prompt(s: State) -> u64 {
+    if s.seen_rate == .None { return 0 }
+    let text = all_of(s).words
+    if ctx_tokens(s).saturating_mul(5) >= text { 0 } else { text * 5 / 4 }
+}

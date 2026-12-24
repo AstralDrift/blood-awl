@@ -11,22 +11,22 @@ test "budget line: time and context, short" {
     let a = bawl.app.App.new()
     let s = bawl.sys.ns_per_s
     let o = bawl.buf.Buf.init(4096)
-    a.agent.ctx_tokens = 48210
+    let used: u64 = 48210
     a.agent.ctx_limit = 180224
-    budget(a.agent, mut o, 192 * s)
+    budget(a.agent, mut o, 192 * s, used)
     assert bawl.bytes.eql(o.items(), "\n[time 3m12s, context 48k of 180k]")
     o.reset()
-    a.agent.ctx_tokens = 1100
+    used = 1100
     a.agent.ctx_limit = 1500
-    budget(a.agent, mut o, 7 * s + 5)
+    budget(a.agent, mut o, 7 * s + 5, used)
     assert bawl.bytes.eql(o.items(), "\n[time 7s, context 1100 of 1500]")
     o.reset()
     a.agent.ctx_limit = 0
-    budget(a.agent, mut o, 3725 * s)
+    budget(a.agent, mut o, 3725 * s, used)
     assert bawl.bytes.eql(o.items(), "\n[time 1h02m]")
     o.reset()
     o.add("1→hello\n")
-    budget(a.agent, mut o, 0)
+    budget(a.agent, mut o, 0, used)
     assert bawl.bytes.eql(o.items(), "1→hello\n[time 0s]")
     // BAWL_DEADLINE: the limit beside the time, whole minutes or hours shown short
     a.agent.end_at = 1
@@ -36,7 +36,7 @@ test "budget line: time and context, short" {
     for i in 0..5 {
         o.reset()
         a.agent.dl_total = totals[i]
-        budget(a.agent, mut o, 192 * s)
+        budget(a.agent, mut o, 192 * s, used)
         assert bawl.bytes.eql(o.items(), bawl.buf.format("\n[time 3m12s of {s}, context 1100 of 180k]", [.S(wants[i])]))
     }
 }
@@ -47,13 +47,12 @@ priv fn metered(mut a: bawl.app.App, run_budget: u64, full: bool, price: Option<
     a.agent.run_budget = run_budget
     a.agent.meter_full = full
     a.agent.price = price
-    budget(a.agent, mut o, 192 * bawl.sys.ns_per_s)
+    budget(a.agent, mut o, 192 * bawl.sys.ns_per_s, 48210)
     assert bawl.bytes.eql(o.items(), bawl.buf.format("\n[time 3m12s, context 48k of 180k{s}]", [.S(want)]))
 }
 
 test "budget line: the run's tokens with BAWL_BUDGET_TOKENS or BAWL_METER=full, its cost with BAWL_PRICE" {
     let a = bawl.app.App.new()
-    a.agent.ctx_tokens = 48210
     a.agent.ctx_limit = 180224
     a.agent.run_use0 = Usage { input: 500, requests: 1 } // an earlier run's: not in this one's meter
     a.agent.token_use = Usage { input: 1200500, output: 22410, cached: 1102300, requests: 31 }
@@ -95,7 +94,8 @@ test "token budget: caps leave the final report's request, a result is cut to fi
 
         let o = bawl.buf.Buf.init(1 << 20)
         o.add(bawl.golden.rep("\"", 40000))
-        cut_result(a, mut o, 1)
+        let kept = cut_result(a, mut o, 1)
+        assert kept == o.len() || bawl.bytes.starts_with(o.items()[kept..], "\n[bawl: the rest")
         assert bawl.bytes.ends_with(o.items(), "\"\n[bawl: the rest of this result is left out: the run's token budget (BAWL_BUDGET_TOKENS) has room only for the final report.]")
         // what is left of it (escaped: two bytes each) and the report's note fit beside 1024 tokens of report
         let kept = bawl.bytes.count(o.items(), "\"")
@@ -105,7 +105,8 @@ test "token budget: caps leave the final report's request, a result is cut to fi
             o.reset()
             for _ in 0..n { o.byte('x') }
             for _ in 0..60000 { o.add("ab\n") }
-            cut_result(a, mut o, 1)
+            let kept = cut_result(a, mut o, 1)
+            assert kept == o.len() || bawl.bytes.starts_with(o.items()[kept..], "\n[bawl: the rest")
             let at = bawl.bytes.index_of(o.items(), "\n[bawl: the rest") ?? 0
             assert at > 0 && o.items()[at - 1] != '\n'
         }
@@ -114,7 +115,8 @@ test "token budget: caps leave the final report's request, a result is cut to fi
         a.agent.token_use = Usage { input: 10000 }
         o.reset()
         o.add("ok")
-        cut_result(a, mut o, 1)
+        let kept = cut_result(a, mut o, 1)
+        assert kept == o.len() || bawl.bytes.starts_with(o.items()[kept..], "\n[bawl: the rest")
         wrap_budget(mut a, mut o) // plenty left
         assert bawl.bytes.eql(o.items(), "ok")
         a.agent.run_budget = 1000000

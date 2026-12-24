@@ -1,0 +1,201 @@
+/// Tests of src/agent_count.blood. Runs against a server that counts are in tests/context.py.
+namespace bawl.agent
+
+/// The words of `text` as it is, and as a JSON string.
+priv fn both_ways(text: [u8], want: u64) -> bool {
+    let j = bawl.buf.Buf.init(4096)
+    bawl.buf.str_(mut j, text)
+    words_in(text, false) == want && words_in(j.items()[1..j.len() - 1], true) == want
+}
+
+test "the words of a text: 8 letters, a digit, two signs, a run of blanks or of one sign; JSON's escapes are one sign" {
+    assert both_ways("the quick brown fox", 4)
+    assert both_ways("readFileSync(path);", 6)
+    assert both_ways("HTTPServer INSERT INTO", 4)
+    assert both_ways("internationalization", 3)
+    assert both_ways("2026-12-23", 10)
+    assert both_ways("中文字", 3)
+    assert both_ways(bawl.bytes.concat(["a", bawl.golden.rep(" ", 40), "b"]), 4)
+    assert both_ways(bawl.golden.rep("=", 100), 4)
+    assert both_ways("+-----+-----+", 3)
+    assert both_ways("a\n\n\n  \"b\"", 6)
+}
+
+test "the size of a message: words, its thinking apart; one with images by its bytes" {
+    let m = "{\"role\":\"assistant\",\"content\":\"a\",\"reasoning_content\":\"say \\\"no\\\" \\\\\",\"tool_calls\":[]}"
+    assert size_of(m) == Size { bytes: m.len(), words: words_in(m, true), reasoning: words_in("say \\\"no\\\" \\\\", true) }
+    assert size_of("{\"role\":\"assistant\",\"content\":\"a\",\"reasoning_content\":\"cut \\\\").reasoning == 2
+    assert size_of("{\"role\":\"user\",\"content\":\",\\\"reasoning_content\\\":\\\"x\\\"\"}").reasoning == 0
+    let p = size_of("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"two\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}")
+    assert p.images == 1 && p.words == p.bytes / 4 && p.weight() == p.words + 1500
+}
+
+test "takeCount: a sparse count, one that dropped thinking, one that collapsed, and the ones after one too high" {
+    let a = bawl.app.App.new()
+    let s = move a.agent
+    assert !take_count(mut s, 0, Size { words: 40000 })
+    assert take_count(mut s, 1400, Size { words: 40000 }) && take_count(mut s, 1500, Size { words: 80000 })
+    assert likely(s, Size { words: 160000 }) == 3000
+    assert take_count(mut s, 30000, Size { words: 122000, reasoning: 80000 })
+    assert take_count(mut s, 10600, Size { words: 122400, reasoning: 80000 })
+    assert take_count(mut s, 30000, Size { words: 122400 }) && !take_count(mut s, 14999, Size { words: 130000 })
+    assert likely(s, Size { words: 122400 }) == 30000
+    assert take_count(mut s, 15000, Size { words: 140000 })
+}
+
+test "a count that falls after a rewind, a change of model or a resume (recall), or a fresh context is taken" {
+    let a = bawl.app.App.new()
+    a.agent.last_count = 100000
+    recall(mut a.agent)
+    assert take_count(mut a.agent, 5000, Size { words: 20000 })
+    a.agent.last_count = 100000
+    recount_images(mut a.agent)
+    assert take_count(mut a.agent, 5000, Size { words: 20000 })
+}
+
+test "message: the last one the index holds, and the count of those past it" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let m = "{\"role\":\"user\",\"content\":\"hi\"}"
+        for n in [max_index - 1, max_index, max_index + 1, max_index + 50] {
+            while a.agent.n_msgs < n { add(mut a, m, bawl.session.Rec {}) }
+            assert bawl.bytes.eql(message(a.agent, std.num.min(n, max_index) - 1), m)
+            assert message(a.agent, n).len() == 0
+            assert a.agent.history.bytes == n * m.len()
+        }
+    }
+}
+
+test "the estimates: all of it: bytes / 4 until a server counts, then its rate; new text: a token a word, then the rate, 0.8 to 3" {
+    let a = bawl.app.App.new()
+    let digits = bawl.golden.rep("7", 1000)
+    assert text_tokens(a.agent, digits) == 1000
+    assert likely(a.agent, Size { bytes: 1000, words: 1000 }) == 250
+    for c in [[100u64, 800], [1300, 1300], [9000, 3000]] {
+        a.agent.seen_rate = .Some(Rate { tokens: c[0], weight: 1000 })
+        assert likely(a.agent, Size { bytes: 1, words: 1000 }) == c[0]
+        assert text_tokens(a.agent, digits) == c[1] && new_tokens(a.agent, size_of(digits)) == c[1]
+    }
+}
+
+test "the tally: the server's count, then what is new; a reply without a count adds an estimate; recall finds the last one" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.agent.cfg.model = b"m".to_vec()
+        a.agent.head.add("one two three four")
+        let none = bawl.session.Rec {}
+        add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", none)
+        assert ctx_tokens(a.agent) == words_in(message(a.agent, 0), true) // the head is counted with the first request
+        a.agent.turn.content.add("fine")
+        a.agent.turn.prompt_tokens = 5000
+        a.agent.turn.completion_tokens = 70
+        count_reply(mut a)
+        push_assistant(mut a, 0)
+        assert ctx_tokens(a.agent) == 5070 && a.agent.recs[1].in_ == 5000 && a.agent.recs[1].out == 70 && a.agent.recs[1].model == model_hash(a.agent)
+        add(mut a, "{\"role\":\"user\",\"content\":\"1234567890\"}", none)
+        let more = ctx_tokens(a.agent)
+        assert more == 5070 + new_tokens(a.agent, size_of(message(a.agent, 2)))
+        a.agent.turn.prompt_tokens = 0
+        count_reply(mut a)
+        push_assistant(mut a, 1)
+        assert a.agent.tally.guessed > 0 && a.agent.tally.tokens == 5070 + a.agent.tally.guessed && !a.agent.never_counts && a.agent.recs[3].in_ == 0
+        a.agent.tally = Tally {}
+        recall(mut a.agent)
+        assert a.agent.tally.upto == 4 && a.agent.tally.tokens - a.agent.tally.guessed == 5070
+        set_model(mut a, "other") // its server never counted this conversation
+        assert a.agent.tally.tokens == a.agent.tally.guessed && a.agent.tally.upto == 4
+        a.agent.recs[1].in_ = 4000 // as another file line said
+        set_model(mut a, "m")
+        assert a.agent.tally.tokens - a.agent.tally.guessed == 4070
+    }
+}
+
+test "saidWindow: the window a refusal names" {
+    assert said_window("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens") == .Some(8192)
+    assert said_window("exceeds the model's maximum context length of 49152 tokens.") == .Some(49152)
+    assert said_window("request (5000 tokens) exceeds the available context size (4096 tokens), try increasing it") == .Some(4096)
+    assert said_window("prompt is too long") == .None
+}
+
+priv fn refuse(mut a: bawl.app.App, n: [u8]) needs { bawl.os.Os } {
+    a.llm.detail = bawl.bytes.concat(["maximum context length is ", n, " tokens"])
+    learn_window(mut a)
+}
+
+test "a window a refusal names: the model's that said it, dropped once a longer prompt went through" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.agent.cfg.model = b"b".to_vec()
+        set_window(mut a.agent, 131072)
+        refuse(mut a, "8192")
+        assert a.agent.ctx_limit == 8192
+        a.agent.cfg.model = b"a".to_vec()
+        apply_window(mut a.agent)
+        assert a.agent.ctx_limit == 131072
+        a.agent.cfg.model = b"b".to_vec()
+        apply_window(mut a.agent)
+        assert a.agent.ctx_limit == 8192
+        window_held(mut a, 8000)
+        assert a.agent.ctx_limit == 8192
+        window_held(mut a, 9000)
+        assert a.agent.ctx_limit == 131072
+        for n in ["8192", "9000", "500", "0", "131072", "18446744073709551615", "99999999999999999999999"] {
+            refuse(mut a, n)
+            assert a.agent.ctx_limit == 131072
+        }
+        refuse(mut a, "16384")
+        assert window(a.agent) == 16384
+        a.agent.named.trial = true
+        assert window(a.agent) == 131072
+        refuse(mut a, "16384")
+        assert a.agent.named.sure && window(a.agent) == 16384
+    }
+}
+
+test "max_tokens: the room left by the server's count, bytes until it counted, never under what a reply needs" {
+    let a = bawl.app.App.new()
+    let s = move a.agent
+    s.cap_max = 100000
+    fit_cap(mut s, 9000000, true, "")
+    assert s.cap_now == 100000 // no window known
+    set_window(mut s, 131072)
+    fit_cap(mut s, 200000, true, "")
+    assert s.cap_now == 131072 - 100000 - 256
+    s.never_counts = true
+    fit_cap(mut s, 200001, true, "")
+    assert s.cap_now == 131072 - 66667 - 256
+    s.head.add(bawl.golden.rep("word ", 1000))
+    s.seen_rate = .Some(Rate { tokens: 1000, weight: 1000 })
+    s.tally = Tally { tokens: 100000, guessed: 5000 }
+    fit_cap(mut s, 1, true, "")
+    assert s.cap_now == 131072 - 101000 - 256
+    s.tally.tokens = 130000
+    fit_cap(mut s, 1, true, "")
+    assert s.cap_now == 4096
+    fit_cap(mut s, 1, false, bawl.golden.rep("word ", 39000)) // a summary's request
+    assert s.cap_now == 131072 - 50000 - 256
+    s.history = Size { words: 80000 }
+    s.tally = Tally { tokens: 900, base: s.history }
+    fit_cap(mut s, 1, true, "") // cached tokens left out of the count
+    assert s.cap_now == 131072 - 101250 - 256
+    s.cap_max = 3000
+    fit_cap(mut s, 1, true, "")
+    assert s.cap_now == 3000
+}
+
+test "a window or a token count too large for any model wraps no limit" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.agent.tally.tokens = 1000
+        a.agent.ctx_limit = std.u64.MAX / 85 + 2
+        assert !must_reset(a.agent, 0) && reset_point(a.agent) > 1 << 50
+        a.agent.cap_max = 65536
+        a.agent.cap_now = 65536
+        a.agent.ctx_limit = 100000
+        a.llm.detail = b"a total of 1 tokens: 18446744073709551600 tokens from the input messages".to_vec()
+        assert !shrink_cap(mut a) && a.agent.cap_now == 65536
+        assert scaled(10, 7, 0) == 70 && scaled(std.u64.MAX, 3, 2) == std.u64.MAX && scaled(1 << 40, 1 << 40, 1 << 30) == 1 << 50 && scaled(7, 3, 2) == 10
+    }
+}

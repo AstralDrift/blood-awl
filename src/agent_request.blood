@@ -1,4 +1,4 @@
-/// bawl.agent: one model request: its max_tokens cap, what a server's error says about images or
+/// bawl.agent: one model request: what a server's error says about images or
 /// reasoning_effort, the retry loop, the `request` record, the token count, "too long". Types and
 /// State are in src/agent.blood. Tests: src/agent_request_tests.blood.
 namespace bawl.agent
@@ -13,16 +13,6 @@ priv fn set_cap(mut s: State, n: u64) {
     let _ = bawl.buf.buf_print(mut b, "{d: >10}", [.U(std.num.min(n, 9999999999))]) ?? return
     let h = s.head.items_mut()
     bawl.bytes.copy(mut h[at..at + 10], b)
-}
-
-/// Servers refuse prompt + max_tokens > context (SGLang: "Requested token count exceeds the model's
-/// maximum context length"). Before each request: the cap, or less when the window is known and the
-/// prompt is big (prompt estimated at bytes / 3, which overcounts tokens; never below 1024).
-priv fn fit_cap(mut s: State, prompt_bytes: u64) {
-    if s.cap_max == 0 { return }
-    let n = s.cap_max.to_u64()
-    if s.ctx_limit > 0 { n = std.num.min(n, std.num.max(s.ctx_limit.saturating_sub(prompt_bytes / 3 + 256), 1024)) }
-    set_cap(mut s, n)
 }
 
 /// The server said exactly how many input tokens it counted ("…a total of N tokens: M tokens from the
@@ -42,7 +32,7 @@ priv fn shrink_cap(mut a: bawl.app.App) -> bool {
         while e < d.len() && bawl.bytes.is_digit(d[e]) { e += 1 }
         lim = bawl.bytes.parse_u64(d[m + 18..e], 10) ?? return false
     }
-    if input.wrapping_add(64) >= lim { return false } // the prompt itself is too long: compaction's job
+    if input.saturating_add(64) >= lim { return false } // the prompt itself is too long: compaction's job
     set_cap(mut a.agent, lim.wrapping_sub(input).wrapping_sub(64))
     true
 }
@@ -244,7 +234,7 @@ priv fn stream_retrying(mut a: bawl.app.App, with_msgs: bool, tail: [u8]) needs 
     if with_msgs { cap_images(mut a) }
     let sent = est_bytes(a.agent, a.agent.head.len() + (if with_msgs { a.agent.msgs.len() } else { 0 }) + tail.len())
     let reauth = false
-    fit_cap(mut a.agent, sent)
+    fit_cap(mut a.agent, sent, with_msgs, tail)
     a.agent.retry_past_deadline = false
     loop { // `attempt += 1` before every `continue`
         if a.agent.run_budget != 0 { // each attempt: the failed one before it may have used tokens

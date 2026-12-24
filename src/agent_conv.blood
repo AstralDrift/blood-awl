@@ -2,17 +2,13 @@
 /// rewind; the reasoning windows; a reply and its tool results as messages; withholding
 /// credentials; the `tool` record. Types and State are in src/agent.blood.
 /// Tests: src/agent_conv_tests.blood.
-///
-/// `offs` / `recs` are Vecs that start empty: written with
-/// `bawl.bytes.put_at(mut s.offs, i, x, 0)` / `put_at(mut s.recs, i, r, bawl.session.Rec {})`, and
-/// every reader answers empty when `i >= s.offs.len()` or `s.offs[i] >= s.msgs.len()` (the buffers
-/// are taken out of the App while a request streams).
 namespace bawl.agent
 
 priv fn count_images(mut s: State, json: [u8]) {
     let r = bawl.image.url_bytes(json)
     s.img_bytes += r.bytes
     s.img_n += r.n
+    s.history = s.history.plus(size_of(json))
 }
 
 /// The bytes message `m` stands for in the context: an image as bawl.image.est_bytes, not its base64.
@@ -23,15 +19,16 @@ priv fn msg_est(m: [u8]) -> u64 {
 
 /// After messages were dropped or rewritten.
 priv fn recount_images(mut s: State) {
-    let bytes: u64 = 0
-    let n: u64 = 0
+    let was = s.history
+    s.img_bytes = 0
+    s.img_n = 0
+    s.history = Size {}
     for i in 0..std.num.min(s.n_msgs, max_index) {
-        let r = bawl.image.url_bytes(message(s, i))
-        bytes += r.bytes
-        n += r.n
+        let m = message(s, i).to_vec()
+        count_images(mut s, m)
     }
-    s.img_bytes = bytes
-    s.img_n = n
+    s.tally.base = s.tally.base.minus(was.minus(s.history)).plus(s.history.minus(was)) // what stands in a text's place is no new text
+    s.last_count = 0
 }
 
 /// Prompt bytes for the estimates: each image as bawl.image.est_bytes, not its base64.
@@ -48,7 +45,9 @@ priv fn add(mut a: bawl.app.App, json: [u8], rec: bawl.session.Rec) {
         if bawl.image.merge(message(a.agent, last), json, mut m) {
             a.agent.msgs.truncate(a.agent.offs[last])
             a.agent.n_msgs = last
+            let base = a.agent.tally.base
             recount_images(mut a.agent)
+            a.agent.tally.base = base
             count_images(mut a.agent, m.items())
             a.agent.offs[last] = a.agent.msgs.len()
             a.agent.recs[last] = rec // the user line's: a rewind to it keeps the images line before it (see rewind)
@@ -60,11 +59,11 @@ priv fn add(mut a: bawl.app.App, json: [u8], rec: bawl.session.Rec) {
     }
     count_images(mut a.agent, json)
     let n = a.agent.n_msgs
-    if n < max_index {
+    if n <= max_index {
         let at = a.agent.msgs.len()
         bawl.bytes.put_at(mut a.agent.offs, n, at, 0)
-        bawl.bytes.put_at(mut a.agent.recs, n, rec, bawl.session.Rec {})
     }
+    if n < max_index { bawl.bytes.put_at(mut a.agent.recs, n, rec, bawl.session.Rec {}) }
     a.agent.msgs.byte(',')
     a.agent.msgs.add(json)
     a.agent.n_msgs += 1
@@ -75,7 +74,8 @@ pub fn clear(mut a: bawl.app.App) {
     a.agent.n_msgs = 0
     recount_images(mut a.agent)
     bawl.image.drop_seen(mut a)
-    a.agent.ctx_tokens = 0
+    a.agent.tally = Tally {}
+    a.agent.tight_said = false
     a.agent.note_said.clear()
     a.agent.note_todo.reset()
     bawl.reads.clear(mut a)
@@ -102,15 +102,14 @@ priv fn is_checklist(s: State, i: u64, m: [u8]) -> bool {
 /// again), so below the reset point it only happens when it frees at least 10% of the
 /// window; from there on, where the alternative is a context reset, any saving goes.
 /// Only with BAWL_ELIDE=on: by default nothing old is edited and the one reset frees the context.
-/// `ctx_tokens` and `ctx_limit` are the server's: what is reckoned from them wraps on purpose.
 priv fn elide(mut a: bawl.app.App) needs { bawl.os.Os } {
     let limit = a.agent.ctx_limit
-    let ctx = a.agent.ctx_tokens
+    let ctx = ctx_tokens(a.agent)
     let n_msgs = a.agent.n_msgs
-    if !a.agent.elide_on || limit == 0 || n_msgs > max_index { return }
-    if ctx.wrapping_mul(10) < limit.wrapping_mul(6) { return }
+    if !a.agent.elide_on || limit == 0 || n_msgs == 0 || n_msgs > max_index { return }
+    if ctx.saturating_mul(10) < limit.saturating_mul(6) { return }
     let before = est_bytes(a.agent, a.agent.msgs.len()) // images as their estimate (msg_est), not their base64
-    let target = limit.wrapping_mul(4) / 10
+    let target = limit.saturating_mul(4) / 10
     let nb = bawl.buf.Buf.init(a.agent.msgs.cap)
     let new_offs: Vec<u64> = [] // kept only if it goes ahead
     let saved: u64 = 0
@@ -120,7 +119,7 @@ priv fn elide(mut a: bawl.app.App) needs { bawl.os.Os } {
         let end = if i + 1 < n_msgs { a.agent.offs[i + 1] } else { a.agent.msgs.len() }
         let m = a.agent.msgs.items()[start + 1..end]
         new_offs.push(nb.len())
-        let est = ctx.wrapping_sub(ctx.wrapping_mul(saved) / before)
+        let est = ctx.saturating_sub(scaled(ctx, saved, before))
         if i + 8 < n_msgs && est > target && m.len() > 400 && !is_checklist(a.agent, i, m) && bawl.bytes.starts_with(m, tool_prefix) {
             // the id is the JSON string right after the prefix (ids never contain quotes)
             let rest = m[tool_prefix.len()..]
@@ -153,19 +152,24 @@ priv fn elide(mut a: bawl.app.App) needs { bawl.os.Os } {
         }
         nb.add(a.agent.msgs.items()[start..end])
     }
-    let freed = ctx.wrapping_mul(saved) / before
-    if count == 0 || (freed.wrapping_mul(10) < limit && !over_reset(a.agent)) {
-        if ctx.wrapping_mul(10) > limit.wrapping_mul(9) { bawl.ui.note(mut a, "context nearly full ({d}k of {d}k); /clear to start fresh", [.U(ctx / 1000), .U(limit / 1000)]) }
+    let freed = scaled(ctx, saved, before)
+    if count == 0 || (freed.saturating_mul(10) < limit && !must_reset(a.agent, 0)) {
+        if ctx.saturating_mul(10) > limit.saturating_mul(9) { bawl.ui.note(mut a, "context nearly full ({d}k of {d}k); /clear to start fresh", [.U(ctx / 1000), .U(limit / 1000)]) }
         return
     }
+    let covered = size_of(a.agent.head.items()).plus(a.agent.tally.base).weight()
     a.agent.msgs = move nb
     for i in 0..n_msgs { a.agent.offs[i] = new_offs[i] }
     recount_images(mut a.agent)
     bawl.reads.clear(mut a)
     bawl.ui.note(mut a, "elided {d} old tool outputs (~{d}k tokens) to stay inside the context window", [.U(count), .U(freed / 1000)])
-    a.agent.ctx_tokens = a.agent.ctx_tokens.saturating_sub(freed)
+    let left = size_of(a.agent.head.items()).plus(a.agent.tally.base).weight()
+    a.agent.tally.tokens = scaled(a.agent.tally.tokens, left, covered)
+    a.agent.tally.guessed = a.agent.tally.tokens
+    forget_counts(mut a.agent)
+    let now = ctx_tokens(a.agent)
     if bawl.session.event(mut a, "context", bawl.sys.wall_ms()) {
-        a.session.rec.print(",\"action\":\"elide\",\"outputs\":{d},\"tokens\":{d}", [.U(count), .U(a.agent.ctx_tokens)])
+        a.session.rec.print(",\"action\":\"elide\",\"outputs\":{d},\"tokens\":{d}", [.U(count), .U(now)])
         bawl.session.event_end(mut a)
     }
 }
@@ -183,6 +187,7 @@ pub fn user(mut a: bawl.app.App, text: [u8]) needs { bawl.os.Os } {
 pub fn wake(mut a: bawl.app.App, note: [u8]) needs { bawl.os.Os } { begin(mut a, note, "awl") }
 
 priv fn begin(mut a: bawl.app.App, text: [u8], by: [u8]) needs { bawl.os.Os } {
+    a.agent.named.trial = a.agent.named.window > 0 && !a.agent.named.sure
     start_turn_use(mut a.agent, text)
     bawl.undo.new_turn(mut a)
     if a.agent.n_starts < starts_max {
@@ -233,9 +238,7 @@ pub fn restart_session_at(mut a: bawl.app.App, i: u64) needs { bawl.os.Os } {
         let was = a.agent.recs[j]
         let m = message(a.agent, j).to_vec()
         let r = bawl.session.record_json(mut a, m)
-        r.todo = was.todo
-        r.bawl = was.bawl
-        a.agent.recs[j] = r
+        a.agent.recs[j] = bawl.session.Rec { n: r.n, at: r.at, len: r.len, ..was }
     }
 }
 
@@ -258,13 +261,13 @@ pub fn rewind(mut a: bawl.app.App, i: u64) {
     let k: u64 = 0
     while k < a.agent.n_starts && a.agent.starts[k].msg < i { k += 1 }
     a.agent.n_starts = k
-    a.agent.ctx_tokens = est_bytes(a.agent, a.agent.head.len() + a.agent.msgs.len()) / 4 // an estimate until the next reply says
+    a.agent.tight_said = false
+    recall(mut a.agent)
 }
 
 /// A user message, with a `prompt` record before it saying when and from whom (`by`): "user" (a
 /// prompt), "steer" (typed while the agent worked: same /undo group as the turn it joins) or "awl"
 /// (a note bawl wrote itself: a cut-off reply, the step limit, a summary of earlier work).
-// `pending_note` is out of `a` while its text is written and recorded.
 priv fn add_user(mut a: bawl.app.App, text: [u8], by: [u8]) needs { bawl.os.Os } {
     let note = std.mem.replace(mut a.agent.pending_note, bawl.buf.Buf.init((64 << 10) + bawl.tools.out_cap))
     withhold(mut a, mut note) // notices of what ended, from more than one place
@@ -318,17 +321,13 @@ priv fn call_id(c: bawl.llm.Call, step: u64, i: u64) -> Vec<u8> {
 priv const REASONING_KEY: str = ",\"reasoning_content\":\""
 
 /// Cut `reasoning_content`, whose key starts at byte `k` of message `i`, out of the conversation.
-// And 3284-3293
 priv fn cut_reasoning(mut s: State, i: u64, k: u64) {
-    let cut: u64 = 0
     let m = message(s, i)
-    let j = k + REASONING_KEY.len() // the closing quote of the escaped string
-    while j < m.len() && m[j] != '"' {
-        if m[j] == '\\' { j += 1 }
-        j += 1
-    }
+    let j = reasoning_end(m, k)
     if j >= m.len() { return }
-    cut = j + 1 - k
+    let cut = j + 1 - k
+    let gone = Size { reasoning: words_in(m[k + REASONING_KEY.len()..j], true), ..size_of(m[k..j + 1]) }
+    shrunk_by(mut s, gone)
     let start = s.offs[i] + 1 + k
     let len = s.msgs.len()
     let all = s.msgs.items_mut()
@@ -411,7 +410,6 @@ priv fn drop_reasoning_before_last_switch(mut s: State, path: [u8]) needs { bawl
 }
 
 /// The reply in `a.agent.turn` as an assistant message (step: for the ids of calls that came without one).
-// `turn` is out of `a` meanwhile: the message's plain text is views of it.
 priv fn push_assistant(mut a: bawl.app.App, step: u64) needs { bawl.os.Os } {
     a.summary.steps += 1
     let turn = std.mem.replace(mut a.agent.turn, bawl.llm.Turn.init())
@@ -456,6 +454,7 @@ priv fn push_assistant(mut a: bawl.app.App, step: u64) needs { bawl.os.Os } {
     m.byte('}')
     push(mut a, m.items(), bawl.session.Msg { role: bawl.bytes.b("assistant"), text: turn.content.items(), calls: move calls })
     a.agent.turn = move turn
+    count_pushed(mut a.agent)
     drop_old_reasoning(mut a.agent)
 }
 
@@ -566,5 +565,7 @@ priv fn push_result(mut a: bawl.app.App, step: u64, i: u64, text: [u8], ev: Tool
     m.byte('}')
     let none: Vec<bawl.session.Call> = []
     push(mut a, m.items(), bawl.session.Msg { role: bawl.bytes.b("tool"), text, calls: move none, of: .Some(bawl.session.Call { name, args }) })
+    let at = a.agent.n_msgs - 1
+    if at < max_index { a.agent.recs[at].foot = ev.foot }
     a.agent.turn = move turn
 }

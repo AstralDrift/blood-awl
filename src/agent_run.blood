@@ -7,7 +7,6 @@ namespace bawl.agent
 @derive(Copy, Eq)
 priv enum Stop { ended(Outcome), report(Outcome) }
 
-/// The end of a result that was interrupted.
 priv const int_mark: str = "[interrupted by user]"
 
 /// One run: from a prompt until the model stops, is stopped or fails. Its `end` record says how.
@@ -22,7 +21,7 @@ pub fn run(mut a: bawl.app.App) -> Outcome needs { bawl.os.Os } {
     let cb: [u8; 32] = [0; 32]
     let cn = if a.agent.ctx_limit > 0 { bawl.buf.buf_print(mut cb, " of {d}k", [.U(a.agent.ctx_limit / 1000)]) ?? 0 } else { 0 }
     let un = usage_short(a.agent.token_use.since(used0), mut ub)
-    let ctx = a.agent.ctx_tokens
+    let ctx = ctx_tokens(a.agent)
     let ln = bawl.buf.buf_print(mut lb, "context {d}.{d}k{s} · {s}", [.U(ctx / 1000), .U(ctx % 1000 / 100), .S(cb[0..cn]), .S(ub[0..un])]) ?? 0
     let end: bawl.ui.End = match o {
         .cancelled => .stopped,
@@ -131,10 +130,9 @@ priv fn repeat_record(mut a: bawl.app.App) needs { bawl.os.Os } {
     bawl.session.event_end(mut a)
 }
 
-/// The step loop.
 priv fn steps(mut a: bawl.app.App, run_t0: u64) -> Stop needs { bawl.os.Os } {
     let step: u64 = 0
-    let forced: u8 = 0 // compactions after a "too long" rejection: again while each shrank the context, at most 3
+    let forced: u8 = 0 // refusals as too long, in a row: each made room
     let no_think = false // the last reply was cut off mid-thought: ask for the next one without thinking
     let open_items: u64 = 0
     let waited_out = false // waited for background work with none finishing
@@ -153,7 +151,7 @@ priv fn steps(mut a: bawl.app.App, run_t0: u64) -> Stop needs { bawl.os.Os } {
                 }
             }
         }
-        if step > 0 || a.agent.ctx_mode != .compact { let _ = compact(mut a, false) } // fresh: also at step 0 (a resumed session may already be over the window)
+        if step > 0 || a.agent.ctx_mode != .compact { let _ = make_room(mut a, false, true) } // fresh: also at step 0 (a resumed session may already be over the window)
         bawl.ui.live_start(mut a)
         a.ui.step_no = step + 1
         bawl.agents.progress(mut a, step + 1)
@@ -166,11 +164,14 @@ priv fn steps(mut a: bawl.app.App, run_t0: u64) -> Stop needs { bawl.os.Os } {
             bawl.ui.end_message(mut a)
             if e == .Budget { return .report(.budget) } // BAWL_BUDGET_TOKENS: no room for another step, only for the report
             if forced < 3 && !printed && too_long(a, e) {
-                let was = a.agent.msgs.len()
-                if compact(mut a, true) && a.agent.msgs.len() < was {
+                let detail = a.llm.detail.clone()
+                let status = a.llm.last_status
+                if make_room(mut a, true, true) {
                     forced += 1
                     continue
                 }
+                a.llm.detail = move detail // a summary's request has failed since
+                a.llm.last_status = status
             }
             if a.agent.retry_past_deadline { // BAWL_DEADLINE: no time for the next retry; the reserve is for the report
                 a.agent.retry_past_deadline = false
@@ -189,10 +190,8 @@ priv fn steps(mut a: bawl.app.App, run_t0: u64) -> Stop needs { bawl.os.Os } {
             bawl.ui.interrupted(mut a)
             return .ended(.cancelled)
         }
-        // The server's count when it sends usage; else bytes / 4 (older llama.cpp, some proxies send
-        // none, and 0 would turn elision and compaction off for the whole run).
-        let bytes = a.agent.head.len() + a.agent.msgs.len() + a.agent.turn.content.len() + a.agent.turn.reasoning.len()
-        a.agent.ctx_tokens = if a.agent.turn.prompt_tokens > 0 { a.agent.turn.prompt_tokens + a.agent.turn.completion_tokens } else { est_bytes(a.agent, bytes) / 4 }
+        count_reply(mut a)
+        forced = 0
         a.agent.tokens_in += a.agent.turn.prompt_tokens
         a.agent.tokens_out += a.agent.turn.completion_tokens
         // No text and no call (an engine hiccup, an answer left in the reasoning) is not the model ending its turn:
@@ -464,8 +463,9 @@ priv fn calls(mut a: bawl.app.App, step: u64, run_t0: u64, asst_at: u64, mut out
 /// The notes bawl adds to the result `res` of call `i`, then its message and records.
 priv fn end_call(mut a: bawl.app.App, step: u64, run_t0: u64, i: u64, name: [u8], args: [u8], mut res: bawl.buf.Buf, ev: ToolEv, th: Thens) needs { bawl.os.Os } {
     let n = a.agent.turn.n
+    let foot = res.len()
     repeats_note(mut a.agent, name, args, mut res)
-    if a.agent.run_budget != 0 { cut_result(a, mut res, n - i) }
+    if a.agent.run_budget != 0 { foot = std.num.min(foot, cut_result(a, mut res, n - i)) }
     if a.agent.turn.overflow && i + 1 == n { res.add(overflow_note) }
     if i + 1 == n && wrap_at(a.agent) == step + 1 {
         let left = a.agent.max_steps - step - 1
@@ -484,10 +484,12 @@ priv fn end_call(mut a: bawl.app.App, step: u64, run_t0: u64, i: u64, name: [u8]
     wrap_budget(mut a, mut res)
     // after the loop detector: the time differs every call
     if a.agent.ctx_mode != .compact && !bawl.bytes.eql(name, "todo") {
+        if i + 1 == n { say_tight(mut a.agent, mut res) }
         let from = if a.agent.end_at != 0 { a.agent.dl_from } else { run_t0 }
-        budget(a.agent, mut res, bawl.sys.now_ns().wrapping_sub(from))
+        let used = ctx_tokens(a.agent).saturating_add(text_tokens(a.agent, res.items()))
+        budget(a.agent, mut res, bawl.sys.now_ns().wrapping_sub(from), used)
     }
-    push_result(mut a, step, i, res.items(), ev)
+    push_result(mut a, step, i, res.items(), ToolEv { foot: (res.len() - foot).to_u32(), ..ev })
     th.write(mut a, res.items())
 }
 
@@ -607,6 +609,7 @@ pub fn Thens.unsay(mut s: State, mi: u64, ci: u64, args: [u8]) {
     if !bawl.bytes.starts_with(m[at..], was.items()) { return }
     let start = s.offs[mi] + 1 + at // offs[i] is the comma before message i
     let less = was.len() - now.len()
+    shrunk_by(mut s, size_of(was.items()).minus(size_of(now.items())))
     let len = s.msgs.len()
     let all = s.msgs.items_mut()
     bawl.bytes.copy(mut all[start..start + now.len()], now.items())
@@ -615,13 +618,11 @@ pub fn Thens.unsay(mut s: State, mi: u64, ci: u64, args: [u8]) {
     for q in mi + 1..s.n_msgs { s.offs[q] -= less }
 }
 
-/// One empty line between a result and the next step's header.
 pub fn Thens.sep(mut o: bawl.buf.Buf) {
     if o.len() > 0 && o.items()[o.len() - 1] != '\n' { o.byte('\n') }
     if o.len() > 0 { o.byte('\n') }
 }
 
-/// `ran`: a.summary.ran. `args`: the step's arguments, a span of a.agent.thens_args_buf.
 pub fn Thens.keep(mut th: Thens, ran: bawl.summary.Ran, ev: ToolEv, args: bawl.bytes.Span, at: [u64; 2]) {
     th.evs.push(ev)
     th.ran.push(ran)
@@ -662,9 +663,15 @@ priv fn final_report(mut a: bawl.app.App, why: Outcome) needs { bawl.os.Os } {
     t.add(final_note)
     if a.tools.files_changed.count() > 0 { a.tools.files_changed.list(mut t) } else { t.add("none\n") }
     t.add(final_note_end)
+    let drop = a.agent.ctx_mode != .compact || why == .max_steps
+    let _ = make_room(mut a, false, drop)
+    if a.agent.cancel_pending {
+        a.agent.cancel_pending = false
+        bawl.ui.note(mut a, "interrupted", [])
+        return
+    }
     add_user(mut a, t.items(), "awl")
     bawl.ui.live_start(mut a)
-    a.agent.req_purpose = b"report".to_vec()
     let was_idle = a.http.idle_ms
     if timed && a.agent.end_at != 0 { // the report's wait for data ends at the deadline, not BAWL_TIMEOUT later
         let left_ms = a.agent.end_at.saturating_sub(bawl.sys.now_ns()) / bawl.sys.ns_per_ms
@@ -676,11 +683,23 @@ priv fn final_report(mut a: bawl.app.App, why: Outcome) needs { bawl.os.Os } {
         let _ = strip_images(mut a.agent, .all, "[image left out: the run's token budget is nearly used up]", 0)
     }
     let tail: str = if why != .max_steps { "],\"tool_choice\":\"none\",\"chat_template_kwargs\":{\"enable_thinking\":false}}" } else { "],\"tool_choice\":\"none\"}" }
-    let r = try stream_retrying(mut a, true, tail)
-    bawl.ui.end_message(mut a)
-    if r is .Err(x) {
-        if x.e == .Budget { bawl.ui.err(mut a, "no final report: the token budget (BAWL_BUDGET_TOKENS) has no room for its request", []) }
+    let forced: u64 = 0
+    let failed: Option<bawl.err.E> = .None
+    loop {
+        a.agent.req_purpose = b"report".to_vec()
+        let r = try stream_retrying(mut a, true, tail)
+        bawl.ui.end_message(mut a)
+        failed = if r is .Err(x) { .Some(x.e) } else { .None }
+        let e = failed ?? break
+        if forced == 3 || !too_long(a, e) || !make_room(mut a, true, drop) { break }
+        forced += 1
+    }
+    if failed is .Some(e) {
+        if a.agent.cancel_pending { bawl.ui.note(mut a, "interrupted", []) }
+        a.agent.cancel_pending = false
+        if e == .Budget { bawl.ui.err(mut a, "no final report: the token budget (BAWL_BUDGET_TOKENS) has no room for its request", []) }
     } else {
+        count_reply(mut a)
         a.agent.turn.n = 0 // calls in this reply are not run: dropped so the history stays valid for a later continue
         push_assistant(mut a, a.agent.max_steps)
     }

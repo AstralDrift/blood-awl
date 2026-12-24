@@ -49,7 +49,7 @@ if touched "$code" || touched '^tests/(check|peak)\.sh'; then
   run check ./dev check
   grep -E '^    (size|idle RSS)|startup|peak RSS' "$out/check.log" | sed 's/^ *\(ok  \)\{0,1\}/     /'
 fi
-if touched "$code" || touched '^tests/((e2e|embed|lib)\.sh|(tui|tui_part|fake_sse|budget|ctx_check|ctx_script)\.py)'; then
+if touched "$code" || touched '^tests/((e2e|embed|lib)\.sh|(tui|tui_part|context|fake_sse|budget|ctx_check|ctx_script)\.py)'; then
   run e2e ./dev e2e
 fi
 if touched '^tests/(push_check|push_check_test|attribution)\.sh'; then

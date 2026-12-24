@@ -1,0 +1,192 @@
+/// bawl.agent: room for the next request before it is sent: old outputs elided, a fresh context, results cut in the
+/// middle with a pointer to the rest. Tests: src/agent_room_tests.blood, tests/context.py.
+namespace bawl.agent
+
+priv const tight_note: str = "\n[bawl: the context is nearly full. At {s} of {s} bawl starts a fresh one: it has the task, the checklist, the names of the changed files and the newest messages, and the rest only in the session log. Note now what you would need there: progress in the checklist, findings in your next reply.]"
+priv const image_no_room: str = "[image left out: the server refused the request as too long; read fewer images at a time]"
+priv const least_result: u64 = 240
+
+/// The next request, with `more` tokens on top, passes the reset point or leaves no room for a reply.
+priv fn must_reset(s: State, more: u64) -> bool {
+    let w = window(s)
+    w > 0 && (s.tally.tokens.saturating_mul(100) >= w.saturating_mul(s.reset_at) || ctx_tokens(s).saturating_add(more).saturating_add(std.num.max(w / 20, margin(w) + least_reply(s, w))) > w)
+}
+
+priv fn reset_point(s: State) -> u64 { if window(s) > 0 { window(s).saturating_mul(s.reset_at) / 100 } else { std.u64.MAX } }
+
+/// Once per context, on a step's last result: the reset is near.
+priv fn say_tight(mut s: State, mut o: bawl.buf.Buf) {
+    let w = window(s)
+    let more = text_tokens(s, o.items())
+    if s.tight_said || w == 0 || ctx_tokens(s).saturating_add(more).saturating_mul(100) < w.saturating_mul(s.reset_at - 10) || must_reset(s, more) { return }
+    s.tight_said = true
+    let ab: [u8; 24] = [0; 24]
+    let lb: [u8; 24] = [0; 24]
+    let an = tokens(reset_point(s), mut ab)
+    let ln = tokens(w, mut lb)
+    o.print(tight_note, [.S(ab[0..an]), .S(lb[0..ln])])
+}
+
+/// Make the next request fit. `force`: the server refused the last one as too long. `drop`: a fresh context may be
+/// started. Whether a refused request is worth sending again.
+priv fn make_room(mut a: bawl.app.App, force: bool, drop: bool) -> bool needs { bawl.os.Os } {
+    let was = a.agent.msgs.len()
+    let most = reset_point(a.agent)
+    if force {
+        learn_window(mut a)
+        let refused = std.num.max(ctx_tokens(a.agent), window(a.agent))
+        a.agent.seen_rate = .Some(Rate { tokens: refused, weight: all_of(a.agent).weight() })
+        estimate(mut a.agent)
+        most = std.num.min(reset_point(a.agent), refused / 4)
+    } else {
+        if !must_reset(a.agent, 0) { return false }
+        elide(mut a)
+        if !must_reset(a.agent, 0) { return false }
+    }
+    if !drop || !compact(mut a, most) { refit(mut a, most) }
+    if a.agent.msgs.len() < was { return true }
+    if !force { return false }
+    if strip_images(mut a.agent, .all, image_no_room, 0) == 0 { return window(a.agent) > 0 && a.agent.cap_now > least_reply(a.agent, window(a.agent)) }
+    estimate(mut a.agent)
+    true
+}
+
+/// The last assistant message; 0: none.
+priv fn last_step(s: State) -> u64 {
+    let i = std.num.min(s.n_msgs, max_index)
+    while i > 0 {
+        i -= 1
+        if bawl.bytes.starts_with(message(s, i), "{\"role\":\"assistant\"") { return i }
+    }
+    0
+}
+
+/// Message `m`, whose record is `r`, may lose its middle: a tool's result or a note of bawl's.
+priv fn cuttable(r: bawl.session.Rec, m: [u8]) -> bool {
+    (bawl.bytes.starts_with(m, tool_prefix) && !r.todo) || (r.bawl && bawl.image.url_bytes(m).n == 0)
+}
+
+/// Cut the messages after the last assistant message so that the conversation fits in `most` tokens: in order, each whole
+/// when there is room. The context figure each ends with is written anew.
+priv fn refit(mut a: bawl.app.App, most: u64) needs { bawl.os.Os } {
+    let from = last_step(a.agent) + 1
+    if from == 1 || a.agent.n_msgs > max_index || a.agent.n_msgs == from { return }
+    let old: Vec<Vec<u8>> = []
+    let recs: Vec<bawl.session.Rec> = []
+    for i in from..a.agent.n_msgs {
+        old.push(message(a.agent, i).to_vec())
+        recs.push(a.agent.recs[i])
+    }
+    let end = a.agent.offs[from]
+    a.agent.msgs.truncate(end)
+    a.agent.n_msgs = from
+    recount_images(mut a.agent)
+    if a.agent.tally.upto == from { a.agent.tally.base = a.agent.history } else { estimate(mut a.agent) }
+    let used = a.agent.tally.tokens
+    for i in 0..old.len() {
+        let need = new_tokens(a.agent, size_of(old[i]))
+        used = used.saturating_add(if cuttable(recs[i], old[i]) { std.num.min(need, least_result) } else { need })
+    }
+    let room = std.num.max(most.saturating_sub(used), std.num.min(1024, a.agent.ctx_limit.saturating_sub(used.saturating_add(1280))))
+    let cuts: u64 = 0
+    for i in 0..old.len() {
+        let r = recs[i]
+        let need = new_tokens(a.agent, size_of(old[i]))
+        let least = std.num.min(need, least_result)
+        let may = cuttable(r, old[i])
+        let p: Option<bawl.session.Json> = .None
+        if may && (r.foot > 0 || need > least.saturating_add(room)) {
+            let q = try bawl.session.Json.parse(old[i])
+            if q is .Ok(j) { p = .Some(j.clone()) }
+        }
+        let t = p ?? {
+            if may { room = room.saturating_sub(need - least) }
+            add(mut a, old[i], r)
+            continue
+        }
+        let foot = t.content.len().saturating_sub(r.foot.to_u64())
+        let b = bawl.buf.Buf.init(t.content.len() + 2048)
+        if need > least.saturating_add(room) {
+            let max = (least + room).saturating_sub(text_tokens(a.agent, t.content[foot..]) + 40 * new_rate(a.agent) / 1000)
+            r.cut = cut_middle(a, mut b, t.content[0..foot], max, r)
+            cuts += 1
+        } else { b.add(t.content[0..foot]) }
+        refigure(a.agent, mut b, t.content[foot..])
+        let m = bawl.buf.Buf.init(b.len() * 6 + t.tool_call_id.len() * 6 + 128)
+        if t.has_tool_call_id {
+            m.add(tool_prefix)
+            bawl.buf.str_(mut m, t.tool_call_id)
+        } else { m.add("{\"role\":\"user\"") }
+        m.add(",\"content\":")
+        bawl.buf.str_(mut m, b.items())
+        m.byte('}')
+        room = room.saturating_sub(new_tokens(a.agent, size_of(m.items())).saturating_sub(least))
+        add(mut a, m.items(), r)
+    }
+    if cuts > 0 { bawl.ui.note(mut a, "{d} result(s) did not fit in the context whole; the model was told where the rest is", [.U(cuts)]) }
+}
+
+/// `foot`, bawl's own lines at the end of a result, after the result `b`: its "context N of" as it is now.
+priv fn refigure(s: State, mut b: bawl.buf.Buf, foot: [u8]) {
+    let key: [u8] = ", context "
+    let time: Option<u64> = if bawl.bytes.last_index_of(foot, "\n[time ") is .Some(k) { .Some(k) } else if bawl.bytes.starts_with(foot, "[time ") { .Some(0) } else { .None }
+    let at: Option<u64> = if time is .Some(k) { bawl.bytes.index_of_pos(foot, k, key) } else { .None }
+    if at is .Some(k) {
+        let from = k + key.len()
+        if bawl.bytes.index_of_pos(foot, from, " of ") is .Some(end) {
+            b.add(foot[0..from])
+            let nb: [u8; 24] = [0; 24]
+            let n = tokens(ctx_tokens(s).saturating_add(text_tokens(s, b.items())) + 40, mut nb)
+            b.add(nb[0..n])
+            b.add(foot[end..])
+            return
+        }
+    }
+    b.add(foot)
+}
+
+/// `t` without its middle, in about `max` tokens: three quarters of them from its start, the rest from its end, whole lines
+/// when that loses under half of a part, and between them what is left out and where it is. `r`: its record. The part cut
+/// out before goes with the new one.
+priv fn cut_middle(a: bawl.app.App, mut o: bawl.buf.Buf, t: [u8], max: u64, r: bawl.session.Rec) -> bawl.session.Cut {
+    let room = (max * 1000 / new_rate(a.agent)).saturating_sub(120)
+    let x: u64 = 0
+    let n: u64 = 0
+    let w = Words {}
+    while x < t.len() {
+        n += w.next(t[x], false)
+        if n > room / 4 * 3 { break }
+        x += 1
+    }
+    let nl_x = if bawl.bytes.last_index_of_scalar(t[0..x], '\n') is .Some(nl) { nl + 1 } else { 0 }
+    while x > 0 && x < t.len() && t[x] & 0xC0 == 0x80 { x -= 1 }
+    if nl_x * 2 > x { x = nl_x }
+    let y = t.len()
+    n = 0
+    w = Words {}
+    while y > x {
+        n += w.next(t[y - 1], false)
+        if n > room / 4 { break }
+        y -= 1
+    }
+    let nl_y = if bawl.bytes.index_of_scalar_pos(t, y, '\n') is .Some(nl) { nl + 1 } else { t.len() }
+    while y < t.len() && t[y] & 0xC0 == 0x80 { y += 1 }
+    if (nl_y - y) * 2 < t.len() - y { y = nl_y }
+    if r.cut.gone > 0 {
+        x = std.num.min(x, r.cut.at)
+        y = std.num.max(y, r.cut.at + r.cut.note)
+    }
+    let gone = y - x - r.cut.note + r.cut.gone
+    o.add(t[0..x])
+    if x > 0 && t[x - 1] != '\n' { o.byte('\n') }
+    o.print("[bawl: {d} bytes of this result are left out here: the context has no room for them.", [.U(gone)])
+    if r.at > 0 && a.session.view_path.len() > 0 {
+        let at = r.at.to_u64()
+        let end = at + r.len.to_u64()
+        let line = at + bawl.bytes.count(t[0..x], "\n")
+        o.print(" The whole result is in {s} lines {d}-{d}: read on there (offset={d}, limit={d}).]\n", [.S(a.session.view_path), .U(at), .U(end - 1), .U(line), .U(end - line)])
+    } else { o.add(" Run it again for a smaller part.]\n") }
+    let cut = bawl.session.Cut { at: x, note: o.len() - x, gone }
+    o.add(t[y..])
+    cut
+}
