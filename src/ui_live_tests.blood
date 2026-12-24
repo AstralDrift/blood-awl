@@ -34,6 +34,48 @@ test "clipCells: a status row cut to the width, escapes kept whole, wide charact
     assert bawl.bytes.eql(row[0..clip_cells(row, 8)], "\x1b[2m⋯ 3s · ")
 }
 
+test "live_top: in tmux a step over a row's second half is one that tmux takes only when it wrapped that row" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.rewraps = .Some(true)
+        a.ui.live_size = [24, 100]
+        a.ui.live_col = 70
+        a.ui.live_over.add(bawl.bytes.concat([bawl.golden.rep("x", 99), "\nshort\n"]))
+        let cases: [(str, u64, u64, str); 3] = [
+            ("TERM=tmux-256color", 5, 60, "\r\x08\r\x1b[A\x1b[A\x08\r"),
+            ("TERM=tmux-256color", 2, 100, "\x1b[2A\r"),
+            ("TERM=xterm-256color", 5, 60, "\x1b[5A\r"),
+        ]
+        for c in cases {
+            a.sys.envp = [std.bytes.of_str(c.0)]
+            let b = bawl.buf.Buf.init(256)
+            live_top(mut a, mut b, c.1, c.2)
+            assert bawl.bytes.eql(b.items(), c.3)
+        }
+    }
+}
+
+test "a frame at the size of the last one makes the rows under the cursor again before it goes up, and scrolls no more" {
+    provide { bawl.os.Os } {
+        for tmux in [false, true] {
+            let a = bawl.app.App.new()
+            a.sys.envp = [if tmux { b"TERM=tmux-256color".to_vec() } else { b"TERM=xterm-kitty".to_vec() }]
+            a.ui.color = true
+            a.ui.busy = true
+            let zone = "one\ntwo\nthree\nfour"
+            let o = bawl.buf.Buf.init(4096)
+            compose(mut a, mut o, zone, "", "", 0, [1, 2], 24, 79)
+            assert a.ui.live_cur == 1 && bawl.bytes.count(o.items(), "\r\n") == 3
+            o.truncate(0)
+            compose(mut a, mut o, "one\nTWO\nthree\nfour", zone, "", 0, [1, 2], 24, 79)
+            assert bawl.bytes.starts_with(o.items(), if tmux { "\x1b[1A\r\x1b[0m" } else { "\n\n\x1b[2A\x1b[1A\r\x1b[0m" })
+            assert bawl.bytes.count(o.items(), "\r\n") == (if tmux { 3 } else { 0 }) && bawl.bytes.count(o.items(), "\r\x1b[B") == (if tmux { 0 } else { 3 })
+            redraw_all(mut a)
+            assert a.ui.zone_size == [0, 0]
+        }
+    }
+}
+
 test "a window of one row: the frame shows one row and moves the cursor by none" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()

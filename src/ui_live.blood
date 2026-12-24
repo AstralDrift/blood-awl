@@ -102,14 +102,53 @@ priv fn rows_of(rewraps: bool, l: [u8], cols: u64) -> u64 {
     n
 }
 
+priv fn up_by(mut b: bawl.buf.Buf, up: u64) {
+    if up > 0 { b.print("\x1b[{d}A", [.U(up)]) }
+    b.byte('\r')
+}
+
+priv fn clear_down(mut b: bawl.buf.Buf, up: u64) { b.add(if up > 0 { "\x1b[K\r\n\x1b[J\x1b[A" } else { "\x1b[J" }) }
+
 pub fn clear_up(mut b: bawl.buf.Buf, up: u64) {
-    if up > 0 { b.print("\x1b[{d}A\r\x1b[K\r\n\x1b[J\x1b[A", [.U(up)]) } else { b.add("\r\x1b[J") }
+    up_by(mut b, up)
+    clear_down(mut b, up)
+}
+
+priv fn env_is(a: bawl.app.App, name: [u8], start: [u8]) -> bool {
+    bawl.bytes.starts_with(bawl.sys.getenv_in(a.sys.envp, name) ?? bawl.bytes.b(""), start)
+}
+
+priv fn in_tmux(a: bawl.app.App) -> bool { env_is(a, "TERM_PROGRAM", "tmux") || env_is(a, "TERM", "tmux") }
+
+/// Up to the live region's first row. tmux may read this before it changes its width or after it. A step back at a
+/// row's first column (BS, CR) goes to the row before only where tmux wrapped one row into two.
+priv fn live_top(mut a: bawl.app.App, mut b: bawl.buf.Buf, up: u64, cols: u64) {
+    if up == 0 || a.ui.live_size[1] == cols || !in_tmux(a) {
+        up_by(mut b, up)
+        return
+    }
+    let rw = terminal_rewraps(mut a)
+    let rows: Vec<u64> = []
+    let it = bawl.bytes.split_scalar('\n')
+    let over = a.ui.live_over.items()
+    while it.next(over) is .Some(r) { rows.push(rows_of(rw, over[r.a..r.b], cols)) }
+    b.byte('\r')
+    for _ in 0..a.ui.live_col / std.num.max(cols, 1) { b.add("\x08\r") }
+    for i in 1..rows.len() { // the last is what follows the last line's end
+        b.add("\x1b[A")
+        for _ in 1..rows[rows.len() - 1 - i] { b.add("\x08\r") }
+    }
 }
 
 pub fn take_down_in(mut a: bawl.app.App, mut b: bawl.buf.Buf) needs { bawl.os.Os } {
     if !a.ui.live { return }
-    clear_up(mut b, live_up(mut a, bawl.sys.term_cols().to_u64()))
+    let mine = bawl.sys.hold_size()
+    let cols = bawl.sys.term_cols().to_u64()
+    let up = live_up(mut a, cols)
+    live_top(mut a, mut b, up, cols)
+    clear_down(mut b, up)
     a.ui.live = false
+    bawl.sys.let_size(mine)
 }
 
 pub fn take_down(mut a: bawl.app.App) needs { bawl.os.Os } {
@@ -155,6 +194,14 @@ priv fn later(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.sys.settle_at = std.num.max(a.ui.last_frame + frame_ms * bawl.sys.ns_per_ms, bawl.sys.now_ns() + 1)
 }
 
+/// The window changed size: nothing of the last frame is taken to be on the screen.
+pub fn redraw_all(mut a: bawl.app.App) needs { bawl.os.Os } {
+    if !a.ui.live || !zoned(a) { return }
+    a.ui.zone_size = [0, 0]
+    a.ui.zone_was.truncate(0)
+    later(mut a)
+}
+
 pub fn ask_cursor(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.ui.window = window_size()
     a.ui.cursor_at = .Some(bawl.sys.now_ns())
@@ -167,6 +214,8 @@ pub fn cursor_due(a: bawl.app.App) -> bool needs { bawl.os.Os } {
 }
 
 pub fn frame(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let mine = bawl.sys.hold_size()
+    defer bawl.sys.let_size(mine)
     let now = bawl.sys.now_ns()
     let size = window_size()
     if a.ui.window[1] > 0 && size != a.ui.window {
@@ -198,6 +247,8 @@ pub fn frame(mut a: bawl.app.App) needs { bawl.os.Os } {
 // (zone, zone_was, frame_buf, pending, said, live_over are all `a.ui` buffers:
 // take out / copy what is read across `region_`, `settle_said`, `scene_end`)
 priv fn frame_now(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let mine = bawl.sys.hold_size()
+    defer bawl.sys.let_size(mine)
     stash(mut a, bawl.sys.stdout)
     if a.sys.settle == .UiFrame { a.sys.settle_at = 0 }
     a.ui.draft_changed = false
@@ -257,16 +308,27 @@ priv fn zone_text(mut zone: bawl.buf.Buf, x: [u8]) {
     zone.add(if x[x.len() - 1] == '\n' { "\x1b[0m" } else { "\x1b[0m\n" })
 }
 
+/// Reads a frame in parts, so a change of size falls into it.
+priv fn cuts_frames(a: bawl.app.App) -> bool {
+    in_tmux(a) || bawl.sys.getenv_in(a.sys.envp, "XTERM_VERSION").is_some() || env_is(a, "TERM", "screen")
+}
+
 /// The frame's bytes into `o`, the live region's facts into `a.ui`. Apart from frame_now, because
 /// `zone`, `was_` and `p` are views of its locals.
 priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8], p: [u8], done: u64, cur: [u64; 2], h: u64, w: u64) needs { bawl.os.Os } {
     let up = if a.ui.live { live_up(mut a, w + 1) } else { 0 }
+    let skip = if a.ui.busy { (bawl.bytes.count(zone, "\n") + 1).saturating_sub(std.num.max(h.saturating_sub(1), 1)) } else { 0 }
+    let same = a.ui.busy && done == 0 && up > 0 && skip == 0 && a.ui.zone_size == [h, w]
+    let whole = same && !cuts_frames(a)
+    let below = if whole { bawl.bytes.count(was_, "\n").saturating_sub(a.ui.live_cur) } else { 0 }
+    if below > 0 { // a window made shorter just now lost these rows: the line feeds make them again, scrolling
+        for _ in 0..below { o.byte('\n') }
+        o.print("\x1b[{d}A", [.U(below)])
+    }
+    live_top(mut a, mut o, up, w + 1)
     if done > 0 || !a.ui.busy {
-        if a.ui.live { clear_up(mut o, up) } else { o.byte('\r') }
+        if a.ui.live { clear_down(mut o, up) }
         o.add(p[0..done])
-    } else {
-        if up > 0 { o.print("\x1b[{d}A", [.U(up)]) }
-        o.byte('\r')
     }
     if a.ui.live && done == 0 { keep_scrolled_off(mut a, h, w + 1) } else {
         a.ui.scrolled_off = 0
@@ -276,8 +338,6 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
     if a.ui.busy {
         o.add("\x1b[0m\x1b[?7l")
         let rows: u64 = 0
-        let skip = (bawl.bytes.count(zone, "\n") + 1).saturating_sub(std.num.max(h.saturating_sub(1), 1))
-        let same = done == 0 && up > 0 && skip == 0 && a.ui.zone_size == [h, w]
         let was = bawl.bytes.split_scalar('\n')
         a.ui.zone_size = if skip == 0 { [h, w] } else { [0, 0] }
         let closed = true
@@ -289,10 +349,10 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
                 continue
             }
             let r = zone[at.a..at.b]
-            o.add(if rows > 0 { "\r\n" } else { "" })
+            let old: Option<bawl.bytes.Span> = if same { was.next(was_) } else { .None }
+            if rows > 0 { o.add(if whole && old.is_some() { "\r\x1b[B" } else { "\r\n" }) }
             let ends = bawl.bytes.ends_with(r, "0m")
             let own = ends || bawl.bytes.index_of_scalar(r, 0x1b).is_none()
-            let old: Option<bawl.bytes.Span> = if same { was.next(was_) } else { .None }
             let kept_ = if old is .Some(x) { bawl.bytes.eql(r, was_[x.a..x.b]) } else { false }
             if !closed || !own || !kept_ || it.peek(zone).is_none() {
                 o.add("\x1b[K")
@@ -329,7 +389,6 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
     o.add("\x1b[?2026l")
 }
 
-// `b` is the caller's buffer, never one of `a.ui`: frame_now takes `zone` out
 /// Compose the live region into `b`; returns (row of the prompt line, cursor column).
 pub fn region_(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64, open: bool, rows: u64) -> [u64; 2] needs { bawl.os.Os } {
     let h = bawl.sys.term_rows().to_u64().saturating_sub(1)
@@ -365,7 +424,6 @@ pub fn region_(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64, open: bool, row
     [first + (if prompted { 1 } else { 0 }), col]
 }
 
-// bawl.tools `a.tools.running`, bawl.dash.kid_rows, bawl.ledger.row
 priv fn stage(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) needs { bawl.os.Os } {
     if a.ui.have_question {
         ask_block(a, mut b, a.ui.question, w)
@@ -465,7 +523,6 @@ priv fn state_line(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) needs { baw
     ruled(a, mut b, m, word, role, true, if s.len() > 0 { s[4..] } else { s }, tb[0..time]) // 4: the " · " it starts with
 }
 
-// Reads colours only; `about` and `clock` must not be views of `b`
 priv fn ruled(a: bawl.app.App, mut b: bawl.buf.Buf, m: u64, word: [u8], role: bawl.look.Role, chip: bool, about: [u8], clock: [u8]) {
     let time: [u8] = if m < 24 { bawl.bytes.b("") } else { clock }
     let most = m.saturating_sub(if m < 24 { 1 } else { 10 })
@@ -569,7 +626,6 @@ priv fn plan_counts(a: bawl.app.App) -> [u64; 2] {
     c
 }
 
-// Fills `b`, returns the length; bawl.tools.shell_jobs reaps: `mut a`, the OS
 /// `start`, then what runs in the background, shell jobs counted here; nothing when nothing does.
 pub fn run_label(mut a: bawl.app.App, mut b: [u8], start: [u8], n_subs: u64, n_agents: u64) -> u64 needs { bawl.os.Os } {
     let n: u64 = 0

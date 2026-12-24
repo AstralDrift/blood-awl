@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -155,6 +156,22 @@ int bawl_open_tree(int dirfd, const char *path, unsigned flags) {
 }
 int bawl_move_mount(int from_fd, const char *from, int to_fd, const char *to, unsigned flags) {
     return (int)syscall(SYS_move_mount, from_fd, from, to_fd, to, flags);
+}
+
+/* ---- the window's size --------------------------------------------------------------------- */
+
+/* One size for a whole frame: read again halfway, it moved the cursor too far up over printed lines. */
+static struct winsize bawl_held;
+static int bawl_holds;
+int bawl_winsize(int fd, struct winsize *ws) {
+    if (bawl_holds) *ws = bawl_held;
+    return bawl_holds ? 0 : ioctl(fd, TIOCGWINSZ, ws);
+}
+int bawl_hold_winsize(int fd, int on) {
+    if (on == bawl_holds) return 0;
+    if (on && ioctl(fd, TIOCGWINSZ, &bawl_held) < 0) return 0;
+    bawl_holds = on;
+    return 1;
 }
 
 /* ---- processes ---------------------------------------------------------------------------- */

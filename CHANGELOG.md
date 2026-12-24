@@ -11,6 +11,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
   the message that names it. What `/quit` leaves unsent is named and kept in the history. `/bg` takes a task of any length, and a
   paste too large for the draft says so. `/rewind` gives the prompt back, as Esc Esc does.
+- A window that changes size just as bawl draws loses no printed line and leaves no old state line, in tmux too.
 - A question in a window one to three columns wide no longer ends or hangs bawl, and a window of one row gets no wild cursor move.
 - The prompt, the draft, a picker's query and the status line show control characters and broken bytes as `?`; what is sent does not
   change. A branch or model name cannot drive the terminal, and wide ones are counted right.
