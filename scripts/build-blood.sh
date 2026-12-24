@@ -89,6 +89,9 @@ case "$target" in
 esac
 # shellcheck disable=SC2086
 BLOOD_CPU=${BLOOD_CPU:-generic} blood $db build --target "$target" -o "$out"
+# No unwind tables (tests/check.sh): Blood's ld_flags cannot leave them out.
+cc -O1 -o blood-out/.no-unwind scripts/no-unwind.c
+blood-out/.no-unwind "$out"
 # Size and startup memory, so that a regression shows as modules land (tests/check.sh gates the
 # peak RSS of a 50-turn session at 8192 KB; the Zig binary's --version peaks at about 680 KB).
 if [ "$target" = x86_64-unknown-linux-musl ] && [ "$(uname -m)" = x86_64 ]; then

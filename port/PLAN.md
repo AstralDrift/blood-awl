@@ -126,9 +126,12 @@ machine set up as `docs/development.md` describes should pass everything.
 
 ## Known gaps, each with an issue
 
-- `tests/check.sh` wants a binary with no `GNU_EH_FRAME` header and `awl: panic: mmap` under
-  `ulimit -v`; the Blood build has one such header and reports out-of-memory differently.
-- Peak memory: one HTTPS request cost 13.6 MB in a probe, over the 8 MB budget of `tests/peak.sh`.
+- `tests/check.sh`: the build takes the unwind tables out (`scripts/no-unwind.c`), and awl prints
+  `awl: panic: mmap` with exit 134 under the limit the check computes. The check still fails: it starts
+  awl through bash with that limit set, and the Blood binary needs so little address space that bash
+  itself cannot start in it. The launcher has to change, not awl.
+- Peak memory: a session of 50 turns is well under the 8 MB budget of `tests/peak.sh`; one HTTPS
+  request cost 13.6 MB in an early probe and has not been measured since.
 - aarch64: the static cross-build needs an arm64 musl sysroot (`BLOOD_MUSL_SYSROOT`); not built yet.
 - `tests/lint.sh`, `tests/claims.txt`, CI and `scripts/release.sh` are written for Zig sources.
 - A trap skips `defer`. The terminal is restored through `std.os.ExitCleanup`, but the full-screen
