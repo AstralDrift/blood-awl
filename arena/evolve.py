@@ -46,7 +46,7 @@ would mix). --env AWL_X=V (repeatable) runs every arm with that setting, to tune
 AWL_THINKING=off; init records it the same way. AWL_* settings in your own shell reach every arm too, unrecorded.
 
 profile: an evolved prompt is tuned on one model. When the best prompt is the starting prompt with lines added at
-the end, those lines can ship as that model's profile (AWL_PROFILE=FILE, or an entry in src/prompts.zig after its
+the end, those lines can ship as that model's profile (AWL_PROFILE=FILE, or an entry in src/prompts.blood after its
 own A/B) instead of changing the prompt every model gets. An edit inside the starting prompt cannot be a suffix.
 """
 import difflib
@@ -110,9 +110,8 @@ def env_pairs(pairs):
 
 
 def base_prompt():
-    src = open(os.path.join(REPO, "src", "agent.zig")).read()
-    body = src.split("const base_prompt =", 1)[1].split("\n;", 1)[0]
-    return "\n".join(l.strip()[2:] for l in body.splitlines() if l.strip().startswith("\\\\"))
+    src = open(os.path.join(REPO, "src", "agent.blood")).read()
+    return json.loads(re.search(r'^priv const base_prompt: str = (".*")$', src, re.M).group(1))
 
 
 def state(name):
@@ -349,7 +348,7 @@ Answer with exactly:
 
 
 def awl_bin():
-    return os.environ.get("AWL_BIN") or os.path.join(REPO, "zig-out", "bin", "awl")
+    return os.environ.get("AWL_BIN") or os.path.join(REPO, "blood-out", "awl")
 
 
 def reply_text(stdout):
@@ -367,7 +366,7 @@ def ask_plan(ctx, upstream, model, task, timeout):
     """Run awl in Plan mode in the context folder; return (final reply, error)."""
     binary = awl_bin()
     if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
-        return "", f"no awl binary at {binary}: zig build, or set AWL_BIN"
+        return "", f"no awl binary at {binary}: ./dev build, or set AWL_BIN"
     env = dict(os.environ)
     env.pop("AWL_SYSTEM", None)  # the proposer is not the coding prompt under test
     env.update(AWL_MODE="plan", AWL_URL=upstream, AWL_MODEL=model)

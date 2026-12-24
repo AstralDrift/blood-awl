@@ -3,10 +3,12 @@
 awl runs the model's commands in a sandbox made with bubblewrap. Ubuntu lets only programs that have an
 AppArmor profile for it make such a sandbox.
 
-| | Set-up | Tested |
-|---|---|---|
-| Ubuntu 26.04 | `sudo apt install bubblewrap`; the profile comes loaded | the sandbox suite, nightly in CI |
-| Ubuntu 24.04 | the steps below, once | the sandbox suite, on every change |
+**awl is made for Omarchy, and nothing tests it on Ubuntu now.** These steps worked with awl 0.6.
+
+| | Set-up |
+|---|---|
+| Ubuntu 26.04 | `sudo apt install bubblewrap`; the profile comes loaded |
+| Ubuntu 24.04 | the steps below, once |
 
 awl itself never needs sudo. Leave `kernel.apparmor_restrict_unprivileged_userns` at 1: turning it off
 takes the protection from every program on the machine, and awl does not need that.

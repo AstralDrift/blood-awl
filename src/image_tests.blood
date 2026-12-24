@@ -1,5 +1,5 @@
-/// Tests of awl.image: every test of src/image.zig, then what those do not reach. The bytes of the
-/// "zig 0.16: ..." test come from scripts/zigref-image.zig.
+/// Tests of awl.image. Expected bytes are pinned ("golden") outputs: a change to one must be
+/// explained by an intended change of behaviour.
 namespace awl.image
 
 test "mimeOf: the four types by their first bytes" {
@@ -43,7 +43,7 @@ test "attach, takeSeen: read's images as one user message, named, then forgotten
     assert (match r { .Ok(_) => false, .Err(x) => x.e == .NotImage })
     let out = awl.buf.Buf.init(4096)
     take_seen(mut a, mut out)
-    assert out.items().eq(awl.zig.concat([
+    assert out.items().eq(awl.bytes.concat([
         "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Images from read: a.png, b \\\"x\\\".gif]\"}",
         ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgpB\"}}",
         ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/gif;base64,R0lGODlh\"}}]}",
@@ -64,7 +64,7 @@ test "strip: each image part becomes a text part; other messages unchanged" {
 
 test "merge: a user message after read's images joins them, its text first" {
     let out = awl.buf.Buf.init(4096)
-    let seen_msg = awl.zig.concat([seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
+    let seen_msg = awl.bytes.concat([seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
     assert merge(seen_msg, "{\"role\":\"user\",\"content\":\"and \\\"this\\\"?\"}", mut out)
     assert out.items().eq(b"{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"and \\\"this\\\"?\"},{\"type\":\"text\",\"text\":\"[Images from read: a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}")
     out.reset()
@@ -102,7 +102,7 @@ test "capture: Ctrl-C stops a poppler run (int), never a clipboard read" {
     }
 }
 
-// ---- beyond the Zig tests ----
+// ---- further tests ----
 
 test "capture: a failure, the cap, the time limit, a program that is not there; stdin and environment" {
     provide { awl.os.Os } {
@@ -138,7 +138,7 @@ test "capture: a failure, the cap, the time limit, a program that is not there; 
 /// A made-up clipboard tool `name` in `dir`: it lists `types` and answers any other call with its arguments.
 priv fn fake_tool(dir: [u8], name: [u8], types: [u8]) needs { awl.os.Os } {
     let p = awl.testing.join(dir, name)
-    awl.testing.write_file(p, awl.zig.concat(["#!/bin/sh\ncase \"$$*\" in *--list-types*|*TARGETS*) printf '", types, "';; *) echo \"$$@\";; esac\n"]))
+    awl.testing.write_file(p, awl.bytes.concat(["#!/bin/sh\ncase \"$$*\" in *--list-types*|*TARGETS*) printf '", types, "';; *) echo \"$$@\";; esac\n"]))
     let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(p), 493, 0)
 }
 
@@ -147,7 +147,7 @@ test "clipboard: which tool, which type first, and why there is no image" {
         let a = awl.app.App.new()
         let dir = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(dir)
-        let env = awl.zig.concat(["AWL_TOOL_DIR=", dir])
+        let env = awl.bytes.concat(["AWL_TOOL_DIR=", dir])
         let out = awl.buf.Buf.init(4096)
         let why: Vec<u8> = []
         fake_tool(dir, "wl-paste", "text/plain\\nimage/gif\\nimage/jpeg\\n")
@@ -163,13 +163,13 @@ test "clipboard: which tool, which type first, and why there is no image" {
         out.reset()
         fake_tool(dir, "xclip", "UTF8_STRING\\nimage/bmp\\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.zig.eql(why, "no image on the clipboard")
+        assert awl.bytes.eql(why, "no image on the clipboard")
         awl.testing.write_file(awl.testing.join(dir, "xclip"), "#!/bin/sh\nexit 1\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.zig.eql(why, "the clipboard could not be read")
+        assert awl.bytes.eql(why, "the clipboard could not be read")
         awl.testing.write_file(awl.testing.join(dir, "xclip"), "#!/bin/sh\ncase \"$$*\" in *TARGETS*) echo image/png;; *) exit 1;; esac\n")
         assert !clipboard(mut a, mut out, mut why)
-        assert awl.zig.eql(why, "the clipboard image could not be read")
+        assert awl.bytes.eql(why, "the clipboard image could not be read")
         assert out.len() == 0
     }
 }
@@ -181,14 +181,18 @@ test "clipboard: no tool installed" {
         let out = awl.buf.Buf.init(4096)
         let why: Vec<u8> = []
         let pb: [u8; 4096] = [0; 4096]
-        if awl.sys.system_tool(a, "xclip", mut pb) == .None {
+        let x_here = awl.sys.exists("/usr/local/bin/xclip") || awl.sys.exists("/usr/bin/xclip") || awl.sys.exists("/bin/xclip")
+        assert awl.sys.system_tool(a, "xclip", mut pb).is_some() == x_here
+        if !x_here {
             assert !clipboard(mut a, mut out, mut why)
-            assert awl.zig.eql(why, "no xclip to read the clipboard (install xclip)")
+            assert awl.bytes.eql(why, "no xclip to read the clipboard (install xclip)")
         }
         awl.sys.set_envp(mut a, ["WAYLAND_DISPLAY=wayland-1"])
-        if awl.sys.system_tool(a, "wl-paste", mut pb) == .None {
+        let w_here = awl.sys.exists("/usr/local/bin/wl-paste") || awl.sys.exists("/usr/bin/wl-paste") || awl.sys.exists("/bin/wl-paste")
+        assert awl.sys.system_tool(a, "wl-paste", mut pb).is_some() == w_here
+        if !w_here {
             assert !clipboard(mut a, mut out, mut why)
-            assert awl.zig.eql(why, "no wl-paste to read the clipboard (install wl-clipboard)")
+            assert awl.bytes.eql(why, "no wl-paste to read the clipboard (install wl-clipboard)")
         }
     }
 }
@@ -208,25 +212,25 @@ test "add and attach: too many, too large, too much; the counts and lengths" {
     drop_seen(mut a)
     assert count(a) == 0 && seen_count(a) == 0 && seen_len(a) == 128
     let big: Vec<u8> = Vec.filled(max_bytes + 1, 0)
-    awl.zig.copy(mut big[0..6], "GIF87a")
+    awl.bytes.copy(mut big[0..6], "GIF87a")
     let l = try add(mut a, big)
     assert l == .Err(awl.err.Err { e: .TooLarge })
     assert (match (try attach(mut a, big, "x")) { .Ok(_) => false, .Err(x) => x.e == .TooLarge })
     attach(mut a, big[0..max_bytes], "x")?
     // the base64 is made in pieces: one run of it, padded only at its end
-    assert a.image.seen.len() == part_open.len() + 22 + awl.zig.base64_size(max_bytes) + 3
-    assert awl.zig.index_of_scalar(a.image.seen.items(), '=') == .Some(a.image.seen.len() - 5)
+    assert a.image.seen.len() == part_open.len() + 22 + awl.bytes.base64_size(max_bytes) + 3
+    assert awl.bytes.index_of_scalar(a.image.seen.items(), '=') == .Some(a.image.seen.len() - 5)
     assert (match (try attach(mut a, big[0..max_bytes], "x")) { .Ok(_) => false, .Err(x) => x.e == .TooMuch })
     assert seen_count(a) == 1
 }
 
-priv fn some_text(mut b: awl.buf.Buf, mut g: awl.zigref.Lcg, frags: [Vec<u8>], max: u64) {
+priv fn some_text(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, frags: [Vec<u8>], max: u64) {
     b.reset()
     let n = g.rnd() % (max + 1)
     for _ in 0..n { b.add(frags[g.rnd() % frags.len()]) }
 }
 
-test "zig 0.16: the text functions and the held images, on made-up input" {
+test "golden: the text functions and the held images, on made-up input" {
     let parts: Vec<Vec<u8>> = [
         b"{\"role\":\"user\",\"content\":[".to_vec(), b"{\"role\":\"user\",\"content\":".to_vec(),
         b"{\"type\":\"text\",\"text\":\"[Images from read: ".to_vec(), b"a.png]\"}".to_vec(),
@@ -243,7 +247,7 @@ test "zig 0.16: the text functions and the held images, on made-up input" {
     let o = awl.buf.Buf.init(64 << 20)
     let x = awl.buf.Buf.init(1 << 16)
     let y = awl.buf.Buf.init(1 << 16)
-    let g = awl.zigref.Lcg { x: 11 }
+    let g = awl.golden.Lcg { x: 11 }
     for i in 0..4000 {
         some_text(mut x, mut g, parts, 9)
         if i % 2 == 0 {
@@ -297,5 +301,5 @@ test "zig 0.16: the text functions and the held images, on made-up input" {
         if g.rnd() % 24 == 0 { take_seen(mut a, mut o) }
     }
     assert o.len() == 466197
-    assert awl.zigref.fnv1a(o.items()) == 7889224473751798517
+    assert awl.golden.fnv1a(o.items()) == 7889224473751798517
 }

@@ -1,6 +1,5 @@
-/// awl.sys: the thin layer over the OS (Zig: src/sys.zig), on top of awl.os.
+/// awl.sys: the thin layer over the OS, on top of awl.os.
 ///
-/// What changed from Zig, and why:
 ///   - `check` takes the raw C result of an awl.os op (`i64`; `check32` for an `i32`) and fails
 ///     with `awl.err.Err`; the errno it saw is `last_errno()` (kept on the C side, so the lowest
 ///     layer needs no App).
@@ -17,7 +16,7 @@ pub const stdin: i32 = 0
 pub const stdout: i32 = 1
 pub const stderr: i32 = 2
 
-/// The file-level variables of sys.zig (`last_errno` is on the C side: `last_errno()`).
+/// The state of awl.sys (`last_errno` is on the C side: `last_errno()`).
 pub struct State {
     /// The environment, one "NAME=value" a entry; set once from main, swapped by tests.
     pub envp: Vec<Vec<u8>>
@@ -71,7 +70,7 @@ pub fn check32(rc: i32) -> i32 needs { awl.os.Os } fails { awl.err.Err } {
     fail awl.err.Err { e: awl.err.from_errno(e) }
 }
 
-/// The errno of the last failed `check` (Zig: `sys.last_errno`); `awl.os.errno_name` names it.
+/// The errno of the last failed `check` (see `last_errno()`); `awl.os.errno_name` names it.
 pub fn last_errno() -> i32 needs { awl.os.Os } { awl.os.L.last_errno() }
 
 // ---- noreturn -------------------------------------------------------------------------------------
@@ -88,7 +87,7 @@ pub fn exit_as<T>(code: u8) -> T needs { awl.os.Os } {
     exit_as(code)
 }
 
-/// Zig's `@panic(msg)` in a release build: the terminal put back (when the TUI registered it with
+/// A panic: the terminal put back (when the TUI registered it with
 /// `term_guard`), one line `awl: panic: MSG` on stderr, exit 134.
 pub fn panic(msg: [u8]) needs { awl.os.Os } {
     let _ = std.os.ExitCleanup.finish()
@@ -104,10 +103,21 @@ pub fn panic_as<T>(msg: [u8]) -> T needs { awl.os.Os } {
     panic_as(msg)
 }
 
-/// Zig's `unreachable` where a value is expected: `_ => awl.sys.unreachable_()`.
+/// For a place that is never reached, where a value is expected: `_ => awl.sys.unreachable_()`.
 pub fn unreachable_<T>() -> T needs { awl.os.Os } {
     panic_as("reached unreachable code")
 }
+
+/// In a child just forked by `parent`: the kernel sends `sig` when that parent dies, and a parent that died
+/// before this call ends the child here.
+pub fn die_with(parent: i32, sig: i32) needs { awl.os.Os } {
+    let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, sig.to_u64(), 0, 0, 0)
+    if awl.os.L.getppid() != parent { awl.os.L.exit_now(0) }
+}
+
+/// Fills `b` with random bytes, or ends awl: a key or a request id of zeros is worse than no answer.
+pub fn random(mut b: [u8]) needs { awl.os.Os } { all_random(awl.os.L.getrandom(mut b, 0), b.len()) }
+priv fn all_random(got: i64, want: u64) needs { awl.os.Os } { if got != want.to_i64() { panic("getrandom") } }
 
 /// Register what puts the terminal back if the program traps or panics: `inverse` is written to
 /// stdout and the termios stdin has NOW is restored. Call it before raw mode is set; call
@@ -117,7 +127,7 @@ pub fn term_guard(inverse: [u8]) -> bool needs { awl.os.Os } {
     rc == 0
 }
 
-/// A change of what must be undone WHILE the guard is set (tui.zig's enterFull: the alternate
+/// A change of what must be undone WHILE the guard is set (full screen: the alternate
 /// screen and mouse reports; dash.open; a title): writes `on` to the terminal and puts `off` in
 /// front of the registered inverse, so a trap or panic after it undoes this step first. Leaving
 /// the mode is a plain write of `off` (writing it twice at exit is harmless for these sequences),
@@ -136,7 +146,7 @@ pub fn term_unguard() needs { awl.os.Os } {
 
 /// Write to a terminal, ignoring errors.
 pub fn show(terminal: i32, bytes: [u8]) needs { awl.os.Os } {
-    write_all(terminal, bytes) catch { awl.err.Err { .. } => {} }
+    let _ = try write_all(terminal, bytes)
 }
 
 /// Write all of `bytes`: loops over short writes, retries EINTR.
@@ -166,8 +176,7 @@ pub fn read(fd: i32, mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.E
     }
 }
 
-/// Zig's `dst = b.extend(max); n = read(fd, dst); b.truncate(b.len - (dst.len - n))` in one call:
-/// read up to `max` bytes from `fd` onto the end of `b`. Returns the bytes read (0: the end, or
+/// Read up to `max` bytes from `fd` onto the end of `b`. Returns the bytes read (0: the end, or
 /// `b` is full).
 pub fn read_into(mut b: awl.buf.Buf, fd: i32, max: u64) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
     let k = b.extend(max)
@@ -219,13 +228,6 @@ pub fn open(path: [u8], flags: i32, mode: u32) -> i32 needs { awl.os.Os } fails 
     check32(awl.os.L.openat(awl.os.AT_FDCWD, zs(path), flags, mode))?
 }
 
-/// A pipe; `flags` are awl.os.O_CLOEXEC, O_NONBLOCK.
-pub fn pipe(flags: i32) -> awl.os.Pipe needs { awl.os.Os } fails { awl.err.Err } {
-    let p = awl.os.Pipe.none()
-    let _ = check32(awl.os.L.pipe2(mut p, flags))?
-    p
-}
-
 // ---- time -------------------------------------------------------------------------------------------
 
 /// CLOCK_MONOTONIC in ns.
@@ -248,7 +250,7 @@ pub fn wall_ms() -> i64 needs { awl.os.Os } {
     ts.sec * 1000 + ts.nsec / 1000000
 }
 
-/// nanosleep for `ns` nanoseconds (Zig callers build a timespec and call linux.nanosleep).
+/// nanosleep for `ns` nanoseconds.
 pub fn sleep_ns(ns: u64) needs { awl.os.Os } {
     let ts = awl.os.Timespec { sec: (ns / ns_per_s).to_i64(), nsec: (ns % ns_per_s).to_i64() }
     let _ = awl.os.L.nanosleep(ts, 0)
@@ -293,13 +295,6 @@ pub fn getenv_in(envp: [Vec<u8>], name: [u8]) -> Option<[u8]> {
     .None
 }
 
-/// `sys.envp = &.{ "HOME=/h", ... }` (tests; main uses `os_environ`).
-pub fn set_envp(mut a: awl.app.App, entries: [str]) {
-    let v: Vec<Vec<u8>> = []
-    for e in entries { v.push(std.bytes.of_str(e)) }
-    a.sys.envp = move v
-}
-
 /// The environment this process was started with, for `a.sys.envp` (main).
 pub fn os_environ() -> Vec<Vec<u8>> needs { awl.os.Os } {
     let out: Vec<Vec<u8>> = []
@@ -313,7 +308,7 @@ pub fn os_environ() -> Vec<Vec<u8>> needs { awl.os.Os } {
     out
 }
 
-/// The command line, argv[0] included (Zig: `init.args.vector`), as bytes.
+/// The command line, argv[0] included, as bytes.
 pub fn os_args() -> Vec<Vec<u8>> needs { awl.os.Os } {
     let out: Vec<Vec<u8>> = []
     let n = awl.os.L.argc()
@@ -326,7 +321,7 @@ pub fn os_args() -> Vec<Vec<u8>> needs { awl.os.Os } {
     out
 }
 
-/// Blank argument `i` of the real command line (main.zig takeArg: a prompt must not show in ps).
+/// Blank argument `i` of the real command line (a prompt must not show in ps).
 pub fn blank_arg(i: u64) needs { awl.os.Os } {
     awl.os.L.arg_blank(i.to_i32())
 }
@@ -366,7 +361,7 @@ pub fn Args.add(mut x: Args, s: [u8]) {
     x.blob.push(0)
     x.n += 1
 }
-/// `[_][]const u8{ "sh", "-c", cmd }` of literals.
+/// The arguments, from literals.
 pub fn Args.of(list: [str]) -> Args {
     let x = Args.new()
     for s in list { x.add(s) }
@@ -388,7 +383,7 @@ pub fn Args.get(x: Args, i: u64) -> [u8] {
 
 /// A child's environment from `src`: every entry that starts with "AWL_" is dropped (the test is
 /// on the whole "NAME=value" text), the rest is passed through. At most `max - 1` entries are kept
-/// (Zig: the caller's buffer of `max` pointers, one of them the terminator).
+/// (one place of `max` is for the terminator).
 pub fn child_envp(src: [Vec<u8>], max: u64) -> Args {
     let out = Args.new()
     for e in src {
@@ -399,7 +394,7 @@ pub fn child_envp(src: [Vec<u8>], max: u64) -> Args {
     out
 }
 
-/// All of `src` as an envp (Zig: `sys.envp.ptr` handed to execve).
+/// All of `src` as an envp (for execve).
 pub fn envp_args(src: [Vec<u8>]) -> Args {
     let out = Args.new()
     for e in src { out.add(e) }
@@ -413,7 +408,7 @@ pub fn execve(path: [u8], argv: Args, envp: Args) -> i32 needs { awl.os.Os } {
 }
 
 /// wait4(pid) until it is reaped (EINTR retried). Returns the raw wait status
-/// (`awl.os.WIFEXITED(st)`, `awl.os.WEXITSTATUS(st)`, `awl.os.WTERMSIG(st)`), or -1 when the
+/// (`awl.os.WIFEXITED(st)`, `awl.os.WEXITSTATUS(st)`), or -1 when the
 /// wait failed.
 pub fn wait_pid(pid: i32) -> i32 needs { awl.os.Os } {
     let st: i32 = 0
@@ -429,7 +424,7 @@ pub fn wait_pid(pid: i32) -> i32 needs { awl.os.Os } {
 /// into `buf` with a NUL after it; returns its length, `.None` when no folder has the tool.
 pub fn system_tool(a: awl.app.App, name: [u8], mut buf: [u8]) -> Option<u64> needs { awl.os.Os } {
     for k in 0..4 {
-        let d: [u8] = if k == 0 { getenv(a, "AWL_TOOL_DIR") ?? awl.zig.b("") } else if k == 1 { awl.zig.b("/usr/local/bin") } else if k == 2 { awl.zig.b("/usr/bin") } else { awl.zig.b("/bin") }
+        let d: [u8] = if k == 0 { getenv(a, "AWL_TOOL_DIR") ?? awl.bytes.b("") } else if k == 1 { awl.bytes.b("/usr/local/bin") } else if k == 2 { awl.bytes.b("/usr/bin") } else { awl.bytes.b("/bin") }
         if d.len() == 0 || d[0] != '/' { continue }
         let n = awl.buf.buf_print_z(mut buf, "{s}/{s}", [.S(d), .S(name)]) ?? continue
         if awl.os.L.faccessat(awl.os.AT_FDCWD, buf, awl.os.X_OK, 0) == 0 { return .Some(n) }
@@ -458,7 +453,6 @@ pub fn exists(path: [u8]) -> bool needs { awl.os.Os } {
 
 /// Peak resident set size in KB (VmHWM from /proc/self/status).
 pub fn peak_rss_kb() -> u64 needs { awl.os.Os } { proc_status("VmHWM:") }
-pub fn rss_kb() -> u64 needs { awl.os.Os } { proc_status("VmRSS:") }
 
 priv fn proc_status(key: [u8]) -> u64 needs { awl.os.Os } {
     let buf: [u8; 2048] = [0; 2048]
@@ -470,7 +464,7 @@ priv fn proc_status(key: [u8]) -> u64 needs { awl.os.Os } {
     while at < s.len() && (s[at] == ' ' || s[at] == '\t') { at += 1 }
     let end = at
     while end < s.len() && s[end] != ' ' && s[end] != '\t' { end += 1 }
-    awl.zig.parse_u64(s[at..end], 10) ?? 0
+    awl.bytes.parse_u64(s[at..end], 10) ?? 0
 }
 
 // ---- hooks ------------------------------------------------------------------------------------------

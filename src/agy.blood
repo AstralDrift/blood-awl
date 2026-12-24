@@ -1,27 +1,17 @@
-/// awl.agy: the agy tool, Antigravity's own CLI run unmodified as a subagent (Zig: src/agy.zig).
-/// One unit: agy.zig:1-509; tests in src/agy_tests.blood (the test helper `joined`, agy.zig:351-356,
-/// goes there).
+/// awl.agy: the agy tool, Antigravity's own CLI run unmodified as a subagent.
+/// Tests in src/agy_tests.blood.
 ///
 /// Which agy: AWL_AGY (an absolute path, or off), else ~/.local/bin/agy, /usr/local/bin/agy,
 /// /usr/bin/agy. Never PATH. agy runs outside awl's sandbox, as the user, so a candidate the
 /// model's commands could write is skipped, and so is awl itself.
 ///
-/// Parameter style: `a` / `mut a` (reads a.sys.envp and a.sandbox; `find` writes a.agy).
-/// `argv`, `may_run`, `models_set`, `default_model`, `child_env` only read the environment and
-/// a.agy: they take `a` and need no OS.
-///
-/// What differs from Zig, by CONVENTIONS.md:
-/// - `path_b` + `path`, `why_b` + `why_not`, `session_model_b` + `session_model` are ONE owner
-///   each. `path` holds no NUL (a C string is `[u8]` without it). Caps: `path_cap`, `why_cap`
-///   (bufPrint into why_b[700]: on overflow the text is "agy was skipped"), `model_cap`.
-/// - `listed()` returned a token iterator; here it returns the TEXT (AWL_AGY_MODELS or ""), and the
-///   caller walks it with `awl.zig.tokenize_any(", \t\r\n")`.
+/// - `path` holds no NUL (a C string is `[u8]` without it). Caps: `path_cap`, `why_cap` (on
+///   overflow the text is "agy was skipped"), `model_cap`.
+/// - `listed()` returns the TEXT (AWL_AGY_MODELS or ""), and the caller walks it with
+///   `awl.bytes.tokenize_any(", \t\r\n")`.
 /// - `default_model` returns an owner (`DefaultModel`): its name is an argument of `mut a` calls.
-/// - `child_env(a, mut b)` fills `b` and returns the length (the NUL is at `b[n]`, as bufPrintZ).
-/// - `argv` returns an `awl.sys.Args` (item 0 is `a.agy.path`); the allocator is gone, so the only
-///   error left is BadModel.
-/// - `parse` takes no allocator. `Usage`'s fields are `Option<awl.jint.Int>`, `Result`'s
-///   `Option<awl.jint.Str>` / `Option<awl.jint.Int>`, as in Zig.
+/// - `child_env(a, mut b)` fills `b` and returns the length (the NUL is at `b[n]`).
+/// - The only error of `argv` is BadModel.
 namespace awl.agy
 
 pub const path_cap: u64 = 4096
@@ -29,14 +19,11 @@ pub const why_cap: u64 = 700
 pub const model_cap: u64 = 200
 
 pub struct State {
-    /// The agy to run, or "" for none (the tool is then not offered). Zig: path_b[4096] + path.
     pub path: Vec<u8>
-    /// Why no agy is used, for /agy ("" when none was found at all). Zig: why_b[700] + why_not.
     pub why_not: Vec<u8>
     /// The model set by /agy model for this session, when `session_set` ("" there: agy's own
     /// default, /agy model none). Unset: AWL_AGY_MODEL, else agy's own.
     pub session_set: bool = false
-    /// Zig: session_model_b[200] + session_model.
     pub session_model: Vec<u8>
 }
 pub fn new_state() -> State { State { path: [], why_not: [], session_model: [] } }
@@ -46,7 +33,7 @@ pub const max_prompt: u64 = 102400
 /// The exit status the tool reports for an agy that awl stopped at its time limit.
 pub const timed_out: u32 = 124
 
-/// What `default_model` answers (Zig: an anonymous struct of two slices). `from` is a literal.
+/// What `default_model` answers. `from` is a literal.
 pub struct DefaultModel { pub name: Vec<u8>, pub from: str }
 
 pub struct Usage {
@@ -63,13 +50,12 @@ pub struct Result {
     pub usage: Option<Usage> = .None
 }
 
-// zig: agy.zig:35-56
 pub fn find(mut a: awl.app.App) needs { awl.os.Os } {
     a.agy.path = []
     a.agy.why_not = []
     if awl.sys.getenv_in(a.sys.envp, "AWL_AGY") is .Some(x) {
         let v = x.to_vec()
-        if awl.zig.eql(v, "off") {
+        if awl.bytes.eql(v, "off") {
             a.agy.why_not = b"AWL_AGY=off".to_vec()
             return
         }
@@ -80,7 +66,7 @@ pub fn find(mut a: awl.app.App) needs { awl.os.Os } {
         if !take(mut a, v) && a.agy.why_not.len() == 0 { skip(mut a, "AWL_AGY={s}: no such program", [.S(v)]) }
         return
     }
-    let home = (awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.zig.b("")).to_vec()
+    let home = (awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.bytes.b("")).to_vec()
     let hb: [u8; 600] = [0; 600]
     let n: u64 = if home.len() > 0 && home[0] == '/' { awl.buf.buf_print(mut hb, "{s}/.local/bin/agy", [.S(home)]) ?? 0 } else { 0 }
     if n > 0 && take(mut a, hb[0..n]) { return }
@@ -88,7 +74,7 @@ pub fn find(mut a: awl.app.App) needs { awl.os.Os } {
     let _ = take(mut a, "/usr/bin/agy")
 }
 
-// zig: agy.zig:58-60. Sets a.agy.why_not.
+// Sets a.agy.why_not.
 priv fn skip(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
     let b: Vec<u8> = Vec.filled(why_cap, 0)
     let r = try awl.buf.buf_print(mut b, f, args)
@@ -98,7 +84,7 @@ priv fn skip(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
     }
 }
 
-// zig: agy.zig:63-86. Calls awl.sandbox.resolve / writable, reads a.sandbox.enforce.
+// Calls awl.sandbox.resolve / writable, reads a.sandbox.enforce.
 /// Use `p` if it is a program the model cannot have put there and is not awl.
 priv fn take(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     if awl.os.L.faccessat(awl.os.AT_FDCWD, awl.sys.zs(p), awl.os.X_OK, 0) != 0 { return false }
@@ -107,7 +93,7 @@ priv fn take(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     let real = rb[0..rn]
     let sb: [u8; 4096] = [0; 4096]
     let self_rc = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs("/proc/self/exe"), mut sb)
-    if self_rc >= 0 && awl.zig.eql(sb[0..self_rc.to_u64()], real) {
+    if self_rc >= 0 && awl.bytes.eql(sb[0..self_rc.to_u64()], real) {
         skip(mut a, "{s} is awl itself (installed as agy): install Antigravity's agy, or set AWL_AGY", [.S(p)])
         return false
     }
@@ -121,28 +107,26 @@ priv fn take(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     true
 }
 
-// zig: agy.zig:89-93
 /// A conversation id as agy names one (letters, digits, - _ . :), so it cannot be a flag.
 pub fn valid_conversation(c: [u8]) -> bool {
     if c.len() == 0 || c.len() > 200 || c[0] == '-' { return false }
     for ch in c {
-        if !(awl.zig.is_alphanumeric(ch) || ch == '-' || ch == '_' || ch == '.' || ch == ':') { return false }
+        if !(awl.bytes.is_alphanumeric(ch) || ch == '-' || ch == '_' || ch == '.' || ch == ':') { return false }
     }
     true
 }
 
-// zig: agy.zig:97-101
 /// A model name as agy takes one ("gemini-4-carbon-high"; letters, digits, - _ . : /), so it
 /// cannot be a flag or carry a second argument.
 pub fn valid_model(m: [u8]) -> bool {
-    if m.len() == 0 || m.len() > model_cap || !awl.zig.is_alphanumeric(m[0]) { return false }
+    if m.len() == 0 || m.len() > model_cap || !awl.bytes.is_alphanumeric(m[0]) { return false }
     for ch in m {
-        if !(awl.zig.is_alphanumeric(ch) || ch == '-' || ch == '_' || ch == '.' || ch == ':' || ch == '/') { return false }
+        if !(awl.bytes.is_alphanumeric(ch) || ch == '-' || ch == '_' || ch == '.' || ch == ':' || ch == '/') { return false }
     }
     true
 }
 
-// zig: agy.zig:112-123. `.None` is Zig's null (back to AWL_AGY_MODEL).
+// `.None`: back to AWL_AGY_MODEL.
 /// /agy model NAME: the model for calls that name none, until awl exits; "" is agy's own default
 /// (no --model). False (nothing changed) for a name valid_model refuses.
 pub fn set_model(mut a: awl.app.App, m: Option<[u8]>) -> bool {
@@ -157,49 +141,45 @@ pub fn set_model(mut a: awl.app.App, m: Option<[u8]>) -> bool {
     true
 }
 
-// zig: agy.zig:127-131
 /// Whether the user set which models agy runs on: /agy model (none too), AWL_AGY_MODEL (set but empty
 /// is agy's own default, what child_env hands on for none) or AWL_AGY_MODELS. Unset: a call may name any.
 pub fn models_set(a: awl.app.App) -> bool {
     if a.agy.session_set || awl.sys.getenv_in(a.sys.envp, "AWL_AGY_MODEL") != .None { return true }
-    let it = awl.zig.tokenize_any(LIST_SEP)
+    let it = awl.bytes.tokenize_any(LIST_SEP)
     it.next(listed(a)) != .None
 }
 
 priv const LIST_SEP: str = ", \t\r\n"
 
-// zig: agy.zig:134-136. The TEXT of AWL_AGY_MODELS ("" when unset): walk it with
-// `awl.zig.tokenize_any(LIST_SEP)`. A view of a.sys.envp.
+// The TEXT of AWL_AGY_MODELS ("" when unset): walk it with
+// `awl.bytes.tokenize_any(LIST_SEP)`. A view of a.sys.envp.
 /// AWL_AGY_MODELS: more models a call may name, separated by commas or spaces (a name can hold a colon).
-priv fn listed(a: awl.app.App) -> [u8] { awl.sys.getenv_in(a.sys.envp, "AWL_AGY_MODELS") ?? awl.zig.b("") }
+priv fn listed(a: awl.app.App) -> [u8] { awl.sys.getenv_in(a.sys.envp, "AWL_AGY_MODELS") ?? awl.bytes.b("") }
 
-// zig: agy.zig:140-145
 /// A call may name `m`: the user set no model, or `m` is the one they set or in AWL_AGY_MODELS. An
 /// AWL_AGY_MODEL that /agy model replaced no longer counts.
 pub fn may_run(a: awl.app.App, m: [u8]) -> bool {
-    if !models_set(a) || awl.zig.eql(m, default_model(a).name) { return true }
+    if !models_set(a) || awl.bytes.eql(m, default_model(a).name) { return true }
     let l = listed(a)
-    let it = awl.zig.tokenize_any(LIST_SEP)
-    while it.next(l) is .Some(x) { if awl.zig.eql(m, l[x.a..x.b]) { return true } }
+    let it = awl.bytes.tokenize_any(LIST_SEP)
+    while it.next(l) is .Some(x) { if awl.bytes.eql(m, l[x.a..x.b]) { return true } }
     false
 }
 
-// zig: agy.zig:148-156
 /// The models a call may name under models_set, for the refusal and /agy.
 pub fn add_allowed(a: awl.app.App, mut out: awl.buf.Buf) {
     let d = default_model(a).name
     if d.len() > 0 { out.add(d) } else { out.add("agy's own default (no model)") }
     let l = listed(a)
-    let it = awl.zig.tokenize_any(LIST_SEP)
+    let it = awl.bytes.tokenize_any(LIST_SEP)
     while it.next(l) is .Some(x) {
-        if !awl.zig.eql(l[x.a..x.b], d) {
+        if !awl.bytes.eql(l[x.a..x.b], d) {
             out.add(", ")
             out.add(l[x.a..x.b])
         }
     }
 }
 
-// zig: agy.zig:159-163
 /// The model a call that names none runs on ("" for agy's own default), and where it came from.
 pub fn default_model(a: awl.app.App) -> DefaultModel {
     if a.agy.session_set {
@@ -211,7 +191,7 @@ pub fn default_model(a: awl.app.App) -> DefaultModel {
     DefaultModel { name: [], from: "agy's own default" }
 }
 
-// zig: agy.zig:167-170. "AWL_AGY_MODEL=<the /agy model one>" into `b`, a NUL after it; the length.
+// "AWL_AGY_MODEL=<the /agy model one>" into `b`, a NUL after it; the length.
 /// For an awl started from this one (a background agent), so it runs agy as this session does;
 /// .None when /agy model set none.
 pub fn child_env(a: awl.app.App, mut b: [u8]) -> Option<u64> {
@@ -220,20 +200,20 @@ pub fn child_env(a: awl.app.App, mut b: [u8]) -> Option<u64> {
     return .Some(n)
 }
 
-// zig: agy.zig:177-203. Fails only with BadModel.
+// Fails only with BadModel.
 /// agy's argv for one call: headless, its JSON result on stdout, its terminal sandbox on. awl's plan
 /// mode is agy's (it only reads); otherwise agy may edit files and asks nobody about commands
 /// (headless agy declines what its settings do not allow). agy's auto mode is not offered to business
 /// and enterprise accounts, so it is never asked for. `model` is the call's own (.None or "":
 /// default_model's); one valid_model or may_run refuses is BadModel.
 pub fn argv(a: awl.app.App, prompt: [u8], conversation: Option<[u8]>, model: Option<[u8]>, plan: bool) -> awl.sys.Args fails { awl.err.Err } {
-    let own = model ?? awl.zig.b("")
+    let own = model ?? awl.bytes.b("")
     if own.len() > 0 && (!valid_model(own) || !may_run(a, own)) { fail awl.err.Err { e: .BadModel } }
     let v = awl.sys.Args.new()
     v.add(a.agy.path)
     v.add("-p")
     // A prompt that starts with "-" could read as one of agy's flags: a space in front keeps it text.
-    if prompt.len() > 0 && prompt[0] == '-' { v.add(awl.zig.concat([" ", prompt])) } else { v.add(prompt) }
+    if prompt.len() > 0 && prompt[0] == '-' { v.add(awl.bytes.concat([" ", prompt])) } else { v.add(prompt) }
     for s in ["--output-format", "json", "--sandbox", "--mode"] { v.add(s) }
     v.add(if plan { "plan" } else { "accept-edits" })
     if conversation is .Some(c) {
@@ -248,22 +228,21 @@ pub fn argv(a: awl.app.App, prompt: [u8], conversation: Option<[u8]>, model: Opt
     v
 }
 
-// zig: agy.zig:216-225. The typed parse of `Result` (ignore_unknown_fields) is written out with
-// awl.js (CONVENTIONS 10.6); `.None` for any error.
+// Unknown fields are ignored; `.None` for any error.
 /// agy's JSON result in `stdout`: from the first line that starts with "{" to the last "}".
 pub fn parse(stdout: [u8]) -> Option<Result> {
     let s: u64 = 0
-    if !awl.zig.starts_with(stdout, "{") {
-        let i = awl.zig.index_of(stdout, "\n{") ?? return .None
+    if !awl.bytes.starts_with(stdout, "{") {
+        let i = awl.bytes.index_of(stdout, "\n{") ?? return .None
         s = i + 1
     }
-    let e = awl.zig.last_index_of_scalar(stdout, '}') ?? return .None
+    let e = awl.bytes.last_index_of_scalar(stdout, '}') ?? return .None
     if e < s { return .None }
     let r = parse_result(stdout[s..e + 1]) ?? return .None
     return .Some(move r)
 }
 
-/// std.json.parseFromSliceLeaky(Result, a, s, .{ .ignore_unknown_fields = true, .. })
+/// Unknown fields are ignored.
 priv fn parse_result(s: [u8]) -> Result fails { awl.err.Err } {
     let sc = awl.js.Scanner.init_complete_input()
     let r = Result {}
@@ -271,22 +250,22 @@ priv fn parse_result(s: [u8]) -> Result fails { awl.err.Err } {
     let seen: u64 = 0
     awl.js.object_begin(mut sc, s)?
     while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.zig.eql(key, "conversation_id") {
+        if awl.bytes.eql(key, "conversation_id") {
             awl.js.once(mut seen, 0)?
             r.conversation_id = opt_str(mut sc, s)?
-        } else if awl.zig.eql(key, "status") {
+        } else if awl.bytes.eql(key, "status") {
             awl.js.once(mut seen, 1)?
             r.status = opt_str(mut sc, s)?
-        } else if awl.zig.eql(key, "response") {
+        } else if awl.bytes.eql(key, "response") {
             awl.js.once(mut seen, 2)?
             r.response = opt_str(mut sc, s)?
-        } else if awl.zig.eql(key, "error") {
+        } else if awl.bytes.eql(key, "error") {
             awl.js.once(mut seen, 3)?
             r.error = opt_str(mut sc, s)?
-        } else if awl.zig.eql(key, "num_turns") {
+        } else if awl.bytes.eql(key, "num_turns") {
             awl.js.once(mut seen, 4)?
             r.num_turns = opt_int(mut sc, s)?
-        } else if awl.zig.eql(key, "usage") {
+        } else if awl.bytes.eql(key, "usage") {
             awl.js.once(mut seen, 5)?
             r.usage = if awl.js.parse_null(mut sc, s)? { .None } else { .Some(parse_usage(mut sc, s)?) }
         } else {
@@ -303,13 +282,13 @@ priv fn parse_usage(mut sc: awl.js.Scanner, s: [u8]) -> Usage fails { awl.err.Er
     let seen: u64 = 0
     awl.js.object_begin(mut sc, s)?
     while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.zig.eql(key, "input_tokens") {
+        if awl.bytes.eql(key, "input_tokens") {
             awl.js.once(mut seen, 0)?
             u.input_tokens = opt_int(mut sc, s)?
-        } else if awl.zig.eql(key, "output_tokens") {
+        } else if awl.bytes.eql(key, "output_tokens") {
             awl.js.once(mut seen, 1)?
             u.output_tokens = opt_int(mut sc, s)?
-        } else if awl.zig.eql(key, "thinking_tokens") {
+        } else if awl.bytes.eql(key, "thinking_tokens") {
             awl.js.once(mut seen, 2)?
             u.thinking_tokens = opt_int(mut sc, s)?
         } else {
@@ -319,33 +298,31 @@ priv fn parse_usage(mut sc: awl.js.Scanner, s: [u8]) -> Usage fails { awl.err.Er
     u
 }
 
-/// A `?Str` field's value.
+/// The value of a string field that may be null.
 priv fn opt_str(mut sc: awl.js.Scanner, s: [u8]) -> Option<awl.jint.Str> fails { awl.err.Err } {
     if awl.js.parse_null(mut sc, s)? { return .None }
     let v = awl.jint.Str.json_parse(mut sc, s)?
     return .Some(move v)
 }
 
-/// A `?Int(u64)` field's value.
+/// The value of a number field that may be null.
 priv fn opt_int(mut sc: awl.js.Scanner, s: [u8]) -> Option<awl.jint.Int> fails { awl.err.Err } {
     if awl.js.parse_null(mut sc, s)? { return .None }
     let v = awl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?
     return .Some(v)
 }
 
-// zig: agy.zig:227-229
-priv fn sv(x: Option<awl.jint.Str>) -> [u8] { if x is .Some(s) { s.v } else { awl.zig.b("") } }
+priv fn sv(x: Option<awl.jint.Str>) -> [u8] { if x is .Some(s) { s.v } else { awl.bytes.b("") } }
 
 priv fn iv(x: Option<awl.jint.Int>) -> u64 { if x is .Some(n) { n.v } else { 0 } }
 
-// zig: agy.zig:234-276
 /// What the model gets back: agy's answer and how to follow up, or why there is none. `code` is
 /// agy's exit status; `stderr` the start of what it wrote there; `model` the one the call ran on
 /// ("" for agy's own default).
 pub fn report(r: Option<Result>, model: [u8], stdout: [u8], stderr: [u8], code: u32, mut out: awl.buf.Buf) -> bool {
-    let errs = awl.zig.trim(stderr, " \r\n\t")
+    let errs = awl.bytes.trim(stderr, " \r\n\t")
     if r is .Some(res) { return report_result(res, model, errs, mut out) }
-    let said = if errs.len() > 0 { errs } else { awl.zig.trim(stdout, " \r\n\t") }
+    let said = if errs.len() > 0 { errs } else { awl.bytes.trim(stdout, " \r\n\t") }
     if signed_out(said) {
         out.add("agy is not signed in. The user runs `agy` once in a terminal and signs in (a Gemini Enterprise seat: Use Business Account); then call again.")
     } else if code == 3 {
@@ -362,19 +339,19 @@ pub fn report(r: Option<Result>, model: [u8], stdout: [u8], stderr: [u8], code: 
     false
 }
 
-// zig: agy.zig:251-275, the part of `report` for a result; `errs` is the trimmed stderr.
+// The part of `report` for a result; `errs` is the trimmed stderr.
 priv fn report_result(res: Result, model: [u8], errs: [u8], mut out: awl.buf.Buf) -> bool {
     let status = sv(res.status)
-    let answer = awl.zig.trim(sv(res.response), " \r\n\t")
-    let success = awl.zig.eql(status, "SUCCESS")
+    let answer = awl.bytes.trim(sv(res.response), " \r\n\t")
+    let success = awl.bytes.eql(status, "SUCCESS")
     // Headless agy cannot ask, so it cancels a tool call its permissions do not allow, and may then end
     // with SUCCESS and no answer: that is not work done.
     let ok = success && answer.len() > 0
     if !success {
-        out.print("agy ended with {s}", [.S(if status.len() > 0 { status } else { awl.zig.b("no status") })])
+        out.print("agy ended with {s}", [.S(if status.len() > 0 { status } else { awl.bytes.b("no status") })])
         if sv(res.error).len() > 0 { out.print(": {s}", [.S(sv(res.error))]) }
         if signed_out(sv(res.error)) || signed_out(errs) { out.add("\nThe user runs `agy` once in a terminal and signs in; then call again.") }
-        if awl.zig.eql(status, "WAITING") { out.add("\nagy stopped at a question it could not ask here; say in the follow-up what to do, or do that step yourself.") }
+        if awl.bytes.eql(status, "WAITING") { out.add("\nagy stopped at a question it could not ask here; say in the follow-up what to do, or do that step yourself.") }
         out.add("\n")
     }
     if success && answer.len() == 0 {
@@ -396,10 +373,9 @@ priv fn report_result(res: Result, model: [u8], errs: [u8], mut out: awl.buf.Buf
     ok
 }
 
-// zig: agy.zig:278-283
 priv fn signed_out(s: [u8]) -> bool {
     for k in ["authentication required", "not signed in", "not logged in", "agy login"] {
-        if awl.zig.index_of_ignore_case(s, k) != .None { return true }
+        if awl.bytes.index_of_ignore_case(s, k) != .None { return true }
     }
     false
 }

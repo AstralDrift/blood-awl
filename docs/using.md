@@ -7,10 +7,9 @@ bash (with background jobs; a command still running at its timeout becomes one i
 killed), fetch (a URL as text, saved to a file under /tmp; the same network rules as bash), todo
 (a checklist that survives context trimming) and agent (a subagent, below), and an eighth, agy, when
 Antigravity's agy CLI is installed ([agy.md](agy.md)). There is no search tool: the model
-searches with grep, rg or find through bash. awl itself is one static binary with no libc, with
-its own TLS and DNS; `zig build check` holds it to a 3 ms start and 8 MB of memory (measured
-where it is developed: 0.2 ms, 0.6 MB idle and 1.3 MB peak over 50 turns; the v0.4.3 release is
-1,164 KB for x86_64 and 1,013 KB for aarch64).
+searches with grep, rg or find through bash. awl itself is one static binary of 3 MB, with
+its own TLS and DNS; `./dev check` holds it to a 3 ms start and 8 MB of memory (it peaks at about 4 MB over 50
+turns).
 
 When a normal reply ends the run, awl reports how many items remain open on the
 last checklist the model set during that run. A headless run also warns if it

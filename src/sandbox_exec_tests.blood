@@ -1,5 +1,5 @@
-/// Tests of awl.sandbox's unit 6 (src/sandbox_exec.blood): the Zig tests of the filter, the
-/// environment and the path rules, then what those do not reach.
+/// Tests of awl.sandbox (src/sandbox_exec.blood): the filter, the
+/// environment and the path rules.
 namespace awl.sandbox
 
 test "sandbox: the filter denies the key, io_uring and vsock calls of every ABI on both architectures, and nothing else" {
@@ -44,12 +44,12 @@ priv fn bpf(prog: [awl.os.SockFilter], arch: u32, nr: u32, a0: u32) -> u32 {
         let i = prog[pc]
         match i.code {
             0x20 => {
-                acc = match i.k { 0 => nr, 4 => arch, 16 => a0, _ => awl.zig.never() }
+                acc = match i.k { 0 => nr, 4 => arch, 16 => a0, _ => awl.bytes.never() }
             },
             0x54 => { acc = acc & i.k },
             0x15 => { pc += if acc == i.k { i.jt.to_u64() } else { i.jf.to_u64() } },
             0x06 => { return i.k },
-            _ => { return awl.zig.never() },
+            _ => { return awl.bytes.never() },
         }
         pc += 1
     }
@@ -69,7 +69,7 @@ test "sandbox: environment allowlist" {
     assert !env_ok("AWL_KEY")
 }
 
-test "zig 0.16: the filter's bytes are keyFilter's for x86_64 and aarch64" {
+test "golden: the filter's bytes are keyFilter's for x86_64 and aarch64" {
     assert filter_hex(true).eq(b"20000000040000001500000a3e0000c0200000000000000054000000ffffffbf15001600f800000015001500f900000015001400fa00000015001300a901000015001200aa01000015001100ab01000015000d0029000000060000000000ff7f1500000d03000040200000000000000015000c001e01000015000b001f01000015000a002001000015000900a901000015000800aa01000015000700ab010000150003006701000015000004660000002000000010000000150003020100000020000000100000001500010028000000060000000000ff7f0600000001000500")
     assert filter_hex(false).eq(b"20000000040000001500000ab70000c0200000000000000054000000ffffffbf15001300d900000015001200da00000015001100db00000015001000a901000015000f00aa01000015000e00ab01000015000a00c6000000060000000000ff7f1500000a28000040200000000000000015000900350100001500080036010000150007003701000015000600a901000015000500aa01000015000400ab010000150000021901000020000000100000001500010028000000060000000000ff7f0600000001000500")
 }
@@ -78,11 +78,11 @@ priv fn filter_hex(x86: bool) -> Vec<u8> {
     let out: Vec<u8> = []
     for i in key_filter(x86) {
         let b: [u8; 8] = [0; 8]
-        awl.zig.put_u16_le(mut b, 0, i.code)
+        awl.bytes.put_u16_le(mut b, 0, i.code)
         b[2] = i.jt
         b[3] = i.jf
-        awl.zig.put_u32_le(mut b, 4, i.k)
-        for c in b { awl.zig.append(mut out, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
+        awl.bytes.put_u32_le(mut b, 4, i.k)
+        for c in b { awl.bytes.append(mut out, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
     }
     out
 }
@@ -104,7 +104,7 @@ test "sandbox: normalize, absolute, under, in_home: what fits, what is folded" {
     let b: [u8; 256] = [0; 256]
     for x in [["../a/./b/../c", "/p/x", "/p/a/c"], ["/tmp/../etc/passwd", "/p", "/etc/passwd"], ["", "/", "/"], ["../../..", "/a", "/"], ["a//b/", "/c/", "/c/a/b"], ["x", "", "/x"]] {
         let n = normalize(x[0], x[1], mut b)
-        assert awl.zig.eql(b[0..n], x[2])
+        assert awl.bytes.eql(b[0..n], x[2])
     }
     let s: [u8; 8] = [0; 8]
     let n = normalize("/abc/defgh/i", "/", mut s) // the segment that does not fit ends it
@@ -126,10 +126,10 @@ test "sandbox: normalize, absolute, under, in_home: what fits, what is folded" {
 
 test "sandbox: normalize keeps 256 segments; a .. past them takes the last one kept" {
     let deep: Vec<u8> = []
-    for _ in 0..300 { awl.zig.append(mut deep, "/a") }
+    for _ in 0..300 { awl.bytes.append(mut deep, "/a") }
     let b: [u8; 1024] = [0; 1024]
     assert normalize(deep, "/", mut b) == 512
-    awl.zig.append(mut deep, "/..")
+    awl.bytes.append(mut deep, "/..")
     assert normalize(deep, "/", mut b) == 510
 }
 
@@ -137,25 +137,25 @@ test "sandbox: resolve and fd_path: links as the kernel follows them, a missing 
     provide { awl.os.Os } {
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
-        for x in ["/real", "/real/in"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x])), 448) == 0 }
+        for x in ["/real", "/real/in"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x])), 448) == 0 }
         for x in [["real/in", "/l"], ["/etc/awl-nope", "/dangling"]] {
-            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[1]]))) == 0
+            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x[1]]))) == 0
         }
         let b: [u8; 4096] = [0; 4096]
         let base = b[0..resolve(d, mut b)].to_vec()
         for x in [["/l", "/real/in"], ["/l/../x", "/real/x"], ["/l/none/../y", "/real/in/y"], ["/no/./x", "/no/x"]] {
-            let n = resolve(awl.zig.concat([d, x[0]]), mut b)
-            assert awl.zig.eql(b[0..n], awl.zig.concat([base, x[1]]))
+            let n = resolve(awl.bytes.concat([d, x[0]]), mut b)
+            assert awl.bytes.eql(b[0..n], awl.bytes.concat([base, x[1]]))
         }
         for x in [["/", "/"], ["/nonexistent-awl/a/..", "/nonexistent-awl"], ["", "/"]] {
             let n = resolve(x[0], mut b)
-            assert awl.zig.eql(b[0..n], x[1])
+            assert awl.bytes.eql(b[0..n], x[1])
         }
-        let n = resolve(awl.zig.concat([d, "/dangling"]), mut b)
+        let n = resolve(awl.bytes.concat([d, "/dangling"]), mut b)
         assert b[0..n].eq(b"/nonexistent")
-        let fd = awl.sys.open(awl.zig.concat([d, "/l"]), awl.os.O_PATH | awl.os.O_CLOEXEC, 0)?
+        let fd = awl.sys.open(awl.bytes.concat([d, "/l"]), awl.os.O_PATH | awl.os.O_CLOEXEC, 0)?
         let k = fd_path(fd, mut b) ?? 0
-        assert awl.zig.eql(b[0..k], awl.zig.concat([base, "/real/in"]))
+        assert awl.bytes.eql(b[0..k], awl.bytes.concat([base, "/real/in"]))
         let s: [u8; 4] = [0; 4]
         assert fd_path(fd, mut s) == .None // filled to its end: cut
         awl.sys.close(fd)
@@ -163,7 +163,7 @@ test "sandbox: resolve and fd_path: links as the kernel follows them, a missing 
     }
 }
 
-test "sandbox: ZStrings counts what Zig's arena held; past its end nothing is told apart" {
+test "sandbox: ZStrings counts the bytes held; past its end nothing is told apart" {
     let zs = ZStrings {}
     assert zs.z("abc").eq(b"abc") && zs.n == 4 && !zs.overflow
     let big: Vec<u8> = Vec.filled(131067, 'x')
@@ -183,7 +183,7 @@ test "sandbox: this kernel is not WSL1" {
     provide { awl.os.Os } {
         let b: [u8; 128] = [0; 128]
         let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
-        assert wsl1().is_some() == awl.zig.ends_with(awl.zig.trim(b[0..n], " \n"), "-Microsoft")
+        assert wsl1().is_some() == awl.bytes.ends_with(awl.bytes.trim(b[0..n], " \n"), "-Microsoft")
     }
 }
 
@@ -301,7 +301,7 @@ test "sandbox: /undo's git has no network, whatever the session's sandbox shares
         test_run(mut a, sh_args(awl.buf.format("readlink /proc/self/ns/net >{s}/git", [.S(shadow)])), true)
         let host = awl.testing.read_file(awl.testing.join(d, "host"))
         let in_git = awl.testing.read_file(awl.testing.join(shadow, "git"))
-        assert in_git.len() > 0 && !awl.zig.eql(host, in_git)
+        assert in_git.len() > 0 && !awl.bytes.eql(host, in_git)
         // kept while the session's sandbox is the same; started again after it stops
         let first = a.sandbox.git_holder
         assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder == first
@@ -354,7 +354,7 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
         }
         let st = awl.sys.wait_pid(pid)
         assert awl.os.WIFEXITED(st) && awl.os.WEXITSTATUS(st) == 7
-        assert awl.zig.eql(awl.testing.read_file(awl.testing.join(d, "out")), awl.buf.format("CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 {s}\n1\n", [.S(cwd)]))
+        assert awl.bytes.eql(awl.testing.read_file(awl.testing.join(d, "out")), awl.buf.format("CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 {s}\n1\n", [.S(cwd)]))
         // the session's sandbox, joined: a signal is 128 + its number, the pid is the one in there
         assert ready(mut a).is_none()
         let p = awl.sys.pipe(0)?
@@ -368,7 +368,7 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
         let b: [u8; 16] = [0; 16]
         let n = awl.sys.read(p.r, mut b)?
         awl.sys.close(p.r)
-        assert n > 0 && (awl.zig.parse_u64(b[0..n], 10) ?? 0u64) > 1
+        assert n > 0 && (awl.bytes.parse_u64(b[0..n], 10) ?? 0u64) > 1
         let st2 = awl.sys.wait_pid(pid2)
         assert awl.os.WIFEXITED(st2) && awl.os.WEXITSTATUS(st2) == 137
         stop(mut a)
@@ -381,4 +381,28 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
         }
         assert awl.os.WEXITSTATUS(awl.sys.wait_pid(pid3)) == 126
     }
+}
+
+// ---- test helpers ----
+
+/// The rules for a home, a project and an environment.
+priv fn test_home(mut a: awl.app.App, h: [u8], project: [u8], env: [str]) needs { awl.os.Os } {
+    a.sandbox.home = h.to_vec()
+    a.sandbox.root = project.to_vec()
+    awl.sys.set_envp(mut a, env)
+    find_mounts(mut a)
+    awl.sys.set_envp(mut a, [])
+}
+
+/// Forks; the child runs argv, in git's sandbox when `git_sb`; the parent waits.
+priv fn test_run(mut a: awl.app.App, argv: awl.sys.Args, git_sb: bool) needs { awl.os.Os } {
+    let env = awl.sys.Args.of(["PATH=/usr/bin:/bin"])
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        if git_sb { exec_git(mut a, argv, env, "/") }
+        let _ = awl.sys.execve(argv.get(0), argv, env)
+        awl.os.L.exit_now(127)
+    }
+    let st: i32 = 0
+    let _ = awl.os.L.wait4(pid, mut st, 0, 0)
 }

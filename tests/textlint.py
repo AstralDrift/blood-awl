@@ -10,13 +10,13 @@ must reject. Five rules, each one a failure agents and people met as stale prose
   paths    a repository path in backticks (alone or as a word of a command), or a relative
            markdown link, leads to a file.
   settings an AWL_* name is one src/ holds as a string (a setting that was renamed or removed).
-  steps    `zig build X` names a step build.zig defines.
-  summary  docs/embedding.md's "Run summary" names every key src/summary.zig writes, and no other
+  steps    `./dev X` names a command of ./dev.
+  summary  docs/embedding.md's "Run summary" names every key src/summary.blood writes, and no other
            field: the table is the contract embedders read, and a field added in one place only
            is a silent break.
 
-A rule that finds nothing to check against (no setting in src/, no step in build.zig, no key in
-src/summary.zig, or one of those files gone) fails: after a refactor it would otherwise pass
+A rule that finds nothing to check against (no setting in src/, no command in ./dev, no key in
+src/summary.blood, or one of those files gone) fails: after a refactor it would otherwise pass
 without checking anything.
 """
 import glob
@@ -32,7 +32,6 @@ ROOTS = ("src/", "tests/", "scripts/", "arena/", "docs/", ".github/")
 OUTPUT = ("arena/results", "arena/recordings")  # written by runs, named in .gitignore
 # Named in a design that is not built: the file says so itself.
 PROPOSED = {"AWL_EXEC"}  # docs/nested-sandbox.md, option C
-BUILTIN = {"install", "uninstall"}  # steps every build.zig has
 ELSEWHERE = {"docs/awl.md"}  # a file of another project (Hearth), named in docs/nested-sandbox.md
 
 bad = []
@@ -46,15 +45,14 @@ def read(f):
     return open(f, encoding="utf-8").read() if os.path.exists(f) else ""
 
 
-# Any helper may read a setting (getenv, main.zig's num): what counts is the name as a string.
-settings = set(re.findall(r'"(AWL_[A-Z0-9_]+)"', "".join(read(f) for f in glob.glob("src/*.zig"))))
-steps = set(re.findall(r'\.step\("([a-z0-9_-]+)"', read("build.zig")))
+# Any helper may read a setting: what counts is the name as a string.
+settings = set(re.findall(r'"(AWL_[A-Z0-9_]+)"', "".join(read(f) for f in glob.glob("src/*.blood"))))
+steps = {s for line in re.findall(r"^([a-z0-9_ |-]+)\)", read("dev"), re.M) for s in line.split(" | ")}
 if not settings:
-    bad.append('no AWL_* setting found in src/ (this check looks for "AWL_NAME" strings in src/*.zig)')
+    bad.append('no AWL_* setting found in src/ (this check looks for "AWL_NAME" strings in src/*.blood)')
 if not steps:
-    bad.append('no build step found in build.zig (this check looks for .step("name", ...))')
+    bad.append("no command found in ./dev (this check looks for `name)` at the start of a line)")
 settings |= PROPOSED
-steps |= BUILTIN
 
 for f in FILES:
     if not os.path.exists(f):
@@ -75,10 +73,10 @@ for f in FILES:
         if v.endswith("*") and any(s.startswith(v[:-1]) for s in settings):  # `AWL_SANDBOX_*`: a family
             continue
         bad.append("%s names %s, which src/ does not read" % (f, v.rstrip("*")))
-    for s in sorted(set(re.findall(r"zig build ([a-z0-9_][a-z0-9_-]*)", t)) - steps):
-        bad.append("%s names `zig build %s`, which build.zig does not define" % (f, s))
+    for s in sorted(set(re.findall(r"\./dev ([a-z0-9_][a-z0-9_-]*)", t)) - steps):
+        bad.append("%s names `./dev %s`, which ./dev does not have" % (f, s))
 
-doc, code = "docs/embedding.md", "src/summary.zig"
+doc, code = "docs/embedding.md", "src/summary.blood"
 for f in (doc, code):
     if not os.path.exists(f):
         bad.append("%s is missing (the Run summary of %s is checked against the keys %s writes)" % (f, doc, code))

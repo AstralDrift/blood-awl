@@ -1,11 +1,17 @@
 # Changelog
 
-Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64`, `awl-linux-aarch64` and
+Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0.6.0 `awl-linux-aarch64` too) and
 `SHA256SUMS` (docs/releasing.md). Before 1.0 a minor bump may break the embedding contract
 (docs/embedding.md); a patch release never does.
 
 ## Unreleased
 
+- awl is rewritten in [Blood](https://github.com/anomalyco/blood). It looks and works as before, reads the same settings
+  and session files, and passes the same end-to-end, TUI and sandbox suites. What is different: the binary is 3 MB,
+  not 1.2, and uses about 4 MB of memory in a long session, not 2; https needs a server with TLS 1.3. The last commit
+  with the Zig sources is `b41f3d0`.
+- awl is now made for Omarchy: x86_64, developed and tested on Arch Linux. The aarch64 binary and the Ubuntu and WSL
+  tests are gone.
 - A new look for what awl prints. Every call is one row: a mark, what it did, to what, what came of it, its time.
   A failure adds the lines that say why, a change its diff with the file's line numbers, the changed words marked and
   tints that fit your terminal's background (asked once; without an answer, or with 16 colors, signs and the

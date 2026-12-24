@@ -1,9 +1,9 @@
-/// Tests of awl.dash, unit 1 (src/dash.blood). The whole view against the Zig code: src/dash_diff_tests.blood.
+/// Tests of awl.dash (src/dash.blood). The whole view is pinned in src/dash_golden_tests.blood.
 namespace awl.dash
 
 /// The session folder of a test, with `n` sessions of one prompt each in it ("p0", "p1" ...), started in /w.
 priv fn sessions(mut a: awl.app.App, d: [u8], n: u64) needs { awl.os.Os } {
-    a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", d])]
+    a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", d])]
     a.session.start_cwd = b"/w".to_vec()
     awl.session.mkdirs(awl.testing.join(d, "awl/sessions"))
     for i in 0..n {
@@ -34,7 +34,7 @@ test "a status file seen before its first line is read again once it has one" {
         let a = awl.app.App.new()
         let root = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(root)
-        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", root])]
+        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", root])]
         let cwd = a.session.start_cwd.clone()
         awl.session.set_meta(mut a, "m", cwd)
         let meta = a.session.start_meta.clone()
@@ -76,17 +76,17 @@ test "the view runs until a key closes it or opens a session, and gives the scre
             }
             assert n == 3 && !a.dash.on && a.dash.ino == -1 && a.dash.rows.len() == 0
             let p: Vec<u8> = match r { .open(p) => p, .close => Vec.new() }
-            assert awl.zig.eql(p, awl.testing.join(d, "awl/sessions/20260101-000000-7.jsonl"))
-            assert awl.zig.eql(a.dash.sel_name, "20260101-000000-7.jsonl")
+            assert awl.bytes.eql(p, awl.testing.join(d, "awl/sessions/20260101-000000-7.jsonl"))
+            assert awl.bytes.eql(a.dash.sel_name, "20260101-000000-7.jsonl")
             // it opens at the session it was opened from; the end of the keys closes it
             a.session.path = awl.testing.join(d, "awl/sessions/20260100-000000-7.jsonl")
             let e = run(mut a) { mut x, _ms => assert x.dash.sel == 1; .eof }
             assert match e { .close => true, .open(_) => false }
         }
-        assert awl.zig.starts_with(got, "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[?2026h\x1b[1;1H ◆ awl  agents & sessions ")
-        assert awl.zig.ends_with(got, "\x1b[?25l\x1b[?2026l\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l")
+        assert awl.bytes.starts_with(got, "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[?2026h\x1b[1;1H ◆ awl  agents & sessions ")
+        assert awl.bytes.ends_with(got, "\x1b[?25l\x1b[?2026l\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l")
         // the frame after .none was the same: not written again
-        assert awl.zig.count(got, "\x1b[?2026h") == 3
+        assert awl.bytes.count(got, "\x1b[?2026h") == 3
     }
 }
 
@@ -110,7 +110,7 @@ test "a trap while the view is up leaves the alternate screen" {
         while (awl.sys.read_into(mut b, m, 4096) ?? 0) > 0 {}
         awl.sys.close(m)
         assert awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)) == 134
-        assert awl.zig.eql(b.items(), "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[0m\x1b[?25h\x1b[?1049lINVERSEawl: panic: over\n")
+        assert awl.bytes.eql(b.items(), "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J\x1b[0m\x1b[?25h\x1b[?1049lINVERSEawl: panic: over\n")
     }
 }
 
@@ -143,7 +143,7 @@ test "the watch: a session made, changed and removed, and the folder itself repl
         awl.testing.remove_tree(dir)
         awl.session.mkdirs(dir)
         drain_watch(mut a)
-        assert a.dash.ino >= 0 && !a.dash.watch_list && !a.dash.watch_live // start_watch clears both, as in Zig
+        assert a.dash.ino >= 0 && !a.dash.watch_list && !a.dash.watch_live // start_watch clears both
         awl.testing.write_file(one, "x")
         drain_watch(mut a)
         assert a.dash.watch_list
@@ -190,7 +190,7 @@ test "how long a key wait sleeps; the intervals read again what the watch missed
         a.dash.pending_until = awl.sys.now_ns() + awl.sys.ns_per_s
         a.dash.last_scan = 0
         refresh(mut a)
-        assert a.dash.pending.len() == 0 && awl.zig.eql(a.dash.sel_name, "20260100-000000-7.jsonl")
+        assert a.dash.pending.len() == 0 && awl.bytes.eql(a.dash.sel_name, "20260100-000000-7.jsonl")
         assert selected(a) == .Some(1)
         // one that does not in time is forgotten
         a.dash.pending = b"nope".to_vec()
@@ -202,16 +202,16 @@ test "how long a key wait sleeps; the intervals read again what the watch missed
 
 test "a flash that does not fit its 300 bytes is empty" {
     let a = awl.app.App.new()
-    flash(mut a, true, "{s}", [.S(awl.zigref.rep("x", 300))])
+    flash(mut a, true, "{s}", [.S(awl.golden.rep("x", 300))])
     assert a.dash.flash.len() == 300 && a.dash.flash_bad
-    flash(mut a, false, "{s}", [.S(awl.zigref.rep("x", 301))])
+    flash(mut a, false, "{s}", [.S(awl.golden.rep("x", 301))])
     assert a.dash.flash.len() == 0 && !a.dash.flash_bad
 }
 
 test "the input line and the filter are cut at their sizes" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        start_input(mut a, .search, awl.zigref.rep("ab", 5000))
+        start_input(mut a, .search, awl.golden.rep("ab", 5000))
         assert a.dash.line.len() == line_max && a.dash.mode == .search
         let _ = feed(mut a, .char('c'))
         assert a.dash.line.len() == line_max && a.dash.filter.len() == filter_max
@@ -238,7 +238,7 @@ test "stopping a job: one that runs, one that ended, one whose group is not all 
         let _ = awl.os.L.setpgid(pid, pid)
         let j = awl.tools.Job { id: 3, pid }
         j.t0 = awl.sys.now_ns()
-        awl.zig.copy(mut j.line[0..8], "sleep 20")
+        awl.bytes.copy(mut j.line[0..8], "sleep 20")
         j.line_n = 8
         a.tools.jobs = [j]
         rescan(mut a)
@@ -248,19 +248,19 @@ test "stopping a job: one that runs, one that ended, one whose group is not all 
         a.tools.jobs[0].grp = pid
         a.dash.stop_id = 3
         stop_selected(mut a)
-        assert a.dash.flash_bad && awl.zig.eql(a.dash.flash, "job 3: not all of it has ended yet; it may have started something in a process group of its own")
+        assert a.dash.flash_bad && awl.bytes.eql(a.dash.flash, "job 3: not all of it has ended yet; it may have started something in a process group of its own")
         a.tools.jobs[0].grp = 0
         let _ = feed(mut a, .char('x'))
         assert a.dash.mode == .confirm_stop && a.dash.stop_id == 3
         let _ = feed(mut a, .char('y'))
         assert a.dash.mode == .list && !a.dash.flash_bad
-        assert awl.zig.eql(a.dash.flash, "job 3 stopped · the model is told with its next tool result or your next prompt")
+        assert awl.bytes.eql(a.dash.flash, "job 3 stopped · the model is told with its next tool result or your next prompt")
         assert a.dash.jobs[0].end != 0 && a.dash.jobs[0].stopped && !spinning(a)
-        assert awl.zig.starts_with(job_look(a.dash.jobs[0]).detail, "you stopped it after ")
+        assert awl.bytes.starts_with(job_look(a.dash.jobs[0]).detail, "you stopped it after ")
         let _ = feed(mut a, .char('x'))
-        assert awl.zig.eql(a.dash.flash, "it has ended")
+        assert awl.bytes.eql(a.dash.flash, "it has ended")
         stop_selected(mut a)
-        assert a.dash.flash_bad && awl.zig.eql(a.dash.flash, "job 3 had already ended")
+        assert a.dash.flash_bad && awl.bytes.eql(a.dash.flash, "job 3 had already ended")
         let _ = awl.sys.wait_pid(pid)
     }
 }

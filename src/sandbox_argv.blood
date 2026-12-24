@@ -1,74 +1,64 @@
-/// awl.sandbox, unit 4: the container name, Args, bubblewrap's options, the masks over sockets
-/// and terminals' control sockets. Ports sandbox.zig:1847-2560; tests in src/sandbox_argv_tests.blood.
+/// awl.sandbox: the container name, Args, bubblewrap's options, the masks over sockets
+/// and terminals' control sockets. Tests in src/sandbox_argv_tests.blood.
 /// Types, State and the rules every unit follows: the header of src/sandbox.blood.
 ///
-/// What changed from Zig here, beyond that header:
-/// - `print_in(cap, ..)` is `std.fmt.bufPrint` into a buffer of `cap` bytes that returns an owner
+/// - `print_in(cap, ..)` formats into at most `cap` bytes and returns an owner
 ///   (.None: it does not fit); `real_of(p)` is `resolve` into a 4096-byte buffer.
-/// - Where Zig writes `a.addAll(&.{ how, a.zs.z(x) })` the copies are made in `let`s first: the
-///   same order, so an overflow of the arena drops the whole group here too.
+/// - In an `add_all` of copies, they are made in `let`s first, so an overflow of the arena
+///   drops the whole group.
 namespace awl.sandbox
 
-/// Zig: `var b: [cap]u8 = undefined; std.fmt.bufPrint(&b, fmt, args) catch null`.
 priv fn print_in(cap: u64, fmt: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
     let s = awl.buf.format(fmt, args)
     if s.len() > cap { return .None }
     .Some(s)
 }
 
-/// Zig: `var rb: [4096]u8 = undefined; resolve(p, &rb)`.
 priv fn real_of(p: [u8]) -> Vec<u8> needs { awl.os.Os } {
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(p, mut rb)
     rb[0..n].to_vec()
 }
 
-/// Zig: `var pb: [4200]u8 = undefined; inHome(&pb, sub)`.
 priv fn home_path(a: awl.app.App, sub: [u8]) -> Option<Vec<u8>> {
     let pb: [u8; 4200] = [0; 4200]
     let n = in_home(a, mut pb, sub) ?? return .None
     .Some(pb[0..n].to_vec())
 }
 
-// zig: sandbox.zig:1855-1857
 pub fn Name.s(n: Name) -> [u8] { n.b[0..n.n.to_u64()] }
 
-// zig: sandbox.zig:1858-1861
 pub fn Name.set(mut n: Name, v: [u8]) {
     let k = std.num.min(v.len(), n.b.len())
     n.n = k.to_u8()
-    awl.zig.copy(mut n.b[0..k], v[0..k])
+    awl.bytes.copy(mut n.b[0..k], v[0..k])
 }
 
-// zig: sandbox.zig:1870-1872. setns' nstype: all_ns, without CLONE_NEWNET when a.sandbox.net.
+// Setns' nstype: all_ns, without CLONE_NEWNET when a.sandbox.net.
 // With AWL_SANDBOX_NET=on the sandbox keeps the host's network namespace, which only root may
 // setns into (EPERM otherwise); the command is already in it, so it is left out.
 priv fn join_ns(a: awl.app.App) -> i32 {
     if a.sandbox.net { all_ns & ~awl.os.CLONE_NEWNET } else { all_ns }
 }
 
-// zig: sandbox.zig:1880-1885. `s` is copied; refused (overflow) past args_max or once zs overflowed.
+// `s` is copied; refused (overflow) past args_max or once zs overflowed.
 pub fn Args.add(mut x: Args, s: [u8]) {
     if x.v.len() < args_max && !x.zs.overflow { x.v.push(s.to_vec()) } else { x.overflow = true }
 }
 
-// zig: sandbox.zig:1886-1888
 pub fn Args.add_all(mut x: Args, ss: [[u8]]) {
     for s in ss { x.add(s) }
 }
 
-// zig: sandbox.zig:1889-1892
 pub fn Args.has(x: Args, s: [u8]) -> bool {
     for y in x.v {
-        if awl.zig.eql(y, s) { return true }
+        if awl.bytes.eql(y, s) { return true }
     }
     false
 }
 
-// zig: sandbox.zig:1893-1895
 pub fn Args.bind_if(mut x: Args, how: [u8], p: [u8]) needs { awl.os.Os } { x.bind_at(how, p, p) }
 
-// zig: sandbox.zig:1896-1898
 pub fn Args.bind_at(mut x: Args, how: [u8], p: [u8], at: [u8]) needs { awl.os.Os } {
     if awl.sys.exists(p) {
         let pz = x.zs.z(p)
@@ -77,7 +67,7 @@ pub fn Args.bind_at(mut x: Args, how: [u8], p: [u8], at: [u8]) needs { awl.os.Os
     }
 }
 
-// zig: sandbox.zig:1900-1903. Hide the file or folder `p`, which commands see at `at`.
+// Hide the file or folder `p`, which commands see at `at`.
 pub fn Args.mask(mut x: Args, p: [u8], at: [u8]) needs { awl.os.Os } {
     let kind = kind_of(p)
     if kind == awl.os.S_IFDIR {
@@ -87,32 +77,28 @@ pub fn Args.mask(mut x: Args, p: [u8], at: [u8]) needs { awl.os.Os } {
     }
 }
 
-/// Zig: `a.addAll(&.{ "--tmpfs", a.zs.z(at) })`.
 pub fn Args.tmpfs(mut x: Args, at: [u8]) {
     let z = x.zs.z(at)
     x.add_all(["--tmpfs", z])
 }
 
-/// Zig: `a.addAll(&.{ "--ro-bind", "/dev/null", a.zs.z(at) })`.
 pub fn Args.null_at(mut x: Args, at: [u8]) {
     let z = x.zs.z(at)
     x.add_all(["--ro-bind", "/dev/null", z])
 }
 
-/// Zig: `a.addAll(&.{ "--perms", a.zs.z(<mode in octal>), "--tmpfs", a.zs.z(at) })`.
 pub fn Args.tmpfs_mode(mut x: Args, mode: u16, at: [u8]) {
     let m = x.zs.z(awl.buf.format("{o:0>4}", [.U(mode.to_u64())]))
     let z = x.zs.z(at)
     x.add_all(["--perms", m, "--tmpfs", z])
 }
 
-/// Zig: `a.addAll(&.{ "--remount-ro", a.zs.z(at) })`.
 pub fn Args.remount_ro(mut x: Args, at: [u8]) {
     let z = x.zs.z(at)
     x.add_all(["--remount-ro", z])
 }
 
-// zig: sandbox.zig:1909-1998. bwrap's options for the sandbox (everything before "--"). The order
+// Bwrap's options for the sandbox (everything before "--"). The order
 // of the arguments is the semantics.
 // (bwrap's --disable-userns would put the command in a nested namespace that cannot be
 // joined; ready() sets the same limit itself.)
@@ -157,7 +143,7 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
     let whole = whole_dir(a).len() > 0
     for d in a.sandbox.locks { pin(a, mut a_, d) } // all first: a folder bound again would undo a lock in it
     for d in a.sandbox.locks {
-        if !(whole && awl.zig.eql(d, whole_dir(a))) { a_.bind_if("--ro-bind", d) } // (else the tmpfs below)
+        if !(whole && awl.bytes.eql(d, whole_dir(a))) { a_.bind_if("--ro-bind", d) } // (else the tmpfs below)
     }
     // (a home or project path of any length: one that did not fit was left unmasked)
     for i in 0..secrets_at_n {
@@ -222,38 +208,35 @@ priv fn options(mut a: awl.app.App, mut a_: Args, with_net: bool) needs { awl.os
     // The home too: a file written there would be gone with the sandbox, not in the user's home.
     if a.sandbox.closed { a_.remount_ro(a.sandbox.home) }
     if a.sandbox.ro_root {
-        let r = root_z(a) // (Zig: a static of its own, not in the arena)
+        let r = root_z(a)
         a_.add_all(["--remount-ro", r])
     }
 }
 
-// zig: sandbox.zig:2002-2008. Zig's `pb` is 4200 bytes (guardedAt), `lb` 4096 (resolve).
 // Where the guarded path `g` (not /HEAD) is mounted read-only: itself, or with a link on the way
 // the file behind it (bubblewrap refuses to mount on a link), unless that is read-only anyway.
 priv fn guarded_mount(a: awl.app.App, g: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
-    if awl.zig.eql(g, "/HEAD") { return .None }
+    if awl.bytes.eql(g, "/HEAD") { return .None }
     let pb: [u8; 4200] = [0; 4200]
     let n = guarded_at(a, mut pb, g) ?? return .None
     let p = pb[0..n].to_vec()
     let real = real_of(p)
-    if awl.zig.eql(real, p) { return .Some(p) }
+    if awl.bytes.eql(real, p) { return .Some(p) }
     if !writable(a, real) || under(a.sandbox.root, real) { return .None }
     .Some(real)
 }
 
-// zig: sandbox.zig:2011-2015
 // A secret, hidden at `at`; awl's own MCP config (`whole`) with its folder: an empty read-only tmpfs.
 priv fn mask_at(mut a_: Args, f: [u8], at: [u8], whole: bool) needs { awl.os.Os } {
     if !whole {
         a_.mask(f, at)
         return
     }
-    let dir = awl.zig.dirname(at) ?? return
+    let dir = awl.bytes.dirname(at) ?? return
     let d = a_.zs.z(dir)
     a_.add_all(["--tmpfs", d, "--remount-ro", d])
 }
 
-// zig: sandbox.zig:2019-2029. Zig's `rb` is 4096 bytes (resolve), `ab` 4200 (the bufPrint).
 // One of `host_caches`, resolved, and where commands see it; .None where they could not write it
 // anyway, or it is or holds the project.
 priv fn host_cache(a: awl.app.App, c: [u8]) -> Option<HostCache> needs { awl.os.Os } {
@@ -270,28 +253,28 @@ priv fn host_cache(a: awl.app.App, c: [u8]) -> Option<HostCache> needs { awl.os.
     .None
 }
 
-// zig: sandbox.zig:2034-2056 (hostCaches). Calls awl.session.mkdirs.
+// (hostCaches). Calls awl.session.mkdirs.
 // Each of `host_caches` commands could write: read-only to them, made first (else a command makes
-// it, for the host). Zig's is swapped for a folder of their own beside it (awl-sandbox/zig), which
+// it, for the host). The first is swapped for a folder of their own beside it (awl-sandbox/zig), which
 // nothing on the host reads: zig writes its cache on every build.
 priv fn host_caches_(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     for i in 0..host_caches.len() {
         let h = host_cache(a, host_caches[i]) ?? continue
-        let d = awl.zig.dirname(h.real) ?? continue
+        let d = awl.bytes.dirname(h.real) ?? continue
         if !awl.sys.exists(d) { continue }
         awl.session.mkdirs(h.real)
         let own: Vec<u8> = if i == 0 {
-            print_in(4200, "{s}/awl-sandbox/{s}", [.S(d), .S(awl.zig.basename(h.real))]) ?? Vec.new()
+            print_in(4200, "{s}/awl-sandbox/{s}", [.S(d), .S(awl.bytes.basename(h.real))]) ?? Vec.new()
         } else {
             Vec.new()
         }
         // not one that a command put a link on the way to (to the host's own cache)
-        let mine = own.len() > 0 && awl.zig.eql(real_of(own), own)
+        let mine = own.len() > 0 && awl.bytes.eql(real_of(own), own)
         if mine { awl.session.mkdirs(own) }
         if mine && kind_of(own) == awl.os.S_IFDIR {
             // awl-sandbox and its zig made mount points: while any sandbox runs, no command can
             // swap either for a link to the host's cache before the next sandbox binds it
-            let up = awl.zig.dirname(own) ?? awl.zig.never()
+            let up = awl.bytes.dirname(own) ?? awl.bytes.never()
             a_.bind_if("--bind", up)
             a_.bind_if("--bind", own)
             a_.bind_at("--bind", own, h.at)
@@ -301,20 +284,19 @@ priv fn host_caches_(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     }
 }
 
-// zig: sandbox.zig:2061-2074
 // Each folder of `dir` (resolved) that commands could rename, in a folder they can write, made
 // a mount point (the mounts in it go on top again); read-only in a read-only project. A link on
 // the way has no mount point: exposed() keeps MCP off then.
 priv fn pin(a: awl.app.App, mut a_: Args, dir: [u8]) needs { awl.os.Os } {
     let r = real_of(dir)
     let i: u64 = 1
-    while awl.zig.index_of_scalar_pos(r, i, '/') is .Some(e) {
+    while awl.bytes.index_of_scalar_pos(r, i, '/') is .Some(e) {
         let d = r[0..e]
         let above = r[0..(if i == 1 { 1 } else { i - 1 })]
         i = e + 1
-        if !writable(a, above) || awl.zig.eql(d, a.sandbox.root) || kind_of(d) != awl.os.S_IFDIR || pinned(a_, d) { continue }
+        if !writable(a, above) || awl.bytes.eql(d, a.sandbox.root) || kind_of(d) != awl.os.S_IFDIR || pinned(a_, d) { continue }
         a_.bind_if(if a.sandbox.ro_root && under(d, a.sandbox.root) { "--ro-bind" } else { "--bind" }, d)
-        if awl.zig.eql(awl.zig.dirname(d) ?? awl.zig.b(""), "/tmp") { scan_sockets(a, mut a_, d, 0, false, false) } // as mask_tmp_sockets did
+        if awl.bytes.eql(awl.bytes.dirname(d) ?? awl.bytes.b(""), "/tmp") { scan_sockets(a, mut a_, d, 0, false, false) } // as mask_tmp_sockets did
         for m in a.sandbox.mounts {
             if !m.rw && under(m.at, d) { a_.bind_at("--ro-bind", m.real, m.at) }
         }
@@ -325,18 +307,17 @@ priv fn pin(a: awl.app.App, mut a_: Args, dir: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: sandbox.zig:2077-2083
 // `d` is a mount point already: binding it again would cover the mounts in it.
 priv fn pinned(a_: Args, d: [u8]) -> bool {
     let i: u64 = 2
     while i < a_.v.len() {
-        if (awl.zig.eql(a_.v[i - 2], "--bind") || awl.zig.eql(a_.v[i - 2], "--ro-bind")) && awl.zig.eql(a_.v[i], d) { return true }
+        if (awl.bytes.eql(a_.v[i - 2], "--bind") || awl.bytes.eql(a_.v[i - 2], "--ro-bind")) && awl.bytes.eql(a_.v[i], d) { return true }
         i += 1
     }
     false
 }
 
-// zig: sandbox.zig:2085-2091. `rc`: a raw result that is a descriptor; one above 2, or .None.
+// `rc`: a raw result that is a descriptor; one above 2, or .None.
 priv fn above_stdio(rc: i32) -> Option<i32> needs { awl.os.Os } {
     if rc < 0 { return .None }
     if rc > 2 { return .Some(rc) }
@@ -346,7 +327,7 @@ priv fn above_stdio(rc: i32) -> Option<i32> needs { awl.os.Os } {
     .Some(up)
 }
 
-// zig: sandbox.zig:2097-2142. Forks `git config` (the child changes no state); adds the ignore
+// Forks `git config` (the child changes no state); adds the ignore
 // files to `mounts` (mount).
 // The user's git settings that a commit needs: who they are, what they ignore, line endings and
 // filters (Git LFS). Nothing else of ~/.gitconfig is shown: it can hold credential helpers and
@@ -384,19 +365,19 @@ priv fn git_identity(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
     a_.git_fd = above_stdio(awl.os.L.memfd_create(awl.sys.zs("gitconfig"), awl.os.MFD_CLOEXEC)) ?? return
     let text = ob[0..n]
-    let it = awl.zig.split_scalar(0) // scope, then "key\nvalue", of each setting
+    let it = awl.bytes.split_scalar(0) // scope, then "key\nvalue", of each setting
     while it.next(text) is .Some(scope) {
         let ks = it.next(text) ?? break
         let kv = text[ks.a..ks.b]
-        if it.peek(text).is_none() || !awl.zig.eql(text[scope.a..scope.b], "global") { continue } // (cut off; the others are read anyway)
-        let cut = awl.zig.index_of_scalar(kv, '\n') ?? continue
+        if it.peek(text).is_none() || !awl.bytes.eql(text[scope.a..scope.b], "global") { continue } // (cut off; the others are read anyway)
+        let cut = awl.bytes.index_of_scalar(kv, '\n') ?? continue
         let key = kv[0..cut]
         let value = kv[cut + 1..]
         let wb: [u8; 8192] = [0; 8192]
         let k = git_setting(key, value, mut wb) ?? continue
         let _ = try awl.sys.write_all(a_.git_fd, wb[0..k])
-        if !awl.zig.ends_with(key, "sfile") { continue } // core.excludesfile, core.attributesfile
-        let f: Vec<u8> = if awl.zig.starts_with(value, "~/") { home_path(a, value[1..]) ?? continue } else { value.to_vec() }
+        if !awl.bytes.ends_with(key, "sfile") { continue } // core.excludesfile, core.attributesfile
+        let f: Vec<u8> = if awl.bytes.starts_with(value, "~/") { home_path(a, value[1..]) ?? continue } else { value.to_vec() }
         mount(mut a, f, .ro)
     }
     let _ = awl.os.L.lseek(a_.git_fd, 0, awl.os.SEEK_SET)
@@ -406,11 +387,11 @@ priv fn git_identity(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     a_.add_all(["--ro-bind-data", fd_z, to_z])
 }
 
-// zig: sandbox.zig:2145-2158. Into `out`; its length. .None: does not fit.
+// Into `out`; its length. .None: does not fit.
 // "filter.lfs.clean" and its value as a git config file has them.
 priv fn git_setting(key: [u8], value: [u8], mut out: [u8]) -> Option<u64> {
-    let first = awl.zig.index_of_scalar(key, '.') ?? return .None
-    let z = awl.zig.last_index_of_scalar(key, '.') ?? return .None
+    let first = awl.bytes.index_of_scalar(key, '.') ?? return .None
+    let z = awl.bytes.last_index_of_scalar(key, '.') ?? return .None
     let w = awl.buf.Fixed.init(out.len())
     w.print("[{s}", [.S(key[0..first])]) ?? return .None
     if z > first {
@@ -421,11 +402,10 @@ priv fn git_setting(key: [u8], value: [u8], mut out: [u8]) -> Option<u64> {
     git_quote(mut w, value) ?? return .None
     w.write_all("\n") ?? return .None
     let n = w.len()
-    awl.zig.copy(mut out[0..n], w.buffered())
+    awl.bytes.copy(mut out[0..n], w.buffered())
     .Some(n)
 }
 
-// zig: sandbox.zig:2160-2168
 priv fn git_quote(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
     w.write_all("\"")?
     for c in s {
@@ -441,18 +421,16 @@ priv fn git_quote(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
     w.write_all("\"")?
 }
 
-// zig: sandbox.zig:2171-2175
 // Every folder between the project and `p` a mount point, so none can be renamed with `p` in it.
 priv fn pin_parents(a: awl.app.App, mut a_: Args, how: [u8], p: [u8]) needs { awl.os.Os } {
     if !under(p, a.sandbox.root) { return }
     let i = a.sandbox.root.len() + 1
-    while awl.zig.index_of_scalar_pos(p, std.num.min(i, p.len()), '/') is .Some(s) {
+    while awl.bytes.index_of_scalar_pos(p, std.num.min(i, p.len()), '/') is .Some(s) {
         if !a_.has(p[0..s]) { a_.bind_if(how, p[0..s]) }
         i = s + 1
     }
 }
 
-// zig: sandbox.zig:2180-2209
 // The linked worktrees of `gitdir` whose folder a command cannot write (and the project's own):
 // git run there follows <gitdir>/worktrees/NAME/commondir. In one that a command can write it
 // could as well replace the .git file, so pinning would only stop `git worktree remove`.
@@ -465,19 +443,19 @@ priv fn pin_worktrees(a: awl.app.App, mut a_: Args, how: [u8]) needs { awl.os.Os
     let conf: Vec<u8> = Vec.filled(16384, 0)
     let cp = print_in(4200, "{s}/config", [.S(a.sandbox.gitdir)]) ?? return
     let c = awl.sys.read_file(cp, mut conf) ?? 0
-    let own_config = c == conf.len() || awl.zig.index_of_ignore_case(conf[0..c], "worktreeconfig").is_some()
+    let own_config = c == conf.len() || awl.bytes.index_of_ignore_case(conf[0..c], "worktreeconfig").is_some()
     while wt.next() is .Some(dir) {
         let gp = print_in(4700, "{s}/gitdir", [.S(dir)]) ?? continue
         let ob: [u8; 4096] = [0; 4096]
         if git_pointer(gp, "", dir, mut ob) is .Some(tn) {
             let tree = ob[0..tn]
-            if writable(a, tree) && !(under(tree, a.sandbox.root) && awl.zig.eql(tree[a.sandbox.root.len()..], "/.git")) { continue }
+            if writable(a, tree) && !(under(tree, a.sandbox.root) && awl.bytes.eql(tree[a.sandbox.root.len()..], "/.git")) { continue }
             // Hidden in the home it would look deleted, and `git worktree prune` would drop it:
             // its .git file (one line that names `dir`), nothing else of it.
             if a.sandbox.closed && under(tree, a.sandbox.home) && !shown(a, tree) {
                 let gb: [u8; 4096] = [0; 4096]
-                if git_pointer(tree, "gitdir: ", awl.zig.dirname(tree) ?? awl.zig.b("/"), mut gb) is .Some(g) {
-                    if awl.zig.eql(gb[0..g], dir) { a_.bind_if("--ro-bind", tree) }
+                if git_pointer(tree, "gitdir: ", awl.bytes.dirname(tree) ?? awl.bytes.b("/"), mut gb) is .Some(g) {
+                    if awl.bytes.eql(gb[0..g], dir) { a_.bind_if("--ro-bind", tree) }
                 }
             }
         }
@@ -493,7 +471,7 @@ priv fn pin_worktrees(a: awl.app.App, mut a_: Args, how: [u8]) needs { awl.os.Os
     }
 }
 
-// zig: sandbox.zig:2212-2218. What `p` itself is, no link followed: S_IFDIR ...; 0: not there.
+// What `p` itself is, no link followed: S_IFDIR ...; 0: not there.
 pub fn kind_of(p: [u8]) -> u32 needs { awl.os.Os } {
     if p.len() == 0 || p.len() >= 4200 { return 0 }
     let zb: [u8; 4200] = [0; 4200]
@@ -503,7 +481,6 @@ pub fn kind_of(p: [u8]) -> u32 needs { awl.os.Os } {
     st.mode.to_u32() & awl.os.S_IFMT
 }
 
-// zig: sandbox.zig:2227-2235
 // Sockets under /tmp (X11, browsers, other agents' daemons) let a command act outside the
 // sandbox. Hide the ones there now (when the session sandbox starts): /tmp/S and /tmp/D/S, not
 // deeper; the X11/ICE folders entirely. AWL_SANDBOX_SOCKETS names ones to leave reachable.
@@ -521,7 +498,7 @@ priv fn mask_tmp_sockets(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     if !under(var_run, "/run") { scan_sockets(a, mut a_, var_run, 3, true, false) }
 }
 
-/// Zig: `var nb: [256]u8 = undefined; linux.statx(dfd, sys.z(&nb, name), flags, .{ .TYPE = true }, &st)`:
+/// The mode, or .None.
 /// the mode, or .None.
 priv fn mode_at(dfd: i32, name: [u8], flags: i32) -> Option<u16> needs { awl.os.Os } {
     let nb: [u8; 256] = [0; 256]
@@ -531,7 +508,7 @@ priv fn mode_at(dfd: i32, name: [u8], flags: i32) -> Option<u16> needs { awl.os.
     .Some(st.mode)
 }
 
-// zig: sandbox.zig:2243-2307. Recursive.
+// Recursive.
 // `mine`: only sockets this user may connect to (write permission), and not this user's
 // folder in /run/user or a WSL mask (/run/WSL), which are hidden whole. A link to a socket
 // kept elsewhere (/run/docker.sock -> a daemon's own folder) hides that socket, and a folder
@@ -568,7 +545,7 @@ priv fn scan_sockets(a: awl.app.App, mut a_: Args, dir: [u8], depth: u8, mine: b
             let at = off
             off += awl.os.dirent_reclen(b, at)
             let name = awl.os.dirent_name(b, at)
-            if awl.zig.eql(name, ".") || awl.zig.eql(name, "..") || awl.zig.eql(name, ".X11-unix") || awl.zig.eql(name, ".ICE-unix") { continue }
+            if awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") || awl.bytes.eql(name, ".X11-unix") || awl.bytes.eql(name, ".ICE-unix") { continue }
             // /run/A/B/C/NAME is at most 1028 bytes; a path that does not fit (a /var/run of its
             // own behind a long one) is a refusal, never a socket left reachable
             let p = print_in(1280, "{s}/{s}", [.S(dir), .S(name)]) ?? {
@@ -596,14 +573,13 @@ priv fn scan_sockets(a: awl.app.App, mut a_: Args, dir: [u8], depth: u8, mine: b
                 let _ = awl.sys.z(mut nb, name)
                 if mine && awl.os.L.faccessat(dfd, nb, awl.os.W_OK, 0) != 0 { continue }
                 a_.null_at(p)
-            } else if kind == awl.os.DT_DIR && depth > 0 && !(mine && (awl.zig.eql(p, run_user) || wsl_masked(a, p))) {
+            } else if kind == awl.os.DT_DIR && depth > 0 && !(mine && (awl.bytes.eql(p, run_user) || wsl_masked(a, p))) {
                 scan_sockets(a, mut a_, p, depth - 1, mine, true)
             }
         }
     }
 }
 
-// zig: sandbox.zig:2311-2332
 // The open folder `dfd` holds at least one entry and every entry is a socket. Stops at the
 // first that is not.
 priv fn only_sockets(dfd: i32) -> bool needs { awl.os.Os } {
@@ -617,7 +593,7 @@ priv fn only_sockets(dfd: i32) -> bool needs { awl.os.Os } {
             let at = off
             off += awl.os.dirent_reclen(b, at)
             let name = awl.os.dirent_name(b, at)
-            if awl.zig.eql(name, ".") || awl.zig.eql(name, "..") { continue }
+            if awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
             let kind = awl.os.dirent_type(b, at)
             if kind != awl.os.DT_SOCK {
                 if kind != awl.os.DT_UNKNOWN { return false }
@@ -627,14 +603,13 @@ priv fn only_sockets(dfd: i32) -> bool needs { awl.os.Os } {
             any = true
         }
     }
-    awl.zig.never()
+    awl.bytes.never()
 }
 
-// zig: sandbox.zig:2335-2339
 // AWL_SANDBOX_SOCKETS names a socket in `dir` or below it.
 priv fn kept_in(a: awl.app.App, dir: [u8]) -> bool {
     let list: [u8] = a.sandbox.keep_sockets
-    let it = awl.zig.split_scalar(':')
+    let it = awl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
         let k = list[r.a..r.b]
         if k.len() > dir.len() && under(k, dir) { return true }
@@ -642,17 +617,15 @@ priv fn kept_in(a: awl.app.App, dir: [u8]) -> bool {
     false
 }
 
-// zig: sandbox.zig:2341-2345
 priv fn kept(a: awl.app.App, p: [u8]) -> bool {
     let list: [u8] = a.sandbox.keep_sockets
-    let it = awl.zig.split_scalar(':')
+    let it = awl.bytes.split_scalar(':')
     while it.next(list) is .Some(r) {
-        if awl.zig.eql(list[r.a..r.b], p) { return true }
+        if awl.bytes.eql(list[r.a..r.b], p) { return true }
     }
     false
 }
 
-// zig: sandbox.zig:2352-2378
 // Every other socket of the host's with a path (the kernel's list, /proc/net/unix) that commands
 // would see and this user may connect to, at any depth: lxd's and incus's under /var give root to
 // their group. Not /tmp and /run (mask_tmp_sockets, by their own rules), /dev (the sandbox's own),
@@ -669,15 +642,15 @@ priv fn mask_listed(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     loop {
         let got = awl.sys.read(fd, mut b[n..]) ?? 0
         n += got
-        let at: u64 = 0 // Zig's `rest` is b[at..n]
+        let at: u64 = 0 // what is left to read is b[at..n]
         // "Num: RefCount Protocol Flags Type St Inode Path": the path is all after the first " /"
-        while awl.zig.index_of_scalar(b[at..n], '\n') is .Some(e) {
+        while awl.bytes.index_of_scalar(b[at..n], '\n') is .Some(e) {
             let from = at
             let end = at + e
             at = end + 1
-            let s = awl.zig.index_of(b[from..end], " /") ?? continue
+            let s = awl.bytes.index_of(b[from..end], " /") ?? continue
             let path = b[from + s + 1..end]
-            let h = awl.zig.wyhash(0, path)
+            let h = awl.bytes.wyhash(0, path)
             if has_u64(seen, h) { continue }
             seen[k % 256] = h
             k += 1
@@ -686,11 +659,10 @@ priv fn mask_listed(a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
         if got == 0 { return }
         let left = n - at
         n = if left == b.len() { 0 } else { left } // (no socket path is that long)
-        awl.zig.copy_within(mut b, 0, at, n)
+        awl.bytes.copy_within(mut b, 0, at, n)
     }
 }
 
-/// Zig: `std.mem.indexOfScalar(u64, xs, x) != null`.
 priv fn has_u64(xs: [u64], x: u64) -> bool {
     for y in xs {
         if y == x { return true }
@@ -698,7 +670,7 @@ priv fn has_u64(xs: [u64], x: u64) -> bool {
     false
 }
 
-// zig: sandbox.zig:2382-2398. Reads a.sandbox.pinning.
+// Reads a.sandbox.pinning.
 // `term`: a terminal multiplexer's (terms), wherever it is. A project that holds the home folder or
 // ~/.config is no program's own folder: the sockets there are masked too.
 priv fn mask_socket(a: awl.app.App, mut a_: Args, p: [u8], term: bool) needs { awl.os.Os } {
@@ -725,7 +697,7 @@ priv fn mask_socket(a: awl.app.App, mut a_: Args, p: [u8], term: bool) needs { a
 /// The variables of term_at's places.
 priv const term_vars: [[u8]; 8] = ["XDG_CONFIG_HOME", "", "TMUX_TMPDIR", "", "HERDR_SOCKET_PATH", "HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH", "TMUX"]
 
-// zig: sandbox.zig:2403-2418. Zig's `b` is 4200 bytes (a print that does not fit: .None); a
+// A print that does not fit: .None; a
 // variable's own value is returned whatever its length.
 // Where the control sockets of Herdr and tmux are: whoever connects runs commands in the user's
 // terminals, outside the sandbox. 0, 1: Herdr's folder (it holds the user's config too); 2, 3: tmux's
@@ -738,30 +710,28 @@ priv fn term_at(a: awl.app.App, i: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
     if i == 0 { return print_in(4200, "{s}/herdr", [.S(v)]) }
     if i == 2 { return print_in(4200, "{s}/tmux-{d}", [.S(v), .U(awl.os.L.getuid().to_u64())]) }
     if i == 5 {
-        let stem = if awl.zig.ends_with(v, ".sock") { v[0..v.len() - 5] } else { v }
+        let stem = if awl.bytes.ends_with(v, ".sock") { v[0..v.len() - 5] } else { v }
         return print_in(4200, "{s}-client.sock", [.S(stem)])
     }
     if i == 7 { // PATH,PID,SESSION, and PATH may hold a comma
-        let e = awl.zig.last_index_of_scalar(v, ',') ?? return .Some(v.to_vec())
-        let e2 = awl.zig.last_index_of_scalar(v[0..e], ',') ?? e
+        let e = awl.bytes.last_index_of_scalar(v, ',') ?? return .Some(v.to_vec())
+        let e2 = awl.bytes.last_index_of_scalar(v[0..e], ',') ?? e
         return .Some(v[0..e2].to_vec())
     }
     .Some(v.to_vec())
 }
 
-// zig: sandbox.zig:2430-2439
 // `at` is one of tmux's folders with an empty one over it (`above`: or a folder that holds one).
 priv fn term_covered(a: awl.app.App, at: [u8], above: bool) -> bool needs { awl.os.Os } {
     for i in 2..4 {
         if !a.sandbox.term_cover[i] { continue }
         let p = term_at(a, i) ?? continue
         let r = real_of(p)
-        if awl.zig.eql(r, at) || (above && under(r, at)) { return true }
+        if awl.bytes.eql(r, at) || (above && under(r, at)) { return true }
     }
     false
 }
 
-// zig: sandbox.zig:2442-2447
 // Commands see `r` (resolved): there is a mask to put on it.
 priv fn term_seen(a: awl.app.App, r: [u8]) -> bool {
     if under(r, "/run/user") { return false } // hidden whole
@@ -772,7 +742,7 @@ priv fn term_seen(a: awl.app.App, r: [u8]) -> bool {
     false
 }
 
-// zig: sandbox.zig:2451-2459. `defer pinning = false`.
+// `defer pinning = false`.
 // The folders with a socket to mask that commands could rename are mount points: else a command
 // moves one, and in the next sandbox the socket answers where nothing looks for it.
 priv fn pin_sockets(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
@@ -785,13 +755,12 @@ priv fn pin_sockets(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     a.sandbox.pinning = false
 }
 
-// zig: sandbox.zig:2461-2483
 priv fn mask_terms(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     if a.sandbox.extra_rw.len() == 0 { a.sandbox.term_ids.clear() }
     for i in 2..4 {
         a.sandbox.term_cover[i] = false
         let p = term_at(a, i) ?? continue
-        let up = awl.zig.dirname(p) ?? continue
+        let up = awl.bytes.dirname(p) ?? continue
         let d = real_of(up)
         // (elsewhere tmux's folder may be a mount's, under another name: masked one by one, and watched)
         if !term_seen(a, d) || !own_path(a, d) || kept_in(a, p) { continue }
@@ -811,7 +780,7 @@ priv fn mask_terms(mut a: awl.app.App, mut a_: Args) needs { awl.os.Os } {
     let _ = terms(mut a, mut a_, true, -1)
 }
 
-// zig: sandbox.zig:2487-2506. `masking` false is Zig's `a == null` (`a_` is then not touched).
+// `masking` false: `a_` is not touched.
 // Every socket in those places. Masking: masked, and remembered (not for /undo's sandbox). Else: is
 // there one that was not there when the sandbox was built? `ino`: the folders on the way watched first.
 priv fn terms(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32) -> bool needs { awl.os.Os } {
@@ -820,17 +789,17 @@ priv fn terms(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32) -> bool
     for i in 0..term_n {
         let p = term_at(a, i) ?? continue
         if a.sandbox.term_cover[i] { continue }
-        let dir = awl.zig.dirname(p) ?? continue
+        let dir = awl.bytes.dirname(p) ?? continue
         let up = real_of(dir)
         if in_cover(a, p) { continue }
-        if awl.zig.eql(up, "/nonexistent") { a.sandbox.term_blind = true }
+        if awl.bytes.eql(up, "/nonexistent") { a.sandbox.term_blind = true }
         if term_seen(a, up) { term_watch(mut a, ino, up) }
         if term_in(mut a, mut a_, masking, ino, p, if i < 2 { 3 } else if i < 4 { 1 } else { 0 }) { fresh = true }
     }
     fresh
 }
 
-/// The inner loop of Zig's `terms` (`for (2..4) |k| {..} else {..}`): `p` is in a covered folder.
+/// `p` is in a covered folder.
 priv fn in_cover(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     for k in 2..4 {
         if a.sandbox.term_cover[k] {
@@ -842,11 +811,11 @@ priv fn in_cover(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     false
 }
 
-// zig: sandbox.zig:2509-2551. Recursive.
+// Recursive.
 // `depth`: 0: `p` may be a socket itself; 1: or a folder of them; 3: Herdr's, with those in sessions/NAME.
 priv fn term_in(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32, p: [u8], depth: u8) -> bool needs { awl.os.Os } {
     let r = real_of(p)
-    if awl.zig.eql(r, "/nonexistent") { a.sandbox.term_blind = true }
+    if awl.bytes.eql(r, "/nonexistent") { a.sandbox.term_blind = true }
     if !term_seen(a, r) || kept(a, p) || kept(a, r) { return false }
     let zb: [u8; 4200] = [0; 4200]
     let _ = awl.sys.z(mut zb, r)
@@ -874,16 +843,16 @@ priv fn term_in(mut a: awl.app.App, mut a_: Args, masking: bool, ino: i32, p: [u
             let at = off
             off += awl.os.dirent_reclen(b, at)
             let name = awl.os.dirent_name(b, at)
-            if awl.os.dirent_type(b, at) == awl.os.DT_REG || awl.zig.eql(name, ".") || awl.zig.eql(name, "..") { continue }
-            let down: u8 = if depth == 3 && !awl.zig.eql(name, "sessions") { 0 } else { depth - 1 }
+            if awl.os.dirent_type(b, at) == awl.os.DT_REG || awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
+            let down: u8 = if depth == 3 && !awl.bytes.eql(name, "sessions") { 0 } else { depth - 1 }
             let q = print_in(4200, "{s}/{s}", [.S(r), .S(name)]) ?? continue
             if term_in(mut a, mut a_, masking, ino, q, down) { fresh = true }
         }
     }
-    awl.zig.never()
+    awl.bytes.never()
 }
 
-/// Which socket `st` is (sandbox.zig:2519-2520): with the time it was made, as the next socket can
+/// Which socket `st` is: with the time it was made, as the next socket can
 /// get the same inode number. Not when it last changed, where the file system knows better: tmux
 /// sets a socket's mode as clients come and go.
 priv fn term_id(st: awl.os.Statx) -> u64 {
@@ -891,20 +860,20 @@ priv fn term_id(st: awl.os.Statx) -> u64 {
     let sec = if born { st.btime_sec } else { st.ctime_sec }
     let nsec = if born { st.btime_nsec } else { st.ctime_nsec }
     let b: [u8; 32] = [0; 32]
-    awl.zig.put_u64_le(mut b, 0, st.dev_major.to_u64())
-    awl.zig.put_u64_le(mut b, 8, st.dev_minor.to_u64())
-    awl.zig.put_u64_le(mut b, 16, sec.to_u64())
-    awl.zig.put_u64_le(mut b, 24, nsec.to_u64())
-    awl.zig.wyhash(st.ino, b)
+    awl.bytes.put_u64_le(mut b, 0, st.dev_major.to_u64())
+    awl.bytes.put_u64_le(mut b, 8, st.dev_minor.to_u64())
+    awl.bytes.put_u64_le(mut b, 16, sec.to_u64())
+    awl.bytes.put_u64_le(mut b, 24, nsec.to_u64())
+    awl.bytes.wyhash(st.ino, b)
 }
 
-// zig: sandbox.zig:2554-2560. Calls watch_dir (unit 5).
+// Calls watch_dir.
 // What is made in `d`, or in the nearest folder above it that is there, wakes watch_hidden.
 priv fn term_watch(mut a: awl.app.App, ino: i32, d0: [u8]) needs { awl.os.Os } {
     if ino < 0 { return }
     let n = d0.len()
     while kind_of(d0[0..n]) != awl.os.S_IFDIR {
-        let up = awl.zig.dirname(d0[0..n]) ?? return
+        let up = awl.bytes.dirname(d0[0..n]) ?? return
         n = up.len() // (a dirname is a prefix)
     }
     watch_dir(mut a, ino, d0[0..n], awl.os.IN_CREATE | awl.os.IN_MOVED_TO | awl.os.IN_MOVE_SELF)

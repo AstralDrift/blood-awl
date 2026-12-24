@@ -1,26 +1,24 @@
-/// awl.mcp, second unit: talking to the servers. Port of mcp.zig:672-1220: one message a line
+/// awl.mcp: talking to the servers. One message a line
 /// (send, read_line, answer, request), the start's second half (ready, hello, list), the tools
 /// (add_tool, tool, schema), a call and its result (call, render, image), stopping (stop_one,
 /// stop, sweep, rm_tree) and /mcp (info). Tests in src/mcp_run_tests.blood. Types, State and the
 /// header notes are in src/mcp.blood.
 ///
-/// `s.to` and `s.from` are read from the table at every step, as through Zig's pointer: a hook that
+/// `s.to` and `s.from` are read from the table at every step: a hook that
 /// runs in a wait may have closed them. The request buffer (a.mcp.wb) is taken out while it is sent.
 namespace awl.mcp
 
-// zig: mcp.zig:674-678
 priv fn left_ms(deadline: u64) -> i32 needs { awl.os.Os } {
     let now = awl.sys.now_ns()
     if now >= deadline { return 0 }
     std.num.min((deadline - now) / awl.sys.ns_per_ms + 1, std.i32.MAX.to_u64()).to_i32()
 }
 
-/// `now + ms` in ns. `ms` is the user's setting (AWL_MCP_TIMEOUT): it wraps, as Zig's release build does.
+/// `now + ms` in ns. `ms` is the user's setting (AWL_MCP_TIMEOUT): it wraps.
 priv fn limit(ms: u64) -> u64 needs { awl.os.Os } { awl.sys.now_ns().wrapping_add(ms.wrapping_mul(awl.sys.ns_per_ms)) }
 
 /// Write one message (a line) to server `si`, waiting while its pipe is full. A message cut off
 /// stops the server (start_failed2).
-// zig: mcp.zig:680-687
 priv fn send(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) needs { awl.os.Os } fails { awl.err.Err } {
     let r = try send0(mut a, si, msg, deadline)
     if r is .Err(x) {
@@ -31,7 +29,6 @@ priv fn send(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) needs { awl.
 }
 
 /// Counts what it wrote in `a.mcp.sent_n`. Waits with awl.http.wait_for(POLLOUT).
-// zig: mcp.zig:688-709
 priv fn send0(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) needs { awl.os.Os } fails { awl.err.Err } {
     a.mcp.sent_n = 0
     while a.mcp.sent_n < msg.len() {
@@ -49,7 +46,7 @@ priv fn send0(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) needs { awl
     }
 }
 
-/// awl.http.wait_for, any failure but .Cancel as .Closed (Zig: the `catch |e|` of both callers).
+/// awl.http.wait_for, any failure but .Cancel as .Closed.
 priv fn wait_fd(mut a: awl.app.App, fd: i32, events: i16, ms: i32) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let r = try awl.http.wait_for(mut a, fd, events, ms)
     match r {
@@ -60,21 +57,20 @@ priv fn wait_fd(mut a: awl.app.App, fd: i32, events: i16, ms: i32) -> bool needs
 
 /// The next line server `si` writes (without its newline), as a span of
 /// `a.mcp.servers[si].rb.items()`. Valid until the next call.
-// zig: mcp.zig:710-738
-priv fn read_line(mut a: awl.app.App, si: u64, deadline: u64) -> awl.zig.Span needs { awl.os.Os } fails { awl.err.Err } {
+priv fn read_line(mut a: awl.app.App, si: u64, deadline: u64) -> awl.bytes.Span needs { awl.os.Os } fails { awl.err.Err } {
     let used = a.mcp.servers[si].used
     if used > 0 {
         let n = a.mcp.servers[si].rb.len()
         let it = a.mcp.servers[si].rb.items_mut()
-        awl.zig.copy_within(mut it, 0, used, n - used)
+        awl.bytes.copy_within(mut it, 0, used, n - used)
         a.mcp.servers[si].rb.truncate(n - used)
         a.mcp.servers[si].used = 0
     }
     let scanned: u64 = 0
     loop {
-        if awl.zig.index_of_scalar_pos(a.mcp.servers[si].rb.items(), scanned, '\n') is .Some(i) {
+        if awl.bytes.index_of_scalar_pos(a.mcp.servers[si].rb.items(), scanned, '\n') is .Some(i) {
             a.mcp.servers[si].used = i + 1
-            return awl.zig.Span { a: 0, b: awl.zig.trim_right(a.mcp.servers[si].rb.items()[0..i], "\r").len() }
+            return awl.bytes.Span { a: 0, b: awl.bytes.trim_right(a.mcp.servers[si].rb.items()[0..i], "\r").len() }
         }
         scanned = a.mcp.servers[si].rb.len()
         if a.mcp.servers[si].rb.full() { fail awl.err.Err { e: .TooBig } }
@@ -92,24 +88,23 @@ priv fn read_line(mut a: awl.app.App, si: u64, deadline: u64) -> awl.zig.Span ne
     }
 }
 
-/// The parts of one line; .None when it is no JSON object (Zig: the first half of answer's loop).
-// zig: mcp.zig:752-757
+/// The parts of one line; .None when it is no JSON object.
 priv fn parts_of(line: [u8]) -> Option<Msg> {
     let j = awl.js.J.open(line, false) ?? return .None
     let m = Msg.init()
     while j.entry(line) is .Some(e) {
         let v = line[e.v.a..e.v.b]
-        if awl.zig.eql(e.k, "id") {
+        if awl.bytes.eql(e.k, "id") {
             m.id = v.to_vec()
-        } else if awl.zig.eql(e.k, "method") {
+        } else if awl.bytes.eql(e.k, "method") {
             m.has_method = true
             m.method = str_(v) ?? []
-        } else if awl.zig.eql(e.k, "result") {
+        } else if awl.bytes.eql(e.k, "result") {
             m.has_result = true
             m.result = v.to_vec()
-        } else if awl.zig.eql(e.k, "error") {
+        } else if awl.bytes.eql(e.k, "error") {
             m.has_err = true
-            m.err = str_(get(v, "message") ?? awl.zig.b("")) ?? v.to_vec()
+            m.err = str_(get(v, "message") ?? awl.bytes.b("")) ?? v.to_vec()
         }
     }
     return .Some(move m)
@@ -118,7 +113,6 @@ priv fn parts_of(line: [u8]) -> Option<Msg> {
 /// Read until the answer to request `id`: a ping from the server is answered, any other request
 /// is refused, notifications, answers to earlier requests and lines that are not JSON-RPC are
 /// passed over.
-// zig: mcp.zig:743-770
 priv fn answer(mut a: awl.app.App, si: u64, id: u32, deadline: u64) -> Msg needs { awl.os.Os } fails { awl.err.Err } {
     let want = awl.buf.format("{d}", [.U(id.to_u64())])
     a.mcp.servers[si].late = false
@@ -127,7 +121,7 @@ priv fn answer(mut a: awl.app.App, si: u64, id: u32, deadline: u64) -> Msg needs
         let m = parts_of(a.mcp.servers[si].rb.items()[sp.a..sp.b]) ?? continue
         if m.has_method {
             if m.id.len() == 0 || m.id.len() > 200 { continue }
-            let reply = if awl.zig.eql(m.method, "ping") {
+            let reply = if awl.bytes.eql(m.method, "ping") {
                 awl.buf.format("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{{}}}}\n", [.S(m.id)])
             } else {
                 awl.buf.format("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"error\":{{\"code\":-32601,\"message\":\"awl does not offer this\"}}}}\n", [.S(m.id)])
@@ -139,12 +133,11 @@ priv fn answer(mut a: awl.app.App, si: u64, id: u32, deadline: u64) -> Msg needs
             }
             continue
         }
-        if awl.zig.eql(m.id, want) { return m }
+        if awl.bytes.eql(m.id, want) { return m }
     }
 }
 
 /// Request `method` of server `si` with `params` (JSON) and wait for its answer.
-// zig: mcp.zig:772-784
 priv fn request(mut a: awl.app.App, si: u64, method: [u8], params: [u8], deadline: u64) -> Msg needs { awl.os.Os } fails { awl.err.Err } {
     a.mcp.servers[si].id += 1
     let id = a.mcp.servers[si].id
@@ -165,7 +158,6 @@ priv fn send_wb(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } 
     r?
 }
 
-// zig: mcp.zig:786-789
 priv fn cancelled(mut a: awl.app.App, si: u64) needs { awl.os.Os } {
     let msg = awl.buf.format("{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{{\"requestId\":{d},\"reason\":\"stopped by awl\"}}}}\n", [.U(a.mcp.servers[si].id.to_u64())])
     let _ = try send(mut a, si, msg, awl.sys.now_ns() + 200 * awl.sys.ns_per_ms)
@@ -173,7 +165,6 @@ priv fn cancelled(mut a: awl.app.App, si: u64) needs { awl.os.Os } {
 
 /// Wait for every server started to answer initialize, then ask each for its tools. Once; a
 /// server that fails is stopped, and why is noted (once, through awl.ui.note, and in /mcp).
-// zig: mcp.zig:791-815
 pub fn ready(mut a: awl.app.App) needs { awl.os.Os } {
     if a.mcp.pending {
         a.mcp.pending = false
@@ -190,14 +181,13 @@ pub fn ready(mut a: awl.app.App) needs { awl.os.Os } {
         for si in 0..a.mcp.servers.len() { if a.mcp.servers[si].state == .starting { list(mut a, si, deadline) } }
     }
     if a.mcp.notes.len() > a.mcp.notes_shown {
-        let t: Vec<u8> = awl.zig.trim_right(a.mcp.notes.items()[a.mcp.notes_shown..], "\n").to_vec()
+        let t: Vec<u8> = awl.bytes.trim_right(a.mcp.notes.items()[a.mcp.notes_shown..], "\n").to_vec()
         awl.ui.note(mut a, "{s}", [.S(t)])
         a.mcp.notes_shown = a.mcp.notes.len()
     }
 }
 
 /// Has every server starting written something (its answer, or its end), within `ms`?
-// zig: mcp.zig:817-833
 priv fn answered(a: awl.app.App, ms: u64) -> bool needs { awl.os.Os } {
     let end = awl.sys.now_ns() + ms * awl.sys.ns_per_ms
     loop {
@@ -212,7 +202,6 @@ priv fn answered(a: awl.app.App, ms: u64) -> bool needs { awl.os.Os } {
 }
 
 /// initialize's answer, then initialized and the first tools/list request.
-// zig: mcp.zig:838-845
 priv fn hello(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } {
     if a.mcp.interrupted {
         start_failed(mut a, si, .Cancel)
@@ -236,16 +225,13 @@ priv fn hello(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } {
     }
 }
 
-/// A nextCursor that is not sent back (Zig: the condition in list).
-// zig: mcp.zig:858
+/// A nextCursor that is not sent back.
 priv fn bad_cursor(c: [u8]) -> bool {
     if c.len() == 0 || c.len() > 500 { return true }
     for x in c { if x < 0x20 || x == '"' || x == '\\' { return true } }
     false
 }
 
-/// Zig: `list(s, si, deadline)`.
-// zig: mcp.zig:847-866
 priv fn list(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } {
     if a.mcp.interrupted {
         start_failed(mut a, si, .Cancel)
@@ -263,18 +249,18 @@ priv fn list(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } {
             start_failed2(mut a, si, "refused tools/list", .Some(m.err[0..]))
             return
         }
-        let tools = get(m.result, "tools") ?? awl.zig.b("[]")
+        let tools = get(m.result, "tools") ?? awl.bytes.b("[]")
         let l = awl.js.J.open(tools, true) ?? {
             start_failed2(mut a, si, "sent a tool list awl cannot read", .None)
             return
         }
         while l.item(tools) is .Some(sp) {
             let t = tools[sp.a..sp.b]
-            let name = str_(get(t, "name") ?? awl.zig.b("")) ?? continue
-            let desc = str_(get(t, "description") ?? awl.zig.b("")) ?? []
-            add_tool(mut a, si, name, desc, get(t, "inputSchema") ?? awl.zig.b(""))
+            let name = str_(get(t, "name") ?? awl.bytes.b("")) ?? continue
+            let desc = str_(get(t, "description") ?? awl.bytes.b("")) ?? []
+            add_tool(mut a, si, name, desc, get(t, "inputSchema") ?? awl.bytes.b(""))
         }
-        let c = str_(get(m.result, "nextCursor") ?? awl.zig.b("")) ?? break
+        let c = str_(get(m.result, "nextCursor") ?? awl.bytes.b("")) ?? break
         if bad_cursor(c) { break }
         a.mcp.servers[si].id += 1
         a.mcp.wb.reset()
@@ -290,7 +276,6 @@ priv fn list(mut a: awl.app.App, si: u64, deadline: u64) needs { awl.os.Os } {
 }
 
 /// `e`: .Timeout, .Closed, .TooBig or .Cancel.
-// zig: mcp.zig:868-876
 priv fn start_failed(mut a: awl.app.App, si: u64, e: awl.err.E) needs { awl.os.Os } {
     if e == .Cancel { a.mcp.interrupted = true }
     let what: str = match e {
@@ -303,7 +288,7 @@ priv fn start_failed(mut a: awl.app.App, si: u64, e: awl.err.E) needs { awl.os.O
 }
 
 /// Stops the server, sets its `why` and `state`, and notes it.
-// zig: mcp.zig:878-895  (a.redact.on, awl.redact.scan_buf)
+// a.redact.on, awl.redact.scan_buf
 priv fn start_failed2(mut a: awl.app.App, si: u64, what: [u8], msg: Option<[u8]>) needs { awl.os.Os } {
     if a.mcp.servers[si].state == .failed { return } // the first failure is the one to say
     let st = stop_one(mut a.mcp.servers[si])
@@ -324,7 +309,6 @@ priv fn start_failed2(mut a: awl.app.App, si: u64, what: [u8], msg: Option<[u8]>
 }
 
 /// Control bytes a server sent are not written to the terminal.
-// zig: mcp.zig:897-907
 priv fn clean(mut t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
@@ -339,18 +323,16 @@ priv fn clean(mut t: [u8]) {
 
 /// The name the model calls: `<server>__<tool>`, any byte but letters, digits, - and _ as _, at
 /// most 64 bytes, into `b`; its length.
-// zig: mcp.zig:909-918
 priv fn exposed(mut b: [u8], server: [u8], orig: [u8]) -> u64 {
-    let full = awl.zig.concat([server, "__", orig]) // (Zig: cut at b.len, more than 64)
+    let full = awl.bytes.concat([server, "__", orig]) 
     let n = std.num.min(full.len(), 64)
     for i in 0..n {
         let c = full[i]
-        b[i] = if awl.zig.is_alphanumeric(c) || c == '-' || c == '_' { c } else { '_' }
+        b[i] = if awl.bytes.is_alphanumeric(c) || c == '-' || c == '_' { c } else { '_' }
     }
     n
 }
 
-// zig: mcp.zig:920-948
 priv fn add_tool(mut a: awl.app.App, si: u64, orig: [u8], desc0: [u8], schema0: [u8]) {
     if orig.len() == 0 || orig.len() > 128 { return }
     let nb: [u8; 200] = [0; 200]
@@ -362,7 +344,7 @@ priv fn add_tool(mut a: awl.app.App, si: u64, orig: [u8], desc0: [u8], schema0: 
     }
     let k = std.num.min(desc0.len(), desc_cap)
     while k > 0 && k < desc0.len() && desc0[k] & 0xc0 == 0x80 { k -= 1 } // a whole character
-    let sch: [u8] = if schema0.len() > 0 && schema0[0] == '{' { schema0 } else { awl.zig.b("{\"type\":\"object\",\"properties\":{}}") }
+    let sch: [u8] = if schema0.len() > 0 && schema0[0] == '{' { schema0 } else { awl.bytes.b("{\"type\":\"object\",\"properties\":{}}") }
     // the bytes this tool adds to the request: its description as escaped (\" or \u001f)
     let size = 80 + name.len() + k + sch.len()
     for c in desc0[0..k] { size += if c == '"' || c == '\\' { 1 } else if c < 0x20 { 5 } else { 0 } }
@@ -375,26 +357,22 @@ priv fn add_tool(mut a: awl.app.App, si: u64, orig: [u8], desc0: [u8], schema0: 
     a.mcp.schema_bytes += size
 }
 
-// zig: mcp.zig:950-953
 priv fn lookup(a: awl.app.App, name: [u8]) -> Option<u64> {
-    for i in 0..a.mcp.tools.len() { if awl.zig.eql(a.mcp.tools[i].name, name) { return .Some(i) } }
+    for i in 0..a.mcp.tools.len() { if awl.bytes.eql(a.mcp.tools[i].name, name) { return .Some(i) } }
     return .None
 }
 
 /// The MCP tool the model calls `name`, if a server offers it.
-// zig: mcp.zig:955-959
 pub fn tool(a: awl.app.App, name: [u8]) -> Option<u64> {
-    if a.mcp.tools.len() == 0 || awl.zig.index_of(name, "__").is_none() { return .None }
+    if a.mcp.tools.len() == 0 || awl.bytes.index_of(name, "__").is_none() { return .None }
     lookup(a, name)
 }
 
-// zig: mcp.zig:961-963
 pub fn count(a: awl.app.App) -> u64 {
     a.mcp.tools.len()
 }
 
 /// The offered tools as request entries, each starting with a comma.
-// zig: mcp.zig:965-974
 pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {
     for t in a.mcp.tools {
         out.print(",{{\"type\":\"function\",\"function\":{{\"name\":\"{s}\",\"description\":\"", [.S(t.name)])
@@ -407,7 +385,6 @@ pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {
 
 /// Run tool `i` with the model's `args0` (a JSON object); its result, or why none, into `out`.
 /// Fails with .Cancel only.
-// zig: mcp.zig:976-1020
 pub fn call(mut a: awl.app.App, i: u64, args0: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let si = a.mcp.tools[i].server
     let name: Vec<u8> = a.mcp.tools[i].name.clone()
@@ -416,8 +393,8 @@ pub fn call(mut a: awl.app.App, i: u64, args0: [u8], mut out: awl.buf.Buf) -> bo
         out.print("not run: MCP server {s} is not running: {s}", [.S(a.mcp.servers[si].name), .S(a.mcp.servers[si].why)])
         return false
     }
-    let args: [u8] = if awl.zig.trim(args0, " \t\r\n").len() == 0 { awl.zig.b("{}") } else { args0 }
-    if !awl.js.validate(args) || awl.zig.trim_left(args, " \t\r\n")[0] != '{' {
+    let args: [u8] = if awl.bytes.trim(args0, " \t\r\n").len() == 0 { awl.bytes.b("{}") } else { args0 }
+    if !awl.js.validate(args) || awl.bytes.trim_left(args, " \t\r\n")[0] != '{' {
         out.add("invalid arguments: not a JSON object (was the call cut off?)")
         return false
     }
@@ -450,12 +427,11 @@ pub fn call(mut a: awl.app.App, i: u64, args0: [u8], mut out: awl.buf.Buf) -> bo
         out.print("MCP error from {s}: {s}", [.S(a.mcp.servers[si].name), .S(m.err)])
         return false
     }
-    render(mut a, name, if m.has_result { m.result[0..] } else { awl.zig.b("{}") }, mut out)
+    render(mut a, name, if m.has_result { m.result[0..] } else { awl.bytes.b("{}") }, mut out)
 }
 
 /// A tools/call result as the model reads it: text parts as they are, an image attached as read
 /// attaches one (awl.image.attach), anything else named. False when the tool said isError.
-// zig: mcp.zig:1022-1063
 pub fn render(mut a: awl.app.App, name: [u8], result: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     let j = awl.js.J.open(result, false) ?? {
         out.add("the MCP server's result could not be read")
@@ -464,35 +440,35 @@ pub fn render(mut a: awl.app.App, name: [u8], result: [u8], mut out: awl.buf.Buf
     let on = a.redact.on
     let content: [u8] = "[]"
     let is_error = false
-    let structured: Option<awl.zig.Span> = .None
+    let structured: Option<awl.bytes.Span> = .None
     while j.entry(result) is .Some(e) {
-        if awl.zig.eql(e.k, "content") {
+        if awl.bytes.eql(e.k, "content") {
             content = result[e.v.a..e.v.b]
-        } else if awl.zig.eql(e.k, "isError") {
-            is_error = awl.zig.eql(result[e.v.a..e.v.b], "true")
-        } else if awl.zig.eql(e.k, "structuredContent") { structured = .Some(e.v) }
+        } else if awl.bytes.eql(e.k, "isError") {
+            is_error = awl.bytes.eql(result[e.v.a..e.v.b], "true")
+        } else if awl.bytes.eql(e.k, "structuredContent") { structured = .Some(e.v) }
     }
     let base = out.len()
     let cut: u64 = 0
     let parts: u64 = 0
     let opened = awl.js.J.open(content, true)
-    if opened.is_none() { content = awl.zig.b("[]") }
-    let l = opened ?? awl.js.J.open(content, true) ?? awl.zig.never()
+    if opened.is_none() { content = awl.bytes.b("[]") }
+    let l = opened ?? awl.js.J.open(content, true) ?? awl.bytes.never()
     while l.item(content) is .Some(sp) {
         let c = content[sp.a..sp.b]
         if out.len() > base { out.byte('\n') }
-        let ty = str_(get(c, "type") ?? awl.zig.b("")) ?? []
+        let ty = str_(get(c, "type") ?? awl.bytes.b("")) ?? []
         let text: Vec<u8> = []
-        if awl.zig.eql(ty, "text") {
-            text = str_(get(c, "text") ?? awl.zig.b("")) ?? []
-        } else if awl.zig.eql(ty, "image") {
-            image(mut a, name, str_(get(c, "data") ?? awl.zig.b("")) ?? [], mut out)
-        } else if awl.zig.eql(ty, "resource") {
-            let res = get(c, "resource") ?? awl.zig.b("")
-            text = str_(get(res, "text") ?? awl.zig.b("")) ?? []
-            if text.len() == 0 { out.print("[resource {s}]", [.S(str_(get(res, "uri") ?? awl.zig.b("")) ?? std.bytes.of_str("?"))]) }
-        } else if awl.zig.eql(ty, "resource_link") {
-            out.print("[link {s}]", [.S(str_(get(c, "uri") ?? awl.zig.b("")) ?? std.bytes.of_str("?"))])
+        if awl.bytes.eql(ty, "text") {
+            text = str_(get(c, "text") ?? awl.bytes.b("")) ?? []
+        } else if awl.bytes.eql(ty, "image") {
+            image(mut a, name, str_(get(c, "data") ?? awl.bytes.b("")) ?? [], mut out)
+        } else if awl.bytes.eql(ty, "resource") {
+            let res = get(c, "resource") ?? awl.bytes.b("")
+            text = str_(get(res, "text") ?? awl.bytes.b("")) ?? []
+            if text.len() == 0 { out.print("[resource {s}]", [.S(str_(get(res, "uri") ?? awl.bytes.b("")) ?? std.bytes.of_str("?"))]) }
+        } else if awl.bytes.eql(ty, "resource_link") {
+            out.print("[link {s}]", [.S(str_(get(c, "uri") ?? awl.bytes.b("")) ?? std.bytes.of_str("?"))])
         } else { out.print("[{s} content, not shown]", [.S(ty[0..std.num.min(ty.len(), 40)])]) }
         let room = (base + result_cap).saturating_sub(out.len())
         cut += capped(on, mut out, text, room)
@@ -511,7 +487,6 @@ pub fn render(mut a: awl.app.App, name: [u8], result: [u8], mut out: awl.buf.Buf
 
 /// As much of `s` as fits in `room`; a key cut in two goes with the cut (awl.redact.edge(on, ..)).
 /// Returns the bytes left out. `on`: a.redact.on.
-// zig: mcp.zig:1065-1070
 priv fn capped(on: bool, mut out: awl.buf.Buf, s: [u8], room: u64) -> u64 {
     let keep = if s.len() > room { room - awl.redact.edge(on, s[0..room]) } else { s.len() }
     out.add(s[0..keep])
@@ -519,7 +494,6 @@ priv fn capped(on: bool, mut out: awl.buf.Buf, s: [u8], room: u64) -> u64 {
 }
 
 /// Standard base64 into `dst`; the length, or null at a bad byte (or when `dst` is full).
-// zig: mcp.zig:1072-1097
 priv fn unbase64(mut dst: [u8], src: [u8]) -> Option<u64> {
     let acc: u32 = 0
     let bits: u32 = 0
@@ -546,7 +520,7 @@ priv fn unbase64(mut dst: [u8], src: [u8]) -> Option<u64> {
     return .Some(n)
 }
 
-// zig: mcp.zig:1099-1110  (a.image.vision, awl.image.no_vision, awl.image.attach)
+// a.image.vision, awl.image.no_vision, awl.image.attach
 priv fn image(mut a: awl.app.App, name: [u8], data: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
     if !a.image.vision {
         out.print("[image, not shown: {s}]", [.S(awl.image.no_vision)])
@@ -571,7 +545,6 @@ priv fn image(mut a: awl.app.App, name: [u8], data: [u8], mut out: awl.buf.Buf) 
 
 /// Stop `s`: its stdin and stdout closed, its process group sent SIGTERM, SIGKILL after a
 /// second. Its exit status. Called `stop_one(mut a.mcp.servers[si])`.
-// zig: mcp.zig:1112-1136
 priv fn stop_one(mut s: Server) -> Option<u32> needs { awl.os.Os } {
     if s.pid == 0 { return .None }
     if s.to >= 0 {
@@ -602,7 +575,6 @@ priv fn stop_one(mut s: Server) -> Option<u32> needs { awl.os.Os } {
 }
 
 /// awl is leaving: every server ends. All get EOF and SIGTERM first, so they stop together.
-// zig: mcp.zig:1138-1150
 pub fn stop(mut a: awl.app.App) needs { awl.os.Os } {
     for s in mut a.mcp.servers {
         if s.pid != 0 {
@@ -615,14 +587,13 @@ pub fn stop(mut a: awl.app.App) needs { awl.os.Os } {
     let db: [u8; 4096] = [0; 4096]
     let dn = awl.session.dir_path(a, mut db) ?? return
     if a.mcp.servers.len() > 0 {
-        let p = awl.zig.concat([db[0..dn], tmp_sub_of(a.mcp)])
+        let p = awl.bytes.concat([db[0..dn], tmp_sub_of(a.mcp)])
         if p.len() > 4199 { return }
         rm_tree(awl.os.AT_FDCWD, p, 0)
     }
 }
 
 /// Remove the temporary folders of runs that are gone.
-// zig: mcp.zig:1152-1176
 priv fn sweep(dir: [u8]) needs { awl.os.Os } {
     let dfd = awl.sys.check32(awl.os.L.openat(awl.os.AT_FDCWD, zp(dir), awl.os.O_DIRECTORY | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 0)) ?? return
     defer awl.sys.close(dfd)
@@ -634,11 +605,11 @@ priv fn sweep(dir: [u8]) needs { awl.os.Os } {
         while off < got {
             let ns = awl.os.dirent_name(b, off)
             off += awl.os.dirent_reclen(b, off)
-            if !awl.zig.starts_with(ns, "mcp-tmp-") { continue }
+            if !awl.bytes.starts_with(ns, "mcp-tmp-") { continue }
             let rest = ns[8..]
-            let it = awl.zig.split_scalar('-')
+            let it = awl.bytes.split_scalar('-')
             let f = it.first(rest)
-            let pid = awl.zig.parse_int(rest[f.a..f.b], 10, 32) ?? continue
+            let pid = awl.bytes.parse_int(rest[f.a..f.b], 10, 32) ?? continue
             let st = awl.os.Statx.zero()
             if awl.os.e32(awl.os.L.statx(dfd, zp(ns), awl.os.AT_SYMLINK_NOFOLLOW, awl.os.STATX_TYPE | awl.os.STATX_UID, mut st)) != 0 || st.uid != awl.os.L.getuid() || !awl.os.S_ISDIR(st.mode) { continue }
             if pid > 0 && awl.os.e32(awl.os.L.kill(pid.to_i32(), 0)) == awl.os.ESRCH { rm_tree(dfd, ns, 0) }
@@ -647,7 +618,6 @@ priv fn sweep(dir: [u8]) needs { awl.os.Os } {
 }
 
 /// Remove `name` (in folder `at`) and all in it, not following links; 16 levels at most.
-// zig: mcp.zig:1178-1197
 priv fn rm_tree(at: i32, name: [u8], depth: u8) needs { awl.os.Os } {
     let z = zp(name)
     if awl.os.e32(awl.os.L.unlinkat(at, z, 0)) != awl.os.EISDIR && depth > 0 { return } // a file: gone
@@ -661,14 +631,13 @@ priv fn rm_tree(at: i32, name: [u8], depth: u8) needs { awl.os.Os } {
         while off < got {
             let ns = awl.os.dirent_name(b, off)
             off += awl.os.dirent_reclen(b, off)
-            if !awl.zig.eql(ns, ".") && !awl.zig.eql(ns, "..") { rm_tree(fd, ns, depth + 1) }
+            if !awl.bytes.eql(ns, ".") && !awl.bytes.eql(ns, "..") { rm_tree(fd, ns, depth + 1) }
         }
     }
     let _ = awl.os.L.unlinkat(at, z, awl.os.AT_REMOVEDIR)
 }
 
 /// /mcp: the servers, their state and tools.
-// zig: mcp.zig:1199-1219
 pub fn info(a: awl.app.App, mut out: awl.buf.Buf) {
     if a.mcp.off_why.len() > 0 {
         out.print("mcp: off ({s})", [.S(a.mcp.off_why)])

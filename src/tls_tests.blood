@@ -1,9 +1,6 @@
-/// Tests of awl.tls: the one of src/tls.zig, the PEM reader, and real handshakes through awl.http
-/// against `openssl s_server`. The error names asserted here are what the Zig binary printed for
-/// the same servers ("TLS to localhost:PORT failed: NAME. ..").
+/// Tests of awl.tls: the PEM reader, and real handshakes through awl.http against `openssl s_server`.
 namespace awl.tls
 
-// zig: tls.zig:192-196
 test "tls: the system bundle loads when present" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -11,14 +8,32 @@ test "tls: the system bundle loads when present" {
         if !awl.sys.exists(bundle_paths[0]) && awl.sys.getenv(a, "AWL_CA_FILE") is .None { return }
         load_bundle(mut a)?
         assert a.tls.bundle_loaded
-        assert roots_len(a) > 0
+        let pem = awl.testing.read_file(awl.sys.getenv(a, "AWL_CA_FILE") ?? awl.bytes.b(bundle_paths[0]))
+        let text: [u8] = pem
+        let store = tls.TrustStore.new()
+        let kept: Vec<Vec<u8>> = []
+        while awl.bytes.index_of(text, BEGIN) is .Some(b) {
+            let _ = add_cert(mut store, mut kept, der_of(text[b..]), awl.sys.wall_sec())
+            text = text[b + BEGIN.len()..]
+        }
+        assert kept.len() > 0 && a.tls.roots is .Some(_)
     }
 }
-priv fn roots_len(a: awl.app.App) -> u64 {
-    if a.tls.roots is .Some(t) { t.len() } else { 0 }
+/// Would a server with the self-signed certificate `der` for localhost be believed?
+priv fn trusts(store: tls.TrustStore, der: [u8]) -> bool needs { awl.os.Os } {
+    let name = tls.ServerName.parse("localhost") ?? awl.bytes.never()
+    let now = std.time.Timestamp { ns: awl.sys.wall_sec() * 1000000000 }
+    let r = try tls.verify_server_chain(store, der, [std.bytes.Span { off: 0, len: der.len().to_u32() }], name, now)
+    r.is_ok()
+}
+priv fn der_of(pem: [u8]) -> Vec<u8> {
+    let from = awl.bytes.index_of(pem, BEGIN) ?? awl.bytes.never()
+    decode(pem[from + BEGIN.len()..awl.bytes.index_of(pem, END) ?? 0]) ?? awl.bytes.never()
+}
+priv fn holds(a: awl.app.App, pem: [u8]) -> bool needs { awl.os.Os } {
+    if a.tls.roots is .Some(t) { trusts(t, der_of(pem)) } else { false }
 }
 
-// ---- beyond the Zig tests ------------------------------------------------------------------------
 
 priv fn sh(cmd: [u8]) -> i32 needs { awl.os.Os } {
     let env = awl.sys.os_environ()
@@ -53,10 +68,10 @@ priv fn listener(mut port: u16) -> i32 needs { awl.os.Os } fails { awl.err.Err }
 }
 
 /// `openssl s_server` with certificate `name`, run in `dir`, ready for connections.
-priv struct Server { pid: i32, port: u16 }
+priv struct Server { pid: i32, port: u16, held: i32 }
 priv fn serve(dir: [u8], name: [u8], how: [u8]) -> Server needs { awl.os.Os } fails { awl.err.Err } {
-    let port: u16 = 0
-    awl.sys.close(listener(mut port)?)
+    let held = awl.testing.hold_port()
+    let port = held.port
     let pid = sh(awl.buf.format("cd \"{s}\" && exec openssl s_server -accept 127.0.0.1:{d} -cert {s}c.pem -key {s}k.pem -quiet {s} </dev/null >/dev/null 2>&1", [.S(dir), .U(port.to_u64()), .S(name), .S(name), .S(how)]))
     for _ in 0..200 {
         let fd = awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0)
@@ -65,11 +80,12 @@ priv fn serve(dir: [u8], name: [u8], how: [u8]) -> Server needs { awl.os.Os } fa
         if ok { break }
         awl.sys.sleep_ns(20 * awl.sys.ns_per_ms)
     }
-    Server { pid, port }
+    Server { pid, port, held: held.fd }
 }
-priv fn stop(pid: i32) needs { awl.os.Os } {
-    let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
-    let _ = awl.sys.wait_pid(pid)
+priv fn stop(s: Server) needs { awl.os.Os } {
+    let _ = awl.os.L.kill(s.pid, awl.os.SIGKILL)
+    let _ = awl.sys.wait_pid(s.pid)
+    awl.sys.close(s.held)
 }
 
 /// An App that trusts DIR/NAMEc.pem alone.
@@ -102,10 +118,10 @@ test "https: a page through awl.http, and the names a refused server gets" {
         assert make_cert(dir, "b", "localhost", "DNS:localhost") // the right name, another key
         let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "v1")), 0o755)
         let page: Vec<u8> = []
-        for i in 0..6000 { awl.zig.append(mut page, awl.buf.format("line {d}\n", [.U(i)])) } // several records
+        for i in 0..6000 { awl.bytes.append(mut page, awl.buf.format("line {d}\n", [.U(i)])) } // several records
         awl.testing.write_file(awl.testing.join(dir, "v1/page"), page)
         let srv = serve(dir, "a", "-WWW")?
-        defer stop(srv.pid)
+        defer stop(srv)
 
         let a = trusting(dir, "a")
         let u = awl.http.parse_url(mut a, awl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
@@ -118,24 +134,24 @@ test "https: a page through awl.http, and the names a refused server gets" {
             r.read_head(mut a)?
             assert r.status == 200
             let got: Vec<u8> = []
-            while r.body(mut a)? is .Some(b) { awl.zig.append(mut got, b) }
-            assert got.len() == page.len() && awl.zig.eql(got, page)
+            while r.body(mut a)? is .Some(b) { awl.bytes.append(mut got, b) }
+            assert got.len() == page.len() && awl.bytes.eql(got, page)
             assert !r.reusable(a) // no length: the body ended with the connection
             assert pending(a) == 0
             r.deinit()
         }
 
-        // refused, by the names Zig gives
+        // refused, by name
         let unknown = trusting(dir, "x")
-        assert awl.zig.eql(attempt(mut unknown, "localhost", srv.port)?, "TlsCertificateNotVerified")
+        assert awl.bytes.eql(attempt(mut unknown, "localhost", srv.port)?, "TlsCertificateNotVerified")
         assert unknown.tls.sess is .None
         let other_key = trusting(dir, "b")
-        assert awl.zig.eql(attempt(mut other_key, "localhost", srv.port)?, "CertificateSignatureInvalid")
-        assert awl.zig.eql(attempt(mut a, "127.0.0.1", srv.port)?, "CertificateHostMismatch")
+        assert awl.bytes.eql(attempt(mut other_key, "localhost", srv.port)?, "CertificateSignatureInvalid")
+        assert awl.bytes.eql(attempt(mut a, "127.0.0.1", srv.port)?, "CertificateHostMismatch")
         // the check of e2e.sh: the system bundle must not trust the self-signed server
         if awl.sys.exists(bundle_paths[0]) {
             let sys_roots = awl.app.App.new()
-            assert awl.zig.eql(attempt(mut sys_roots, "localhost", srv.port)?, "TlsCertificateNotVerified")
+            assert awl.bytes.eql(attempt(mut sys_roots, "localhost", srv.port)?, "TlsCertificateNotVerified")
         }
         // and the good one is still accepted by the App that was refused last
         assert attempt(mut a, "localhost", srv.port)?.len() == 0
@@ -149,7 +165,7 @@ test "https: long writes, reads, a timeout that leaves the session usable; a TLS
         defer awl.testing.remove_tree(dir)
         assert make_cert(dir, "a", "localhost", "DNS:localhost")
         let srv = serve(dir, "a", "-rev")? // answers every line reversed
-        defer stop(srv.pid)
+        defer stop(srv)
         let a = trusting(dir, "a")
         let u = awl.http.parse_url(mut a, awl.buf.format("https://localhost:{d}", [.U(srv.port.to_u64())]))?
         let fd = awl.http.connect(mut a, u)?
@@ -162,10 +178,10 @@ test "https: long writes, reads, a timeout that leaves the session usable; a TLS
         let want: Vec<u8> = []
         for i in 0..1000 {
             let l = awl.buf.format("{d:0>5} abcdefghijklmnopqrstuvwxyz0123456789", [.U(i)])
-            awl.zig.append(mut lines, l)
+            awl.bytes.append(mut lines, l)
             lines.push('\n')
-            awl.zig.reverse(mut l)
-            awl.zig.append(mut want, l)
+            awl.bytes.reverse(mut l)
+            awl.bytes.append(mut want, l)
             want.push('\n')
         }
         write_all(mut a, lines)? // 43 KB: two full records go out here, the rest with the flush
@@ -176,19 +192,19 @@ test "https: long writes, reads, a timeout that leaves the session usable; a TLS
         while got.len() < want.len() {
             let n = read(mut a, mut small)?
             assert n > 0
-            awl.zig.append(mut got, small[0..n])
+            awl.bytes.append(mut got, small[0..n])
         }
-        assert awl.zig.eql(got, want)
+        assert awl.bytes.eql(got, want)
         assert pending(a) == 0
         // the server gone: the end of the stream (or a reset), never a hang; then nothing can be sent
-        stop(srv.pid)
+        stop(srv)
         let end = try read(mut a, mut small)
         assert end == .Ok(0) || end is .Err(_)
         awl.sys.close(fd)
 
         let old = serve(dir, "a", "-www -tls1_2")?
-        defer stop(old.pid)
-        assert awl.zig.eql(attempt(mut a, "localhost", old.port)?, "TlsAlert")
+        defer stop(old)
+        assert awl.bytes.eql(attempt(mut a, "localhost", old.port)?, "TlsAlert")
     }
 }
 
@@ -206,8 +222,7 @@ priv fn answered(mut a: awl.app.App, reply: [u8]) -> Vec<u8> needs { awl.os.Os }
         awl.os.L.exit_now(0)
     }
     let why = attempt(mut a, "localhost", port)?
-    stop(pid)
-    awl.sys.close(ls)
+    stop(Server { pid, port, held: ls })
     why
 }
 
@@ -218,15 +233,15 @@ test "tls: servers that are none, a silent one, and Ctrl-C during the handshake"
         a.tls.roots = .Some(tls.TrustStore.new())
         a.tls.bundle_loaded = true
         a.http.idle_ms = 10000
-        assert awl.zig.eql(answered(mut a, "")?, "TlsConnectionTruncated")
-        assert awl.zig.eql(answered(mut a, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")?, "TlsRecordOverflow")
-        assert awl.zig.eql(answered(mut a, b"\x16\x03\x03\x00\x40abcd")?, "TlsConnectionTruncated")
-        assert awl.zig.eql(answered(mut a, b"\x15\x03\x03\x00\x02\x02\x46")?, "TlsAlert")
+        assert awl.bytes.eql(answered(mut a, "")?, "TlsConnectionTruncated")
+        assert awl.bytes.eql(answered(mut a, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")?, "TlsRecordOverflow")
+        assert awl.bytes.eql(answered(mut a, b"\x16\x03\x03\x00\x40abcd")?, "TlsConnectionTruncated")
+        assert awl.bytes.eql(answered(mut a, b"\x15\x03\x03\x00\x02\x02\x46")?, "TlsAlert")
 
         let port: u16 = 0
         let ls = listener(mut port)? // connects, and never says a word
         a.http.idle_ms = 30
-        assert awl.zig.eql(attempt(mut a, "localhost", port)?, "ReadFailed")
+        assert awl.bytes.eql(attempt(mut a, "localhost", port)?, "ReadFailed")
         assert a.tls.timed_out && !a.tls.cancelled
         a.http.idle_ms = 10000
         awl.sys.setup_signals(mut a)
@@ -238,7 +253,7 @@ test "tls: servers that are none, a silent one, and Ctrl-C during the handshake"
             awl.os.L.exit_now(0)
         }
         a.tls.detail = []
-        assert awl.zig.eql(attempt(mut a, "localhost", port)?, "Cancel")
+        assert awl.bytes.eql(attempt(mut a, "localhost", port)?, "Cancel")
         assert a.tls.cancelled && !a.tls.timed_out
         assert a.tls.detail.len() == 0
         let _ = awl.sys.wait_pid(pid)
@@ -271,7 +286,7 @@ test "tls: what a bundle may hold" {
         a.sys.envp = [b"AWL_CA_FILE=/nonexistent/x".to_vec()]
         let r = try connect(mut a, -1, "localhost")
         assert r.is_err()
-        assert awl.zig.eql(a.tls.detail, "no CA bundle found (set AWL_CA_FILE)")
+        assert awl.bytes.eql(a.tls.detail, "no CA bundle found (set AWL_CA_FILE)")
         if !have_openssl() { return }
         let dir = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(dir)
@@ -283,43 +298,42 @@ test "tls: what a bundle may hold" {
         let cx = awl.testing.read_file(awl.testing.join(dir, "xc.pem"))
         let none: [u8] = "no CA bundle found (set AWL_CA_FILE)"
         let bad: [u8] = "the CA bundle could not be read"
-        assert awl.zig.eql(bundle(mut a, dir, ""), none)
-        assert awl.zig.eql(bundle(mut a, dir, ca[0..100]), none) // no END line
-        assert bundle(mut a, dir, awl.zig.concat(["# text\n", ca, "\nmore", cx, ca[0..100]])).len() == 0
-        assert roots_len(a) == 2
-        assert bundle(mut a, dir, awl.zig.concat([ca, cb])).len() == 0
-        assert roots_len(a) == 1 // of two with one name the first stays
+        assert awl.bytes.eql(bundle(mut a, dir, ""), none)
+        assert awl.bytes.eql(bundle(mut a, dir, ca[0..100]), none) // no END line
+        assert bundle(mut a, dir, awl.bytes.concat(["# text\n", ca, "\nmore", cx, ca[0..100]])).len() == 0
+        assert holds(a, ca) && holds(a, cx) && !holds(a, cb)
+        assert bundle(mut a, dir, awl.bytes.concat([ca, cb])).len() == 0
+        assert holds(a, ca) && !holds(a, cb) // of two with one name the first stays
         let junk: [u8] = "-----BEGIN CERTIFICATE-----\nMAAA\n-----END CERTIFICATE-----\n"
-        assert awl.zig.eql(bundle(mut a, dir, junk), none)
-        assert bundle(mut a, dir, awl.zig.concat([junk, ca])).len() == 0
-        assert roots_len(a) == 1
-        assert awl.zig.eql(bundle(mut a, dir, awl.zig.concat([ca, "-----BEGIN CERTIFICATE-----\nAA*A\n-----END CERTIFICATE-----\n"])), bad)
+        assert awl.bytes.eql(bundle(mut a, dir, junk), none)
+        assert bundle(mut a, dir, awl.bytes.concat([junk, ca])).len() == 0
+        assert holds(a, ca) && !holds(a, cx)
+        assert awl.bytes.eql(bundle(mut a, dir, awl.bytes.concat([ca, "-----BEGIN CERTIFICATE-----\nAA*A\n-----END CERTIFICATE-----\n"])), bad)
         // an expired one counts and is dropped
-        let b64_at = awl.zig.index_of(ca, "\n") ?? 0
-        let der = decode(ca[b64_at..awl.zig.index_of(ca, END) ?? 0]) ?? []
+        let der = der_of(ca)
         let store = tls.TrustStore.new()
         let subjects: Vec<Vec<u8>> = []
         assert add_cert(mut store, mut subjects, der, awl.sys.wall_sec() + 3 * 86400)
-        assert store.len() == 0
+        assert subjects.len() == 0 && !trusts(store, der)
         assert !add_cert(mut store, mut subjects, der[0..der.len() - 1], 0)
         assert add_cert(mut store, mut subjects, der, awl.sys.wall_sec())
-        assert store.len() == 1
+        assert subjects.len() == 1 && trusts(store, der)
     }
 }
 
-test "differential: base64 with blanks and broken padding is read as std.base64 reads it" {
+test "golden: base64 with blanks and broken padding is read or refused" {
     let w: Vec<u8> = []
-    let g = awl.zigref.Lcg { x: 31 }
+    let g = awl.golden.Lcg { x: 31 }
     let alpha: [u8] = "AQgwBCz019+/=== \n\t\r-*"
     for _ in 0..20000 {
         let n = g.rnd() % 14
         let s: Vec<u8> = []
         for _ in 0..n { s.push(alpha[g.rnd() % (if g.rnd() % 3 == 0 { alpha.len() } else { 13 })]) }
         if decode(s) is .Some(d) {
-            for c in d { awl.zig.append(mut w, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
+            for c in d { awl.bytes.append(mut w, awl.buf.format("{x:0>2}", [.U(c.to_u64())])) }
             w.push('\n')
-        } else { awl.zig.append(mut w, "-\n") }
+        } else { awl.bytes.append(mut w, "-\n") }
     }
     assert w.len() == 51207
-    assert awl.zigref.fnv1a(w) == 9362072063863220295
+    assert awl.golden.fnv1a(w) == 9362072063863220295
 }

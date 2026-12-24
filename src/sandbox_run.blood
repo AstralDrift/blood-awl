@@ -1,19 +1,14 @@
-/// awl.sandbox, unit 5: the session sandbox (ready, build, docker_start, stop), its table of
+/// awl.sandbox: the session sandbox (ready, build, docker_start, stop), its table of
 /// mounts, and the watcher process.
-/// Ports sandbox.zig:2562-3264; tests in src/sandbox_run_tests.blood.
-/// Types, State and the rules every unit follows: the header of src/sandbox.blood.
+/// Tests in src/sandbox_run_tests.blood.
+/// Types, State and the rules every part follows: the header of src/sandbox.blood.
 ///
-/// The memory awl and its watcher share (Zig: `Shared`, mmap MAP_SHARED) is the address
-/// a.sandbox.shared; a fork copies the number, and both processes reach the same page with it.
-/// `fg` and `blind_n`, which Zig reads and writes with @atomicLoad(.acquire) / @atomicStore(.release),
-/// are whole aligned 8-byte words here (`shared_fg` has the 8 bytes before `shared_n` to itself),
-/// touched only by awl.os.L.mem_load / mem_store: the same acquire and release. `n` and `at` are
-/// plain, as in Zig: the watcher writes them before it exits, and awl reads them after wait4.
+/// The memory awl and its watcher share (mmap MAP_SHARED) is the address a.sandbox.shared;
+/// a fork copies the number, and both processes reach the same page with it. `fg` and `blind_n`
+/// are whole aligned 8-byte words (`shared_fg` has the 8 bytes before `shared_n` to itself),
+/// touched only by awl.os.L.mem_load / mem_store: an acquire and a release. `n` and `at` are
+/// plain: the watcher writes them before it exits, and awl reads them after wait4.
 ///
-/// What this unit changed from Zig, and why:
-/// - `build.S.a` is a local. Zig's is one static that settle's inner build() uses again, so its
-///   outer build() closed the inner one's git_fd a second time and never its own.
-/// - docker_start's lists are locals: no "could not map memory for it".
 /// - The watcher walks copies of `guards` and `locks`: watch_dir writes the State meanwhile.
 namespace awl.sandbox
 
@@ -21,13 +16,13 @@ priv const no_start: str = "the sandbox did not start"
 priv const too_many: str = "the sandbox did not start: too many paths to hide or pin (sockets, linked worktrees?); AWL_SANDBOX_SOCKETS names ones to keep, or clean /tmp"
 priv const no_watcher: str = "the sandbox did not start: awl could not start the process that watches its read-only and hidden files"
 
-/// A refusal (Zig: a literal returned as `?[]const u8`).
+/// A refusal.
 priv fn refuse(s: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(s)) }
 
 /// A field of the shared memory: its address.
 priv fn shared_word(a: awl.app.App, field: u64) -> u64 { a.sandbox.shared + field }
 
-/// The kernel's `struct sock_filter` records (Zig: std.mem.sliceAsBytes): what bwrap --seccomp reads.
+/// The kernel's `struct sock_filter` records: what bwrap --seccomp reads.
 priv fn filter_bytes(f: [awl.os.SockFilter]) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(f.len() * 8)
     for x in f {
@@ -43,7 +38,7 @@ priv fn filter_bytes(f: [awl.os.SockFilter]) -> Vec<u8> {
     out
 }
 
-// zig: sandbox.zig:2563-2568. Start the session sandbox unless it is running. .None: ready; else why it failed.
+// Start the session sandbox unless it is running. .None: ready; else why it failed.
 pub fn ready(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.sandbox.unstarted = false
     let why = build(mut a) ?? return .None
@@ -51,7 +46,7 @@ pub fn ready(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     if a.sandbox.unstarted { build(mut a) } else { .Some(why) }
 }
 
-// zig: sandbox.zig:2573-2730. Zig's `S.err` (512 bytes) limits the printed refusals.
+// The printed refusals are limited to 512 bytes.
 priv fn build(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     if a.sandbox.extra_rw.len() == 0 { // (not /undo's git sandbox)
         if a.sandbox.quiet { adopt(mut a) }
@@ -179,26 +174,26 @@ priv fn build(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
         let r = awl.sys.read(p.r, mut b[n..]) ?? break
         if r == 0 { break }
         n += r
-        if awl.zig.index_of(b[0..n], "ready\n") != .None { break }
+        if awl.bytes.index_of(b[0..n], "ready\n") != .None { break }
     }
     let said = b[0..n]
-    if awl.zig.index_of(said, "ready\n") == .None {
+    if awl.bytes.index_of(said, "ready\n") == .None {
         stop(mut a)
         if wsl1() is .Some(m) { return .Some(m) }
         a.sandbox.unstarted = waited_ms < 20000
-        let msg = awl.zig.trim(said, " \r\n")
+        let msg = awl.bytes.trim(said, " \r\n")
         return .Some(unready_text(msg, ubuntu(msg)))
     }
     let key: [u8] = "\"child-pid\":"
-    let at = awl.zig.index_of(said, key) ?? {
+    let at = awl.bytes.index_of(said, key) ?? {
         stop(mut a)
-        let msg = awl.zig.trim(said, " \r\n")
-        return .Some(fits(512, awl.buf.format("the sandbox did not start: {s}", [.S(if msg.len() > 0 { msg } else { awl.zig.b("bwrap exited") })]), no_start))
+        let msg = awl.bytes.trim(said, " \r\n")
+        return .Some(fits(512, awl.buf.format("the sandbox did not start: {s}", [.S(if msg.len() > 0 { msg } else { awl.bytes.b("bwrap exited") })]), no_start))
     }
     let from = at + key.len()
-    let digits = awl.zig.trim(said[from..from + std.num.min(16, n - from)], " ,}\n")
-    let end = awl.zig.index_of_none(digits, "0123456789") ?? digits.len()
-    let child = awl.zig.parse_uint(digits[0..end], 10, std.u32.MAX.to_u64()) ?? {
+    let digits = awl.bytes.trim(said[from..from + std.num.min(16, n - from)], " ,}\n")
+    let end = awl.bytes.index_of_none(digits, "0123456789") ?? digits.len()
+    let child = awl.bytes.parse_uint(digits[0..end], 10, std.u32.MAX.to_u64()) ?? {
         stop(mut a)
         return refuse("the sandbox did not start: no pid")
     }
@@ -229,11 +224,11 @@ priv fn build(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 
 /// What build() says when bubblewrap wrote `msg` and no "ready" (apart: tested without one that fails).
 priv fn unready_text(msg: [u8], hint: [u8]) -> Vec<u8> {
-    fits(512, awl.buf.format("the sandbox did not start: {s}{s}", [.S(if msg.len() > 0 { msg[0..std.num.min(msg.len(), 300)] } else { awl.zig.b("bwrap exited") }), .S(hint)]), no_start)
+    fits(512, awl.buf.format("the sandbox did not start: {s}{s}", [.S(if msg.len() > 0 { msg[0..std.num.min(msg.len(), 300)] } else { awl.bytes.b("bwrap exited") }), .S(hint)]), no_start)
 }
 
 /// ready() for AWL_SANDBOX=docker: the container of the mounts `a_` gives bubblewrap.
-// zig: sandbox.zig:2733-2804. `Mem` (d, m, err[512]) is locals; no mmap.
+// `Mem` (d, m, err[512]) is locals; no mmap.
 priv fn docker_start(mut a: awl.app.App, mut a_: Args, sum: u64, files: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
     let sessions = a.sandbox.sessions.clone()
     if awl.docker.prepare(mut a, sessions) is .Some(why) { return .Some(why) }
@@ -272,9 +267,9 @@ priv fn docker_start(mut a: awl.app.App, mut a_: Args, sum: u64, files: u64) -> 
         let r = awl.sys.read(a.sandbox.holder_out, mut b[n..]) ?? break
         if r == 0 { break }
         n += r
-        if awl.zig.index_of(b[0..n], "ready\n") != .None { break }
+        if awl.bytes.index_of(b[0..n], "ready\n") != .None { break }
     }
-    if awl.zig.index_of(b[0..n], "ready\n") == .None {
+    if awl.bytes.index_of(b[0..n], "ready\n") == .None {
         stop(mut a)
         return .Some(docker_text(b[0..n], waited_ms))
     }
@@ -302,12 +297,12 @@ priv fn docker_start(mut a: awl.app.App, mut a_: Args, sum: u64, files: u64) -> 
 
 /// What docker_start says when the container wrote `b` and no "ready".
 priv fn docker_text(b: [u8], waited_ms: u32) -> Vec<u8> {
-    let msg = awl.zig.trim(b, " \r\n")
-    let what: [u8] = if msg.len() > 0 { msg[0..std.num.min(msg.len(), 400)] } else if waited_ms >= 60000 { awl.zig.b("docker run did not finish in 60 s") } else { awl.zig.b("docker run exited") }
+    let msg = awl.bytes.trim(b, " \r\n")
+    let what: [u8] = if msg.len() > 0 { msg[0..std.num.min(msg.len(), 400)] } else if waited_ms >= 60000 { awl.bytes.b("docker run did not finish in 60 s") } else { awl.bytes.b("docker run exited") }
     fits(512, awl.buf.format("the sandbox did not start: {s}", [.S(what)]), no_start)
 }
 
-// zig: sandbox.zig:2816-2825. `read_table(a.sandbox.table, mut b)`: pread, awl and its watcher
+// `read_table(a.sandbox.table, mut b)`: pread, awl and its watcher
 // share the file's offset.
 priv fn read_table(table: i32, mut b: awl.buf.Buf) needs { awl.os.Os } {
     b.set_len(0)
@@ -322,9 +317,9 @@ priv fn read_table(table: i32, mut b: awl.buf.Buf) needs { awl.os.Os } {
 /// A line of the table: one of awl's mounts in a place commands write. Not whole file systems (root "/"), which
 /// come and go under /tmp (AppImages), but for the empty ones over awl's config folder and tmux's, nor the masks over
 /// sockets, which their owners remove all the time.
-// zig: sandbox.zig:2831-2843. Zig's `buf` is 4200 bytes: a longer path is .None.
+// A path longer than 4200 bytes is .None.
 priv fn mount_of(a: awl.app.App, l: [u8]) -> Option<Seen> needs { awl.os.Os } {
-    let it = awl.zig.split_scalar(' ') // ID PARENT MAJOR:MINOR ROOT WHERE ...
+    let it = awl.bytes.split_scalar(' ') // ID PARENT MAJOR:MINOR ROOT WHERE ...
     let id = it.next(l) ?? return .None
     for _ in 0..2 { let _ = it.next(l) }
     let fr = it.next(l) ?? return .None
@@ -335,21 +330,21 @@ priv fn mount_of(a: awl.app.App, l: [u8]) -> Option<Seen> needs { awl.os.Os } {
     let at: Vec<u8> = raw.to_vec()
     let n = unescape(mut at)
     at.truncate(n)
-    let whole = awl.zig.eql(from, "/")
+    let whole = awl.bytes.eql(from, "/")
     let term = whole && term_covered(a, at, false)
     if !term {
-        if (whole && !locked(a, at)) || !(raw_writable(a, at) || under(at, a.sandbox.gitdir)) || (awl.zig.eql(from, "/null") && !secret(a, at)) { return .None }
+        if (whole && !locked(a, at)) || !(raw_writable(a, at) || under(at, a.sandbox.gitdir)) || (awl.bytes.eql(from, "/null") && !secret(a, at)) { return .None }
     }
     .Some(Seen { id: l[id.a..id.b].to_vec(), raw: raw.to_vec(), at })
 }
 
-// zig: sandbox.zig:2845-2853. A wrapping sum (`+%=`).
+// A wrapping sum (`+%=`).
 priv fn table_sum(a: awl.app.App, b: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     let sum: u64 = 0
     let text = b.items()
-    let lines = awl.zig.split_scalar('\n')
+    let lines = awl.bytes.split_scalar('\n')
     while lines.next(text) is .Some(r) {
-        if mount_of(a, text[r.a..r.b]) is .Some(m) { sum = sum.wrapping_add(awl.zig.wyhash(awl.zig.wyhash(0, m.id), m.raw)) }
+        if mount_of(a, text[r.a..r.b]) is .Some(m) { sum = sum.wrapping_add(awl.bytes.wyhash(awl.bytes.wyhash(0, m.id), m.raw)) }
     }
     sum
 }
@@ -359,7 +354,6 @@ priv fn table_sum(a: awl.app.App, b: awl.buf.Buf) -> u64 needs { awl.os.Os } {
 /// mount, and one renamed away takes it along; commands could then write what is at the path. awl's process
 /// outside learns it from here. A mount whose path is gone too guards nothing, unless it is one a command may not
 /// make (a worktree or a cache the user removed; made anew, it counts). `lost_at` gets the path.
-// zig: sandbox.zig:2860-2887
 priv fn lost(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     if a.sandbox.table < 0 { return false }
     let b = awl.buf.Buf.init(table_cap)
@@ -376,16 +370,16 @@ priv fn lost(mut a: awl.app.App) -> bool needs { awl.os.Os } {
 /// lost's loop: is a mount of `table_was` that guards something not in the table `now` says?
 priv fn lost_mount(a: awl.app.App, now: [u8]) -> bool needs { awl.os.Os } {
     let was = a.sandbox.table_was.items()
-    let lines = awl.zig.split_scalar('\n')
+    let lines = awl.bytes.split_scalar('\n')
     while lines.next(was) is .Some(r) {
         let m = mount_of(a, was[r.a..r.b]) ?? continue
         let key = awl.buf.format("\n{s} ", [.S(m.id)])
         if key.len() > 32 { continue }
         // (the first line is the root's)
-        if awl.zig.index_of(now, key) is .Some(i) {
+        if awl.bytes.index_of(now, key) is .Some(i) {
             let rest = now[i + 1..]
-            if mount_of(a, rest[0..awl.zig.index_of_scalar(rest, '\n') ?? rest.len()]) is .Some(x) {
-                if awl.zig.eql(x.raw, m.raw) { continue }
+            if mount_of(a, rest[0..awl.bytes.index_of_scalar(rest, '\n') ?? rest.len()]) is .Some(x) {
+                if awl.bytes.eql(x.raw, m.raw) { continue }
             }
         }
         if !guarding(a, m.at) && kind_of(m.at) == 0 { continue }
@@ -396,10 +390,9 @@ priv fn lost_mount(a: awl.app.App, now: [u8]) -> bool needs { awl.os.Os } {
 }
 
 /// `at` is a guarded path, awl's settings or session folder, tmux's folder or a secret, or a folder that holds one.
-// zig: sandbox.zig:2890-2897
 priv fn guarding(a: awl.app.App, at: [u8]) -> bool needs { awl.os.Os } {
     let text = a.sandbox.guards.items()
-    let it = awl.zig.split_scalar(0)
+    let it = awl.bytes.split_scalar(0)
     while it.next(text) is .Some(r) {
         if r.b > r.a && under(text[r.a..r.b], at) { return true }
     }
@@ -409,10 +402,10 @@ priv fn guarding(a: awl.app.App, at: [u8]) -> bool needs { awl.os.Os } {
     secret(a, at) || (a.sandbox.sessions.len() > 0 && under(a.sandbox.sessions, at))
 }
 
-/// A plain (not atomic) usize of the shared memory, as Zig's `s.n`.
+/// A plain (not atomic) usize of the shared memory.
 priv fn put_word(addr: u64, v: u64) needs { awl.os.Os } {
     let b: [u8; 8] = [0; 8]
-    awl.zig.put_u64_le(mut b, 0, v)
+    awl.bytes.put_u64_le(mut b, 0, v)
     awl.os.L.mem_write(addr, b)
 }
 priv fn get_word(addr: u64) -> u64 needs { awl.os.Os } {
@@ -421,7 +414,7 @@ priv fn get_word(addr: u64) -> u64 needs { awl.os.Os } {
     std.bytes.load_u64_le(b, 0)
 }
 
-// zig: sandbox.zig:2902-2906. Writes the shared memory, not State.
+// Writes the shared memory, not State.
 priv fn name_lost(a: awl.app.App, p: [u8]) needs { awl.os.Os } {
     if a.sandbox.shared == 0 { return }
     let n = std.num.min(p.len(), shared_at_cap)
@@ -432,7 +425,6 @@ priv fn name_lost(a: awl.app.App, p: [u8]) needs { awl.os.Os } {
 }
 
 /// The file that made awl end the sandbox last.
-// zig: sandbox.zig:2909-2912
 pub fn lost_at(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
     if a.sandbox.shared == 0 { return std.bytes.of_str("a guarded file") }
     let n = get_word(shared_word(a, shared_n))
@@ -443,14 +435,14 @@ pub fn lost_at(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
 }
 
 /// The kernel writes a space, tab, newline or backslash in a path as \ooo.
-// zig: sandbox.zig:2915-2924. In place; the length.
+// In place; the length.
 priv fn unescape(mut p: [u8]) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < p.len() {
         let c: Option<u8> = .None
         if p[i] == '\\' && i + 4 <= p.len() {
-            let v = try awl.zig.parse_uint(p[i + 1..i + 4], 8, 255)
+            let v = try awl.bytes.parse_uint(p[i + 1..i + 4], 8, 255)
             match v {
                 .Ok(x) => { c = .Some(x.to_u8()) },
                 .Err(_) => {},
@@ -464,15 +456,14 @@ priv fn unescape(mut p: [u8]) -> u64 {
 }
 
 /// Which files the mounts in `a_` are made of.
-// zig: sandbox.zig:2927-2935
 priv fn bound_sum(a_: Args) -> u64 needs { awl.os.Os } {
-    let h = awl.zig.Wyhash.init(0)
+    let h = awl.bytes.Wyhash.init(0)
     for i in 0..a_.v.len().saturating_sub(2) {
-        if !awl.zig.eql(a_.v[i], "--ro-bind") && !awl.zig.eql(a_.v[i], "--bind") { continue }
+        if !awl.bytes.eql(a_.v[i], "--ro-bind") && !awl.bytes.eql(a_.v[i], "--bind") { continue }
         let id = file_id(a_.v[i + 1]) ?? [0u64, 0u64]
         let b: [u8; 16] = [0; 16]
-        awl.zig.put_u64_le(mut b, 0, id[0])
-        awl.zig.put_u64_le(mut b, 8, id[1])
+        awl.bytes.put_u64_le(mut b, 0, id[0])
+        awl.bytes.put_u64_le(mut b, 8, id[1])
         h.update(b)
     }
     h.final_()
@@ -480,19 +471,19 @@ priv fn bound_sum(a_: Args) -> u64 needs { awl.os.Os } {
 
 /// The sandbox runs: remember its mounts. One lost before that would not be missed later, so a file replaced
 /// since `files` was taken means another start.
-// zig: sandbox.zig:2939-2974. Calls build() again (at most 4 times: a.sandbox.settle_again).
+// Calls build() again (at most 4 times: a.sandbox.settle_again).
 priv fn settle(mut a: awl.app.App, a_: Args, files: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
     let ib: [u8; 1024] = [0; 1024]
     let k = awl.sys.read_file(awl.buf.format("/proc/self/fdinfo/{d}", [.I(a.sandbox.pidfd.to_i64())]), mut ib) ?? 0
     let info = ib[0..k]
-    let at = (awl.zig.index_of(info, "\nPid:\t") ?? 0) + 6
+    let at = (awl.bytes.index_of(info, "\nPid:\t") ?? 0) + 6
     let tail = info[std.num.min(at, k)..]
-    let pid = tail[0..awl.zig.index_of_scalar(tail, '\n') ?? tail.len()]
+    let pid = tail[0..awl.bytes.index_of_scalar(tail, '\n') ?? tail.len()]
     a.sandbox.table = awl.sys.open(fits(64, awl.buf.format("/proc/{s}/mountinfo", [.S(pid)]), ""), awl.os.O_CLOEXEC, 0) ?? -1
     if a.sandbox.table >= 0 {
         read_table(a.sandbox.table, mut a.sandbox.table_was)
         a.sandbox.table_sum = table_sum(a, a.sandbox.table_was)
-        a.sandbox.init_pid = (awl.zig.parse_uint(pid, 10, std.u32.MAX.to_u64()) ?? 0).to_u32()
+        a.sandbox.init_pid = (awl.bytes.parse_uint(pid, 10, std.u32.MAX.to_u64()) ?? 0).to_u32()
         a.sandbox.kids = first_kids(a) ?? 0
         a.sandbox.guards.set_len(0)
         for g in guarded {
@@ -514,7 +505,6 @@ priv fn settle(mut a: awl.app.App, a_: Args, files: u64) -> Option<Vec<u8>> need
 }
 
 /// The memory shared with the watcher, all zero, once per run.
-// zig: sandbox.zig:2961-2962
 priv fn map_shared(mut a: awl.app.App) needs { awl.os.Os } {
     let m = awl.os.L.mmap(0, shared_size, awl.os.PROT_READ | awl.os.PROT_WRITE, awl.os.MAP_SHARED | awl.os.MAP_ANONYMOUS, -1, 0)
     if m != awl.os.MAP_FAILED { a.sandbox.shared = m }
@@ -528,19 +518,20 @@ priv fn map_shared(mut a: awl.app.App) needs { awl.os.Os } {
 /// What a command reads or writes in the milliseconds between the change and the kill is not covered.
 /// It exits 3 for a hidden path, 4 for a lost mount, 5 for a terminal's new socket, 6 for a guarded path
 /// that came back (a.sandbox.watch_fired).
-// zig: sandbox.zig:2987-3073. Forks the watcher, which never returns (watch_kill).
+// Forks the watcher, which never returns (watch_kill).
 priv fn watch_hidden(mut a: awl.app.App, sum: u64) -> bool needs { awl.os.Os } {
     a.sandbox.watch_fired = 0
     a.sandbox.watch_noted = false
     if a.sandbox.hide.len() == 0 && a.sandbox.table < 0 { return true }
     if a.sandbox.pidfd < 0 { return false }
+    let me = awl.os.L.getpid()
     let rc = awl.os.L.fork()
     if rc < 0 { return false }
     if rc != 0 {
         a.sandbox.watch_pid = rc
         return true
     }
-    let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
+    awl.sys.die_with(me, awl.os.SIGKILL)
     let _ = awl.os.L.setsid() // out of the terminal's foreground group: Ctrl-C is awl's
     let own = a.sandbox.table
     let pfd = awl.os.L.fcntl(a.sandbox.pidfd, awl.os.F_DUPFD, 5)
@@ -560,7 +551,6 @@ priv fn watch_hidden(mut a: awl.app.App, sum: u64) -> bool needs { awl.os.Os } {
 }
 
 /// The watcher itself: fd 3 is the sandbox's pidfd, 4 its table (or a.sandbox.table is -1). Never returns.
-// zig: sandbox.zig:3011-3072
 priv fn watch_loop(mut a: awl.app.App, sum: u64) needs { awl.os.Os } {
     let hide_n = a.sandbox.hide.len()
     let ino_rc = awl.os.L.inotify_init1(0)
@@ -571,8 +561,8 @@ priv fn watch_loop(mut a: awl.app.App, sum: u64) needs { awl.os.Os } {
     let wds: [i32; 32] = [-1; 32] // hide_max
     let dirs: [u64; 32] = [0; 32] // hide[i][0..dirs[i]] is the folder watched for hide[i]
     for i in 0..hide_n {
-        let d: [u8] = awl.zig.dirname(a.sandbox.hide[i]) ?? awl.zig.b("/")
-        while kind_of(d) != awl.os.S_IFDIR { d = awl.zig.dirname(d) ?? awl.zig.b("/") }
+        let d: [u8] = awl.bytes.dirname(a.sandbox.hide[i]) ?? awl.bytes.b("/")
+        while kind_of(d) != awl.os.S_IFDIR { d = awl.bytes.dirname(d) ?? awl.bytes.b("/") }
         let w = awl.os.L.inotify_add_watch(ino, zcut(d, 4200), awl.os.IN_CREATE | awl.os.IN_DELETE | awl.os.IN_MOVED_FROM | awl.os.IN_MOVED_TO | awl.os.IN_DELETE_SELF | awl.os.IN_MOVE_SELF | awl.os.IN_DONT_FOLLOW | awl.os.IN_ONLYDIR)
         if w < 0 { watch_kill(3) } // unwatched: closed, not open
         wds[i] = w
@@ -582,7 +572,7 @@ priv fn watch_loop(mut a: awl.app.App, sum: u64) needs { awl.os.Os } {
     // who reads it, but wakes nobody; nor does a part of the way to awl's own settings
     if a.sandbox.table >= 0 {
         let text: Vec<u8> = a.sandbox.guards.items().to_vec()
-        let it = awl.zig.split_scalar(0)
+        let it = awl.bytes.split_scalar(0)
         while it.next(text) is .Some(r) { watch_way(mut a, ino, text[r.a..r.b]) }
         let locks = a.sandbox.locks.clone()
         for l in locks { watch_way(mut a, ino, l) }
@@ -611,7 +601,7 @@ priv fn watch_loop(mut a: awl.app.App, sum: u64) needs { awl.os.Os } {
 }
 
 /// Do the inotify events `b` say that a hidden path, or a folder on the way to it, changed?
-// zig: sandbox.zig:3055-3068 (each `watchKill(3)` there is `true` here)
+// Each `watchKill(3)` there is `true` here
 priv fn watched_change(a: awl.app.App, b: [u8], wds: [i32], dirs: [u64]) -> bool {
     let hide_n = a.sandbox.hide.len()
     let off: u64 = 0
@@ -632,13 +622,13 @@ priv fn watched_change(a: awl.app.App, b: [u8], wds: [i32], dirs: [u64]) -> bool
             let h = a.sandbox.hide[i][0..]
             let dl = dirs[i]
             let rest = h[std.num.min(dl + (if dl > 1 { 1 } else { 0 }), h.len())..]
-            if awl.zig.eql(rest[0..awl.zig.index_of_scalar(rest, '/') ?? rest.len()], name) { return true }
+            if awl.bytes.eql(rest[0..awl.bytes.index_of_scalar(rest, '/') ?? rest.len()], name) { return true }
         }
     }
     false
 }
 
-// zig: sandbox.zig:3075-3079. In the watcher.
+// In the watcher.
 priv fn look_all(mut a: awl.app.App, ino: i32) needs { awl.os.Os } {
     if lost(mut a) { watch_kill(if term_covered(a, lost_at(a), false) { 5 } else { 4 }) }
     if came_back(mut a, ino) { watch_kill(6) }
@@ -648,7 +638,7 @@ priv fn look_all(mut a: awl.app.App, ino: i32) needs { awl.os.Os } {
 
 /// The kernel gives this user no more watches: the watcher looks every 50 ms instead. (A folder that is not
 /// there needs none.)
-// zig: sandbox.zig:3084-3096. Writes a.sandbox.no_watch / term_blind.
+// Writes a.sandbox.no_watch / term_blind.
 priv fn watch_dir(mut a: awl.app.App, ino: i32, d: [u8], what: u32) needs { awl.os.Os } {
     if ino < 0 { return }
     let e = awl.os.e32(awl.os.L.inotify_add_watch(ino, zcut(d, 4200), what | awl.os.IN_MASK_ADD))
@@ -660,7 +650,7 @@ priv fn watch_dir(mut a: awl.app.App, ino: i32, d: [u8], what: u32) needs { awl.
     }
 }
 
-// zig: sandbox.zig:3098-3103. Writes the shared memory: the text, then (release) its length.
+// Writes the shared memory: the text, then (release) its length.
 priv fn say_blind(a: awl.app.App, why: [u8]) needs { awl.os.Os } {
     if a.sandbox.shared == 0 { return }
     if awl.os.L.mem_load(shared_word(a, shared_blind_n)) != 0 { return }
@@ -670,7 +660,6 @@ priv fn say_blind(a: awl.app.App, why: [u8]) needs { awl.os.Os } {
 }
 
 /// The kernel setting that keeps the watcher from being woken; once per session.
-// zig: sandbox.zig:3106-3112
 pub fn blind_by(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     if a.sandbox.shared == 0 { return .None }
     let n = awl.os.L.mem_load(shared_word(a, shared_blind_n))
@@ -682,11 +671,10 @@ pub fn blind_by(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// Wake when a part of the way to `p` is renamed, where commands' folders hold it.
-// zig: sandbox.zig:3116-3123
 priv fn watch_way(mut a: awl.app.App, ino: i32, p: [u8]) needs { awl.os.Os } {
     for e in 1..p.len() + 1 {
         if e < p.len() && p[e] != '/' { continue }
-        let d: [u8] = awl.zig.dirname(p[0..e]) ?? awl.zig.b("/")
+        let d: [u8] = awl.bytes.dirname(p[0..e]) ?? awl.bytes.b("/")
         if raw_writable(a, d) || under(d, a.sandbox.gitdir) { watch_dir(mut a, ino, d, awl.os.IN_MOVED_FROM) }
     }
 }
@@ -694,7 +682,6 @@ priv fn watch_way(mut a: awl.app.App, ino: i32, p: [u8]) needs { awl.os.Os } {
 /// Is a guarded path there again that was gone when the sandbox started? The folder it would be in (or the
 /// nearest one there) is watched for it. While a command runs it may be that command's own work (git checkout),
 /// which is seen when it returns (sweep_guarded): no.
-// zig: sandbox.zig:3128-3141
 priv fn came_back(mut a: awl.app.App, ino: i32) -> bool needs { awl.os.Os } {
     if a.sandbox.table < 0 { return false }
     for i in 0..guarded_n {
@@ -702,8 +689,8 @@ priv fn came_back(mut a: awl.app.App, ino: i32) -> bool needs { awl.os.Os } {
         let pb: [u8; 4200] = [0; 4200]
         let n = guarded_at(a, mut pb, guarded[i]) ?? continue
         let p = pb[0..n]
-        let d: [u8] = awl.zig.dirname(p) ?? awl.zig.b("/")
-        while d.len() > 1 && kind_of(d) != awl.os.S_IFDIR { d = awl.zig.dirname(d) ?? awl.zig.b("/") }
+        let d: [u8] = awl.bytes.dirname(p) ?? awl.bytes.b("/")
+        while d.len() > 1 && kind_of(d) != awl.os.S_IFDIR { d = awl.bytes.dirname(d) ?? awl.bytes.b("/") }
         watch_dir(mut a, ino, d, awl.os.IN_CREATE | awl.os.IN_MOVED_TO)
         if made(a, guarded[i], p) { return a.sandbox.shared == 0 || awl.os.L.mem_load(shared_word(a, shared_fg)) == 0 }
     }
@@ -711,39 +698,37 @@ priv fn came_back(mut a: awl.app.App, ino: i32) -> bool needs { awl.os.Os } {
 }
 
 /// A foreground command of the model's runs, or none does.
-// zig: sandbox.zig:3144-3146. Writes the shared memory.
+// Writes the shared memory.
 pub fn foreground(a: awl.app.App, yes: bool) needs { awl.os.Os } {
     if a.sandbox.shared != 0 { awl.os.L.mem_store(shared_word(a, shared_fg), if yes { 1 } else { 0 }) }
 }
 
 /// The watcher ended the sandbox while something of the model's could still be running in it, and the user
 /// was not told: once.
-// zig: sandbox.zig:3150-3154
 pub fn watch_unsaid(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     if a.sandbox.quiet { return false }
     if a.sandbox.watch_pid != 0 { watch_reap(mut a, 1) }
     a.sandbox.watch_fired == 4 && !a.sandbox.watch_noted
 }
 
-// zig: sandbox.zig:3156-3159. In the watcher (its fd 3 is the sandbox's pidfd). Never returns.
+// In the watcher (its fd 3 is the sandbox's pidfd). Never returns.
 priv fn watch_kill(code: u8) needs { awl.os.Os } {
     let _ = awl.os.L.pidfd_send_signal(3, awl.os.SIGKILL)
     awl.os.L.exit_now(code.to_i32())
 }
-/// watchKill where Zig uses it as a value (`catch watchKill(3)`).
+/// watch_kill where it is used as a value.
 priv fn watch_kill_as<T>(code: u8) -> T needs { awl.os.Os } {
     watch_kill(code)
-    awl.zig.never()
+    awl.bytes.never()
 }
 
-// zig: sandbox.zig:3161-3165
 priv fn watch_stop(mut a: awl.app.App) needs { awl.os.Os } {
     if a.sandbox.watch_pid == 0 { return }
     let _ = awl.os.L.kill(a.sandbox.watch_pid, awl.os.SIGKILL)
     watch_reap(mut a, 0)
 }
 
-// zig: sandbox.zig:3167-3173. `flags`: wait4's options (1: WNOHANG).
+// `flags`: wait4's options (1: WNOHANG).
 priv fn watch_reap(mut a: awl.app.App, flags: i32) needs { awl.os.Os } {
     let status: i32 = 0
     let rc = awl.os.L.wait4(a.sandbox.watch_pid, mut status, flags, 0)
@@ -754,7 +739,6 @@ priv fn watch_reap(mut a: awl.app.App, flags: i32) needs { awl.os.Os } {
 
 /// A command ended by a signal: whether the watcher ended the sandbox under it (a hidden path
 /// changed: 3, a terminal's new socket: 5, a guarded file: 4, or 6 when it came back; 0: it did not). `note`: true once, for the user's note.
-// zig: sandbox.zig:3177-3188
 pub fn watch_stopped(mut a: awl.app.App, mut note: bool) -> u8 needs { awl.os.Os } {
     let tries: u64 = 0
     while a.sandbox.watch_pid != 0 && tries < 20 { // it exits right after the kill
@@ -771,7 +755,7 @@ pub fn watch_stopped(mut a: awl.app.App, mut note: bool) -> u8 needs { awl.os.Os
 /// bubblewrap mounts on what a link leads to. This puts each guarded link on itself, so that no command can replace
 /// or remove it. The mounts belong to the user namespace bubblewrap made first, not to the one commands are in: a
 /// child enters that one, `pid` being a process of the sandbox. A kernel that does not do it: see links.
-// zig: sandbox.zig:3193-3218. Forks; the child changes no state.
+// Forks; the child changes no state.
 priv fn pin_links(a: awl.app.App, pid: i32) needs { awl.os.Os } {
     let pb: [u8; 4200] = [0; 4200]
     let any = false
@@ -809,7 +793,7 @@ priv fn pin_links(a: awl.app.App, pid: i32) needs { awl.os.Os } {
 
 /// No user namespaces inside the sandbox (`unshare -Ur` was how a model got around a refused
 /// mount). Set from a child that holds the sandbox's capabilities; commands hold none.
-// zig: sandbox.zig:3222-3235. Forks; the child changes no state.
+// Forks; the child changes no state.
 priv fn no_nested_userns(a: awl.app.App) -> bool needs { awl.os.Os } {
     let pid = awl.os.L.fork()
     if pid < 0 { return false }
@@ -827,7 +811,6 @@ priv fn no_nested_userns(a: awl.app.App) -> bool needs { awl.os.Os } {
 }
 
 /// End the session sandbox (everything in it dies with it).
-// zig: sandbox.zig:3238-3264
 pub fn stop(mut a: awl.app.App) needs { awl.os.Os } {
     a.sandbox.gen = a.sandbox.gen.wrapping_add(1)
     watch_stop(mut a)

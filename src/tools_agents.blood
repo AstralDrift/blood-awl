@@ -1,20 +1,16 @@
-/// awl.tools, unit 3: agy, subagents (the agent and advisor tools), background agents
-/// (zig: tools.zig:883-1373). Types, State and what differs from Zig: the header of
-/// src/tools.blood.
+/// awl.tools: agy, subagents (the agent and advisor tools), background agents. Types and State:
+/// the header of src/tools.blood.
 ///
-/// - `Sub` is not Copy: where Zig passes `&subs[i]` / `&b.sub`, the Sub is cloned out, used, and
-///   stored back or dropped.
-/// - `take_sub` finds a call's subagent by the text of its arguments (Zig: by their address).
-/// - `run_agy` sets up and puts back (Zig's `defer`s), `agy_answer` is its body. agy's answer is
-///   parsed once: Zig's second parse is for room in a fixed buffer.
+/// - `Sub` is not Copy: a `subs[i]` / `b.sub` is cloned out, used, and stored back or dropped.
+/// - `take_sub` finds a call's subagent by the text of its arguments.
+/// - `run_agy` sets up and puts back, `agy_answer` is its body. agy's answer is parsed once.
 /// - `start_sub` makes the child's argv and environment before the fork, with `budget_tokens` set
-///   to the child's share for that moment (Zig sets it in the child).
+///   to the child's share for that moment.
 namespace awl.tools
 
 // ---- agy (Antigravity's CLI as a subagent; awl.agy finds it and reads its result) ----
 
 /// Run agy (`av`) in this folder as the user, up to sub_ms; its result, or why none, into `out`.
-// zig: tools.zig:892-928
 priv fn run_agy(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let m = awl.os.L.memfd_create(awl.sys.zs("awl-agy-stderr"), awl.os.MFD_CLOEXEC)
     a.tools.agy_err_fd = if awl.os.e32(m) == 0 { m } else { -1 }
@@ -39,7 +35,7 @@ priv fn agy_answer(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut agy_ou
         en = awl.sys.read(a.tools.agy_err_fd, mut eb) ?? 0
     }
     let stdout = agy_out.items()
-    let parsed = awl.agy.parse(stdout) // (Zig parses a long answer twice, for want of room)
+    let parsed = awl.agy.parse(stdout)
     let base = out.len()
     let ok = awl.agy.report(parsed, model, stdout, eb[0..en], a.tools.last_exit, mut out)
     if a.tools.last_exit == 3 && a.quota.have_gcp && !a.sandbox.no_net { // a quota error: how close to the limit
@@ -56,10 +52,9 @@ priv fn agy_answer(mut a: awl.app.App, av: awl.sys.Args, model: [u8], mut agy_ou
 }
 
 /// /agy: which agy, its model, whether it is signed in, and its quota.
-// zig: tools.zig:931-950
 pub fn agy_info(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } {
     if a.agy.path.len() == 0 {
-        out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.zig.b("Antigravity's agy CLI is not in ~/.local/bin, /usr/local/bin or /usr/bin (AWL_AGY=path names another)") })])
+        out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.bytes.b("Antigravity's agy CLI is not in ~/.local/bin, /usr/local/bin or /usr/bin (AWL_AGY=path names another)") })])
         return
     }
     out.print("agy: {s}{s}\n", [.S(a.agy.path), .S(if a.tools.subagent { " (not offered to a subagent)" } else { "" })])
@@ -84,7 +79,6 @@ pub fn agy_info(mut a: awl.app.App, mut out: awl.buf.Buf) needs { awl.os.Os } {
     }
 }
 
-// zig: tools.zig:952-958
 priv fn agy_model_line(a: awl.app.App, mut out: awl.buf.Buf) {
     let d = awl.agy.default_model(a)
     if !awl.agy.models_set(a) {
@@ -97,12 +91,11 @@ priv fn agy_model_line(a: awl.app.App, mut out: awl.buf.Buf) {
 }
 
 /// /agy model [NAME]: the model agy runs a call on when the call names none, for this session.
-// zig: tools.zig:982-1010
 pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { awl.os.Os } {
     if arg.len() == 0 {
         agy_model_line(a, mut out)
         if a.agy.path.len() == 0 {
-            out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.zig.b("Antigravity's agy CLI is not installed") })])
+            out.print("no agy: {s}", [.S(if a.agy.why_not.len() > 0 { a.agy.why_not[0..] } else { awl.bytes.b("Antigravity's agy CLI is not installed") })])
             return
         }
         let models = awl.sys.Args.new()
@@ -119,10 +112,10 @@ pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { aw
         out.add("/agy model NAME sets one for this session; /agy model none uses agy's own; /agy model default goes back to AWL_AGY_MODEL")
         return
     }
-    if awl.zig.eql(arg, "default") {
+    if awl.bytes.eql(arg, "default") {
         let _ = awl.agy.set_model(mut a, .None)
-    } else if awl.zig.eql(arg, "none") {
-        let _ = awl.agy.set_model(mut a, .Some(awl.zig.b("")))
+    } else if awl.bytes.eql(arg, "none") {
+        let _ = awl.agy.set_model(mut a, .Some(awl.bytes.b("")))
     } else if !awl.agy.set_model(mut a, .Some(arg)) {
         out.print("not a model name: {s} (letters, digits, - _ . : /, not starting with -; /agy model lists them)", [.S(arg)])
         return
@@ -132,8 +125,7 @@ pub fn agy_model(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) needs { aw
 
 // ---- subagents (the agent tool) ----
 
-/// The subagents under way, in the order they started; at most `max` (Zig: `out: []Child`).
-// zig: tools.zig:1029-1045
+/// The subagents under way, in the order they started; at most `max`.
 pub fn children(a: awl.app.App, max: u64) -> Vec<Child> {
     let out: Vec<Child> = []
     if a.tools.have_sub_now { child_add(mut out, max, a.tools.sub_now) }
@@ -141,7 +133,6 @@ pub fn children(a: awl.app.App, max: u64) -> Vec<Child> {
     for b in a.tools.bg { if b.id != 0 { child_add(mut out, max, b.sub) } }
     out
 }
-/// Zig: the local `C.add` of children.
 priv fn child_add(mut o: Vec<Child>, max: u64, s: Sub) {
     if s.file.len() == 0 || o.len() == max { return }
     for x in o { if x.pid == s.pid { return } } // a background one whose answer is being read
@@ -155,18 +146,16 @@ priv fn child_add(mut o: Vec<Child>, max: u64, s: Sub) {
 }
 
 /// Whether `name` is a tool this awl offers (as run() takes it) or a connected MCP server's.
-// zig: tools.zig:1049-1057
 pub fn is_tool(a: awl.app.App, name: [u8]) -> bool {
-    for o in ["read", "write", "edit", "bash", "fetch"] { if awl.zig.eql(o, name) { return true } }
-    if awl.zig.eql(name, "todo") { return with_todo }
-    if awl.zig.eql(name, "agent") { return !a.tools.subagent }
-    if awl.zig.eql(name, "advisor") { return advisor_on(a) }
-    if awl.zig.eql(name, "agy") { return !a.tools.subagent && a.agy.path.len() > 0 }
+    for o in ["read", "write", "edit", "bash", "fetch"] { if awl.bytes.eql(o, name) { return true } }
+    if awl.bytes.eql(name, "todo") { return with_todo }
+    if awl.bytes.eql(name, "agent") { return !a.tools.subagent }
+    if awl.bytes.eql(name, "advisor") { return advisor_on(a) }
+    if awl.bytes.eql(name, "agy") { return !a.tools.subagent && a.agy.path.len() > 0 }
     awl.mcp.tool(a, name) != .None
 }
 
 /// The tools this awl offers, as an unknown tool's result names them.
-// zig: tools.zig:1060-1064
 priv fn tool_list(a: awl.app.App, sub: bool) -> str {
     if !sub && advisor_on(a) {
         return if with_todo { ". The tools are read, write, edit, bash, fetch, todo, agent and advisor." } else { ". The tools are read, write, edit, bash, fetch, agent and advisor." }
@@ -179,7 +168,6 @@ priv fn tool_list(a: awl.app.App, sub: bool) -> str {
 }
 
 /// The advisor's prompt: the preamble, the question, then each of `files` as read shows it.
-// zig: tools.zig:1072-1090
 priv fn advisor_prompt(mut a: awl.app.App, question: [u8], files: [Vec<u8>], mut out: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } {
     out.add(advisor_preamble)
     out.add("\n\n<question>\n")
@@ -199,7 +187,6 @@ priv fn advisor_prompt(mut a: awl.app.App, question: [u8], files: [Vec<u8>], mut
     awl.redact.scan_buf(mut out, a.redact.on)
 }
 
-// zig: tools.zig:1092-1099
 priv fn xml_attr(mut out: awl.buf.Buf, s: [u8]) {
     for c in s {
         match c {
@@ -212,9 +199,8 @@ priv fn xml_attr(mut out: awl.buf.Buf, s: [u8]) {
 }
 
 /// Why an agent call cannot run (into `out`), or false.
-// zig: tools.zig:1102-1111
 priv fn agent_invalid(a: awl.app.App, prompt: [u8], sess: Option<[u8]>, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
-    if awl.zig.trim(prompt, " \t\r\n").len() == 0 {
+    if awl.bytes.trim(prompt, " \t\r\n").len() == 0 {
         out.add("not run: the prompt is empty; put the task and everything it needs in it")
         return true
     }
@@ -225,7 +211,6 @@ priv fn agent_invalid(a: awl.app.App, prompt: [u8], sess: Option<[u8]>, mut out:
 }
 
 /// Fork the subagent for one agent call. `.None` when it cannot start; why is in `out`.
-// zig: tools.zig:1118-1213
 priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8]>, mut out: awl.buf.Buf, adv: bool, k: u64) -> Option<Sub> needs { awl.os.Os } {
     awl.sandbox.acting(mut a)
     let s = Sub { args: args.to_vec(), t0: awl.sys.now_ns(), file: [] }
@@ -257,8 +242,8 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
     // under way holds it, and one started by this reply may not have taken it yet.
     let busy = !has_cmd && awl.session.locked(s.file)
     if !has_cmd {
-        for o in a.tools.subs { busy = busy || awl.zig.eql(o.file, s.file) }
-        for o in a.tools.bg { busy = busy || (o.id != 0 && awl.zig.eql(o.sub.file, s.file)) }
+        for o in a.tools.subs { busy = busy || awl.bytes.eql(o.file, s.file) }
+        for o in a.tools.bg { busy = busy || (o.id != 0 && awl.bytes.eql(o.sub.file, s.file)) }
     }
     if busy {
         out.add("not run: that subagent is answering another call; ask it again once that result is back")
@@ -282,7 +267,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
     let _ = try awl.sys.write_all(m, prompt)
     let _ = awl.os.L.lseek(m, 0, awl.os.SEEK_SET)
     if !has_cmd { s.share = awl.agent.sub_share(a, k) } // a command's tokens are not known
-    // What the child execs (Zig makes it in the child).
+    // What the child execs.
     let av = awl.sys.Args.new()
     let env: Option<awl.sys.Args> = .None
     if has_cmd {
@@ -297,7 +282,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         av.add(s.file)
         if a.skills.project_trusted { av.add("--trust") }
         let budget = a.agent.budget_tokens
-        a.agent.budget_tokens = s.share // child_env passes it on; put back below (Zig sets it in the child alone)
+        a.agent.budget_tokens = s.share // child_env passes it on; put back below
         let me = a.agent.cfg.model.clone()
         if adv {
             let model = if a.tools.advisor.model is .Some(x) { x.clone() } else { me.clone() }
@@ -307,6 +292,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         }
         a.agent.budget_tokens = budget
     }
+    let me = awl.os.L.getpid()
     let pid = awl.os.L.fork()
     if awl.os.e32(pid) != 0 {
         awl.sys.close(p.r)
@@ -323,7 +309,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         // its progress; stdout is its final answer or its error
         let _ = awl.os.L.dup2(if s.err >= 0 { s.err } else { devnull }, 2)
         // A subagent whose parent awl dies (even by SIGKILL) gets SIGINT: it stops its command and exits.
-        let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGINT.to_u64(), 0, 0, 0)
+        awl.sys.die_with(me, awl.os.SIGINT)
         awl.sys.unblock_all()
         if env is .Some(e) { let _ = awl.sys.execve(av.get(0), av, e) }
         let _ = try awl.sys.write_all(1, if has_cmd { "AWL_ADVISOR_CMD could not start: /bin/sh is missing" } else { "the subagent could not start (its environment or the model name is too large)" })
@@ -337,8 +323,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
 }
 
 /// A started subagent's run is over: count its tokens as this run's. With `have_out`, the
-/// result names the session (Zig: `out: ?*Buf`).
-// zig: tools.zig:1217-1227
+/// result names the session.
 priv fn end_sub(mut a: awl.app.App, mut s: Sub, mut out: awl.buf.Buf, have_out: bool) needs { awl.os.Os } {
     a.agent.granted = a.agent.granted.wrapping_sub(s.share) // what it used is counted instead
     s.share = 0
@@ -351,11 +336,10 @@ priv fn end_sub(mut a: awl.app.App, mut s: Sub, mut out: awl.buf.Buf, have_out: 
 }
 
 /// The subagent start_agents started for the call with these arguments (matched by content).
-// zig: tools.zig:1229-1237
 priv fn take_sub(mut a: awl.app.App, args: [u8]) -> Option<Sub> {
     let n = a.tools.subs.len()
     for i in 0..n {
-        if !awl.zig.eql(a.tools.subs[i].args, args) { continue }
+        if !awl.bytes.eql(a.tools.subs[i].args, args) { continue }
         let x = a.tools.subs[i].clone()
         a.tools.subs[i] = a.tools.subs[n - 1].clone()
         a.tools.subs.truncate(n - 1)
@@ -365,7 +349,6 @@ priv fn take_sub(mut a: awl.app.App, args: [u8]) -> Option<Sub> {
 }
 
 /// SIGINT, then up to a second for the exit. True once it is reaped (`status`: wait4's).
-// zig: tools.zig:1241-1250
 priv fn interrupt(pid: i32, mut status: i32) -> bool needs { awl.os.Os } {
     let _ = awl.os.L.kill(pid, awl.os.SIGINT)
     for _t in 0..40u64 {
@@ -377,14 +360,12 @@ priv fn interrupt(pid: i32, mut status: i32) -> bool needs { awl.os.Os } {
 }
 
 /// Agent calls at the head of `calls` (the rest of a reply, from an agent call on).
-// zig: tools.zig:1253-1256
 pub fn agent_run(calls: [Call]) -> u64 {
-    for i in 0..calls.len() { if !awl.zig.eql(calls[i].name, "agent") { return i } }
+    for i in 0..calls.len() { if !awl.bytes.eql(calls[i].name, "agent") { return i } }
     calls.len()
 }
 
 /// When a reply's calls reach an agent call: start it and the agent calls right after it.
-// zig: tools.zig:1262-1280
 pub fn start_agents(mut a: awl.app.App, rest: [Call]) needs { awl.os.Os } {
     if a.tools.subagent { return }
     let calls = rest[0..agent_run(rest)]
@@ -401,7 +382,7 @@ pub fn start_agents(mut a: awl.app.App, rest: [Call]) needs { awl.os.Os } {
         a.tools.subs.push(move s)
     }
 }
-/// Zig: the anonymous struct start_agents parses a call's arguments into.
+/// What start_agents parses a call's arguments into.
 priv struct AgentArgs { prompt: Vec<u8>, session: Vec<u8>, has_session: bool }
 priv fn agent_args(s: [u8]) -> AgentArgs fails { awl.err.Err } {
     let sc = awl.js.Scanner.init_complete_input()
@@ -410,11 +391,11 @@ priv fn agent_args(s: [u8]) -> AgentArgs fails { awl.err.Err } {
     let seen: u64 = 0
     awl.js.object_begin(mut sc, s)?
     while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.zig.eql(key, "prompt") {
+        if awl.bytes.eql(key, "prompt") {
             awl.js.once(mut seen, 0)?
             let v = awl.jint.Str.json_parse(mut sc, s)?
             r.prompt = move v.v
-        } else if awl.zig.eql(key, "session") {
+        } else if awl.bytes.eql(key, "session") {
             awl.js.once(mut seen, 1)?
             r.has_session = !awl.js.parse_null(mut sc, s)?
             if r.has_session {
@@ -431,7 +412,6 @@ priv fn agent_args(s: [u8]) -> AgentArgs fails { awl.err.Err } {
 }
 
 /// Stop the subagents started for calls that never ran, and count their tokens.
-// zig: tools.zig:1284-1290
 pub fn stop_agents(mut a: awl.app.App) needs { awl.os.Os } {
     let none = awl.buf.Buf.init(0)
     while a.tools.subs.len() > 0 {
@@ -444,7 +424,6 @@ pub fn stop_agents(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Stop a started subagent (SIGINT, then SIGKILL) and reap it. Reads `s.pid` and `s.fd` only.
-// zig: tools.zig:1293-1302
 priv fn halt(s: Sub) needs { awl.os.Os } {
     let status: i32 = 0
     if !interrupt(s.pid, mut status) {
@@ -458,7 +437,6 @@ priv fn halt(s: Sub) needs { awl.os.Os } {
 
 // ---- background agents ----
 
-// zig: tools.zig:1309-1328
 priv fn keep_bg(mut a: awl.app.App, mut s: Sub, prompt: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     let slot: u64 = 0
     while slot < a.tools.bg.len() && a.tools.bg[slot].id != 0 { slot += 1 }
@@ -474,12 +452,11 @@ priv fn keep_bg(mut a: awl.app.App, mut s: Sub, prompt: [u8], mut out: awl.buf.B
     s.args = [] // the call's arguments are gone after the call; take_sub must never match it
     let what = prompt[0..std.num.min(prompt.len(), 60)].to_vec()
     for c in mut what { if c == '\n' { c = ' ' } }
-    awl.zig.put_at(mut a.tools.bg, slot, Bg { sub: s.clone(), id: a.tools.job_seq, what }, Bg.init())
+    awl.bytes.put_at(mut a.tools.bg, slot, Bg { sub: s.clone(), id: a.tools.job_seq, what }, Bg.init())
     out.print("started background agent {d}; its answer comes as a message when it is done: do not wait or poll for it. Stop it with agent stop={d}.", [.U(a.tools.job_seq), .U(a.tools.job_seq)])
     true
 }
 
-// zig: tools.zig:1330-1340
 priv fn stop_bg(mut a: awl.app.App, id: u64, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     for i in 0..a.tools.bg.len() {
         if a.tools.bg[i].id != id || id == 0 { continue }
@@ -496,7 +473,6 @@ priv fn stop_bg(mut a: awl.app.App, id: u64, mut out: awl.buf.Buf) -> bool needs
 }
 
 /// Stop every background agent and count its tokens.
-// zig: tools.zig:1343-1349
 pub fn stop_bg_all(mut a: awl.app.App) needs { awl.os.Os } {
     let none = awl.buf.Buf.init(0)
     for i in 0..a.tools.bg.len() {
@@ -510,12 +486,11 @@ pub fn stop_bg_all(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// A background agent whose answer is ready: read it into `out`. `bi`: its index in `a.tools.bg`.
-// zig: tools.zig:1352-1368
 priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl.os.Os } {
     let s = a.tools.bg[bi].sub.clone()
     s.t0 = awl.sys.now_ns() // spawn's deadline counts from here: the answer is already written
-    let done = awl.zig.b("is done; its answer:")
-    let failed = awl.zig.b("has failed; it said:") // as long as `done`: it takes its place once the exit is known
+    let done = awl.bytes.b("is done; its answer:")
+    let failed = awl.bytes.b("has failed; it said:") // as long as `done`: it takes its place once the exit is known
     assert done.len() == failed.len()
     let id = a.tools.bg[bi].id
     let what = a.tools.bg[bi].what.clone()
@@ -526,7 +501,7 @@ priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl
     let ok = spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone())) ?? false
     if !ok && out.len() >= at + failed.len() {
         let all = out.items_mut()
-        awl.zig.copy(mut all[at..at + failed.len()], failed)
+        awl.bytes.copy(mut all[at..at + failed.len()], failed)
     }
     let n = what.len() - (if what.len() < 60 { 0 } else { awl.redact.edge(a.redact.on, what) })
     if a.redact.on { n = awl.redact.scan(mut what[0..n]).len }
@@ -537,7 +512,6 @@ priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl
     a.tools.bg[bi].id = 0
 }
 
-// zig: tools.zig:1370-1373
 priv fn bg_ready(b: Bg) -> bool needs { awl.os.Os } {
     let f: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(b.sub.fd)]
     (awl.sys.check32(awl.os.L.poll(mut f, 0)) ?? 0) > 0

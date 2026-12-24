@@ -12,8 +12,8 @@ import signal
 import subprocess
 import sys
 
-# the version awl prints, from build.zig.zon, so a version bump needs no test edit
-VERSION = re.search(rb'\.version = "([^"]+)"', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build.zig.zon"), "rb").read()).group(1)
+# the version awl prints, from package.blood, so a version bump needs no test edit
+VERSION = re.search(rb'(?m)^ *version: "([^"]+)"$', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package.blood"), "rb").read()).group(1)
 import tempfile
 import termios
 import time
@@ -160,7 +160,7 @@ log = os.path.join(W, "req.jsonl")
 srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp, "--log", log], stdout=subprocess.PIPE)
 port = srv.stdout.readline().decode().strip()
 
-# These checks read colors. `zig build` sets NO_COLOR when its own output is not a terminal.
+# These checks read colors. A caller may set NO_COLOR.
 # No check reads the user's real clipboard (Ctrl-V would find a screenshot there): no display at all;
 # images() sets WAYLAND_DISPLAY with its own fake wl-paste.
 env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "WAYLAND_DISPLAY", "DISPLAY")}
@@ -634,7 +634,7 @@ def mcp_approval():
     """An MCP tool call asks in Auto mode, y/n only (no prefix, no "all"); n declines it and the server
     never sees it, y runs it. /mcp lists the server and its tools."""
     d = tempfile.mkdtemp()
-    cache = os.path.join(HERE, "..", ".zig-cache")
+    cache = os.path.join(HERE, "..", "blood-out/tmp")
     os.makedirs(cache, exist_ok=True)
     m = tempfile.mkdtemp(dir=cache)  # not under /tmp or the project: a config the model's commands cannot write
     calls = os.path.join(m, "fx.log")
@@ -1308,10 +1308,10 @@ quota_then_drop()
 def resume_held():
     """/resume N on a session awl -p still writes, on one whose lock is taken after the check, on one killed mid-call,
     and on the one open. On the repo's disk, not tmpfs: btrfs's lock table names a device stat does not."""
-    os.makedirs(os.path.join(HERE, "..", ".zig-cache"), exist_ok=True)
-    d = tempfile.mkdtemp(dir=os.path.join(HERE, "..", ".zig-cache"))
+    os.makedirs(os.path.join(HERE, "..", "blood-out/tmp"), exist_ok=True)
+    d = tempfile.mkdtemp(dir=os.path.join(HERE, "..", "blood-out/tmp"))
     proj = os.path.join(d, "proj")
-    os.makedirs(os.path.join(proj, ".git"))  # its own root: under .zig-cache the repo's .agents would ask to be trusted
+    os.makedirs(os.path.join(proj, ".git"))  # its own root: under blood-out/tmp the repo's .agents would ask to be trusted
     tag = "2.%d5" % (os.getpid() % 10)  # this run's own sleep, 2-3 s
 
     def server(turns):
@@ -1495,7 +1495,7 @@ def screens():
 screens()
 
 
-ART = re.findall(r'^    "(.*)",$', open(os.path.join(HERE, "..", "src", "owl.zig")).read(), re.M)
+ART = re.findall(r'^    "(.*)",$', open(os.path.join(HERE, "..", "src", "owl.blood")).read(), re.M)
 OWL = b"=@@@@%#*+=-.@.-=+*#%@@@@="  # the owl's widest row, the awl point in the middle
 
 
@@ -4331,8 +4331,8 @@ trust_no_final_newline()
 def settings_not_lockable():
     """The project the home, ~/.config a link in it: the welcome says that no command runs, and why. Not in
     /tmp, which is left alone."""
-    os.makedirs(os.path.join(HERE, "..", ".zig-cache"), exist_ok=True)
-    d = os.path.realpath(tempfile.mkdtemp(dir=os.path.join(HERE, "..", ".zig-cache")))
+    os.makedirs(os.path.join(HERE, "..", "blood-out/tmp"), exist_ok=True)
+    d = os.path.realpath(tempfile.mkdtemp(dir=os.path.join(HERE, "..", "blood-out/tmp")))
     os.makedirs(os.path.join(d, ".git"))
     os.makedirs(os.path.join(d, "dot"))
     os.symlink("dot", os.path.join(d, ".config"))
@@ -4556,7 +4556,7 @@ session_prefixes()
 
 def diff_in_sandbox():
     """/diff runs git where the model's commands run: no program a repository's config names gets out."""
-    cache = os.path.join(HERE, "..", ".zig-cache")  # not /tmp: commands may write there
+    cache = os.path.join(HERE, "..", "blood-out/tmp")  # not /tmp: commands may write there
     os.makedirs(cache, exist_ok=True)  # absent where the binary was built elsewhere (the WSL job)
     d = os.path.realpath(tempfile.mkdtemp(dir=cache))
     proj, ran = os.path.join(d, "proj"), os.path.join(d, "ran")

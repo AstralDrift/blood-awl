@@ -1,21 +1,5 @@
 /// awl.summary: AWL_SUMMARY=<path>: when a -p run ends, one JSON object saying what happened, for
 /// programs that run awl (docs/embedding.md, "Run summary"). Off unless set: nothing is recorded.
-/// (Zig: src/summary.zig)
-///
-/// Differences from Zig, all forced by Blood or by the port's conventions:
-///   - The file-level variables are the fields of `State`: `a.summary.path`, `a.summary.steps`,
-///     `a.summary.ran`, `a.summary.then_step` ... `path` is an owner (`Option<Vec<u8>>`).
-///   - `note_error(mut a, fmt, [args])` takes the arguments as a list of `awl.buf.Arg`; the text
-///     is cut at 1024 bytes, which is what Zig's `bufPrint` leaves in the buffer when it runs
-///     out of room (run against Zig 0.16). `err_b` holds just that text.
-///   - `last_error(a)` returns a view into `a`: copy it (`.to_vec()`) before a call with `mut a`.
-///   - `write`'s duck-typed `files: anytype` (tools.PathSet) is a list of paths, `[Vec<u8>]`.
-///     Its `awl` parameter is `awl_` (the namespace has that name).
-///   - `call` reads the tool's arguments through `awl.js`, the port of Zig's std.json, field by
-///     field as `std.json.parseFromSlice` does for the three-field struct of the Zig code:
-///     unknown members skipped, a member given twice an error, any error "no command" (awl.js's
-///     header says where it leaves Zig: hex floats in an array of byte values). 20156 argument
-///     texts are pinned against Zig in the tests.
 namespace awl.summary
 
 pub const version: u64 = 1
@@ -72,7 +56,7 @@ pub fn call(mut a: awl.app.App, name: [u8], args: [u8], result: [u8]) {
     a.summary.then_step = 0
     if !on(a) { return }
     count(mut a.summary, name)
-    if !awl.zig.eql(name, "bash") { return }
+    if !awl.bytes.eql(name, "bash") { return }
     if a.summary.cmds.len() > 0 { a.summary.cmds.byte(',') }
     a.summary.cmds.add("{\"command\":")
     let cmd_v = args_command(args) // awl takes cmd and script too
@@ -95,7 +79,7 @@ pub fn call(mut a: awl.app.App, name: [u8], args: [u8], result: [u8]) {
 priv fn count(mut s: State, name: [u8]) {
     let k = std.num.min(name.len(), 32)
     for i in 0..s.n_names {
-        if awl.zig.eql(s.names[i][0..s.name_n[i].to_u64()], name[0..k]) {
+        if awl.bytes.eql(s.names[i][0..s.name_n[i].to_u64()], name[0..k]) {
             s.counts[i] += 1
             return
         }
@@ -110,7 +94,7 @@ priv fn count(mut s: State, name: [u8]) {
 /// Why a bash call did not run, from the result the model got (one of the refusals in
 /// docs/embedding.md, "Tool results"): one line, at most 300 bytes.
 priv fn not_run_reason(result: [u8]) -> [u8] {
-    let first = result[0..awl.zig.index_of_scalar(result, '\n') ?? result.len()]
+    let first = result[0..awl.bytes.index_of_scalar(result, '\n') ?? result.len()]
     if first.len() <= 300 { return first }
     let n: u64 = 300 // cut at a UTF-8 boundary
     while n > 0 && first[n] & 0xC0 == 0x80 { n -= 1 }
@@ -120,14 +104,11 @@ priv fn not_run_reason(result: [u8]) -> [u8] {
 // ---- the arguments of a bash call ---------------------------------------------------------------
 
 /// `command`, else `cmd`, else `script` of the JSON object `args`; none when it has none of them,
-/// when they are null, and when `args` is not what std.json takes for that struct.
+/// when they are null, and when `args` is not what awl.js takes for such an object.
 priv fn args_command(args: [u8]) -> Option<Vec<u8>> {
     args_parse(args) ?? .None
 }
 
-/// `std.json.parseFromSlice(struct { command: ?[]const u8 = null, cmd: ?[]const u8 = null, script:
-/// ?[]const u8 = null }, a, args, .{ .ignore_unknown_fields = true })`, then `command orelse cmd
-/// orelse script`.
 priv fn args_parse(args: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
     let sc = awl.js.Scanner.init_complete_input()
     let key: Vec<u8> = []
@@ -137,13 +118,13 @@ priv fn args_parse(args: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
     let script: Option<Vec<u8>> = .None
     awl.js.object_begin(mut sc, args)?
     while awl.js.next_field(mut sc, args, mut key)? {
-        if awl.zig.eql(key, "command") {
+        if awl.bytes.eql(key, "command") {
             awl.js.once(mut seen, 0)?
             command = if awl.js.parse_null(mut sc, args)? { .None } else { .Some(awl.js.parse_string(mut sc, args)?) }
-        } else if awl.zig.eql(key, "cmd") {
+        } else if awl.bytes.eql(key, "cmd") {
             awl.js.once(mut seen, 1)?
             cmd = if awl.js.parse_null(mut sc, args)? { .None } else { .Some(awl.js.parse_string(mut sc, args)?) }
-        } else if awl.zig.eql(key, "script") {
+        } else if awl.bytes.eql(key, "script") {
             awl.js.once(mut seen, 2)?
             script = if awl.js.parse_null(mut sc, args)? { .None } else { .Some(awl.js.parse_string(mut sc, args)?) }
         } else {
@@ -162,7 +143,6 @@ priv fn args_parse(args: [u8]) -> Option<Vec<u8>> fails { awl.err.Err } {
 @derive(Copy, Eq)
 pub enum Status { done, step_limit, deadline, budget, error_, cancelled }
 
-/// `@tagName(status)`
 pub fn status_name(status: Status) -> str {
     match status {
         .done => "done",

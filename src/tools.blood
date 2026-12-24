@@ -1,106 +1,60 @@
-/// awl.tools: port of src/tools.zig (5266 lines, 65 tests). Types, constants and State are
-/// final. The module is cut into nine files, all `namespace awl.tools`:
+/// awl.tools: the model's tools. Types, constants and State. The module is cut into nine files,
+/// all `namespace awl.tools`:
 ///
-///   src/tools.blood         types, State, constants; modes, approvals, prefixes, schema, run   (zig 1-558)
-///   src/tools_run.blood     run_tool: argument parsing and dispatch of every tool             (zig 560-880)
-///   src/tools_agents.blood  agy, subagents, background agents                                 (zig 883-1373)
-///   src/tools_guard.blood   workdir, guards, network/MCP approval, fetch, sandbox, bad args   (zig 1375-2018)
-///   src/tools_files.blood   error text, path hints, read, PDF, write, todo                    (zig 2020-2561)
-///   src/tools_edit.blood    edit, replace_all, the not-found hint                             (zig 2563-2908)
-///   src/tools_jobs.blood    PathSet, background jobs, the user's view of them                 (zig 2910-3437)
-///   src/tools_live.blood    live_text, Preview, collapse, utf8_floor                          (zig 3439-3551, 3889-3923)
-///   src/tools_spawn.blood   spawn, the tail ring, shape                                       (zig 3553-3887)
-///   src/tools_shared_tests.blood   test helpers more than one unit's tests use (PORTED: test_keys,
-///                                  tmpdir, proc_alive, gone_soon, leaks)
+///   src/tools.blood         types, State, constants; modes, approvals, prefixes, schema, run
+///   src/tools_run.blood     run_tool: argument parsing and dispatch of every tool
+///   src/tools_agents.blood  agy, subagents, background agents
+///   src/tools_guard.blood   workdir, guards, network/MCP approval, fetch, sandbox, bad args
+///   src/tools_files.blood   error text, path hints, read, PDF, write, todo
+///   src/tools_edit.blood    edit, replace_all, the not-found hint
+///   src/tools_jobs.blood    PathSet, background jobs, the user's view of them
+///   src/tools_live.blood    live_text, Preview, collapse, utf8_floor
+///   src/tools_spawn.blood   spawn, the tail ring, shape
+///   src/tools_shared_tests.blood   test helpers shared by more than one test file
 ///
 /// `priv fn` is private to the NAMESPACE, not the file: the nine files call each other's private
-/// functions directly (`spawn`, `gate`, `err_msg`, `write`, `tell` ...).
+/// functions directly (`spawn`, `gate`, `err_msg`, `write`, `tell` ...). Only THIS file holds
+/// types, constants and State.
 ///
-/// Only THIS file holds types, constants and State. A signature that another file or module
-/// calls is fixed; a `priv fn` that only its own file calls may be reshaped by that file's porter.
-///
-/// Parameter style: `mut a: awl.app.App` first where state is written (or a hook, awl.ui, the
-/// sandbox, a session record is reached), `a` where it is only read, nothing where no state is
-/// touched; where Zig reads only `redact.on` the function takes `on: bool` (as awl.redact does),
-/// so that it can run on an element of a State table. Parameters keep the ZIG ORDER (`out` stays
-/// where Zig has it: `run(mut a, name, args, mut out)`, `tell(mut a, mut out, fmt, args)`).
-///
-/// What differs from the Zig file, and why (decided by the skeleton):
-///
-/// - `ask` is the hook tag `a.tools.ask: awl.hooks.Ask` (`.None`: nobody to ask); `ask_for` takes
-///   the tag. tools.zig stores no other function. Its three function-pointer ARGUMENTS (`&write`
-///   to undo.undo / undoFrom, `&hadRead` to undo.appendChanges, `opMoved` to sandbox.sweepOps) are
-///   closure arguments that are handed the App back (CONVENTIONS section 5), whose types are the shapes of
-///   these functions: pass `write`, `had_read`, `op_moved` by name.
-/// - `prefixes[16][64]` + `prefix_len` + `n_prefixes` are ONE field `prefixes: Vec<Vec<u8>>`
-///   (`n_prefixes` is `prefixes.len()`, at most `prefixes_max`; a prefix is at most 64 bytes).
-/// - `ask_reason` ... `ask_command` are owners (`Vec<u8>`), set with `.to_vec()`.
-/// - `said_to: ?usize` is `have_said_to` + `said_to` (agent.zig writes it in place: 4.3).
-/// - `t0_ns: i128` is an `i64` (nanoseconds since 1970 fit until 2262).
-/// - `Advisor.model` / `.cmd` are `Option<Vec<u8>>` as awl.agents.Server's fields are; the static
-///   buffer of advisorCommand is gone (the 256-byte limit and its message stay).
-/// - `arg_region`, `arg_fba`, `argAlloc`, `argFree` are gone (no allocator: parsed arguments are
-///   owners). `aliased(args)` and awl.reads.words return owners. mcpApproved's
-///   `concat(arg_fba, ..) catch name` is a plain concat.
-/// - `Result.summary` + `summary_n` is `summary: Vec<u8>` (at most 160 bytes: `sum` cuts it).
-///   Result is not Copy: `.clone()`; bad_args returns a clone of `r`.
-/// - `Sub.args` is an OWNED copy of the call's argument text, `Sub.file_b` + `file_n` is `file`.
-///   takeSub matched `args` by POINTER; here by content (two identical calls of one reply: either
-///   may take either's subagent, which was started with the same prompt). keepBg empties it.
-///   Sub is not Copy. A `*Sub` that lives in State (`subs[i]`, `bg[i].sub`) cannot be passed
-///   beside `mut a`: clone it out, call, store it back (`end_sub` zeroes `share`).
-/// - `sub_now: ?*const Sub` is `have_sub_now` + an owned copy `sub_now` (children() reads it).
-/// - `subs[16]` + `subs_n` is `subs: Vec<Sub>` (at most `subs_max`). `bg[8]` is `bg: Vec<Bg>`,
-///   EMPTY at start and grown by `push` up to `bg_max`; a slot with `id == 0` is free; every reader
-///   loops over `a.tools.bg` as it is. A `*Bg` parameter is the index `bi`.
-/// - `jobs[32]`, `past[8]`, `ends[40]` are `Vec`s, empty at start (16 KB of inline arrays cost
-///   every `App.new()`): write with `awl.zig.put_at(mut a.tools.jobs, i, j, Job {})`, loop over
-///   what is there (a missing element is a free slot / an unused end). `free_slot` returns the
-///   index: the first with `pid == 0`, else `jobs.len()` while that is under `jobs_len`.
-///   `ends_n % ends_max` is the ring index as in Zig. A `*Job` / `*End` is its index.
-/// - `tail_ring` (32 KB) and `tail_line` (12 KB) are `Vec<u8>`, sized by spawn
-///   (`awl.zig.bytes_at_least`). `Preview.raw` / `.a` / `.b` (33 KB, 33 KB, 264 KB) are `Vec<u8>`,
-///   sized by `Preview.start` (and by `feed` / `make` when they are still empty: the tests feed
-///   a `Preview {}`); `b` + `b_n` stay two fields because the tests write `b_n`.
-/// - `Preview.text` returns the LENGTH; the text is `p.b[0..n]` (a view from a `mut` method
-///   freezes the struct: 4.7). `Preview.feed` / `trim` / `text` / `make` take `on: bool`
+/// - `ask` is the hook tag `a.tools.ask: awl.hooks.Ask` (`.None`: nobody to ask). Callbacks such as
+///   `write`, `had_read` and `op_moved` are closure arguments that are handed the App back.
+/// - `prefixes` holds at most `prefixes_max` prefixes of at most 64 bytes each.
+/// - `t0_ns` is an `i64` (nanoseconds since 1970 fit until 2262).
+/// - `Result.summary` is at most 160 bytes (`sum` cuts it). Result is not Copy: `.clone()`;
+///   bad_args returns a clone of `r`.
+/// - `Sub.args` is an OWNED copy of the call's argument text. take_sub matches it by content (two
+///   identical calls of one reply: either may take either's subagent, which was started with the
+///   same prompt). keep_bg empties it. Sub is not Copy. A `*Sub` that lives in State (`subs[i]`,
+///   `bg[i].sub`) cannot be passed beside `mut a`: clone it out, call, store it back (`end_sub`
+///   zeroes `share`).
+/// - `subs` holds at most `subs_max`. `bg` is EMPTY at start and grown by `push` up to `bg_max`; a
+///   slot with `id == 0` is free; every reader loops over `a.tools.bg` as it is. A `*Bg` parameter
+///   is the index `bi`.
+/// - `jobs`, `past`, `ends` are `Vec`s, empty at start: write with
+///   `awl.bytes.put_at(mut a.tools.jobs, i, j, Job {})`, loop over what is there (a missing element
+///   is a free slot / an unused end). `free_slot` returns the index: the first with `pid == 0`,
+///   else `jobs.len()` while that is under `jobs_len`. `ends_n % ends_max` is the ring index. A
+///   `*Job` / `*End` is its index.
+/// - `tail_ring` (32 KB) and `tail_line` (12 KB) are sized by spawn
+///   (`awl.bytes.bytes_at_least`). `Preview.raw` / `.a` / `.b` (33 KB, 33 KB, 264 KB) are sized by
+///   `Preview.start` (and by `feed` / `make` when they are still empty: the tests feed a
+///   `Preview {}`); `b` + `b_n` stay two fields because the tests write `b_n`.
+/// - `Preview.text` returns the LENGTH; the text is `p.b[0..n]` (a view from a `mut` method would
+///   freeze the struct). `Preview.feed` / `trim` / `text` / `make` take `on: bool`
 ///   (`a.redact.on`), so they run on `a.tools.running` in place.
-/// - `live_text(on, mut s, lost, open)` returns an `awl.zig.Span` into `s` (Zig returns a
-///   sub-slice that need not start at `s[0]`).
-/// - `PathSet` holds `items: Vec<Vec<u8>>` (Zig: `buf[64][200]`, `len[64]`, `n`); `n` is
-///   `items.len()` (method `count()`), a path is `items[i]`.
-/// - `children(out: []Child)` and `jobViews(out: []JobView)` return a `Vec` of at most `max`
-///   elements; `Child.path`, `JobView.cmd` / `.log` are owners.
-/// - `endAt` returns the index into `a.tools.ends` (Zig: `?*End`).
-/// - An optional output buffer (`out: ?*Buf` of sweepGuarded, hideStopped, endSub) is
+/// - `live_text(on, mut s, lost, open)` returns an `awl.bytes.Span` into `s` that need not start at
+///   `s[0]`.
+/// - An optional output buffer (of sweep_guarded, hide_stopped, end_sub) is
 ///   `mut out: awl.buf.Buf, have_out: bool`; a caller with none passes a scratch `Buf.init(0)`
 ///   and `false`.
-/// - `calls: anytype` of agentRun / startAgents is `[Call]`: the agent copies name and argument
-///   text of the calls from the first agent call on (`Call { name, args }`, owners).
-/// - `Map` owns the file's bytes (`Vec<u8>`, read with pread): Blood has no slice over an mmap.
-///   `Map.deinit` is kept and does nothing. DEVIATION: a file is in memory once more than in Zig.
-/// - `Pair` owns its texts (Zig: slices of the arguments or of `conv`); `Keys` (the JSON key
-///   walker of bad_args) takes its text at every call and returns spans (4.7).
-/// - `workdir()` returns an owner and takes no App (Zig: a static buffer).
+/// - A file is read into memory with pread (`Map` owns the bytes); `Map.deinit` does nothing.
+/// - `Keys` (the JSON key walker of bad_args) takes its text at every call and returns spans.
 /// - `interrupt`'s and the wait loops' `status` is the `i32` awl.os.L.wait4 writes.
-/// - `findProc(comptime by: enum {parent, group})` takes `ProcBy`; `goneSoon(comptime alive: fn)`
-///   (tests only) takes `Alive` instead of a function and lives in src/tools_shared_tests.blood,
-///   beside `proc_alive` which it calls.
-/// - `crlfPair(file, p, conv: *Buf)` has no `conv`: the Pair it returns owns its texts.
-/// - The const `pdf_pages` is `pdf_pages_max` (the function pdfPages has the name `pdf_pages`).
-/// - `ringPut`, `keptTail`, `shape` take `mut a` (the ring is `a.tools.tail_ring`); `kept_tail`
-///   returns the LENGTH, the tail is `a.tools.tail_ring[0..n]` (copy it out before a `mut a` call).
-/// - `Job.command(on, cmd)`, `add_line(on, ..)`, `show_changed(on, ..)`, `miss_hint(on, ..)` take
-///   `a.redact.on`; `mode_asks(mode, changes_files)` takes `a.tools.mode`.
-/// - `runAgy(a: Allocator, av, ..)`: no allocator; `av`, and every `argv`, is an `awl.sys.Args`.
-/// - `advisorPrompt(files: []const Str)` takes `[Vec<u8>]`; `todo(items: anytype)` takes `[TodoItem]`.
-/// - `findUnder` returns the LENGTH of the path it left in `pb`.
-/// - `schema_core` is the five tools WITHOUT the todo entry Zig appends at comptime when
-///   `with_todo`: `schema` adds `schema_todo` after it, and `then_at()` computes Zig's comptime
-///   index at run time. bad_args walks `schema_core, schema_todo, ..` as Zig does.
-/// - `errMsg(.., e: anyerror)` takes `awl.err.E`.
-/// - Enum tags print through `Mode.tag_name()`, `Answer.tag_name()`, `Status.tag_name()`,
-///   `By.tag_name()` (`@tagName`); `std.enums.values(Mode)` is `MODES`.
+/// - `kept_tail` returns the LENGTH, the tail is `a.tools.tail_ring[0..n]` (copy it out before a
+///   `mut a` call). `find_under` returns the LENGTH of the path it left in `pb`.
+/// - `schema_core` is the five tools WITHOUT the todo entry: `schema` adds `schema_todo` after it
+///   when `with_todo`, and `then_at()` finds where `then` goes at run time. bad_args walks
+///   `schema_core, schema_todo, ..`.
 namespace awl.tools
 
 // ---- constants ----
@@ -116,13 +70,12 @@ pub const job_max: u64 = 16
 pub const past_max: u64 = 8
 pub const ends_max: u64 = 40
 pub const read_budget: u64 = 16384
-/// Zig: `pdf_pages` (page images per call, for a PDF without text); renamed: `fn pdf_pages` (Zig: pdfPages) has the name.
+/// Page images per call, for a PDF without text.
 pub const pdf_pages_max: u64 = 3
 pub const log_cap: u64 = 67108864
 pub const log_capped: str = "\n[awl: log capped at 64 MB; the command went on]\n"
 pub const log_flags: i32 = awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC
 pub const max_edits: u64 = 64
-/// Zig: Preview.cap, Preview.room, Preview.every, Preview.lost.
 pub const preview_cap: u64 = 32768
 pub const preview_room: u64 = 32768 + awl.redact.stub_max
 pub const preview_every: u64 = 1000000000
@@ -148,7 +101,7 @@ pub const in_docker_pdf_text: str = r#"; with AWL_SANDBOX=docker it runs in the 
 pub const todo_marker: str = r#"Checklist (current):"#
 pub const fd_path: str = r#"/usr/bin/fd"#
 
-/// Argument names that other harnesses' tools use: {alias, awl's name} (zig: tools.zig:1958-1964).
+/// Argument names that other harnesses' tools use: {alias, awl's name}.
 pub const arg_aliases: [[[u8]; 2]; 20] = [
     ["file_path", "path"], ["filePath", "path"], ["absolute_path", "path"], ["filename", "path"],
     ["file", "path"], ["cmd", "command"], ["script", "command"], ["old_str", "old_string"],
@@ -185,7 +138,7 @@ pub fn Answer.tag_name(x: Answer) -> str {
     }
 }
 
-/// How a call ended and who decided it, for the session's `tool` record (agent.zig writes it).
+/// How a call ended and who decided it, for the session's `tool` record.
 @derive(Copy, Eq)
 pub enum Status { ok, failed, timeout, background, interrupted, refused, declined, invalid, unknown, skipped, cut }
 pub fn Status.tag_name(x: Status) -> str {
@@ -219,7 +172,6 @@ pub fn By.tag_name(x: By) -> str {
     }
 }
 
-/// Zig: the anonymous struct of `verdict`.
 @derive(Copy)
 pub struct Verdict {
     pub status: Option<Status> = .None
@@ -238,7 +190,7 @@ pub struct Advisor {
     pub off: bool = false                   // /advisor off
 }
 
-/// What `run` returns. `summary`: at most 160 bytes (Zig: summary[160] + summary_n).
+/// What `run` returns. `summary`: at most 160 bytes.
 pub struct Result {
     pub ok: bool = false
     pub open_items: Option<u64> = .None
@@ -246,7 +198,7 @@ pub struct Result {
 }
 pub fn Result.init(ok: bool) -> Result { Result { ok, summary: [] } }
 
-/// One tool call of a reply, as agent_run / start_agents take them (Zig: `calls: anytype`).
+/// One tool call of a reply, as agent_run / start_agents take them.
 pub struct Call {
     pub name: Vec<u8>
     pub args: Vec<u8>
@@ -282,7 +234,7 @@ pub struct Bg {
 }
 pub fn Bg.init() -> Bg { Bg { sub: Sub.init(), what: [] } }
 
-/// One item of a todo call (Zig: the anonymous struct of runTool; `status` defaults to "pending").
+/// One item of a todo call (`status` defaults to "pending").
 pub struct TodoItem {
     pub text: Vec<u8>
     pub status: Vec<u8>
@@ -301,13 +253,12 @@ pub struct Span {
     pub len: u64
 }
 
-/// A file's bytes (Zig: an mmap).
+/// A file's bytes.
 pub struct Map {
     pub bytes: Vec<u8>
 }
 pub fn Map.deinit(m: Map) {}
 
-/// Zig: the result of `entity`.
 @derive(Copy)
 pub struct Entity {
     pub cp: u32
@@ -384,15 +335,12 @@ pub struct JobView {
 @derive(Copy, Eq)
 pub enum Stop { stopped, ended, left }
 
-/// Zig: `comptime by: enum { parent, group }` of findProc.
 @derive(Copy, Eq)
 pub enum ProcBy { parent, group }
 
-/// Zig: the `alive` function goneSoon is given (tests): groupAlive or procAlive.
 @derive(Copy, Eq)
 pub enum Alive { group, proc }
 
-/// Zig: the result of `collapse`.
 @derive(Copy)
 pub struct Collapsed {
     pub n: u64
@@ -431,27 +379,25 @@ pub struct State {
     pub ask_tool: Vec<u8>
     pub ask_text: Vec<u8>
     pub ask_command: Vec<u8>
-    /// Zig: prefixes[16][64] + prefix_len[16] + n_prefixes.
     pub prefixes: Vec<Vec<u8>>
     pub have_fd: bool = false
-    /// When awl started (wall clock, ns). Zig: i128.
+    /// When awl started (wall clock, ns).
     pub t0_ns: i64 = 0
     pub subagent: bool = false
     pub advisor: Advisor
     pub own_at: u64 = 0
-    /// Zig: said_to: ?usize.
     pub have_said_to: bool = false
     pub said_to: u64 = 0
     pub changes_at: Option<u64> = .None
     pub agy_err_fd: i32 = -1
     pub last_exit: u32 = 0
     pub agy_out: awl.buf.Buf
-    /// Started by start_agents, not yet waited for. Zig: subs[16] + subs_n.
+    /// Started by start_agents, not yet waited for.
     pub subs: Vec<Sub>
-    /// The one spawn waits on. Zig: sub_now: ?*const Sub.
+    /// The one spawn waits on.
     pub have_sub_now: bool = false
     pub sub_now: Sub
-    /// Zig: bg[8]. Grown by push up to bg_max; id == 0 is a free slot.
+    /// Grown by push up to bg_max; id == 0 is a free slot.
     pub bg: Vec<Bg>
     pub notes: awl.buf.Buf
     pub asking_once: bool = false
@@ -463,17 +409,17 @@ pub struct State {
     pub dry: bool = false
     pub files_read: PathSet
     pub files_changed: PathSet
-    /// Zig: jobs[32]. Grown with awl.zig.put_at up to jobs_len; pid == 0 is a free slot.
+    /// Grown with awl.bytes.put_at up to jobs_len; pid == 0 is a free slot.
     pub jobs: Vec<Job>
     pub job_seq: u64 = 0
     pub spawn_t0: u64 = 0
-    /// Zig: past[8], newest first.
+    /// Newest first.
     pub past: Vec<Job>
-    /// Zig: ends[40], a ring written at ends_n % ends_max.
+    /// A ring written at ends_n % ends_max.
     pub ends: Vec<End>
     pub ends_n: u64 = 0
     pub running: Preview
-    /// Zig: tail_ring[out_cap / 2], tail_line[12 * 1024]; sized by spawn.
+    /// Sized by spawn.
     pub tail_ring: Vec<u8>
     pub tail_line: Vec<u8>
     pub log_seq: u64 = 0
@@ -505,15 +451,13 @@ pub fn new_state() -> State {
     }
 }
 
-// ---- unit 1: modes, approvals, prefixes, schema, run (zig: tools.zig:1-558) ----
+// ---- modes, approvals, prefixes, schema, run ----
 
-// zig: tools.zig:20-22
 priv fn opt(x: Option<awl.jint.Str>) -> Option<Vec<u8>> {
     if x is .Some(v) { return .Some(v.v.clone()) }
     .None
 }
 
-// zig: tools.zig:34-42
 pub fn mode_name(m: Mode) -> str {
     match m {
         .ask => "Supervised",
@@ -524,7 +468,6 @@ pub fn mode_name(m: Mode) -> str {
     }
 }
 
-// zig: tools.zig:44-52
 pub fn mode_desc(m: Mode) -> str {
     match m {
         .ask => "Ask before commands and file changes.",
@@ -536,27 +479,25 @@ pub fn mode_desc(m: Mode) -> str {
 }
 
 /// A mode by its tag (`ask`) or its name, in any case, with `-` or a space between words.
-// zig: tools.zig:56-66
 pub fn parse_mode(s: [u8]) -> Option<Mode> {
     for m in MODES {
-        if awl.zig.eql_ignore_case(s, m.tag_name()) { return .Some(m) }
+        if awl.bytes.eql_ignore_case(s, m.tag_name()) { return .Some(m) }
         if same_mode_name(s, mode_name(m)) { return .Some(m) }
     }
     return .None
 }
 
-/// The inner loop of Zig's parseMode: `-` in `s` stands for a space of the name.
+/// In a mode name, `-` in `s` stands for a space.
 priv fn same_mode_name(s: [u8], n: [u8]) -> bool {
     if s.len() != n.len() { return false }
     for i in 0..s.len() {
-        if awl.zig.to_lower(s[i]) != awl.zig.to_lower(n[i]) && !(s[i] == '-' && n[i] == ' ') { return false }
+        if awl.bytes.to_lower(s[i]) != awl.bytes.to_lower(n[i]) && !(s[i] == '-' && n[i] == ' ') { return false }
     }
     true
 }
 
 /// Does this mode ask before a file change (`changes_files`) or a command, with a terminal?
-/// Zig reads the global `mode`: pass `a.tools.mode`.
-// zig: tools.zig:84-90
+/// The caller passes `a.tools.mode`.
 priv fn mode_asks(mode: Mode, changes_files: bool) -> bool {
     match mode {
         .ask => true,
@@ -565,13 +506,11 @@ priv fn mode_asks(mode: Mode, changes_files: bool) -> bool {
     }
 }
 
-// zig: tools.zig:104-106
 priv fn refuse(mut a: awl.app.App, by: By) {
     a.tools.verdict = Verdict { status: .Some(if by == .user { .declined } else { .refused }), by }
 }
 
 /// Ask the user (`f`: the hook tag, never `.None`) and write the `approval` record.
-// zig: tools.zig:111-129
 priv fn ask_for(mut a: awl.app.App, f: awl.hooks.Ask, what: [u8], name: [u8], text: [u8]) -> Answer needs { awl.os.Os } {
     a.tools.ask_tool = name.to_vec()
     a.tools.ask_text = text.to_vec()
@@ -596,7 +535,6 @@ priv fn ask_for(mut a: awl.app.App, f: awl.hooks.Ask, what: [u8], name: [u8], te
 }
 
 /// Change the mode, with a `mode` record saying who did.
-// zig: tools.zig:133-139
 pub fn set_mode(mut a: awl.app.App, m: Mode, by: [u8]) needs { awl.os.Os } {
     if m == a.tools.mode { return }
     a.tools.mode = m
@@ -606,7 +544,6 @@ pub fn set_mode(mut a: awl.app.App, m: Mode, by: [u8]) needs { awl.os.Os } {
 }
 
 /// /network on|off. Returns how many jobs were running.
-// zig: tools.zig:147-158
 pub fn set_network(mut a: awl.app.App, on: bool) -> u64 needs { awl.os.Os } {
     if on == a.sandbox.net { return 0 }
     a.tools.net_by_user = on
@@ -622,21 +559,20 @@ pub fn set_network(mut a: awl.app.App, on: bool) -> u64 needs { awl.os.Os } {
     n
 }
 
-/// The tools whose second word is a subcommand (Zig: a constant inside commandPrefix).
+/// The tools whose second word is a subcommand.
 const PREFIX_SUB: [[u8]; 23] = ["git", "cargo", "npm", "pnpm", "yarn", "bun", "go", "zig", "docker", "podman", "kubectl", "uv", "pip", "mise", "mix", "gh", "dotnet", "mvn", "gradle", "deno", "swift", "systemctl", "just"]
 
 /// The words that name what `cmd` runs: its first word, plus the second for tools whose second
 /// word is a subcommand (a sub-slice of `cmd`, or empty).
-// zig: tools.zig:176-187
 pub fn command_prefix(cmd: [u8]) -> [u8] {
-    let c0 = awl.zig.trim(cmd, " \t")
-    let it = awl.zig.tokenize_scalar(' ')
+    let c0 = awl.bytes.trim(cmd, " \t")
+    let it = awl.bytes.tokenize_scalar(' ')
     let first = it.next(c0) ?? return cmd[0..0]
     let second = it.next(c0) ?? return c0[first.a..first.b]
     for x in PREFIX_SUB {
-        if awl.zig.eql(c0[first.a..first.b], x) {
+        if awl.bytes.eql(c0[first.a..first.b], x) {
             for c in c0[second.a..second.b] {
-                if !(awl.zig.is_lower(c) || c == '-' || c == '_') { return c0[first.a..first.b] }
+                if !(awl.bytes.is_lower(c) || c == '-' || c == '_') { return c0[first.a..first.b] }
             }
             return c0[0..second.b]
         }
@@ -645,7 +581,6 @@ pub fn command_prefix(cmd: [u8]) -> [u8] {
 }
 
 /// Is the option `o` in `cmd` once the shell has taken the quotes out?
-// zig: tools.zig:196-207
 priv fn has_option(cmd: [u8], o: [u8]) -> bool {
     let n: u64 = 0 // how much of o stands before c
     for c in cmd {
@@ -658,46 +593,41 @@ priv fn has_option(cmd: [u8], o: [u8]) -> bool {
 }
 
 /// The prefix `p` allows for the session (a sub-slice of `cmd`), or empty.
-// zig: tools.zig:211-222
 pub fn session_prefix(cmd: [u8]) -> [u8] {
-    if awl.zig.index_of_any(cmd, ";&|`<>\n\r") is .Some(_) { return cmd[0..0] }
-    if awl.zig.index_of(cmd, "$(") is .Some(_) { return cmd[0..0] }
-    if awl.zig.index_of(cmd, r#"${"#) is .Some(_) { return cmd[0..0] }
-    if awl.zig.index_of(cmd, "$[") is .Some(_) { return cmd[0..0] }
+    if awl.bytes.index_of_any(cmd, ";&|`<>\n\r") is .Some(_) { return cmd[0..0] }
+    if awl.bytes.index_of(cmd, "$(") is .Some(_) { return cmd[0..0] }
+    if awl.bytes.index_of(cmd, r#"${"#) is .Some(_) { return cmd[0..0] }
+    if awl.bytes.index_of(cmd, "$[") is .Some(_) { return cmd[0..0] }
     let p = command_prefix(cmd)
     // Options that start a program or name a file to overwrite, also with quotes in them. Not a guard against every
     // way to write one (a file name behind a `*`): rg may start a program as `go test -exec` does.
-    if awl.zig.eql(p, "rg") && (has_option(cmd, "--pre") || has_option(cmd, "--hostname-bin")) { return cmd[0..0] }
-    if awl.zig.starts_with(p, "git ") && has_option(cmd, "--ou") { return cmd[0..0] }
-    let list = awl.zig.b(offered)
-    let it = awl.zig.split_scalar(',')
+    if awl.bytes.eql(p, "rg") && (has_option(cmd, "--pre") || has_option(cmd, "--hostname-bin")) { return cmd[0..0] }
+    if awl.bytes.starts_with(p, "git ") && has_option(cmd, "--ou") { return cmd[0..0] }
+    let list = awl.bytes.b(offered)
+    let it = awl.bytes.split_scalar(',')
     while it.next(list) is .Some(x) {
-        if awl.zig.eql(list[x.a..x.b], p) { return p }
+        if awl.bytes.eql(list[x.a..x.b], p) { return p }
     }
     cmd[0..0]
 }
 
-// zig: tools.zig:224-229
 pub fn allow_prefix(mut a: awl.app.App, p: [u8]) {
     if a.tools.prefixes.len() == prefixes_max || p.len() == 0 || p.len() > 64 { return }
     a.tools.prefixes.push(p.to_vec())
 }
 
 /// Another conversation (/new, /resume): what was allowed for the last one asks again.
-// zig: tools.zig:232-234
 pub fn end_prefixes(mut a: awl.app.App) { a.tools.prefixes.truncate(0) }
 
-// zig: tools.zig:236-240
 priv fn prefix_allowed(a: awl.app.App, cmd: [u8]) -> bool {
     let p = session_prefix(cmd)
     if p.len() > 0 {
-        for x in a.tools.prefixes { if awl.zig.eql(x, p) { return true } }
+        for x in a.tools.prefixes { if awl.bytes.eql(x, p) { return true } }
     }
     false
 }
 
 /// May this file change or command run? false: refused, and `out` says why.
-// zig: tools.zig:292-328
 priv fn gate(mut a: awl.app.App, name: [u8], changes_files: bool, text: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     if a.tools.verdict.by == .none { a.tools.verdict.by = .mode } // unless a guarded-file question was answered first
     if a.tools.mode == .plan && changes_files {
@@ -738,13 +668,11 @@ priv fn gate(mut a: awl.app.App, name: [u8], changes_files: bool, text: [u8], mu
 }
 
 /// Snapshot `path` for /undo before it changes.
-// zig: tools.zig:331-333
 priv fn save(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
     if !awl.undo.snapshot(mut a, path) { awl.ui.note(mut a, "{s} is too large for /undo; the change goes ahead", [.S(path)]) }
 }
 
 /// A command the user typed with `!`: no approval, same output limits as bash.
-// zig: tools.zig:336-340
 pub fn user_shell(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let none = awl.buf.Buf.init(0)
     let _ = sweep_guarded(mut a, mut none, false, false) // a background job may have made one since the last call
@@ -754,7 +682,6 @@ pub fn user_shell(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool n
 }
 
 /// A command of awl's own that runs git in the project, in a sandbox of its own.
-// zig: tools.zig:344-349
 pub fn own_git(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let argv = awl.sys.Args.of(["/bin/bash", "-c"])
     argv.add(cmd)
@@ -766,14 +693,12 @@ pub fn own_git(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool need
 }
 
 /// The project's files for the @file picker, one per line.
-// zig: tools.zig:352-356
 pub fn list_files(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     if !a.tools.have_fd { return false }
     let argv = awl.sys.Args.of([fd_path, "--type", "f", "--color", "never", "--max-results", "20000"])
     spawn(mut a, argv, 5000, mut out, .find, false, .None) ?? false
 }
 
-// zig: tools.zig:358-364
 pub fn undo_last(mut a: awl.app.App, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     a.tools.guard_ok = true // the user's own /undo may put a guarded file back
     awl.reads.begin(mut a) // what changed before it is still news; what it puts back the model is told anyway
@@ -784,7 +709,6 @@ pub fn undo_last(mut a: awl.app.App, mut out: awl.buf.Buf) -> u64 needs { awl.os
 }
 
 /// Rewind: put back every file change from undo turn `from` on.
-// zig: tools.zig:367-371
 pub fn undo_from(mut a: awl.app.App, from: u32, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     a.tools.guard_ok = true
     let n = awl.undo.undo_from(mut a, from, write, mut out)
@@ -792,7 +716,6 @@ pub fn undo_from(mut a: awl.app.App, from: u32, mut out: awl.buf.Buf) -> u64 nee
     n
 }
 
-// zig: tools.zig:377-382
 pub fn detect(mut a: awl.app.App) needs { awl.os.Os } {
     a.tools.have_fd = awl.sys.exists(fd_path)
     let ts = awl.os.Timespec { sec: 0, nsec: 0 }
@@ -801,7 +724,6 @@ pub fn detect(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// `path` is in the project, not in awl's sessions folder, and was modified since awl started.
-// zig: tools.zig:389-406
 pub fn changed_here(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
     let ab: [u8; 4096] = [0; 4096]
     let nb: [u8; 4096] = [0; 4096]
@@ -810,44 +732,40 @@ pub fn changed_here(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
     let an = awl.sandbox.absolute(path, cwd, mut ab)
     let nn = awl.sandbox.resolve(ab[0..an], mut nb) // links followed, as the kernel would
     let abs = nb[0..nn]
-    let sn = awl.sandbox.resolve(awl.zig.dirname(a.session.view_path) ?? awl.zig.b("/nonexistent"), mut sb)
+    let sn = awl.sandbox.resolve(awl.bytes.dirname(a.session.view_path) ?? awl.bytes.b("/nonexistent"), mut sb)
     if !in_dir(abs, cwd) || abs.len() == cwd.len() || in_dir(abs, sb[0..sn]) { return false }
     let zb: [u8; 256] = [0; 256]
     let _ = awl.sys.z(mut zb, path)
     let st = awl.os.Statx.zero()
     if awl.os.L.statx(awl.os.AT_FDCWD, zb, 0, awl.os.STATX_MTIME, mut st) != 0 { return false }
-    // Zig compares i128 nanoseconds; seconds first, so that no file time overflows here
+    // Seconds first, so that no file time overflows here.
     let sec = a.tools.t0_ns / 1000000000
     st.mtime_sec > sec || (st.mtime_sec == sec && st.mtime_nsec.to_i64() >= a.tools.t0_ns % 1000000000)
 }
 
-/// Zig: the function inside changedHere.
 priv fn in_dir(p: [u8], d: [u8]) -> bool {
-    d.len() > 1 && awl.zig.starts_with(p, d) && (p.len() == d.len() || p[d.len()] == '/')
+    d.len() > 1 && awl.bytes.starts_with(p, d) && (p.len() == d.len() || p[d.len()] == '/')
 }
 
 /// The quota tool: an account is set up, this is not a subagent, and the network is allowed.
-// zig: tools.zig:437-439
 priv fn quota_on(a: awl.app.App) -> bool { !a.tools.subagent && !a.sandbox.no_net && a.quota.have_gcp }
 
-/// Where AWL_PLAN's `then` goes in the bash entry of `schema_core` (Zig: a comptime constant).
-// zig: tools.zig:443-447
+/// Where AWL_PLAN's `then` goes in the bash entry of `schema_core`.
 pub fn then_at() -> u64 {
-    let core = awl.zig.b(schema_core)
-    let bash = awl.zig.index_of(core, "{\"name\":\"bash\"") ?? awl.zig.never()
-    bash + (awl.zig.index_of(core[bash..], "},\"required\":[\"command\"]") ?? awl.zig.never())
+    let core = awl.bytes.b(schema_core)
+    let bash = awl.bytes.index_of(core, "{\"name\":\"bash\"") ?? awl.bytes.never()
+    bash + (awl.bytes.index_of(core[bash..], "},\"required\":[\"command\"]") ?? awl.bytes.never())
 }
 
-// zig: tools.zig:448-458
 pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {
-    let core = awl.zig.b(schema_core)
+    let core = awl.bytes.b(schema_core)
     if a.plan.on {
         let at = then_at()
         out.add(core[0..at])
         out.add(awl.plan.schema_then)
         out.add(core[at..])
     } else { out.add(core) }
-    if with_todo { out.add(schema_todo) } // Zig: the end of schema_core, at compile time
+    if with_todo { out.add(schema_todo) }
     if !a.tools.subagent { out.add(schema_agent) }
     if !a.tools.subagent && a.agy.path.len() > 0 { out.add(schema_agy) }
     if quota_on(a) { out.add(schema_quota) }
@@ -855,13 +773,12 @@ pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {
 }
 
 /// /advisor: the advisor setting, or a change to it (`arg`: MODEL, on, off); the reply in `out`.
-// zig: tools.zig:472-492
 pub fn advisor_command(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) {
     if !advisor_on(a) {
         out.add("advisor: none. Start awl with AWL_ADVISOR=MODEL (and AWL_ADVISOR_URL for another server) or AWL_ADVISOR_CMD; see docs/advisor.md")
         return
     }
-    if awl.zig.eql(arg, "off") { a.tools.advisor.off = true } else if awl.zig.eql(arg, "on") { a.tools.advisor.off = false } else if arg.len() > 0 {
+    if awl.bytes.eql(arg, "off") { a.tools.advisor.off = true } else if awl.bytes.eql(arg, "on") { a.tools.advisor.off = false } else if arg.len() > 0 {
         if arg.len() > 256 {
             out.add("advisor: that model name is too long")
             return
@@ -871,20 +788,18 @@ pub fn advisor_command(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) {
         a.tools.advisor.off = false
     }
     if a.tools.advisor.cmd is .Some(c) { out.print("advisor: command `{s}`", [.S(c)]) } else {
-        let model = a.tools.advisor.model.clone() ?? awl.zig.never()
+        let model = a.tools.advisor.model.clone() ?? awl.bytes.never()
         let url = a.tools.advisor.server.url.clone() ?? std.bytes.of_str("this server")
         out.print("advisor: {s} at {s}", [.S(model), .S(url)])
     }
     if a.tools.advisor.off { out.add(" · off (/advisor on)") } else { out.print(" · {d} of {d} calls left for this prompt (/advisor MODEL, off)", [.U(a.tools.advisor.max.saturating_sub(a.tools.advisor.used)), .U(a.tools.advisor.max)]) }
 }
 
-// zig: tools.zig:497-499
 pub fn advisor_on(a: awl.app.App) -> bool {
     !a.tools.subagent && a.tools.advisor.max > 0 && (a.tools.advisor.model.is_some() || a.tools.advisor.cmd.is_some())
 }
 
 /// Record a one-line summary of the call and show it before the tool runs.
-// zig: tools.zig:521-535
 priv fn sum(mut a: awl.app.App, mut r: Result, name: [u8], fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
     let full = awl.buf.Buf.init(1 << 20)
     full.print(fmt, args)
@@ -897,7 +812,6 @@ priv fn sum(mut a: awl.app.App, mut r: Result, name: [u8], fmt: [u8], args: [awl
 
 /// Run tool `name` with JSON `args`. Output text goes to `out` (bounded), then the files the
 /// model read that something else changed (awl.reads).
-// zig: tools.zig:539-557
 pub fn run(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
     awl.reads.begin(mut a)
     a.tools.changes_at = .None
@@ -913,11 +827,11 @@ pub fn run(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> 
     }
     // What a command did to a file it names is no news to the model, nor what the AWL_CHANGES note lists. A
     // command now in the background goes on: what it changes is told.
-    if !(awl.zig.eql(name, "read") || awl.zig.eql(name, "write") || awl.zig.eql(name, "edit") || awl.zig.eql(name, "todo")) {
+    if !(awl.bytes.eql(name, "read") || awl.bytes.eql(name, "write") || awl.bytes.eql(name, "edit") || awl.bytes.eql(name, "todo")) {
         let w: Vec<u8> = if a.summary.ran is .background(_) { Vec.new() } else { awl.reads.words(args) }
         let listed: Vec<u8> = if a.tools.changes_at is .Some(at) { out.items()[at..].to_vec() } else { Vec.new() }
         awl.reads.check(mut a, .Some([w, listed]))
     }
-    if !awl.zig.eql(name, "todo") { awl.reads.note(mut a, mut out, name, r.ok) } // a checklist is carried over a reset as it is
+    if !awl.bytes.eql(name, "todo") { awl.reads.note(mut a, mut out, name, r.ok) } // a checklist is carried over a reset as it is
     r
 }

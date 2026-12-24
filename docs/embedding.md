@@ -3,19 +3,19 @@
 This page is for programs that run awl as a child process: a sandbox runner, CI, a
 benchmark harness. Hearth is one. It runs `awl -p` inside
 bubblewrap with a cleared environment, then reads awl's session file to fill in its receipts.
-Everything here is checked by `tests/embed.sh` (part of `zig build e2e`). A change to any of it is
+Everything here is checked by `tests/embed.sh` (part of `./dev e2e`). A change to any of it is
 a breaking change. It ships behind a new setting, with the old form kept working, and the
 release notes say so.
 
 ## Pin a release
 
-Releases attach `awl-linux-x86_64`, `awl-linux-aarch64` and `SHA256SUMS` (`sha256sum` format).
+Releases attach `awl-linux-x86_64` and `SHA256SUMS` (`sha256sum` format).
 These names and that format are stable. See [Rebuilding a release](releasing.md#rebuilding-a-release)
 to rebuild one and compare. `awl --version` prints one line on stdout and exits 0:
 
     awl 0.1.0 (8d7c9ae)
 
-That is the `build.zig.zon` version and the first 7 digits of the commit, or `(unknown)` for a build
+That is the `package.blood` version and the first 7 digits of the commit, or `(unknown)` for a build
 made without git.
 
 ## One run: `awl -p TASK`
@@ -60,7 +60,7 @@ awl reads only its environment; it has no config file. An embedder sets:
 | `XDG_STATE_HOME` | Session files go to `$XDG_STATE_HOME/awl/sessions/`, else `$HOME/.local/state/awl/sessions/`. |
 | `XDG_CONFIG_HOME` | User config, else `$HOME/.config`. Must be absolute: a relative one is ignored. In the project, awl makes its `awl` folder there, read-only to commands ([safety.md](safety.md)). |
 
-The model's commands get only the variables on a short allowlist (`envOk` in `src/sandbox.zig`:
+The model's commands get only the variables on a short allowlist (`env_ok` in `src/sandbox.blood`:
 `PATH`, `HOME`, `LANG`, `TERM` and the like, `LC_*`, and the `MISE_*`/`ASDF_*` tool settings), and
 never one whose name contains TOKEN, KEY, SECRET, PASS, AUTH, CRED, COOKIE or SESSION. So `AWL_KEY`
 never reaches them, and neither does a variable of your own: pass what a command needs in a file,

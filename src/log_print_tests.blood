@@ -1,9 +1,8 @@
-/// Tests of awl.log, unit 2 (src/log_print.blood): the ten of src/log.zig that belong to it, then a
-/// differential against the Zig code (scripts/zigref-log.zig, part "print"): 300 made-up sessions
+/// Tests of awl.log (src/log_print.blood): among them 300 made-up sessions
 /// as timeline, footer, row and JSON, and the text helpers. Every format string runs there.
+/// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
 namespace awl.log
 
-// zig: log.zig:1037-1046
 test "tokRate: the window from the first token to the last, or the whole request when it cannot hold them" {
     assert tok_rate(1500, 700, 1500, 40, false) == .Some(48) // a record from before last_ms
     assert tok_rate(1500, 700, 1200, 20, false) == .Some(38) // 19 over 500 ms, not 26 to the body's end
@@ -15,7 +14,6 @@ test "tokRate: the window from the first token to the last, or the whole request
     assert tok_rate(0, 0, 0, 40, false) == .None
 }
 
-// zig: log.zig:1048-1064
 test "requestTail: no speed for an estimated count or one token; hidden reasoning says first visible token" {
     let cases: Vec<[str; 2]> = [
         ["{\"ms\":1500,\"ttft_ms\":700,\"last_ms\":1200,\"in\":9,\"out\":20}", " · 1.5s (first token 700ms, 38 tok/s) · ↑9 ↓20"],
@@ -27,11 +25,10 @@ test "requestTail: no speed for an estimated count or one token; hidden reasonin
     for c in cases {
         let o = awl.buf.Buf.init(1024)
         request_tail(mut o, Rec.of(c[0]))
-        assert awl.zig.eql(o.items(), c[1])
+        assert awl.bytes.eql(o.items(), c[1])
     }
 }
 
-// zig: log.zig:1956-1979
 pub const fixture: str = r#"{"awl":"0.1.0","model":"m1","cwd":"/home/u/proj"}
 {"awl":"start","t":"2026-12-11T23:59:58.000Z","how":"new","version":"0.1.0","commit":"8d7c9ae","pid":42,"ui":"tui","endpoint":"http://127.0.0.1:8080/v1","model":"m1","mode":"ask","sandbox":"on","network":"ask","context":"fresh","window":0,"system_bytes":5000,"git_branch":"main","git_commit":"16c56bf"}
 {"awl":"prompt","t":"2026-12-11T23:59:59.000Z","by":"user"}
@@ -55,7 +52,6 @@ pub const fixture: str = r#"{"awl":"0.1.0","model":"m1","cwd":"/home/u/proj"}
 {"awl":"end","t":"2026-12-12T00:00:07.300Z","outcome":"done","ms":8300}
 {"role":"user","content":"tor"#
 
-// zig: log.zig:1981-2053
 test "reader and timeline: a recorded session, as text" {
     let rd = Reader.init()
     let o = awl.buf.Buf.init(1 << 20)
@@ -67,7 +63,7 @@ test "reader and timeline: a recorded session, as text" {
         timeline(mut o, e, st, opts, mut day)
     }
     footer(mut o, st, opts)
-    assert awl.zig.eql(o.items(), r#"23:59:58  awl 0.1.0 (8d7c9ae) started · tui · mode ask · sandbox on · network ask
+    assert awl.bytes.eql(o.items(), r#"23:59:58  awl 0.1.0 (8d7c9ae) started · tui · mode ask · sandbox on · network ask
           model m1 at http://127.0.0.1:8080/v1
           git main 16c56bf
 
@@ -121,10 +117,9 @@ summary
     // the list's line for it
     o.reset()
     row(mut o, opts, 7, st, st.start, st.last)
-    assert awl.zig.eql(o.items(), "   7  2026-12-11 23:59  9.3s    proj              m2                      1     3     1    1.5k  fix the tests  [1 failed, 1 declined]\n")
+    assert awl.bytes.eql(o.items(), "   7  2026-12-11 23:59  9.3s    proj              m2                      1     3     1    1.5k  fix the tests  [1 failed, 1 declined]\n")
 }
 
-// zig: log.zig:2055-2077
 test "timeline: a model switch names from, to and step" {
     let text: [u8] = r#"{"awl":"0.1.0","model":"m1","cwd":"/p"}
 {"awl":"start","t":"2026-12-12T10:00:00.000Z","how":"new","version":"0.1.0","commit":"abc","pid":1,"ui":"tui","endpoint":"http://h","model":"m1","mode":"auto","sandbox":"on","network":"ask"}
@@ -139,11 +134,10 @@ test "timeline: a model switch names from, to and step" {
         st.add(e)
         timeline(mut o, e, st, opts, mut day)
     }
-    assert awl.zig.index_of(o.items(), "model m1 to m2 at step 2").is_some()
-    assert awl.zig.eql(st.model, "m2")
+    assert awl.bytes.index_of(o.items(), "model m1 to m2 at step 2").is_some()
+    assert awl.bytes.eql(st.model, "m2")
 }
 
-// zig: log.zig:2079-2140
 test "reader: awl stopped mid-run: the calls without a result are shown, and that no end was recorded" {
     // killed while the first of two calls ran; resumed later; killed again after a call's record, before its result
     let text: [u8] = r#"{"awl":"0.1.0","model":"m","cwd":"/p"}
@@ -171,7 +165,7 @@ test "reader: awl stopped mid-run: the calls without a result are shown, and tha
         if e.kind == .tool || (e.kind == .start && st.was_open) { timeline(mut o, e, st, opts, mut day) }
     }
     assert st.run_open
-    assert awl.zig.eql(o.items(), r#"--:--:--  bash make deploy · NO RESULT: awl was stopped before this finished, or is still running it
+    assert awl.bytes.eql(o.items(), r#"--:--:--  bash make deploy · NO RESULT: awl was stopped before this finished, or is still running it
 
 --:--:--  bash echo after · NO RESULT: awl was stopped before this finished, or is still running it
 
@@ -183,7 +177,7 @@ test "reader: awl stopped mid-run: the calls without a result are shown, and tha
 11:00:01  bash make deploy · FAILED exit 2 · 900ms · allowed by the mode
 
 "#)
-    assert awl.zig.eql(js.items(), r#"{"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"make deploy\"}","output":""}
+    assert awl.bytes.eql(js.items(), r#"{"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"make deploy\"}","output":""}
 {"type":"tool","t":null,"tool":"bash","status":"unfinished","arguments":"{\"command\":\"echo after\"}","output":""}
 {"type":"tool","t":"2026-12-12T11:00:01.000Z","ms":900,"tool":"bash","status":"failed","exit":2,"by":"mode","arguments":"{\"command\":\"make deploy\"}","output":""}
 "#)
@@ -193,11 +187,10 @@ test "reader: awl stopped mid-run: the calls without a result are shown, and tha
     o.reset()
     st.no_end += 1
     row(mut o, opts, 1, st, st.start, st.last)
-    assert awl.zig.eql(o.items(), "   1  2026-12-12 10:00  1h00m   p                 m                       2     3     0      24  deploy  [1 failed, stopped mid-run]\n")
+    assert awl.bytes.eql(o.items(), "   1  2026-12-12 10:00  1h00m   p                 m                       2     3     0      24  deploy  [1 failed, stopped mid-run]\n")
 }
 
 /// The summary's time line and the JSON row's time fields of a session, as `awl log` prints them.
-// zig: log.zig:2142-2158
 priv fn time_of(text: [u8], mut js: awl.buf.Buf) -> Vec<u8> fails { awl.err.Err } {
     let rd = Reader.init()
     let st = Stats.new()
@@ -207,11 +200,10 @@ priv fn time_of(text: [u8], mut js: awl.buf.Buf) -> Vec<u8> fails { awl.err.Err 
     footer(mut o, st, Opts { zone: Zone.new() })
     json_row(mut js, "s", "/p", st, st.start, st.last)
     let s = o.items()
-    let at = awl.zig.index_of(s, "\n  time: ") ?? fail awl.err.Err { e: .NoTimeLine }
+    let at = awl.bytes.index_of(s, "\n  time: ") ?? fail awl.err.Err { e: .NoTimeLine }
     s[at + 3..s.len() - 1].to_vec()
 }
 
-// zig: log.zig:2160-2246
 test "summary time: retry waits have their own bucket; a missing first token is unknown, not 0; a run with no end leaves other unknown" {
     let head: [u8] = r#"{"awl":"0.1.0","model":"m","cwd":"/p"}
 {"awl":"start","t":"2026-12-12T10:00:00.000Z","how":"new","version":"0.1.0","commit":"abc","pid":1,"ui":"print","endpoint":"http://h","model":"m","mode":"auto","sandbox":"on","network":"ask"}
@@ -276,13 +268,12 @@ test "summary time: retry waits have their own bucket; a missing first token is 
     ]
     for c in cases {
         let js = awl.buf.Buf.init(1 << 16)
-        let line = time_of(awl.zig.concat([head, c[0]]), mut js)?
-        assert awl.zig.eql(line, c[1])
-        assert awl.zig.index_of(js.items(), c[2]).is_some()
+        let line = time_of(awl.bytes.concat([head, c[0]]), mut js)?
+        assert awl.bytes.eql(line, c[1])
+        assert awl.bytes.index_of(js.items(), c[2]).is_some()
     }
 }
 
-// zig: log.zig:2248-2319
 test "reader: a session from before records reads the same, with no times and statuses read off the results" {
     let old: [u8] = r#"{"awl":"0.1.0","model":"m","cwd":"/p"}
 {"role":"user","content":"[The user ran /undo.]\n\ngo"}
@@ -304,7 +295,7 @@ test "reader: a session from before records reads the same, with no times and st
         json_event(mut j, e)
     }
     footer(mut o, st, opts)
-    assert awl.zig.eql(o.items(), r#"--:--:--  you
+    assert awl.bytes.eql(o.items(), r#"--:--:--  you
     [The user ran /undo.]
 
     go
@@ -334,8 +325,8 @@ summary
   files written: 1 (a)
   totals: 1 prompt, 4 tool calls (times, tokens and approvals were not recorded: this session is from before awl kept them)
 "#)
-    assert awl.zig.eql(st.first_prompt, "go")
-    assert awl.zig.eql(j.items(), r#"{"type":"session","awl":"0.1.0","model":"m","cwd":"/p"}
+    assert awl.bytes.eql(st.first_prompt, "go")
+    assert awl.bytes.eql(j.items(), r#"{"type":"session","awl":"0.1.0","model":"m","cwd":"/p"}
 {"type":"prompt","t":null,"text":"[The user ran /undo.]\n\ngo"}
 {"type":"reply","t":null,"text":"","reasoning":"","calls":[{"name":"bash","arguments":"{\"command\":\"false\"}"},{"name":"bash","arguments":"{\"command\":\"curl x\",\"network\":true}"},{"name":"read","arguments":"{\"path\":\"a\"}"},{"name":"edit","arguments":"{\"path\":\"a\"}"}]}
 {"type":"tool","t":null,"tool":"bash","status":"failed","exit":1,"arguments":"{\"command\":\"false\"}","output":"\n[exit 1]\n[time 0s]"}
@@ -346,7 +337,6 @@ summary
 "#)
 }
 
-// zig: log.zig:2321-2335
 test "json events: a record's fields, then the message's" {
     let rd = Reader.init()
     let j = awl.buf.Buf.init(1 << 20)
@@ -355,27 +345,25 @@ test "json events: a record's fields, then the message's" {
         if n == 2 || n == 5 || n == 11 { json_event(mut j, e) }
         n += 1
     }
-    assert awl.zig.eql(j.items(), r#"{"type":"prompt","t":"2026-12-11T23:59:59.000Z","by":"user","text":"fix the tests"}
+    assert awl.bytes.eql(j.items(), r#"{"type":"prompt","t":"2026-12-11T23:59:59.000Z","by":"user","text":"fix the tests"}
 {"type":"tool","t":"2026-12-12T00:00:01.000Z","ms":2900,"tool":"bash","status":"failed","exit":2,"by":"user","arguments":"{\"command\":\"make test\"}","output":"FAIL\n[exit 2]"}
 {"type":"request","t":"2026-12-12T00:00:06.000Z","ms":300,"model":"m1","error":"Status","http":500,"detail":"boom"}
 "#)
 }
 
-// zig: log.zig:2355-2367
 test "scrub: control bytes from a session never reach the terminal; awl's own colors do" {
     let b: Vec<u8> = b"a\x1b]0;title\x07b\x1b[2Jc\x9b31m \xc2\x9b1m\r\x00\x7f\t\n\x1b[31mred\x1b[0m\x1b[1m\x1b[2m\x1b[8m\x1b[31".to_vec()
     scrub(mut b, false, false)
-    assert awl.zig.eql(b, b"a?]0;title?b?[2Jc\x9b31m ??1m???\t\n?[31mred?[0m?[1m?[2m?[8m?[31")
+    assert awl.bytes.eql(b, b"a?]0;title?b?[2Jc\x9b31m ??1m???\t\n?[31mred?[0m?[1m?[2m?[8m?[31")
     let c: Vec<u8> = b"\x9bK\x1b[31mred\x1b[0m\x1b[1m\x1b[2m \x1b[8m\x1b[3m\x1b[31;5m\x1b[2J\x1b[31".to_vec()
     scrub(mut c, true, true) // the chunk before ended in 0xC2: with this one's first byte, a C1 control
-    assert awl.zig.eql(c, "?K\x1b[31mred\x1b[0m\x1b[1m\x1b[2m ?[8m?[3m?[31;5m?[2J?[31")
+    assert awl.bytes.eql(c, "?K\x1b[31mred\x1b[0m\x1b[1m\x1b[2m ?[8m?[3m?[31;5m?[2J?[31")
     // a record's strings, for text: on one line
     let r = Rec.of("{\"awl\":\"tool\",\"t\":\"x\",\"tool\":\"wr\\u001b[2Jite\\nFORGED\"}")
     r.clean = true
-    assert awl.zig.eql(r.str_("tool"), "wr [2Jite FORGED")
+    assert awl.bytes.eql(r.str_("tool"), "wr [2Jite FORGED")
 }
 
-// zig: log.zig:2381-2394
 test "files written: each once, however many" {
     let st = Stats.new()
     for i in 0u64..80u64 { // 40 files, each written twice
@@ -387,13 +375,12 @@ test "files written: each once, however many" {
     }
     let o = awl.buf.Buf.init(1 << 16)
     footer(mut o, st, Opts { zone: Zone.new() })
-    assert awl.zig.index_of(o.items(), "files written: 40 (f0, ").is_some()
-    assert awl.zig.index_of(o.items(), "f31, 8 more)").is_some()
+    assert awl.bytes.index_of(o.items(), "files written: 40 (f0, ").is_some()
+    assert awl.bytes.index_of(o.items(), "f31, 8 more)").is_some()
 }
 
-// ---- beyond the Zig tests ----
 
-/// Session lines, as in scripts/zigref-log.zig; "@T" stands for a time.
+/// Session lines; "@T" stands for a time.
 pub fn ref_lines() -> Vec<str> {
     [
         "{\"awl\":\"0.1.0\",\"model\":\"m1\",\"cwd\":\"/home/u/a-very-long-project-name\"}",
@@ -491,37 +478,37 @@ pub fn ref_lines() -> Vec<str> {
     ]
 }
 /// A session of 1 to 60 lines drawn from `ls`, the clock running on.
-pub fn ref_session(mut r: awl.zigref.Lcg, ls: Vec<str>) -> Vec<u8> {
+pub fn ref_session(mut r: awl.golden.Lcg, ls: Vec<str>) -> Vec<u8> {
     let t: Vec<u8> = Vec.new()
     let ms = 1797069600000 + (r.rnd() % 86400000).to_i64()
     let sb: [u8; 24] = [0; 24]
     for _ in 0..1 + r.rnd() % 60 {
         let l: [u8] = ls[r.rnd() % ls.len()]
         ms += (if r.rnd() % 8 == 0 { r.rnd() % 40000000 } else { r.rnd() % 4000 }).to_i64()
-        if awl.zig.index_of(l, "@T") is .Some(k) {
-            awl.zig.append(mut t, l[0..k])
+        if awl.bytes.index_of(l, "@T") is .Some(k) {
+            awl.bytes.append(mut t, l[0..k])
             let n = awl.session.stamp(ms, mut sb)
-            awl.zig.append(mut t, sb[0..n])
-            awl.zig.append(mut t, l[k + 2..])
+            awl.bytes.append(mut t, sb[0..n])
+            awl.bytes.append(mut t, l[k + 2..])
         } else {
-            awl.zig.append(mut t, l)
+            awl.bytes.append(mut t, l)
         }
         t.push('\n')
     }
     t
 }
-pub fn ref_text(mut r: awl.zigref.Lcg, max: u64) -> Vec<u8> {
+pub fn ref_text(mut r: awl.golden.Lcg, max: u64) -> Vec<u8> {
     let toks: Vec<Vec<u8>> = [
         b"a".to_vec(), b"Bc".to_vec(), b" ".to_vec(), b"\n".to_vec(), b"\r".to_vec(), b"\xc3\xa9".to_vec(), b"\xe2\x9c\x93".to_vec(), b"\xf0\x9f\x98\x80".to_vec(), b"\t".to_vec(), b"\x1b[2m".to_vec(), b"\x1b[31m".to_vec(), b"\x1b[3".to_vec(), b"\x1b[".to_vec(), b"\xc2".to_vec(), b"\x9b".to_vec(), b"\x80".to_vec(), b"\x7f".to_vec(), b"\x00".to_vec(),
         b"https://".to_vec(), b"://".to_vec(), b"@".to_vec(), b"/".to_vec(), b".zig".to_vec(), b".".to_vec(), b":80".to_vec(), b"?".to_vec(), b"xyzxyzxyzxyzxyzxyzxyzxyzxyzxyz".to_vec(), b"BUILD".to_vec(), b"\xf0\x9f".to_vec(), b"\"".to_vec(),
     ]
     let t: Vec<u8> = Vec.new()
-    for _ in 0..r.rnd() % (max + 1) { awl.zig.append(mut t, toks[r.rnd() % toks.len()]) }
+    for _ in 0..r.rnd() % (max + 1) { awl.bytes.append(mut t, toks[r.rnd() % toks.len()]) }
     t
 }
 
-test "differential: made-up sessions as timeline, footer, row and JSON against Zig" {
-    let r = awl.zigref.Lcg { x: 44 }
+test "golden: made-up sessions as timeline, footer, row and JSON" {
+    let r = awl.golden.Lcg { x: 44 }
     let w = awl.buf.Buf.init(1 << 30)
     let ls = ref_lines()
     let rules: [str; 4] = ["CST6CDT,M3.2.0,M11.1.0", "CST6CDT", "CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3"]
@@ -546,11 +533,11 @@ test "differential: made-up sessions as timeline, footer, row and JSON against Z
         json_row(mut w, "s", "/p", st, st.start, last)
     }
     assert w.len() == 2419000
-    assert awl.zigref.fnv1a(w.items()) == 939603216852903800
+    assert awl.golden.fnv1a(w.items()) == 939603216852903800
 }
 
-test "differential: padding, cutting, blocks, scrubbing and speeds against Zig" {
-    let r = awl.zigref.Lcg { x: 45 }
+test "golden: padding, cutting, blocks, scrubbing and speeds" {
+    let r = awl.golden.Lcg { x: 45 }
     let w = awl.buf.Buf.init(1 << 30)
     for i in 0u64..3000u64 {
         let opts = Opts { zone: Zone.new(), full: i % 3 == 1, color: i % 2 == 1 }
@@ -573,7 +560,7 @@ test "differential: padding, cutting, blocks, scrubbing and speeds against Zig" 
         w.print("{s}\n", [.S(opt_num(tok_rate(ms, ttft, last, out, r.rnd() % 4 == 0)))])
     }
     assert w.len() == 401413
-    assert awl.zigref.fnv1a(w.items()) == 11476080365330369496
+    assert awl.golden.fnv1a(w.items()) == 11476080365330369496
 }
 
 // The expected values below are what the shipped awl (ReleaseSmall, no overflow checks) printed.
@@ -603,7 +590,7 @@ test "numbers that wrap: a run's tokens at its end, the summary, the list's row"
     }
     footer(mut o, st, opts)
     row(mut o, opts, 1, st, st.start, st.last)
-    assert awl.zig.eql(o.items(), r#"10:00:00  awl  () rewound the session · tui · mode  · sandbox  · network 
+    assert awl.bytes.eql(o.items(), r#"10:00:00  awl  () rewound the session · tui · mode  · sandbox  · network 
           model  at 
 
 10:00:00  you

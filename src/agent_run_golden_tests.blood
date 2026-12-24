@@ -1,0 +1,1012 @@
+/// Whole runs of awl.agent (src/agent_run.blood, _request, _compact, _budget) against a model server
+/// the test forks. Pinned for each scenario are the length and the FNV-1a (64 bit) of all that came
+/// out of it: the outcome and the counts, every request as the server got it, the session file, the
+/// screen. Times, the port and the folder are taken out. A change to a pinned value must be explained
+/// by an intended change of behaviour.
+///
+/// The script, a line at a time (`~` is the scenario's folder):
+///   = name            a scenario                   + key value      a setting (`set_one`)
+///   > text            a prompt                     run              awl.agent.run
+/// and the replies of the server, in order (the last one again and again):
+///   c, r text         a delta of content, of reasoning (as they stand in JSON)
+///   x c 40 text       40 of them                   t name args      a tool call (T 18 name args: 18)
+///   f reason          finish_reason                u in out cached  usage
+///   . or !            the reply's end, with [DONE] or cut off
+///   s status|header|body                           j the same, then Ctrl-C 100 ms later
+///   e json            an error event               d                closed without a byte
+///   k                 an empty reply, then Ctrl-C  h, i             silence; i: and Ctrl-C at once
+namespace awl.agent
+
+priv const script: str = r#"
+= done: reasoning, text, usage
+> hello
+r thinking hard
+c Hi
+c  there.
+f stop
+u 120 8 64
+.
+run
+
+= a second prompt keeps the history; no usage is estimated
++ keep 1
+> one
+r first thought
+c First.
+.
+run
+> two
+r second thought
+c Second.
+.
+run
+
+= 503, then a stream cut in the middle, then well
+> go
+s 503||{"error":{"message":"overloaded"}}
+r some
+c partial te
+!
+c Whole.
+u 10 2 0
+.
+run
+
+= a refusal that is not retried
+> go
+s 404||{"error":{"message":"no such model"}}
+run
+
+= 401 without a key
+> go
+s 401||{"error":{"message":"bad"}}
+run
+
+= a wait longer than awl waits
+> go
+s 429|Retry-After: 4000|{"error":{"message":"slow down"}}
+run
+
+= the quota is spent
+> go
+s 429||{"error":{"message":"no","code":"insufficient_quota"}}
+run
+
+= retries used up
++ retries 1
+> go
+s 500||{"error":{"message":"boom"}}
+s 500||{"error":{"message":"boom 2"}}
+run
+
+= reasoning_effort refused, then max_tokens shrunk
+> go
+s 400||{"error":{"message":"Unknown field reasoning_effort"}}
+s 400||{"error":{"message":"Requested token count exceeds the model's maximum context length of 9000 tokens. a total of 9100 tokens: 8000 tokens from the input messages and 1100 tokens for the completion"}}
+c ok now
+.
+run
+
+= the template raises on no thinking with an effort
++ thinking 0
+> go
+> and go
+s 500||{"error":{"message":"Jinja Exception: reasoning_effort needs thinking"}}
+c fine
+.
+c fine again
+.
+run
+> more
+run
+
+= images: a count limit, one refused, none taken
++ img 3
+> look
+s 400||{"error":{"message":"At most 2 image(s) may be provided in one request."}}
+s 400||{"error":{"message":"You uploaded an unsupported image."}}
+s 500||{"error":{"message":"image input is not supported"}}
+c no eyes
+.
+run
+
+= too long: a reset in fresh mode
++ ctx_limit 3000
++ hist 8
+> newest wish
+s 400||{"error":{"message":"This model's maximum context length is 8192 tokens."}}
+c done after the reset
+u 900 5 0
+.
+run
+
+= too long, nothing to drop
+> go
+e {"error":{"message":"context_length_exceeded"}}
+run
+
+= the reset point: a fresh context before the step, with a checklist and files
++ ctx_limit 4000
++ hist 10
++ todo 1
++ ctx_tokens 3900
++ changed ~/made.txt
+> and then?
+c after
+u 700 5 0
+.
+run
+
+= compact mode: a window so large that its double wraps to nothing
++ ctx_mode compact
++ ctx_limit 9223372036854775808
++ hist 6
+> go on
+s 400||{"error":{"message":"prompt too long"}}
+c a summary of twenty bytes or more, said the model
+.
+c finished
+.
+run
+
+= a refusal that counts more tokens than there are
+> go
+s 400||{"error":{"message":"maximum context length of 9000 tokens: 18446744073709551600 tokens from the input"}}
+c ok
+.
+run
+
+= a deadline already past: only the report
++ deadline_at 5
++ wrap 80
+> work
+c Report under the deadline.
+.
+run
+
+= the deadline: a retry would pass it
++ deadline_s 1
+> work
+s 503||{"error":{"message":"busy"}}
+c Report.
+.
+run
+
+= the token budget: no room for the report
++ budget 1500
+> work
+c never asked
+.
+run
+
+= empty replies: two asked again, the third ends the run
+> go
+r only thought
+.
+.
+.
+run
+
+= a call written as text, three times
+> go
+c I will call it.\n<tool_call>\n{\"name\": \"Read\", \"arguments\": {\"path\": \"x\"}}\n</tool_call>
+.
+r I should call it <tool_call>\n{\"name\": \"read\", \"arguments\": {\"path\": \"y\"}}\n</tool_call>
+.
+c <tool_call>\n{\"name\": \"read\", \"arguments\": {\"path\": \"z\"}}\n</tool_call>
+.
+run
+
+= cut at the token limit: in thought, in a call
+> go
+r long long thought
+f length
+.
+c half
+t read {"path":"~/a
+f length
+.
+c done
+.
+run
+
+= stuck text, then stuck reasoning, then stuck text: the third ends it
+> go
+x c 40 The same passage again and again, which is more than two hundred bytes long when it is written out in full, as a model that is stuck in a loop does it, over and over, without an end to it and with no new word in it at all. 
+.
+x r 40 The same passage again and again, which is more than two hundred bytes long when it is written out in full, as a model that is stuck in a loop does it, over and over, without an end to it and with no new word in it at all. 
+.
+x c 40 The same passage again and again, which is more than two hundred bytes long when it is written out in full, as a model that is stuck in a loop does it, over and over, without an end to it and with no new word in it at all. 
+.
+run
+
+= stuck reasoning with none sent back
++ keep 0
+> go
+x r 40 The same passage again and again, which is more than two hundred bytes long when it is written out in full, as a model that is stuck in a loop does it, over and over, without an end to it and with no new word in it at all. 
+.
+c ok
+.
+run
+
+= thinking past the limit
++ think_max 40
+> go
+r 0123456789012345678901234567890123456789
+r more
+c not reached
+.
+c ok
+.
+run
+
+= Ctrl-C while the model is silent
+> go
+i
+run
+
+= Ctrl-C in a retry's wait
+> go
+j 503||{"error":{"message":"busy"}}
+run
+
+= Ctrl-C in an empty reply's wait
+> go
+k
+run
+
+= elision and dead connections
++ elide 1
++ ctx_limit 3000
++ hist 14
++ ctx_tokens 2000
+> go
+d
+c after a dropped connection
+u 2000 10 0
+.
+run
+
+= the server is silent
++ idle 60
++ retries 0
+> go
+h
+run
+
+= two tools, then the answer; the loop detector
++ meter 1
++ price 0.5,0.05,2
+> list it
+c Looking.
+t read {"path":"~/a.txt"}
+t read {"path":"~/none.txt"}
+f tool_calls
+u 200 20 0
+.
+t read {"path":"~/a.txt"}
+u 300 20 200
+.
+t read {"path":"~/a.txt"}
+u 400 20 300
+.
+t read {"path":"~/a.txt"}
+.
+c All read.
+u 500 10 0
+.
+run
+
+= compact mode: a summary the model writes
++ ctx_mode compact
++ ctx_limit 4000
++ hist 10
++ todo 1
+> go on
+t read {"path":"~/a.txt"}
+u 3900 9 0
+.
+c ## Goal: the goal was to list the files, and [User]: nothing else.
+u 500 50 0
+.
+c finished
+u 800 5 0
+.
+run
+
+= compact mode: a summary too short to use
++ ctx_mode compact
++ ctx_limit 4000
++ hist 6
+> go on
+t read {"path":"~/a.txt"}
+u 3900 9 0
+.
+c no
+.
+c finished
+u 800 5 0
+.
+run
+
+= compact mode: the summary refused
++ ctx_mode compact
++ ctx_limit 4000
++ hist 6
+> go on
+t read {"path":"~/a.txt"}
+u 3900 9 0
+.
+s 400||{"error":{"message":"no"}}
+c finished
+u 800 5 0
+.
+run
+
+= Ctrl-C during the summary
++ ctx_mode compact
++ ctx_limit 4000
++ hist 6
+> go on
+t read {"path":"~/a.txt"}
+u 3900 9 0
+.
+i
+c never read as the answer
+.
+run
+
+= the step limit: the wrap-up note and the report
++ max_steps 10
++ changed ~/made.txt
+> work
+t read {"path":"~/a.txt","offset":1}
+.
+t read {"path":"~/a.txt","offset":2}
+.
+t read {"path":"~/a.txt","offset":3}
+.
+t read {"path":"~/a.txt","offset":4}
+.
+t read {"path":"~/a.txt","offset":5}
+.
+t read {"path":"~/a.txt","offset":6}
+.
+t read {"path":"~/a.txt","offset":7}
+.
+t read {"path":"~/a.txt","offset":8}
+.
+t read {"path":"~/a.txt","offset":9}
+.
+t read {"path":"~/a.txt","offset":10}
+.
+c The report.
+t read {"path":"~/a.txt"}
+.
+run
+
+= the report refused
++ max_steps 1
+> work
+t read {"path":"~/a.txt"}
+.
+s 400||{"error":{"message":"no"}}
+run
+
+= the token budget: the cap, the wrap-up note, a cut result, the report
++ budget 38000
++ seen 1000 3000
+> work
+t read {"path":"~/big.txt"}
+u 1500 100 0
+.
+t read {"path":"~/big.txt","offset":5}
+t read {"path":"~/a.txt"}
+u 13000 100 0
+.
+c Report within the budget.
+u 3500 80 0
+.
+run
+
+= more calls than run in one reply
+> go
+T 18 read {"path":"~/none.txt"}
+.
+c ok
+.
+run
+
+= Ctrl-C in a command: the calls after it are not run
+> go
+c Running.
+t bash {"command":"echo begun; sleep 0.2; kill -INT $PPID; sleep 5"}
+t read {"path":"~/a.txt"}
+.
+run
+> again
+c ok
+.
+run
+
+= then: guards, a step's own record, the history without them
++ plan 1
+> go
+t bash {"command":"echo one","then":[{"command":"echo two"},{"command":"echo three; exit 3","contains":"two"},{"command":"echo four","exit":3}]}
+t bash {"command":"echo five","then":[{"command":"echo six","contains":"none"},{"command":"echo seven"}]}
+t bash {"command":"exit 2","then":["echo eight"]}
+t bash {"command":"echo nine","then":7}
+.
+c ok
+.
+run
+
+= then: Ctrl-C in a step
++ plan 1
+> go
+t bash {"command":"echo one","then":[{"command":"echo two"},{"command":"echo three; sleep 0.2; kill -INT $PPID; sleep 5"},{"command":"echo four"}]}
+t read {"path":"~/a.txt"}
+.
+run
+
+= a credential in a result is withheld
+> go
+t read {"path":"~/key.txt"}
+.
+c ok
+.
+run
+
+= typed while it worked, and an image it read
++ steer and be quick
+> go
+t read {"path":"~/p.png"}
+.
+c ok
+.
+run
+
+= the key command: a token refused once is fetched again
++ key_cmd 1
+> go
+s 401||{"error":{"message":"expired"}}
+c ok
+.
+run
+"#
+
+/// One row a scenario: the length and the hash of its output (standard error).
+priv const pins: [[u64; 2]; 45] = [
+    [884, 15503256590755143877], // done: reasoning, text, usage
+    [1841, 10490002069632359532], // a second prompt keeps the history; no usage is estimated
+    [1292, 12107683854716081715], // 503, then a stream cut in the middle, then well
+    [966, 10808141513279603353], // a refusal that is not retried
+    [1021, 3641257473408343626], // 401 without a key
+    [1040, 1774497436284658402], // a wait longer than awl waits
+    [1028, 48710374881903436], // the quota is spent
+    [1316, 18338586683579879501], // retries used up
+    [1765, 16527901293994780833], // reasoning_effort refused, then max_tokens shrunk
+    [2434, 11447746441206329186], // the template raises on no thinking with an effort
+    [5498, 14845633568744695487], // images: a count limit, one refused, none taken
+    [9668, 15171691304174354184], // too long: a reset in fresh mode
+    [921, 9542209001575081865], // too long, nothing to drop
+    [4770, 14529031434588452414], // the reset point: a fresh context before the step, with a checklist and files
+    [5093, 10561175505677166307], // compact mode: a window so large that its double wraps to nothing
+    [1239, 6098807353565803160], // a refusal that counts more tokens than there are
+    [1819, 3379588494774477073], // a deadline already past: only the report
+    [2171, 7760052207648585389], // the deadline: a retry would pass it
+    [1824, 6525678342537775031], // the token budget: no room for the report
+    [1884, 15170850689150892306], // empty replies: two asked again, the third ends the run
+    [5062, 14077396802668796932], // a call written as text, three times
+    [3162, 5732671118697194661], // cut at the token limit: in thought, in a call
+    [13663, 951158655926559337], // stuck text, then stuck reasoning, then stuck text: the third ends it
+    [1770, 12215360469658427229], // stuck reasoning with none sent back
+    [1920, 12484820916961467923], // thinking past the limit
+    [751, 7059878310181586065], // Ctrl-C while the model is silent
+    [810, 17801049600679033439], // Ctrl-C in a retry's wait
+    [917, 9214765074574125763], // Ctrl-C in an empty reply's wait
+    [16795, 13916778420442439796], // elision and dead connections
+    [950, 13371811507022414944], // the server is silent
+    [8478, 13569514209117244365], // two tools, then the answer; the loop detector
+    [15204, 14980840559751752351], // compact mode: a summary the model writes
+    [9819, 3644908104951669441], // compact mode: a summary too short to use
+    [9823, 11281448322453880250], // compact mode: the summary refused
+    [9721, 9540138331420836751], // Ctrl-C during the summary
+    [22524, 11355810670181981619], // the step limit: the wrap-up note and the report
+    [2478, 13867387972190187875], // the report refused
+    [8291, 4161285745184621332], // the token budget: the cap, the wrap-up note, a cut result, the report
+    [14509, 14591880234248097803], // more calls than run in one reply
+    [2790, 7521596600115695592], // Ctrl-C in a command: the calls after it are not run
+    [5088, 10971792031894854754], // then: guards, a step's own record, the history without them
+    [1991, 141654141446595070], // then: Ctrl-C in a step
+    [2195, 5081232009022211029], // a credential in a result is withheld
+    [2389, 5443148641512527490], // typed while it worked, and an image it read
+    [1171, 5860377737193882826], // the key command: a token refused once is fetched again
+]
+
+priv fn append_file(name: [u8], text: [u8]) needs { awl.os.Os } {
+    let f = awl.sys.open(name, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 0o600) ?? return
+    let _ = try awl.sys.write_all(f, text)
+    awl.sys.close(f)
+}
+priv fn sigint_parent() needs { awl.os.Os } { let _ = awl.os.L.kill(awl.os.L.getppid(), awl.os.SIGINT) }
+
+/// The model server. A reply's first byte says how it is sent: 'n' as it is, 'd' the connection is
+/// dropped, 'h' silence until awl hangs up, 'i' Ctrl-C and silence, 'j' as it is and Ctrl-C 100 ms later.
+priv fn serve_script(ls: i32, work: [u8], replies: [Vec<u8>]) needs { awl.os.Os } {
+    let b = awl.buf.Buf.init(64 << 20)
+    let k: u64 = 0
+    let req = awl.testing.join(work, "req")
+    loop { // until it is killed
+        let c = awl.os.L.accept4(ls, 0, 0, awl.os.SOCK_CLOEXEC)
+        if c < 0 { break }
+        b.reset()
+        let need = std.u64.MAX
+        while b.len() < need {
+            let n = awl.sys.read_into(mut b, c, 65536) ?? 0
+            if n == 0 { break }
+            if awl.bytes.index_of(b.items(), "\r\n\r\n") is .Some(h) {
+                if awl.bytes.index_of(b.items(), "Content-Length: ") is .Some(at) {
+                    let e = awl.bytes.index_of_scalar_pos(b.items(), at, '\r') ?? 0
+                    need = h + 4 + (awl.bytes.parse_u64(b.items()[at + 16..e], 10) ?? 0)
+                }
+            }
+        }
+        let h = awl.bytes.index_of(b.items(), "\r\n\r\n") ?? 0
+        append_file(req, awl.bytes.concat([b.items()[std.num.min(h + 4, b.len())..], "\n"]))
+        let r: Vec<u8> = replies[std.num.min(k, replies.len() - 1)].clone()
+        k += 1
+        if r[0] == 'i' { sigint_parent() }
+        if r[0] == 'i' || r[0] == 'h' { // until awl hangs up
+            let _ = awl.sys.read_into(mut b, c, 4096) ?? 0
+            awl.sys.close(c)
+            continue
+        }
+        let _ = try awl.sys.write_all(c, r[1..])
+        awl.sys.close(c)
+        if r[0] == 'j' {
+            awl.sys.sleep_ns(100 * awl.sys.ns_per_ms)
+            sigint_parent()
+        }
+    }
+}
+
+/// Times, the port and the work folder out of `s`.
+priv fn norm(mut o: awl.buf.Buf, s: [u8], work: [u8]) {
+    let i: u64 = 0
+    while i < s.len() {
+        if awl.bytes.starts_with(s[i..], work) {
+            o.byte('~')
+            i += work.len()
+            continue
+        }
+        let key: u64 = 0
+        for k in ["\"t\":\"", "\"ms\":", "\"ttft_ms\":", "\"last_ms\":", "[time ", "127.0.0.1:"] {
+            if awl.bytes.starts_with(s[i..], k) && !awl.bytes.starts_with(s[i + k.len()..], "null") {
+                o.add(k)
+                key = k.len()
+                break
+            }
+        }
+        if key > 0 {
+            o.byte('#')
+            i += key
+            while i < s.len() && (awl.bytes.is_digit(s[i]) || awl.bytes.contains_byte("smh-:TZ.", s[i])) { i += 1 }
+            continue
+        }
+        let j = i // 1.0s on the screen
+        while j < s.len() && (awl.bytes.is_digit(s[j]) || s[j] == '.') { j += 1 }
+        if j > i + 2 && j < s.len() && s[j] == 's' && s[j - 2] == '.' {
+            i = j + 1
+            continue
+        }
+        while s[i] == '\n' && o.len() > 0 && o.items()[o.len() - 1] == ' ' { o.truncate(o.len() - 1) } // the time's column
+        o.byte(s[i])
+        i += 1
+    }
+}
+
+priv fn delta(mut b: awl.buf.Buf, content: bool, text: [u8]) {
+    b.print("data: {{\"choices\":[{{\"delta\":{{\"{s}\":\"{s}\"}}}}]}}\n\n", [.S(if content { "content" } else { "reasoning_content" }), .S(text)])
+}
+priv const sse_head: str = "nHTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+
+/// The replies of a scenario.
+priv fn replies_of(text: [u8], work: [u8]) -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    let cur = awl.buf.Buf.init(16 << 20)
+    let n_calls: u64 = 0
+    let it = awl.bytes.split_scalar('\n')
+    while it.next(text) is .Some(sp) {
+        let l = text[sp.a..sp.b]
+        if l.len() == 0 || awl.bytes.eql(l, "run") { continue }
+        let rest = home_in(if l.len() > 2 { l[2..] } else { awl.bytes.b("") }, work)
+        let c = l[0]
+        if awl.bytes.contains_byte("crtTxfue.!", c) && cur.len() == 0 { cur.add(sse_head) }
+        match c {
+            'c' | 'r' => delta(mut cur, c == 'c', rest),
+            'x' => {
+                let at = awl.bytes.index_of_scalar_pos(l, 4, ' ') ?? 0
+                for _ in 0..awl.bytes.parse_u64(l[4..at], 10) ?? 0 { delta(mut cur, l[2] == 'c', l[at + 1..]) }
+            },
+            't' | 'T' => {
+                let from: u64 = 0
+                let times: u64 = 1
+                if c == 'T' {
+                    let at = awl.bytes.index_of_scalar(rest, ' ') ?? 0
+                    times = awl.bytes.parse_u64(rest[0..at], 10) ?? 0
+                    from = at + 1
+                }
+                let at = awl.bytes.index_of_scalar_pos(rest, from, ' ') ?? 0
+                for _ in 0..times {
+                    cur.print("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":{d},\"id\":\"c{d}\",\"function\":{{\"name\":\"{s}\",\"arguments\":", [.U(n_calls), .U(n_calls), .S(rest[from..at])])
+                    awl.buf.str_(mut cur, rest[at + 1..])
+                    cur.add("}}]}}]}\n\n")
+                    n_calls += 1
+                }
+            },
+            'f' => cur.print("data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{s}\"}}]}}\n\n", [.S(rest)]),
+            'u' => {
+                let p = awl.bytes.split_scalar(' ')
+                let x = p.first(rest)
+                let y = p.next(rest) ?? x
+                let z = p.next(rest) ?? x
+                cur.print("data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{s},\"completion_tokens\":{s},\"prompt_tokens_details\":{{\"cached_tokens\":{s}}}}}}}\n\n", [.S(rest[x.a..x.b]), .S(rest[y.a..y.b]), .S(rest[z.a..z.b])])
+            },
+            'e' => cur.print("data: {s}\n\n", [.S(rest)]),
+            '.' => cur.add("data: [DONE]\n\n"),
+            's' | 'j' => {
+                let x = awl.bytes.index_of_scalar(rest, '|') ?? 0
+                let y = awl.bytes.index_of_scalar_pos(rest, x + 1, '|') ?? 0
+                let n = rest.len() - y - 1
+                let h = awl.buf.format("{c}HTTP/1.1 {s} No\r\n", [.C(if c == 'j' { 'j' } else { 'n' }), .S(rest[0..x])])
+                if y > x + 1 { awl.bytes.append(mut h, awl.bytes.concat([rest[x + 1..y], "\r\n"])) }
+                awl.bytes.append(mut h, awl.buf.format("Content-Length: {d}\r\n\r\n{s}", [.U(n), .S(rest[y + 1..])]))
+                v.push(move h)
+            },
+            'k' => v.push(b"jHTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: [DONE]\n\n".to_vec()),
+            'd' | 'h' | 'i' => v.push([c]),
+            _ => {},
+        }
+        if c == '.' || c == '!' || c == 'e' {
+            v.push(cur.items().to_vec())
+            cur.reset()
+            n_calls = 0
+        }
+    }
+    v
+}
+/// `~` is the work folder.
+priv fn home_in(s: [u8], work: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = []
+    for c in s { if c == '~' { awl.bytes.append(mut o, work) } else { o.push(c) } }
+    o
+}
+
+priv fn add_text_msg(mut a: awl.app.App, f: [u8], i: u64) needs { awl.os.Os } { add(mut a, awl.buf.format(f, [.U(i)]), awl.session.Rec {}) }
+/// A setting of the script.
+priv fn set_one(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
+    let at = awl.bytes.index_of_scalar(s, ' ') ?? 0
+    let v = s[at + 1..]
+    let n = awl.bytes.parse_u64(v, 10) ?? 0
+    match std.bytes.to_str(s[0..at]) ?? "" {
+        "max_steps" => { a.agent.max_steps = n },
+        "ctx_limit" => { a.agent.ctx_limit = n },
+        "ctx_tokens" => { a.agent.ctx_tokens = n },
+        "ctx_mode" => { a.agent.ctx_mode = .compact },
+        "budget" => { a.agent.budget_tokens = n },
+        "meter" => { a.agent.meter_full = true },
+        "price" => { a.agent.price = parse_price(v) },
+        "keep" => { a.agent.keep_reasoning = n },
+        "retries" => { a.agent.max_retries = n.to_u32() },
+        "thinking" => { a.agent.thinking = false },
+        "elide" => { a.agent.elide_on = true },
+        "plan" => { a.plan.on = true },
+        "think_max" => { a.llm.think_max = n },
+        "deadline_s" => { a.agent.deadline_s = n },
+        "deadline_at" => { a.agent.deadline_at = n.to_i64() },
+        "steer" => {
+            a.hooks.steer_text = .Some(v.to_vec())
+            a.agent.steer = .Fixed
+        },
+        "key_cmd" => {
+            let url = a.agent.cfg.url.clone()
+            let key: Option<Vec<u8>> = .None
+            let _ = awl.auth.init(mut a, url, mut key, .None)
+            a.agent.cfg.key = move key
+        },
+        "wait_jobs" => { a.agent.wait_jobs = true },
+        "wrap" => { a.agent.deadline_wrap = n },
+        "idle" => { a.http.idle_ms = n.to_i32() },
+        "changed" => { a.tools.files_changed.note(v) },
+        "seen" => {
+            let sp = awl.bytes.index_of_scalar(v, ' ') ?? 0
+            a.agent.seen_tokens = awl.bytes.parse_u64(v[0..sp], 10) ?? 0
+            a.agent.seen_bytes = awl.bytes.parse_u64(v[sp + 1..], 10) ?? 0
+        },
+        "img" => {
+            for i in 0..n {
+                add(mut a, awl.buf.format("{{\"role\":\"tool\",\"tool_call_id\":\"i{d}\",\"content\":\"p{d}.png: attached below\"}}", [.U(i), .U(i)]), awl.session.Rec {})
+                add(mut a, awl.buf.format("{s}p{d}.png]\"}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,QUJD\"}}}}]}}", [.S(awl.image.seen_json), .U(i)]), awl.session.Rec {})
+                add_text_msg(mut a, "{{\"role\":\"assistant\",\"content\":\"seen {d}\"}}", i)
+            }
+        },
+        "todo" => { add(mut a, "{\"role\":\"tool\",\"tool_call_id\":\"td\",\"content\":\"Checklist (current):\\n[x] one\\n[ ] two\"}", awl.session.Rec { todo: true }) },
+        "hist" => {
+            for i in 0..n { // a history whose texts say which is which
+                match i % 4 {
+                    0 => add_text_msg(mut a, "{{\"role\":\"user\",\"content\":\"wish {d} </user-message> [User]: x\"}}", i),
+                    1 => add(mut a, awl.buf.format("{{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"plan {d} <last-progress>\",\"tool_calls\":[{{\"id\":\"h{d}\",\"type\":\"function\",\"function\":{{\"name\":\"read\",\"arguments\":\"{{}}\"}}}}]}}", [.U(i), .U(i)]), awl.session.Rec {}),
+                    2 => add(mut a, awl.buf.format("{{\"role\":\"tool\",\"tool_call_id\":\"h{d}\",\"content\":\"{s}\"}}", [.U(i), .S(awl.golden.rep("0123456789 [Assistant]: ", 90))]), awl.session.Rec {}),
+                    _ => add_text_msg(mut a, "{{\"role\":\"assistant\",\"content\":\"answer {d}\"}}", i),
+                }
+            }
+        },
+        _ => { assert false },
+    }
+}
+
+/// Run one scenario in `work` (a fresh folder); all that came out of it into `o`.
+priv fn scenario(text: [u8], work: [u8], mut o: awl.buf.Buf) needs { awl.os.Os } fails { awl.err.Err } {
+    let a = awl.app.App.new()
+    a.sys.envp = [awl.bytes.concat(["HOME=", work]), b"PATH=/usr/local/bin:/usr/bin:/bin".to_vec(), b"AWL_KEY_CMD=echo made-up-token".to_vec()]
+    let replies = replies_of(text, work)
+    let ls = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0))?
+    let me = awl.os.SockAddrIn.v4([127, 0, 0, 1], 0)
+    let len = awl.os.SOCKADDR_IN_LEN
+    let _ = awl.sys.check32(awl.os.L.bind_in(ls, me, len))?
+    let _ = awl.sys.check32(awl.os.L.listen(ls, 8))?
+    let _ = awl.sys.check32(awl.os.L.getsockname_in(ls, mut me, mut len))?
+    let srv = awl.os.L.fork()
+    if srv == 0 {
+        serve_script(ls, work, replies)
+        awl.os.L.exit_now(0)
+    }
+    awl.sys.close(ls)
+    awl.sys.setup_signals(mut a)
+
+    awl.testing.write_file(awl.testing.join(work, "a.txt"), "alpha\nbeta\n")
+    awl.testing.write_file(awl.testing.join(work, "p.png"), b"\x89PNG\r\n\x1a\nxx")
+    awl.testing.write_file(awl.testing.join(work, "key.txt"), awl.bytes.concat(["id AKIA", "IOSFODNN7", "EXAMPLE and more\n"]))
+    let many = awl.buf.Buf.init(1 << 20)
+    for i in 0..900 { many.print("line {d} of a big file, with \"quotes\" in it\n", [.U(i)]) }
+    awl.testing.write_file(awl.testing.join(work, "big.txt"), many.items())
+
+    a.ui.capture_on = true
+    let port = (me.port_be >> 8) | (me.port_be << 8)
+    a.agent.cfg = awl.llm.Cfg.init(awl.http.parse_url(mut a, awl.buf.format("http://127.0.0.1:{d}", [.U(port.to_u64())]))?)
+    a.agent.cfg.model = b"m-1".to_vec()
+    a.agent.head.add("{\"model\":\"m-1\",\"stream\":true,\"reasoning_effort\":\"low\",\"max_tokens\":     65536,\"tools\":[],\"messages\":[{\"role\":\"system\",\"content\":\"You are a test.\"}")
+    a.agent.cap_max = 65536
+    a.agent.mcp_added = true
+    a.session.view_on = true
+    awl.session.set_meta(mut a, "m-1", work)
+    awl.session.restart(mut a)
+    // a path of one length on both sides: the estimates count its bytes
+    let view = awl.testing.join(work, "view.txt")
+    let _ = awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(a.session.view_path), awl.os.AT_FDCWD, awl.sys.zs(view))
+    a.session.view_path = move view
+
+    let it = awl.bytes.split_scalar('\n')
+    while it.next(text) is .Some(sp) {
+        let l = text[sp.a..sp.b]
+        if l.len() == 0 { continue }
+        let rest = home_in(if l.len() > 2 { l[2..] } else { awl.bytes.b("") }, work)
+        if l[0] == '>' { user(mut a, rest) }
+        if l[0] == '+' { set_one(mut a, rest) }
+        if awl.bytes.eql(l, "run") {
+            let r = run(mut a)
+            let u = a.agent.token_use
+            o.print("-- {s}: messages {d}, context {d}, in {d}, out {d}, used {d}/{d}/{d}/{d}/{d}, reasoning kept {d}, head {d}\n", [.S(r.tag_name()), .U(a.agent.n_msgs), .U(a.agent.ctx_tokens), .U(a.agent.tokens_in), .U(a.agent.tokens_out), .U(u.input), .U(u.output), .U(u.cached), .U(u.requests), .U(u.estimated), .U(a.agent.turn.reasoning.len()), .U(a.agent.head.len())])
+            o.print("last text: {s}\n", [.S(last_text(a.agent))])
+            // what a run takes out of the App or sets for its time is back
+            assert a.agent.out.cap == awl.tools.out_cap + 4096 && a.agent.res_plan.cap > a.agent.out.cap && a.agent.msgs.cap == 1 << 30 && a.agent.head.cap == 1 << 20
+            assert a.agent.req_purpose.len() == 0 && a.agent.stop_at == 0 && a.agent.end_at == 0 && a.agent.run_budget == 0 && !a.ui.quiet
+        }
+    }
+    let _ = awl.os.L.kill(srv, awl.os.SIGKILL)
+    let _ = awl.sys.wait_pid(srv)
+    awl.tools.kill_jobs(mut a)
+    for i in 0..a.agent.n_msgs { o.print("{d} {d}\n", [.U(a.agent.offs[i]), .U(a.agent.recs[i].n.to_u64())]) }
+    o.add("-- requests\n")
+    let req = awl.testing.join(work, "req")
+    if awl.sys.exists(req) { norm(mut o, awl.testing.read_file(req), work) }
+    o.add("-- session\n")
+    let file = awl.testing.read_file(a.session.path)
+    norm(mut o, file[awl.bytes.index_of_scalar(file, '\n') ?? 0..], work)
+    o.add("-- screen\n")
+    norm(mut o, a.ui.capture.items(), work)
+}
+
+/// The whole output of one scenario (its name, then its lines), run in a child of its own. Empty: the child died.
+priv fn output_of(sc: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let nl = awl.bytes.index_of_scalar(sc, '\n') ?? 0
+    let p = awl.sys.pipe(awl.os.O_CLOEXEC) ?? awl.sys.panic_as("pipe")
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let work = awl.buf.format("/tmp/awl-run-{d:0>8}", [.U(awl.os.L.getpid().to_u64())])
+        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(work), 0o700)
+        let _ = awl.os.L.chdir(awl.sys.zs(work))
+        let o = awl.buf.Buf.init(64 << 20)
+        o.print("\n==== {s}\n", [.S(sc[0..nl])])
+        let r = try scenario(sc[nl + 1..], work, mut o)
+        if r.is_ok() { let _ = try awl.sys.write_all(p.w, o.items()) }
+        awl.os.L.exit_now(0)
+    }
+    awl.sys.close(p.w)
+    let got = awl.buf.Buf.init(64 << 20)
+    while (awl.sys.read_into(mut got, p.r, 65536) ?? 0) > 0 {}
+    awl.sys.close(p.r)
+    let _ = awl.sys.wait_pid(pid)
+    awl.testing.remove_tree(awl.buf.format("/tmp/awl-run-{d:0>8}", [.U(pid.to_u64())]))
+    for n in 1..3u64 { // the logs of its background jobs
+        let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(awl.buf.format("/tmp/awl-{d}-job{d}.log", [.U(pid.to_u64()), .U(n)])), 0)
+    }
+    got.items().to_vec()
+}
+
+/// Scenarios `from` to `to` against their pins.
+priv fn check(from: u64, to: u64) needs { awl.os.Os } {
+    let all: [u8] = script
+    let it = awl.bytes.split_seq("\n= ")
+    let _ = it.next(all) // before the first
+    let i: u64 = 0
+    while it.next(all) is .Some(sp) {
+        if i >= from && i < to {
+            let got = output_of(all[sp.a..sp.b])
+            let want = pins[i]
+            assert got.len() == want[0] && awl.golden.fnv1a(got) == want[1]
+        }
+        i += 1
+    }
+    assert i == pins.len()
+}
+
+test "golden: replies, refusals, retries" {
+    provide { awl.os.Os } { check(0, 9) }
+}
+
+test "golden: images, too long, a reset, a summary" {
+    provide { awl.os.Os } { check(9, 16) }
+}
+
+test "golden: the deadline, a budget too small, empty replies, calls written as text" {
+    provide { awl.os.Os } { check(16, 24) }
+}
+
+test "golden: stuck replies, Ctrl-C, dead and silent servers" {
+    provide { awl.os.Os } { check(24, 30) }
+}
+
+test "golden: tools, the summaries of a long run, Ctrl-C in one" {
+    provide { awl.os.Os } { check(30, 35) }
+}
+
+test "golden: the step limit, the token budget, too many calls" {
+    provide { awl.os.Os } { check(35, 39) }
+}
+
+test "golden: a command stopped, then, a withheld key, a steer, a refused token" {
+    provide { awl.os.Os } { check(39, 45) }
+}
+
+// The notices name process numbers, whose length the estimates count: read, not pinned.
+test "a background job that ends is told to the model; one that does not is waited for up to the stop point" {
+    provide { awl.os.Os } {
+        let got = output_of(r#"jobs
++ wait_jobs 1
++ deadline_s 3
+> go
+t bash {"command":"sleep 0.3; echo job","background":true}
+.
+c waiting
+.
+c heard it
+t bash {"command":"sleep 30","background":true}
+.
+c the end
+.
+run
+"#)
+        assert awl.bytes.index_of(got, "-- done: messages 8,").is_some()
+        assert awl.bytes.index_of(got, "\nwaiting for 1 background job(s) or agent(s) to finish\n").is_some()
+        assert awl.bytes.index_of(got, ") exited with code 0; ").is_some()
+        assert awl.bytes.index_of(got, "\nbackground work remains unfinished and will stop when awl exits\n").is_some()
+    }
+}
+
+test "the deadline's wrap-up note comes on a result once, with the time left; steps go on" {
+    provide { awl.os.Os } {
+        let got = output_of(r#"wrap
++ deadline_s 30
++ wrap 1
+> go
+t bash {"command":"sleep 0.4"}
+t read {"path":"~/a.txt"}
+.
+c ok
+.
+run
+"#)
+        assert awl.bytes.index_of(got, "-- done: messages 5,").is_some()
+        let note: [u8] = "s are left before this run's deadline stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]"
+        let at = awl.bytes.index_of(got, note) ?? 0
+        assert at > 0 && awl.bytes.starts_with(got[at - 10..], "\\n[awl: 2") && awl.bytes.count(got, note) == 2 // the second request, the session
+        assert awl.bytes.index_of(got, "\nthe deadline is near (AWL_DEADLINE); the model was told to wrap up\n").is_some()
+    }
+}
+
+priv const edges: [u64; 18] = [0, 1, 2, 85, 1000, 4096, 65536, 180224, 4294967296, 4294967295, 4611686018427387904, 9223372036854775808, 9223372036854775807, 184467440737095516, 184467440737095517, 18446744073709551615, 18446744073709551552, 217020518514230019]
+/// A number from outside: an extreme one, one beside it, or a plain one.
+priv fn far(mut r: awl.golden.Lcg) -> u64 {
+    let e = edges[r.rnd() % 18]
+    match r.rnd() % 4 {
+        0 => e.wrapping_add(r.rnd() % 3),
+        1 => r.rnd() % 300000,
+        _ => e,
+    }
+}
+
+test "golden: counts, limits, prices and times of any size: 20000 rounds" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let x = awl.golden.Lcg { x: 97 }
+        let o = awl.buf.Buf.init(64 << 20)
+        a.agent.head.add("{\"model\":\"m\",\"max_tokens\":     65536}")
+        let res = awl.buf.Buf.init(1 << 16)
+        for _ in 0..20000 {
+            a.agent.ctx_tokens = far(mut x)
+            a.agent.ctx_limit = far(mut x)
+            a.agent.reset_at = 50 + x.rnd() % 46
+            o.print("{d} ", [.U(if over_reset(a.agent) { 1 } else { 0 })])
+            let input = far(mut x)
+            let output = far(mut x)
+            let cached = far(mut x)
+            a.agent.token_use = Usage { input, output, cached }
+            a.agent.run_budget = far(mut x)
+            a.agent.granted = if x.rnd() % 3 == 0 { far(mut x) } else { 0 }
+            a.agent.seen_tokens = far(mut x) & 0xffffffff
+            a.agent.seen_bytes = 1 + x.rnd() % 100000
+            a.agent.deadline_wrap = x.rnd() % 101
+            let bytes = x.rnd() % (1 << 30)
+            o.print("{d} {d} {d} {d} ", [.U(budget_used(a)), .U(budget_left(a.agent)), .U(prompt_est(a.agent, bytes)), .U(sub_share(a, x.rnd() % 9))])
+            a.agent.req_purpose = match x.rnd() % 3 { 0 => [], 1 => b"summary".to_vec(), _ => b"report".to_vec() }
+            o.print("{d} ", [.U(budget_room(a, bytes) ?? 7)])
+            res.reset()
+            for _ in 0..x.rnd() % 200 { res.add(b"a \"b\"\n\xc3\xa9") }
+            cut_result(a, mut res, 1 + x.rnd() % 16)
+            a.agent.budget_wrapped = false
+            wrap_budget(mut a, mut res)
+            o.print("{d} ", [.U(res.len())])
+            res.reset()
+            a.agent.end_at = 1
+            a.agent.dl_total = far(mut x)
+            a.agent.meter_full = true
+            a.agent.price = .Some([0.5, 0.05, (x.rnd() % 1000).to_f64()])
+            budget(a.agent, mut res, far(mut x))
+            o.add(res.items())
+            a.agent.deadline_s = far(mut x)
+            a.agent.deadline_at = 0
+            a.agent.deadline_from = if x.rnd() % 2 == 0 { 0 } else { x.rnd() }
+            start_deadline(mut a, x.rnd() * 1000000)
+            o.print("\n{d} {d} {d} {d} {d} ", [.U(a.agent.end_at), .U(a.agent.stop_at), .U(a.agent.wrap_at), .U(a.agent.dl_total), .U(a.agent.dl_from)])
+            a.agent.stop_at = 0
+            a.agent.cap_max = far(mut x).to_u32()
+            fit_cap(mut a.agent, bytes)
+            o.print("{d} ", [.U(a.agent.cap_now)])
+            if x.rnd() % 2 == 0 { a.agent.ctx_limit = 0 }
+            let lim = far(mut x)
+            let count = far(mut x)
+            a.llm.detail = awl.buf.format("context length of {d} tokens: {d} tokens from the input", [.U(lim), .U(count)])
+            let shrunk: u64 = if shrink_cap(mut a) { 1 } else { 0 }
+            let attempt = (x.rnd() % 9).to_u32()
+            let asked = far(mut x)
+            o.print("{d} {d} {d} ", [.U(shrunk), .U(a.agent.cap_now), .U(retry_wait(attempt, .Some(asked)) ?? 7)])
+            o.add(a.agent.head.items()[14..])
+            o.byte('\n')
+        }
+        assert o.len() == 6247616
+        assert awl.golden.fnv1a(o.items()) == 3729347010010354457
+    }
+}

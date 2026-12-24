@@ -1,29 +1,18 @@
-/// awl.dash, unit 3 of 3: dash.zig:1213-1707 (the rows above the timer line while a turn runs: one
-/// per subagent and background agent; and the preview: state, the pending question, the
-/// conversation's end). Types and State are in src/dash.blood (read its header).
-/// Tests: src/dash_preview_tests.blood.
-///
-/// Changed from Zig: a session whose first line names no folder (a damaged file) shows its tool
-/// calls' paths as they are. Zig hands std.mem.replace an empty needle there, which writes past its
-/// buffer (dash.zig:1447).
+/// awl.dash: the rows above the timer line while a turn runs (one per subagent and background
+/// agent) and the preview: state, the pending question, the conversation's end.
+/// Types and State are in src/dash.blood (read its header). Tests: src/dash_preview_tests.blood.
 namespace awl.dash
 
 // ---- the rows above the timer line while a turn runs ----
 
-// zig: dash.zig:1226-1228
-pub fn Kid.path(k: Kid) -> [u8] { k.path }
-
-// zig: dash.zig:1229-1231
 pub fn Kid.state(k: Kid) -> awl.agents.RunState {
     if k.final.state != .idle { k.final.state } else { awl.agents.shown_state(k.info) }
 }
 
-// zig: dash.zig:1232-1234
 pub fn Kid.runs(k: Kid) -> bool { k.final.state == .idle }
 
 /// Read the status files again: this awl's subagents, and with `bg` the background agents too.
 /// Sets a.ui.subs and a.ui.bgs.
-// zig: dash.zig:1240-1262
 pub fn poll_kids(mut a: awl.app.App, bg: bool) needs { awl.os.Os } {
     for k in mut a.dash.kids { k.seen = false }
     let on = a.redact.on
@@ -47,7 +36,6 @@ pub fn poll_kids(mut a: awl.app.App, bg: bool) needs { awl.os.Os } {
 }
 
 /// The turn ended.
-// zig: dash.zig:1265-1269
 pub fn clear_kids(mut a: awl.app.App) {
     a.dash.kids = Vec.new()
     a.ui.subs = 0
@@ -55,14 +43,12 @@ pub fn clear_kids(mut a: awl.app.App) {
 }
 
 /// Has the child `pid` of ours ended (still to be waited for)?
-// zig: dash.zig:1272-1276
 priv fn ran(pid: i32) -> bool needs { awl.os.Os } {
     let si = awl.os.SigInfo.zero()
     awl.os.L.waitid(awl.os.P_PID, pid.to_u32(), mut si, awl.os.WEXITED | awl.os.WNOHANG | awl.os.WNOWAIT) == 0 && si.pid == pid
 }
 
 /// The `each` of awl.agents.poll.
-// zig: dash.zig:1278-1287
 priv fn bg_kid(mut a: awl.app.App, jsonl: [u8], info: awl.agents.Info) needs { awl.os.Os } {
     let st = awl.agents.shown_state(info)
     let running = st == .running || st == .waiting
@@ -75,11 +61,10 @@ priv fn bg_kid(mut a: awl.app.App, jsonl: [u8], info: awl.agents.Info) needs { a
 }
 
 /// The kid at `path`, a new one with its title read when it was not known: its index into
-/// `a.dash.kids` (Zig: `?*Kid`). None: no room.
-// zig: dash.zig:1290-1310
+/// `a.dash.kids`. None: no room.
 priv fn kid_at(mut a: awl.app.App, path: [u8]) -> Option<u64> needs { awl.os.Os } {
     let i: u64 = 0
-    while i < a.dash.kids.len() && !awl.zig.eql(a.dash.kids[i].path, path) { i += 1 }
+    while i < a.dash.kids.len() && !awl.bytes.eql(a.dash.kids[i].path, path) { i += 1 }
     if i == a.dash.kids.len() {
         if i == max_kids || path.len() > kid_path_max { return .None }
         let k = Kid.init()
@@ -89,21 +74,20 @@ priv fn kid_at(mut a: awl.app.App, path: [u8]) -> Option<u64> needs { awl.os.Os 
     if a.dash.kids[i].title.len() == 0 { // its prompt is in the file a moment after it starts
         let sb: Vec<u8> = Vec.filled(16384, 0)
         let tb: [u8; 160] = [0; 160]
-        // as in Zig: the length of the trimmed prompt, from the start of the buffer (spaces before it count)
+        // the length of the trimmed prompt, from the start of the buffer (spaces before it count)
         let tn = awl.agents.title_of(a.redact.on, path, mut tb, mut sb).len()
         a.dash.kids[i].title = tb[0..tn].to_vec()
         let hn = awl.sys.read_file(path, mut sb) ?? 0
-        let end = awl.zig.index_of_scalar(sb[0..hn], '\n') ?? hn
+        let end = awl.bytes.index_of_scalar(sb[0..hn], '\n') ?? hn
         let db: [u8; 4096] = [0; 4096]
         let dn = awl.agents.field(sb[0..end], "cwd", mut db)
-        a.dash.kids[i].here = awl.zig.eql(db[0..dn], a.session.start_cwd)
+        a.dash.kids[i].here = awl.bytes.eql(db[0..dn], a.session.start_cwd)
     }
     return .Some(i)
 }
 
 /// The rows into `b`, each ended by `nl`, at most `max`: a last one says how many more there are.
 /// Returns their number. Read-only: awl.ui calls it with a buffer of its own.
-// zig: dash.zig:1313-1339
 pub fn kid_rows(a: awl.app.App, mut b: awl.buf.Buf, w: u64, max: u64, nl: [u8]) -> u64 needs { awl.os.Os } {
     let total: u64 = 0
     let title_w: u64 = 0
@@ -135,7 +119,7 @@ pub fn kid_rows(a: awl.app.App, mut b: awl.buf.Buf, w: u64, max: u64, nl: [u8]) 
     n
 }
 
-// zig: dash.zig:1341-1378   (every text fits Zig's buffers: a question has at most 400 bytes)
+// A question has at most 400 bytes
 priv fn kid_row(a: awl.app.App, mut o: Out, mut b: awl.buf.Buf, k: Kid, w: u64, title_w: u64) needs { awl.os.Os } {
     let st: awl.agents.RunState = if k.runs() && !k.up { .running } else { k.state() }
     let tone: Tone = match st {
@@ -164,7 +148,7 @@ priv fn kid_row(a: awl.app.App, mut o: Out, mut b: awl.buf.Buf, k: Kid, w: u64, 
     o.sgr(a, mut b, .quiet)
     if !k.runs() {
         let row = awl.agents.Row.init()
-        if k.info.kind != .bg { row.parent = b"x".to_vec() } // Zig: .parent_n = 1
+        if k.info.kind != .bg { row.parent = b"x".to_vec() }
         row.final = k.final.clone()
         o.text(mut b, ended(row).detail, w.saturating_sub(o.col))
         return
@@ -187,7 +171,6 @@ priv fn kid_row(a: awl.app.App, mut o: Out, mut b: awl.buf.Buf, k: Kid, w: u64, 
 // ---- the preview: state, the pending question, the conversation's end ----
 
 /// Parse the end of the session (the last 512 KB) into preview entries, when it changed.
-// zig: dash.zig:1388-1454
 priv fn load_preview(mut a: awl.app.App, r: awl.agents.Row) needs { awl.os.Os } {
     let pb: [u8; 600] = [0; 600]
     let pn = r.path(a, mut pb)
@@ -195,7 +178,7 @@ priv fn load_preview(mut a: awl.app.App, r: awl.agents.Row) needs { awl.os.Os } 
     let zb: [u8; 600] = [0; 600]
     let _ = awl.sys.z(mut zb, pb[0..pn])
     let size: u64 = if awl.os.L.statx(awl.os.AT_FDCWD, zb, 0, awl.os.STATX_SIZE, mut st) == 0 { st.size } else { 0 }
-    if awl.zig.eql(a.dash.pv_name, r.name) && size == a.dash.pv_size { return }
+    if awl.bytes.eql(a.dash.pv_name, r.name) && size == a.dash.pv_size { return }
     a.dash.pv_name = r.name.clone()
     a.dash.pv_size = size
     a.dash.pv.reset()
@@ -209,11 +192,11 @@ priv fn load_preview(mut a: awl.app.App, r: awl.agents.Row) needs { awl.os.Os } 
     let got = pread_all(f, mut raw, from)
     if a.redact.on { got = awl.redact.scan(mut raw[0..got]).len } // written before redaction, or with it off
     let text = raw[0..got]
-    if from > 0 { text = text[awl.zig.index_of_scalar(text, '\n') ?? text.len()..] }
-    let it = awl.zig.split_scalar('\n')
+    if from > 0 { text = text[awl.bytes.index_of_scalar(text, '\n') ?? text.len()..] }
+    let it = awl.bytes.split_scalar('\n')
     while it.next(text) is .Some(sp) {
         let line = text[sp.a..sp.b]
-        if line.len() < 10 || awl.zig.starts_with(line, "{\"awl\"") { continue }
+        if line.len() < 10 || awl.bytes.starts_with(line, "{\"awl\"") { continue }
         preview_line(mut a, line, r.cwd)
     }
 }
@@ -223,37 +206,37 @@ priv fn preview_line(mut a: awl.app.App, line: [u8], cwd: [u8]) {
     let rn = awl.agents.field(line, "role", mut rb)
     let role = rb[0..rn]
     let cb: Vec<u8> = Vec.filled(8192, 0)
-    if awl.zig.eql(role, "user") {
+    if awl.bytes.eql(role, "user") {
         let n = awl.agents.field(line, "content", mut cb)
         // with an image the content is a list of parts: the text part says what was asked
         if n == 0 { n = awl.agents.field(line, "text", mut cb) }
         entry(mut a, 'u', cb[0..n])
-    } else if awl.zig.eql(role, "assistant") {
+    } else if awl.bytes.eql(role, "assistant") {
         let n = awl.agents.field(line, "content", mut cb)
-        if awl.zig.trim(cb[0..n], " \n").len() > 0 { entry(mut a, 'a', cb[0..n]) }
-        let at = awl.zig.index_of(line, "\"tool_calls\":[") ?? return
+        if awl.bytes.trim(cb[0..n], " \n").len() > 0 { entry(mut a, 'a', cb[0..n]) }
+        let at = awl.bytes.index_of(line, "\"tool_calls\":[") ?? return
         let rest = line[at..]
-        while awl.zig.index_of(rest, "\"name\":\"") is .Some(ni) {
+        while awl.bytes.index_of(rest, "\"name\":\"") is .Some(ni) {
             rest = rest[ni + 8..]
             let nb: [u8; 40] = [0; 40]
             let nn = awl.agents.unquote(rest, mut nb)
             let ab: [u8; 4096] = [0; 4096]
-            let an: u64 = if awl.zig.index_of(rest, "\"arguments\":\"") is .Some(ai) { awl.agents.unquote(rest[ai + 13..], mut ab) } else { 0 }
+            let an: u64 = if awl.bytes.index_of(rest, "\"arguments\":\"") is .Some(ai) { awl.agents.unquote(rest[ai + 13..], mut ab) } else { 0 }
             let s = call_arg(ab[0..an])
             // paths under the session's folder read as relative
             let part = s[0..std.num.min(s.len(), 300)]
             let shown: Vec<u8> = Vec.filled(600, 0)
             if cwd.len() > 0 {
-                let n_rel = awl.zig.replace(part, cwd, ".", mut shown)
+                let n_rel = awl.bytes.replace(part, cwd, ".", mut shown)
                 shown.truncate(part.len() - n_rel * cwd.len() + n_rel)
             } else { shown = part.to_vec() }
-            let tidy = if awl.zig.starts_with(shown, "./") { shown[2..] } else { shown[0..] }
+            let tidy = if awl.bytes.starts_with(shown, "./") { shown[2..] } else { shown[0..] }
             tool_entry(mut a, awl.buf.format("{s} {s}", [.S(nb[0..nn]), .S(tidy)]))
         }
     }
 }
 /// What a call works on: its command, path or pattern, by awl's names or those awl takes for them
-/// (zig: dash.zig:1434-1443). At most 600 bytes.
+/// At most 600 bytes.
 priv fn call_arg(args: [u8]) -> Vec<u8> {
     let sb: [u8; 600] = [0; 600]
     for k in ["command", "path", "pattern"] {
@@ -268,15 +251,14 @@ priv fn call_arg(args: [u8]) -> Vec<u8> {
 }
 
 /// A tool line; the same call again right after shows as "×N" on the first one.
-// zig: dash.zig:1460-1479
 priv fn tool_entry(mut a: awl.app.App, text: [u8]) {
     let at = a.dash.last_tool_at
     if a.dash.last_tool_n > 0 { // the entry before this one was a tool line
         let prev = a.dash.pv.items()[at..]
-        let end = awl.zig.index_of_scalar(prev, 0) ?? prev.len()
+        let end = awl.bytes.index_of_scalar(prev, 0) ?? prev.len()
         let body = prev[1..end]
-        let plain_end = awl.zig.index_of(body, "  ×") ?? body.len()
-        if at + end == a.dash.pv.len() - 1 && awl.zig.eql(body[0..plain_end], text) {
+        let plain_end = awl.bytes.index_of(body, "  ×") ?? body.len()
+        if at + end == a.dash.pv.len() - 1 && awl.bytes.eql(body[0..plain_end], text) {
             a.dash.last_tool_n += 1
             a.dash.pv.truncate(at)
             a.dash.pv.byte('t')
@@ -291,7 +273,6 @@ priv fn tool_entry(mut a: awl.app.App, text: [u8]) {
     entry(mut a, 't', text)
 }
 
-// zig: dash.zig:1481-1486
 priv fn entry(mut a: awl.app.App, style: u8, text: [u8]) {
     if style != 't' { a.dash.last_tool_n = 0 }
     a.dash.pv.byte(style)
@@ -299,19 +280,17 @@ priv fn entry(mut a: awl.app.App, style: u8, text: [u8]) {
     a.dash.pv.byte(0)
 }
 
-/// Word-wrap `text` to `w` columns; each row goes to `rows_out` as style byte, text, '\n'. Pure
-/// (Zig's static `S.line` is a local).
-// zig: dash.zig:1489-1531
+/// Word-wrap `text` to `w` columns; each row goes to `rows_out` as style byte, text, '\n'. Pure.
 priv fn wrap(mut rows_out: awl.buf.Buf, style: u8, text: [u8], w: u64, first_prefix: [u8], prefix: [u8]) {
     if w < 8 { return }
-    let lit = awl.zig.split_scalar('\n')
+    let lit = awl.bytes.split_scalar('\n')
     let first = true
     let code = false // between ``` lines: shown as it is
     let line = awl.buf.Buf.init(1 << 20)
     while lit.next(text) is .Some(sp) {
-        let l0 = awl.zig.trim_right(text[sp.a..sp.b], " \r")
+        let l0 = awl.bytes.trim_right(text[sp.a..sp.b], " \r")
         line.truncate(0)
-        let fence = style == 'a' && awl.zig.starts_with(awl.zig.trim_left(l0, " "), "```")
+        let fence = style == 'a' && awl.bytes.starts_with(awl.bytes.trim_left(l0, " "), "```")
         if fence { code = !code }
         if style == 'a' && (fence || !code) {
             let _ = awl.fit.add_row(mut line, strip_md(l0), std.u64.MAX)
@@ -332,26 +311,25 @@ priv fn wrap(mut rows_out: awl.buf.Buf, style: u8, text: [u8], w: u64, first_pre
             let room = w.saturating_sub(awl.fit.cols(pre))
             let take = cut_cols(l, room)
             if take.len() < l.len() { // break at the last space
-                if awl.zig.last_index_of_scalar(take, ' ') is .Some(k) {
-                    if k > take.len() / 3 && awl.zig.trim_left(take[0..k], " ").len() > 0 { take = take[0..k] }
+                if awl.bytes.last_index_of_scalar(take, ' ') is .Some(k) {
+                    if k > take.len() / 3 && awl.bytes.trim_left(take[0..k], " ").len() > 0 { take = take[0..k] }
                 }
             }
             rows_out.byte(style)
             rows_out.add(pre)
             rows_out.add(take)
             rows_out.byte('\n')
-            l = awl.zig.trim_left(l[take.len()..], " ")
+            l = awl.bytes.trim_left(l[take.len()..], " ")
         }
     }
 }
 
-/// Markdown markers that read as noise in a preview: **, `, leading #s. Owned (Zig: a static
-/// buffer of strip_md_max bytes; longer input is cut there).
-// zig: dash.zig:1534-1553
+/// Markdown markers that read as noise in a preview: **, `, leading #s. Owned; input longer than
+/// strip_md_max bytes is cut there.
 priv fn strip_md(l: [u8]) -> Vec<u8> {
     let s = l
     while s.len() > 0 && s[0] == '#' { s = s[1..] }
-    s = if s.len() < l.len() && s.len() > 0 && s[0] == ' ' { awl.zig.trim_left(s, " ") } else { l } // a heading, not "#206"
+    s = if s.len() < l.len() && s.len() > 0 && s[0] == ' ' { awl.bytes.trim_left(s, " ") } else { l } // a heading, not "#206"
     let o: Vec<u8> = Vec.new()
     let i: u64 = 0
     while i < s.len() && o.len() < strip_md_max {
@@ -370,7 +348,6 @@ priv fn strip_md(l: [u8]) -> Vec<u8> {
 }
 
 /// `r`: the selected row (a clone: the callee writes state); `b`: the frame.
-// zig: dash.zig:1555-1636
 priv fn preview(mut a: awl.app.App, mut b: awl.buf.Buf, r: awl.agents.Row, x: u64, y: u64, w: u64, h: u64) needs { awl.os.Os } {
     a.dash.q_drawn = 0
     a.dash.q_over = false
@@ -380,7 +357,7 @@ priv fn preview(mut a: awl.app.App, mut b: awl.buf.Buf, r: awl.agents.Row, x: u6
     // head: the title, then state, model, folder, age
     wrap(mut rb, 'T', shown_title(a, r), w, "", "")
     let mb: [u8; 1200] = [0; 1200]
-    let model: [u8] = if r.model.len() > 0 { r.model } else { awl.zig.b("?") }
+    let model: [u8] = if r.model.len() > 0 { r.model } else { awl.bytes.b("?") }
     let age = if watchable(r) { dur(r.live.elapsed()) } else { ago(awl.sys.wall_sec().wrapping_sub(r.mtime)) }
     let mn = awl.buf.buf_print(mut mb, "{s} {s} · {s} · {s} · {s}", [.S(lk.icon), .S(lk.word), .S(model), .S(tail_path(home_short(a, r.cwd), 36)), .S(age)]) ?? 0
     wrap(mut rb, 'S', mb[0..mn], w, "", "  ")
@@ -392,7 +369,7 @@ priv fn preview(mut a: awl.app.App, mut b: awl.buf.Buf, r: awl.agents.Row, x: u6
             wrap(mut rb, 'q', awl.buf.format("nothing new for {s}", [.S(dur(r.live.quiet()))]), w, "  ", "  ")
         }
     }
-    if r.has_live && r.live.kind == .bg && !r.live.alive && !awl.zig.eql(lk.word, "done") { // what it printed
+    if r.has_live && r.live.kind == .bg && !r.live.alive && !awl.bytes.eql(lk.word, "done") { // what it printed
         let pb: [u8; 600] = [0; 600]
         let sb: [u8; 600] = [0; 600]
         let pn = r.path(a, mut pb)
@@ -404,7 +381,7 @@ priv fn preview(mut a: awl.app.App, mut b: awl.buf.Buf, r: awl.agents.Row, x: u6
     load_preview(mut a, r)
     let cv = awl.buf.Buf.init(4 << 20)
     let all = a.dash.pv.items()
-    let it = awl.zig.split_scalar(0)
+    let it = awl.bytes.split_scalar(0)
     let prev: u8 = 0
     while it.next(all) is .Some(sp) {
         let e = all[sp.a..sp.b]
@@ -426,7 +403,7 @@ priv fn preview(mut a: awl.app.App, mut b: awl.buf.Buf, r: awl.agents.Row, x: u6
     if a.dash.pv.len() == 0 { wrap(mut cv, 't', "(nothing yet)", w, "", "") }
     paint(mut a, mut b, rb.items(), cv.items(), x, y, w, h)
 }
-/// The question the agent waits on, into the head rows (zig: dash.zig:1569-1595).
+/// The question the agent waits on, into the head rows.
 priv fn preview_question(mut a: awl.app.App, mut rb: awl.buf.Buf, r: awl.agents.Row, w: u64, h: u64) needs { awl.os.Os } {
     let pb: [u8; 600] = [0; 600]
     let pn = r.path(a, mut pb)
@@ -434,7 +411,7 @@ priv fn preview_question(mut a: awl.app.App, mut rb: awl.buf.Buf, r: awl.agents.
     let q = a.dash.q_mem.items()
     let qb = awl.buf.Buf.init(q.len() * 16 + 4096)
     let n = awl.ui.ask_rows(mut qb, q, w)
-    let head = awl.zig.count(rb.items(), "\n") + 2
+    let head = awl.bytes.count(rb.items(), "\n") + 2
     let fits = head + n + 2 <= h
     rb.add("_\nQ? wants to\n")
     a.dash.q_over = a.dash.zoom && !fits
@@ -442,7 +419,7 @@ priv fn preview_question(mut a: awl.app.App, mut rb: awl.buf.Buf, r: awl.agents.
     let room = std.num.min(n, if fits { n } else { (if a.dash.zoom { h } else { h.saturating_sub(head) }).saturating_sub(1) })
     a.dash.q_top = if a.dash.q_over { std.num.min(a.dash.q_top, n - room) } else { 0 }
     let rows = qb.items()
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     for _ in 0..a.dash.q_top { let _ = it.next(rows) }
     for _ in 0..room {
         rb.byte('Q')
@@ -454,27 +431,26 @@ priv fn preview_question(mut a: awl.app.App, mut rb: awl.buf.Buf, r: awl.agents.
     } else if a.dash.zoom {
         rb.print("q  rows {d}–{d} of {d} · PgUp/PgDn\n", [.U(a.dash.q_top + 1), .U(a.dash.q_top + room), .U(n)])
     } else { rb.print("q  … {d} more rows: space shows them\n", [.U(n - room)]) }
-    if q.len() > 0 && (fits || a.dash.zoom) { a.dash.q_drawn = awl.zig.wyhash(1, q) }
+    if q.len() > 0 && (fits || a.dash.zoom) { a.dash.q_drawn = awl.bytes.wyhash(1, q) }
 }
 
 /// Show the rows of `head`, then as much of the end of `body` as fits (`scroll` rows further up).
 /// `b`: the frame. Writes a.dash.scroll.
-// zig: dash.zig:1639-1664
 priv fn paint(mut a: awl.app.App, mut b: awl.buf.Buf, head: [u8], body: [u8], x: u64, y: u64, w: u64, h: u64) {
-    let head_rows = awl.zig.count(head, "\n")
-    let total = awl.zig.count(body, "\n")
+    let head_rows = awl.bytes.count(head, "\n")
+    let total = awl.bytes.count(body, "\n")
     let room = h.saturating_sub(std.num.min(head_rows, h))
     let max_scroll = total.saturating_sub(room)
     if a.dash.scroll > max_scroll { a.dash.scroll = max_scroll }
     let first = total.saturating_sub(room).saturating_sub(a.dash.scroll)
     let row: u64 = 0
-    let hit = awl.zig.split_scalar('\n')
+    let hit = awl.bytes.split_scalar('\n')
     while hit.next(head) is .Some(sp) {
         if sp.len() == 0 || row >= h { continue }
         pv_row(a, mut b, x, y + row, w, head[sp.a..sp.b])
         row += 1
     }
-    let cit = awl.zig.split_scalar('\n')
+    let cit = awl.bytes.split_scalar('\n')
     let k: u64 = 0
     while cit.next(body) is .Some(sp) {
         let at = k
@@ -488,14 +464,13 @@ priv fn paint(mut a: awl.app.App, mut b: awl.buf.Buf, head: [u8], body: [u8], x:
     }
 }
 
-// zig: dash.zig:1666-1696
 priv fn pv_row(a: awl.app.App, mut b: awl.buf.Buf, x: u64, y: u64, w: u64, l: [u8]) {
     b.print("\x1b[{d};{d}H", [.U(y), .U(x + 1)])
     let o = Out {}
     let st = l[0]
     let t = l[1..]
     if st == '_' { return }
-    if st == 'u' && awl.zig.starts_with(t, "› ") {
+    if st == 'u' && awl.bytes.starts_with(t, "› ") {
         o.sgr(a, mut b, .accent)
         o.text(mut b, "› ", 2)
         o.sgr(a, mut b, .fg)
@@ -511,7 +486,6 @@ priv fn pv_row(a: awl.app.App, mut b: awl.buf.Buf, x: u64, y: u64, w: u64, l: [u
 }
 
 /// The first `n` lines of `s`.
-// zig: dash.zig:1699-1707
 priv fn cut_lines(s: [u8], n: u64) -> [u8] {
     let k: u64 = 0
     for i in 0..s.len() {

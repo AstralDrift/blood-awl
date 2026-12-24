@@ -1,5 +1,5 @@
 /* Peak RSS (KB) of one run of a command, stdout and stderr dropped: `rss CMD ARGS...`.
- * Built by scripts/build-blood.sh as a static musl program, so that what the kernel counts
+ * Built by scripts/build.sh as a static musl program, so that what the kernel counts
  * before the exec (this launcher's own memory) stays far below what is measured. */
 #include <fcntl.h>
 #include <stdio.h>

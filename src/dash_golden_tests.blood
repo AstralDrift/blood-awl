@@ -1,0 +1,601 @@
+/// Golden tests of awl.dash: made-up sessions, status files, shell jobs, window sizes, colours and keys;
+/// the whole view and the kid rows on a pty, whose whole output is pinned by its length and FNV-1a.
+/// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
+namespace awl.dash
+
+priv struct Gen {
+    pub r: awl.golden.Lcg
+    pub frags: Vec<Vec<u8>>
+    pub root: Vec<u8>
+    pub dir: Vec<u8>
+    pub base: i64 = 0
+    pub child: i32 = 0 // sleeps: the owner of every status file, and the shell jobs that run
+    pub zombie: i32 = 0
+    pub info: awl.buf.Buf
+    pub fds: [i32; 64] = [-1; 64]
+    pub n_files: u64 = 0
+    pub c0: Vec<u8>
+}
+
+priv fn v(s: [u8]) -> Vec<u8> { s.to_vec() }
+priv fn made_frags() -> Vec<Vec<u8>> {
+    [
+        v("make "), v("wheel "), v("漢字"), v("é"), v("\t"), v("\x1b[31m"), v("\n"), v(" "), v("215 lines"), v("exit 1"), v("\r"),
+        v("rg "), v("ls "), v("\x1b]0;t\x07"), v("&& "), v("; "), v("| "), v("echo 'a; b' "), v("\"q\" "), v("\\\""), v("$(x) "), v("> f "),
+        v("2>&1 "), v("Error: x"), v("failed\n"), v("\n\n"), v("/w/proj/src/a.zig "), v("/w/proj "), v("\u{200b}"), v(b"\xff"), v(b"\xe6\xbc"), v("\u{9b}"), v("\x07"),
+        v("\u{202e}"), v("\x7f"), v("🚀"), v("e\u{301}"), v("```\n"), v("**b** "), v("## h\n"), v("- item\n"), v("`c` "), v("a_very_long_word_that_does_not_fit_in_a_narrow_window "),
+        awl.bytes.concat(["gh", "p_", "Q7d9KfL2mN4pR6sT8vW0xY2zA4bC6eG8hJ0k"]),
+        v("x = 1\n"), v("#206 "), v("    return a\n"), v(b"\x00"), v("\x1b\\"), v(b"\xc2"), v("\u{a0}"), awl.golden.rep(" ", 45), v("\n \n \n\n"), v("/"), v("the scheduler "), v("  ×3"),
+    ]
+}
+priv fn text(mut g: Gen, n: u64) -> Vec<u8> {
+    let o: Vec<u8> = Vec.new()
+    let k = g.r.rnd() % (n + 1)
+    for _ in 0..k {
+        let i = g.r.rnd() % g.frags.len()
+        awl.bytes.append(mut o, g.frags[i])
+    }
+    o
+}
+priv fn pick(mut g: Gen, l: [str]) -> Vec<u8> { std.bytes.of_str(l[g.r.rnd() % l.len()]) }
+
+priv fn nm(i: u64) -> Vec<u8> { awl.buf.format("20260101-{d:0>6}-7.jsonl", [.U(i * 3)]) }
+priv fn at_dir(g: Gen, name: [u8]) -> Vec<u8> { awl.bytes.concat([g.dir, "/", name]) }
+priv fn side(g: Gen, i: u64, ext: [u8]) -> Vec<u8> {
+    let b: [u8; 600] = [0; 600]
+    let n = awl.agents.sidecar(at_dir(g, nm(i)), ext, mut b)
+    b[0..n].to_vec()
+}
+priv fn put(path: [u8], s: [u8]) needs { awl.os.Os } {
+    let f = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 384) ?? awl.sys.panic_as("put")
+    let r = try awl.sys.write_all(f, s)
+    assert !r.is_err()
+    awl.sys.close(f)
+}
+priv fn age(mut g: Gen, path: [u8], more: i64) needs { awl.os.Os } {
+    let k = g.r.rnd().to_i64()
+    let c = g.r.rnd() % 6
+    let off: i64 = if c == 0 { -100000 } else if c < 3 { k % 58 * 60 + 85 } else if c < 5 { k % 22 * 3600 + 3700 } else { k % 90 * 86400 + 90000 }
+    let ts: [u8; 32] = [0; 32]
+    awl.bytes.put_u64_le(mut ts, 0, (g.base - off - more).to_u64())
+    awl.bytes.put_u64_le(mut ts, 16, (g.base - off - more).to_u64())
+    let _ = awl.os.L.utimensat(awl.os.AT_FDCWD, awl.sys.zs(path), ts, 0)
+}
+/// `s` as a JSON string; now and then as it is, between quotes.
+priv fn js(mut g: Gen, mut o: awl.buf.Buf, s: [u8]) {
+    if g.r.rnd() % 8 == 0 {
+        o.byte('"')
+        o.add(s)
+        o.byte('"')
+    } else { awl.buf.str_(mut o, s) }
+}
+priv fn folder(g: Gen, k: u64) -> Vec<u8> {
+    let c = k % 6
+    if c == 0 { return v("/w/proj") }
+    if c == 1 { return awl.bytes.concat([g.root, "/proj"]) }
+    if c == 2 { return v("/w/proj/sub/漢字/very/long/path/name/that/goes/on/and/on/for/a/while/and/then/some") }
+    if c == 3 { return v("/") }
+    if c == 4 { return g.root.clone() }
+    Vec.new()
+}
+
+priv fn call(mut g: Gen, mut o: awl.buf.Buf) {
+    o.add("{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"")
+    o.add(pick(mut g, ["bash", "read", "edit", "srv__a_tool_with_a_name_of_more_than_forty_bytes", "grep"]))
+    o.add("\",\"arguments\":")
+    let c = awl.buf.Buf.init(1 << 18)
+    c.add("{\"")
+    c.add(pick(mut g, ["command", "path", "pattern", "file_path", "cmd", "filename", "content", "script"]))
+    c.add("\":")
+    let t = text(mut g, 8)
+    js(mut g, mut c, t)
+    if g.r.rnd() % 3 == 0 { c.add(",\"path\":\"/w/proj/x/y.zig\"") }
+    c.add("}")
+    awl.buf.str_(mut o, c.items())
+    o.add("}}")
+}
+priv const STARTED: str = "{\"awl\":\"start\",\"t\":\"2026-12-12T16:14:35.815Z\",\"how\":\"new\"}\n"
+priv fn line(mut g: Gen, mut o: awl.buf.Buf, bare: bool) {
+    let c = g.r.rnd() % 10
+    if c <= 1 {
+        o.add("{\"role\":\"user\",\"content\":")
+        let t = text(mut g, 14)
+        js(mut g, mut o, t)
+        o.add("}\n")
+    } else if c <= 3 {
+        o.add("{\"role\":\"assistant\",\"content\":")
+        let t = text(mut g, 40)
+        js(mut g, mut o, t)
+        o.add("}\n")
+    } else if c <= 6 {
+        let from = o.len()
+        o.add("{\"role\":\"assistant\",\"content\":")
+        let t = text(mut g, 3)
+        js(mut g, mut o, t)
+        if !bare {
+            o.add(",\"tool_calls\":[")
+            let calls = 1 + g.r.rnd() % 3
+            for i in 0..calls {
+                if i > 0 { o.byte(',') }
+                call(mut g, mut o)
+            }
+            o.byte(']')
+        }
+        o.add("}\n")
+        let same = o.items()[from..].to_vec()
+        let times = g.r.rnd() % 3
+        for _ in 0..times { o.add(same) }
+    } else if c == 7 {
+        o.add("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":")
+        let t = text(mut g, 10)
+        js(mut g, mut o, t)
+        o.add("},{\"type\":\"image_url\"}]}\n")
+    } else if c == 8 {
+        o.add(text(mut g, 6))
+    } else {
+        o.add(STARTED)
+        o.add("{\"role\":\"tool\",\"content\":\"done\"}\n")
+    }
+}
+priv fn made_file(mut g: Gen, i: u64, k: u64) needs { awl.os.Os } {
+    let o = awl.buf.Buf.init(1 << 24)
+    let cwd = g.c0.clone()
+    if g.r.rnd() % 4 == 0 {
+        let c = g.r.rnd()
+        cwd = folder(g, c)
+    }
+    let damaged = g.r.rnd() % 14 == 0
+    if damaged { o.add(text(mut g, 6)) } else {
+        o.add("{\"awl\":\"0.6.0\",\"model\":")
+        awl.buf.str_(mut o, pick(mut g, ["qwen3.6-35b", "", "vendor/a-model-with-a-very-long-name-that-goes-on-漢字", "m\x1b[31m"]))
+        if cwd.len() > 0 {
+            o.add(",\"cwd\":")
+            awl.buf.str_(mut o, cwd)
+        }
+        if g.r.rnd() % 3 == 0 {
+            o.add(",\"parent\":\"/x/y/")
+            o.add(nm(g.r.rnd() % (g.n_files + 1)))
+            o.byte('"')
+        }
+        o.byte('}')
+    }
+    o.byte('\n')
+    let bare = damaged || cwd.len() == 0 
+    if g.r.rnd() % 3 == 0 { o.add(STARTED) }
+    if g.r.rnd() % 6 != 0 {
+        o.add("{\"role\":\"user\",\"content\":")
+        let t = text(mut g, 7)
+        js(mut g, mut o, t)
+        o.add("}\n")
+    }
+    if k % 16 == 5 && i == 0 { for n in 0..9000u64 { o.print("{{\"role\":\"assistant\",\"content\":\"line {d} of a long session\"}}\n", [.U(n)]) } }
+    let lines = g.r.rnd() % 7
+    for _ in 0..lines { line(mut g, mut o, bare) }
+    let e = g.r.rnd() % 5
+    if e <= 2 {
+        let n = g.r.rnd()
+        let most: [u64; 4] = [60000, 4000000, 90000000, 9223372036854775807]
+        let ms = n % most[g.r.rnd() % 4]
+        o.print("{{\"awl\":\"end\",\"ms\":{d},\"outcome\":\"{s}\"", [.U(ms), .S(pick(mut g, ["done", "cancelled", "deadline", "error", "max_steps", ""]))])
+        if g.r.rnd() % 2 == 0 {
+            o.add(",\"error\":")
+            let t = text(mut g, 9)
+            js(mut g, mut o, t)
+        }
+        o.add("}\n")
+    } else if e == 3 { o.add("{\"role\":\"assistant\",\"content\":\"cut he") }
+    let p = at_dir(g, nm(i))
+    put(p, o.items())
+    age(mut g, p, 0)
+    if g.r.rnd() % 5 == 0 {
+        let t = text(mut g, 9)
+        put(side(g, i, ".title"), t)
+    }
+    if g.r.rnd() % 3 != 0 { live(mut g, i) }
+}
+/// Unlocked as well: an agent being started holds the same open file for a moment.
+priv fn gone(mut g: Gen, i: u64) needs { awl.os.Os } {
+    let _ = awl.os.L.flock(g.fds[i], awl.os.LOCK_UN)
+    awl.sys.close(g.fds[i])
+    g.fds[i] = -1
+}
+priv fn live(mut g: Gen, i: u64) needs { awl.os.Os } {
+    let o = awl.buf.Buf.init(1 << 24)
+    let c = g.r.rnd() % 6
+    let pid: i32 = if c == 0 { 0 } else if c == 1 { -5 } else { g.child }
+    let kind = g.r.rnd() % 5 // 0: another terminal, 1: a subagent (its pid may be shown, so it is not ours)
+    let shown: i32 = if kind == 0 { 4242 } else if kind == 1 { std.num.min(pid, 0) } else { pid }
+    if shown > 0 { o.print("{{\"pid\":{d:0>7}", [.U(shown.to_u64())]) } else { o.print("{{\"pid\":{d}", [.I(shown.to_i64())]) } // as long on every run
+    o.print(",\"kind\":\"{s}\",\"state\":\"{s}\"", [.S(if kind == 0 { "tui" } else if kind == 1 { "sub" } else { "bg" }), .S(pick(mut g, ["running", "waiting", "running", "waiting", "idle", "done", "failed", "stopped", "timed_out", ""]))])
+    let when = g.base + 5000
+    if g.r.rnd() % 2 != 0 {
+        let h = g.r.rnd() % 40
+        let m = g.r.rnd() % 60
+        when = g.base - (h * 3600 + m * 60 + 3620).to_i64()
+    }
+    let odd: [str; 2] = [",\"step\":99999999999,\"at\":-9223372036854775808,\"secs\":4294967295,\"changed\":-1", ",\"step\":-4,\"at\":9223372036854775807,\"secs\":9223372036854775807,\"changed\":4294967296"]
+    if g.r.rnd() % 12 == 0 { o.add(odd[0]) } else if g.r.rnd() % 12 == 0 { o.add(odd[1]) } else { // damaged
+        let step = g.r.rnd() % 120
+        let secs = g.r.rnd() % 3000 * 60
+        let changed = g.r.rnd() % 4
+        o.print(",\"step\":{d},\"since\":{d},\"at\":{d},\"secs\":{d},\"changed\":{d}", [.U(step), .I(when), .I(when), .U(secs), .U(changed)])
+    }
+    o.add(",\"doing\":")
+    let t = text(mut g, 5)
+    js(mut g, mut o, t)
+    o.add(",\"ask\":")
+    if g.r.rnd() % 4 == 0 {
+        let b = awl.buf.Buf.init(1 << 20)
+        let lines = g.r.rnd() % 60
+        for n in 0..lines { b.print("line {d} of the command\n", [.U(n)]) }
+        awl.buf.str_(mut o, b.items())
+    } else {
+        let q = text(mut g, 9)
+        js(mut g, mut o, q)
+    }
+    o.add("}\n")
+    let n = o.len()
+    if g.r.rnd() % 10 == 0 { n -= g.r.rnd() % 40 } // being written: past the pid all the same
+    let p = side(g, i, ".live")
+    put(p, o.items()[0..n])
+    if g.r.rnd() % 5 != 0 && g.fds[i] < 0 {
+        g.fds[i] = awl.sys.open(p, awl.os.O_RDWR | awl.os.O_CLOEXEC, 0) ?? awl.sys.panic_as("live")
+        let _ = awl.os.L.flock(g.fds[i], awl.os.LOCK_EX)
+    } else if g.fds[i] >= 0 { gone(mut g, i) } // its owner is gone
+}
+priv fn job(mut a: awl.app.App, mut g: Gen, slot: u64, runs: bool) needs { awl.os.Os } {
+    let j = awl.tools.Job {}
+    j.id = 1 + slot * 2 + g.r.rnd() % 2
+    j.pid = g.child
+    j.t0 = if runs { 1u64 << 62 } else { 5 }
+    if !runs { j.end = 5 + g.r.rnd() % 9000 * awl.sys.ns_per_s }
+    let codes: [u32; 3] = [0, 1, 137]
+    j.code = codes[g.r.rnd() % 3]
+    j.stopped = g.r.rnd() % 5 == 0
+    j.grp = if g.r.rnd() % 5 == 0 { 77 } else { 0 }
+    let s = if g.r.rnd() % 6 == 0 { awl.golden.rep(" ", 300) } else { text(mut g, 12) }
+    let n = awl.agents.cut_utf8(s, 300).len()
+    awl.bytes.copy(mut j.line[0..n], s[0..n])
+    j.line_n = n
+    let name = awl.buf.format("j{d}.log", [.U(slot)])
+    awl.bytes.copy(mut j.log[0..name.len()], name)
+    j.log_n = name.len()
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(name), 0)
+    let c = g.r.rnd() % 6
+    if c == 1 {
+        let _ = awl.os.L.symlinkat(awl.sys.zs("/etc/passwd"), awl.os.AT_FDCWD, awl.sys.zs(name))
+    } else if c >= 2 {
+        let f = awl.buf.Buf.init(1 << 24)
+        if c == 2 { for i in 0..6000u64 { f.print("line {d} of an output\n", [.U(i)]) } } else {
+            let times = 1 + g.r.rnd() % 4
+            for _ in 0..times { f.add(text(mut g, 30)) }
+        }
+        put(name, f.items())
+        age(mut g, name, 3600) // a job's silence shows its seconds under an hour
+    }
+    if runs { a.tools.jobs[slot] = j } else { a.tools.past[slot] = j }
+}
+priv const ROWS: [u16; 12] = [24, 8, 9, 12, 16, 24, 30, 40, 60, 7, 50, 20]
+priv const COLS: [u16; 20] = [80, 20, 24, 30, 37, 45, 50, 58, 64, 72, 80, 96, 109, 110, 111, 130, 160, 200, 19, 100]
+priv fn window(mut g: Gen) needs { awl.os.Os } {
+    let ws = awl.os.Winsize.zero()
+    ws.row = ROWS[g.r.rnd() % 12]
+    ws.col = COLS[g.r.rnd() % 20]
+    if awl.os.L.ioctl_winsize(1, awl.os.TIOCSWINSZ, mut ws) < 0 { awl.sys.panic("winsize") }
+}
+
+priv fn told(mut g: Gen) needs { awl.os.Os } {
+    out(g.info.items())
+    g.info.truncate(0)
+}
+priv fn mode_code(m: Mode) -> u64 {
+    match m { .list => 0, .search => 1, .new_agent => 2, .message => 3, .rename => 4, .confirm_delete => 5, .confirm_stop => 6 }
+}
+priv fn bit(x: bool) -> awl.buf.Arg { .U(if x { 1 } else { 0 }) }
+priv fn show(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+    a.dash.last_frame.reset()
+    draw(mut a)
+    if g.r.rnd() % 4 == 0 && awl.bytes.index_of(a.dash.last_frame.items(), b"\xe2\xa0") == .None { draw(mut a) } // nothing new, no spinner: nothing written
+    g.info.print("\n#{d} {d} {d} {d} {d}{d}{d} {d} {d} {d} [{s}] [{s}] {d} {d}", [.U(a.dash.sel), .U(a.dash.top), .U(a.dash.n_lines), .U(mode_code(a.dash.mode)), bit(a.dash.zoom), bit(a.dash.q_over), bit(a.dash.pasting), .U(a.dash.scroll), .U(a.dash.q_top), .U(a.dash.sel_job), .S(a.dash.sel_name), .S(a.dash.flash), .I(wait_ms(a).to_i64()), .U(a.dash.q_drawn)])
+    g.info.print(" [{s}] [{s}] {d} {d}\n", [.S(a.dash.pending), .S(a.dash.filter), .U(a.dash.pv.len()), .U(a.dash.tail.len())])
+    told(mut g)
+}
+priv fn fed(mut a: awl.app.App, mut g: Gen, k: Key) needs { awl.os.Os } {
+    let x = feed(mut a, k) ?? return
+    match x {
+        .close => g.info.add("\nCLOSE"),
+        .open(p) => {
+            let name = awl.bytes.basename(p)
+            if awl.bytes.starts_with(name, "20260101-") { g.info.print("\nOPEN {s}", [.S(name)]) } else {
+                let body = awl.testing.read_file(p)
+                let sb: [u8; 600] = [0; 600]
+                let sn = awl.agents.sidecar(p, ".title", mut sb)
+                let fb: [u8; 600] = [0; 600]
+                let fn_ = awl.sys.read_file(sb[0..sn], mut fb) ?? 0
+                g.info.print("\nFORK {d} {s}", [.U(body.len()), .S(fb[0..fn_])])
+                awl.agents.remove(p)
+            }
+        },
+    }
+}
+priv fn bytes(mut a: awl.app.App, mut g: Gen, s: [u8]) needs { awl.os.Os } {
+    for c in s {
+        let k: Key = if c == '\r' || c == '\n' { .enter } else if c == '\t' { .tab } else if c == 0x1b { .esc } else if c == 0x7f { .back } else if c <= 26 { .ctrl(c) } else { .char(c) }
+        fed(mut a, mut g, k)
+    }
+}
+priv fn made_keys() -> Vec<Key> {
+    [
+        .down, .down, .up, .down, .pgup, .pgdn, .home, .end, .left, .right, .enter, .esc, .back, .del, .tab, .none, .eof, .paste_end,
+        .char(' '), .char('k'), .char('j'), .char('/'), .char('n'), .char('m'), .char('r'), .char('f'),
+        .char('x'), .char('y'), .char('d'), .char('a'), .char('q'), .char('z'), .char(' '), .char('y'),
+        .ctrl(3), .ctrl(21), .ctrl(9), .char('Y'), .char(0xe6), .down, .down, .down,
+    ]
+}
+priv fn one_key(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+    let keys = made_keys()
+    let k = keys[g.r.rnd() % keys.len()]
+    a.dash.q_opened = if g.r.rnd() % 3 == 0 { awl.sys.now_ns() + 60 * awl.sys.ns_per_s } else { 0 } // just now, however slow this is
+    if a.dash.mode == .confirm_stop { a.dash.stop_id = 999 } // stopping one takes half a second
+    fed(mut a, mut g, k)
+}
+priv const WIDTHS: [u64; 9] = [23, 24, 30, 40, 55, 60, 80, 120, 160]
+priv fn some_kids(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+    a.tools.subs = Vec.new()
+    let subs = g.r.rnd() % 3
+    for i in 0..subs {
+        let s = awl.tools.Sub.init()
+        s.file = at_dir(g, nm(g.r.rnd() % (g.n_files + 1)))
+        s.pid = if g.r.rnd() % 3 == 0 { g.zombie } else { g.child }
+        s.t0 = 9 - i
+        a.tools.subs.push(move s)
+    }
+    a.agents.run_t0 = g.base - 4000 * (g.r.rnd() % 8).to_i64()
+    poll_kids(mut a, g.r.rnd() % 3 != 0)
+    a.dash.kids.sort_by { x, y => std.slice.cmp(x.path, y.path) } // the folder's order is the file system's
+    g.info.print("\nKIDS {d} {d} {d}\n", [.U(a.dash.kids.len()), .U(a.ui.subs), .U(a.ui.bgs)])
+    for _ in 0..3 {
+        let w = WIDTHS[g.r.rnd() % 9]
+        let max = g.r.rnd() % 7
+        let n = kid_rows(a, mut g.info, w, max, "\x1b[K\n")
+        g.info.print("{d}\n", [.U(n)])
+    }
+    told(mut g)
+    if g.r.rnd() % 2 == 0 { clear_kids(mut a) }
+    a.tools.subs = Vec.new()
+}
+/// Only what the folder says is read again, not what the clock says.
+priv fn on_time(mut a: awl.app.App) needs { awl.os.Os } {
+    a.dash.last_scan = awl.sys.now_ns()
+    a.dash.last_live = a.dash.last_scan
+}
+priv fn change(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+    if g.n_files > 0 {
+        let i = g.r.rnd() % g.n_files
+        let p = at_dir(g, nm(i))
+        let c = g.r.rnd() % 6
+        if c <= 2 {
+            live(mut g, i)
+        } else if c == 3 {
+            let t = text(mut g, 9)
+            put(side(g, i, ".title"), t)
+        } else if c == 4 {
+            let o = awl.buf.Buf.init(1 << 24)
+            line(mut g, mut o, true)
+            let f = awl.sys.open(p, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 384) ?? awl.sys.panic_as("change")
+            let _ = try awl.sys.write_all(f, o.items())
+            awl.sys.close(f)
+            age(mut g, p, 0)
+        } else {
+            let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0)
+        }
+    }
+    on_time(mut a)
+    refresh(mut a)
+}
+
+priv fn wipe(mut g: Gen) needs { awl.os.Os } {
+    for i in 0..64u64 { if g.fds[i] >= 0 { gone(mut g, i) } }
+    for i in 0..g.n_files + 1 {
+        for ext in [".answer", ".inbox", ".title", ".live", ".jsonl"] {
+            let p = side(g, i, ext)
+            let fb: [u8; 9000] = [0; 9000]
+            let r = try awl.sys.read_file(p, mut fb)
+            if r is .Ok(n) {
+                let own = awl.bytes.eql(ext, ".live") || awl.bytes.eql(ext, ".jsonl")
+                g.info.print("{d}{s} {d} {d}\n", [.U(i), .S(ext), .U(n), .U(if own { 0 } else { awl.bytes.wyhash(0, fb[0..n]) })])
+            }
+            let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0)
+        }
+    }
+}
+priv fn world(mut a: awl.app.App, mut g: Gen, k: u64) needs { awl.os.Os } {
+    let d = g.r.rnd() % 6
+    a.ui.color = d != 0
+    a.ui.no_color = d == 4
+    a.look.mono = d == 4
+    if d == 2 {
+        awl.look.pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
+    } else if d == 3 {
+        awl.look.pretend(mut a, .Some([250, 250, 245]), [40, 40, 50])
+    } else { awl.look.pretend(mut a, .None, [200, 200, 200]) }
+    window(mut g)
+    g.base = awl.sys.wall_sec()
+    let sizes: [u64; 8] = [0, 1, 2, 3, 5, 8, 12, 45]
+    g.n_files = sizes[g.r.rnd() % 8]
+    let c = g.r.rnd() % 5
+    g.c0 = folder(g, c)
+    a.session.start_cwd = g.c0.clone()
+    g.info.print("\nWORLD {d}: {d} files\n", [.U(k), .U(g.n_files)])
+    for i in 0..g.n_files { made_file(mut g, i, k) }
+    a.session.path = at_dir(g, nm(g.r.rnd() % (g.n_files + 1)))
+    a.tools.jobs = Vec.filled(32, awl.tools.Job {})
+    a.tools.past = Vec.filled(8, awl.tools.Job {})
+    let ended_n = g.r.rnd() % 3
+    for i in 0..ended_n { job(mut a, mut g, i, false) }
+    let run_n = g.r.rnd() % 3
+    for i in 0..run_n { job(mut a, mut g, 2 + i, true) }
+    a.agent.cfg.model = awl.golden.rep("m", if g.r.rnd() % 2 == 0 { 1 } else { 300 }) // too long: no agent starts
+    a.dash.busy = g.r.rnd() % 5 == 0
+    a.dash.pending = Vec.new()
+    a.dash.filter = Vec.new()
+    a.screen.on = g.r.rnd() % 4 == 0
+    a.redact.on = g.r.rnd() % 3 != 0
+    told(mut g)
+    open(mut a)
+    show(mut a, mut g)
+    for _ in 0..12 {
+        step(mut a, mut g)
+        show(mut a, mut g)
+    }
+    close(mut a)
+    g.info.byte('\n')
+    wipe(mut g)
+    told(mut g)
+}
+priv fn step(mut a: awl.app.App, mut g: Gen) needs { awl.os.Os } {
+    let c = g.r.rnd() % 20
+    if c == 0 {
+        let first = b"/nmr"
+        let k: Key = .char(first[g.r.rnd() % 4])
+        fed(mut a, mut g, k)
+        let t = text(mut g, 4)
+        bytes(mut a, mut g, t)
+        show(mut a, mut g)
+        let last: [Key; 4] = [.enter, .enter, .esc, .ctrl(3)]
+        let k: Key = last[g.r.rnd() % 4]
+        fed(mut a, mut g, k)
+    } else if c == 1 {
+        fed(mut a, mut g, .paste_start)
+        let t = text(mut g, 5)
+        bytes(mut a, mut g, t)
+        show(mut a, mut g)
+        fed(mut a, mut g, .paste_end)
+    } else if c <= 4 {
+        change(mut a, mut g)
+    } else if c == 5 {
+        window(mut g)
+    } else if c == 6 {
+        some_kids(mut a, mut g)
+    } else if c == 7 {
+        fed(mut a, mut g, .char('/'))
+        let t = pick(mut g, ["MAKE", "proj", "e", "zzz", "sched", "漢", ""])
+        bytes(mut a, mut g, t)
+        show(mut a, mut g)
+        let last: [Key; 3] = [.enter, .esc, .left]
+        let k: Key = last[g.r.rnd() % 3]
+        fed(mut a, mut g, k)
+    } else if c == 8 {
+        a.dash.last_frame.reset() // the spinner may have moved on or not
+        on_time(mut a)
+        tick(mut a)
+    } else if c <= 10 {
+        a.dash.filter = Vec.new()
+        let downs = g.r.rnd() % 6
+        for _ in 0..downs { fed(mut a, mut g, .down) }
+        show(mut a, mut g)
+        let what = g.r.rnd() % 5
+        if what == 0 {
+            fed(mut a, mut g, .del)
+            show(mut a, mut g)
+            let k: Key = .char(b"yYn"[g.r.rnd() % 3])
+            fed(mut a, mut g, k)
+        } else if what == 1 {
+            fed(mut a, mut g, .char('m'))
+            bytes(mut a, mut g, "go on")
+            fed(mut a, mut g, .enter)
+        } else if what == 2 {
+            fed(mut a, mut g, .enter)
+        } else if what == 3 {
+            fed(mut a, mut g, .char('f'))
+        } else {
+            a.dash.q_opened = 0
+            let k: Key = .char(b"yad"[g.r.rnd() % 3])
+            fed(mut a, mut g, k)
+        }
+    } else { one_key(mut a, mut g) }
+}
+
+priv const TIOCSPTLCK: u64 = 0x40045431
+priv const TIOCGPTN: u64 = 0x80045430
+priv const THE_END: str = "\nTHE END\n"
+/// The far end of the pty `m`, without output processing.
+priv fn far_end(m: i32) -> i32 needs { awl.os.Os } {
+    let n: i32 = 0
+    assert awl.os.L.ioctl_int(m, TIOCSPTLCK, mut n) == 0
+    assert awl.os.L.ioctl_int(m, TIOCGPTN, mut n) == 0
+    let s = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs(awl.buf.format("/dev/pts/{d}", [.I(n.to_i64())])), awl.os.O_RDWR | awl.os.O_NOCTTY, 0)
+    assert s >= 0
+    let t = awl.os.Termios.zero()
+    assert awl.os.L.ioctl_termios(s, awl.os.TCGETS, mut t) == 0
+    t.oflag = t.oflag & ~awl.os.OPOST
+    assert awl.os.L.ioctl_termios(s, awl.os.TCSETS, mut t) == 0
+    s
+}
+/// The worlds, on stdout: only in a forked child.
+priv fn steps(root: [u8], first: u64, n: u64) needs { awl.os.Os } {
+    let child = awl.os.L.fork()
+    if child == 0 {
+        let _ = awl.os.L.sigprocmask(awl.os.SIG_BLOCK, awl.os.SigSet.of([awl.os.SIGINT]), 0)
+        awl.sys.sleep_ns(600 * awl.sys.ns_per_s)
+        awl.os.L.exit_now(0)
+    }
+    let zombie = awl.os.L.fork()
+    if zombie == 0 { awl.os.L.exit_now(0) }
+    let _ = awl.os.L.chdir(awl.sys.zs(root))
+    let g = Gen { r: awl.golden.Lcg { x: 0 }, frags: made_frags(), root: root.to_vec(), dir: awl.bytes.concat([root, "/awl/sessions"]), child, zombie, info: awl.buf.Buf.init(1 << 20), c0: [] }
+    let a = awl.app.App.new()
+    // the last one: an environment that no program can be started with
+    a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", root]), awl.bytes.concat(["HOME=", root]), awl.bytes.concat(["x=", awl.golden.rep("x", 200018)])]
+    a.agent.cfg.url = awl.http.parse_url(mut a, "http://127.0.0.1:1/v1") ?? awl.sys.panic_as("url")
+    awl.ui.load_theme(mut a)
+    for k in first..first + n {
+        g.r.x = 1000 + k
+        world(mut a, mut g, k)
+    }
+    for i in 0..5u64 { let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(awl.buf.format("j{d}.log", [.U(i)])), 0) }
+    let _ = awl.os.L.kill(child, awl.os.SIGKILL)
+    let _ = awl.sys.wait_pid(child)
+    let _ = awl.sys.wait_pid(zombie)
+    out(THE_END)
+}
+/// Everything the child wrote, one spinner frame for all of them. None: no ptys here.
+priv fn diff_out(first: u64, n: u64) -> Option<Vec<u8>> needs { awl.os.Os } {
+    let pty = awl.os.L.openat(awl.os.AT_FDCWD, awl.sys.zs("/dev/ptmx"), awl.os.O_RDWR | awl.os.O_NOCTTY | awl.os.O_CLOEXEC, 0)
+    if pty < 0 { return .None }
+    let far = far_end(pty)
+    let top = awl.buf.format("/tmp/awl-test-dash-{d:0>7}", [.U(awl.os.L.getpid().to_u64())])
+    for i in 19..26u64 { top[i] = b"+,!%@^~{}?"[(top[i] - '0').to_u64()] } // nothing that a filter looks for
+    let root = awl.bytes.concat([top, "/home"])
+    awl.session.mkdirs(awl.bytes.concat([root, "/awl/sessions"]))
+    let pid = awl.os.L.fork()
+    assert pid >= 0
+    if pid == 0 {
+        let _ = awl.os.L.dup2(far, 1)
+        steps(root, first, n)
+        awl.os.L.exit_now(0)
+    }
+    awl.sys.close(far)
+    let got = awl.buf.Buf.init(1 << 30)
+    while !awl.bytes.ends_with(got.items(), THE_END) {
+        let k = awl.sys.read_into(mut got, pty, 4096) ?? 0 // fails once the child is gone
+        if k == 0 { break }
+    }
+    awl.sys.close(pty)
+    let st = awl.sys.wait_pid(pid)
+    awl.testing.remove_tree(top)
+    let all = got.items().to_vec()
+    for i in 0..all.len() { // the ten frames differ in their last byte
+        if all[i] == 0xe2 && i + 2 < all.len() && all[i + 1] == 0xa0 && awl.bytes.contains_byte(b"\x8b\x99\xb9\xb8\xbc\xb4\xa6\xa7\x87\x8f", all[i + 2]) { all[i + 2] = 0x8b }
+    }
+    assert st == 0
+    .Some(all)
+}
+
+test "golden: 40 folders of sessions, agents and jobs, watched, keyed through and resized on a pty" {
+    provide { awl.os.Os } {
+        let got = diff_out(0, 40) ?? return
+        assert got.len() == 1236948
+        assert awl.golden.fnv1a(got) == 2626688559591896435
+    }
+}

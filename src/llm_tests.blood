@@ -1,6 +1,6 @@
-/// Tests of awl.llm's first unit (src/llm.blood): the Zig tests of llm.zig:187-206, 540-549 and
-/// 1157-1571, a differential against the Zig code (scripts/zigref-llm.zig), and `stream` against
-/// small servers on 127.0.0.1 that the tests fork.
+/// Tests of awl.llm (src/llm.blood) and of `stream` against
+/// small servers on 127.0.0.1 that the tests fork. Pinned values are "golden" outputs: a change
+/// to one must be explained by an intended change of behaviour.
 namespace awl.llm
 
 /// The error an event ends in (.Sys: none).
@@ -9,29 +9,24 @@ priv fn event_error(mut a: awl.app.App, data: [u8], mut t: Turn) -> awl.err.E ne
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
 
-// zig: llm.zig:187-206
 test "said: the message out of the server's JSON; other text as it is; a key an escape split stays masked" {
     let a = awl.app.App.new()
     a.redact.on = true
-    let cases: Vec<Vec<u8>> = []
-    for x in [
-        "HTTP 401: {\"error\": {\"message\": \"Invalid \\\"API\\\" key\", \"code\": 1}}", "HTTP 401: Invalid \"API\" key",
-        "HTTP 500: {\"message\":\"cut off he", "HTTP 500: cut off he",
-        "HTTP 500: {\"message\":\"at line 9\\nbad role\"}", "HTTP 500: at line 9 bad role",
-        "HTTP 500: {\"message\":\"a\\u009b31m \\u001b]0;T\\u0007b\\u007f\"}", "HTTP 500: a 31m  ]0;T b ",
-        "HTTP 502: <html>Bad gateway", "HTTP 502: <html>Bad gateway",
-        "HTTP 400: {\"message\": {\"a\": 1}}", "HTTP 400: {\"message\": {\"a\": 1}}",
-        "HTTP 401: {\"message\": \"bad key ghp\\u005fabcdefghijklmnopqrstuvwxyz0123456789\"}", "HTTP 401: bad key [REDACTED]",
-    ] { cases.push(std.bytes.of_str(x)) }
-    let i: u64 = 0
-    while i < cases.len() {
-        set_detail(mut a, cases[i])
-        assert awl.zig.eql(said(a), cases[i + 1])
-        i += 2
+    let cases: [[str; 2]; 7] = [
+        ["HTTP 401: {\"error\": {\"message\": \"Invalid \\\"API\\\" key\", \"code\": 1}}", "HTTP 401: Invalid \"API\" key"],
+        ["HTTP 500: {\"message\":\"cut off he", "HTTP 500: cut off he"],
+        ["HTTP 500: {\"message\":\"at line 9\\nbad role\"}", "HTTP 500: at line 9 bad role"],
+        ["HTTP 500: {\"message\":\"a\\u009b31m \\u001b]0;T\\u0007b\\u007f\"}", "HTTP 500: a 31m  ]0;T b "],
+        ["HTTP 502: <html>Bad gateway", "HTTP 502: <html>Bad gateway"],
+        ["HTTP 400: {\"message\": {\"a\": 1}}", "HTTP 400: {\"message\": {\"a\": 1}}"],
+        ["HTTP 401: {\"message\": \"bad key ghp\\u005fabcdefghijklmnopqrstuvwxyz0123456789\"}", "HTTP 401: bad key [REDACTED]"],
+    ]
+    for c in cases {
+        set_detail(mut a, c[0])
+        assert awl.bytes.eql(said(a), c[1])
     }
 }
 
-// zig: llm.zig:540-549
 test "bash guard counts command bytes, not JSON length or other fields" {
     assert too_large("{\"timeout\":1,\"background\":false,\"command\":\"abcd", 4)
     assert !too_large("{\"other\":{\"command\":\"abcdef\"},\"command\":\"a\"", 4)
@@ -43,7 +38,6 @@ test "bash guard counts command bytes, not JSON length or other fields" {
     assert !too_large("{\"content\":\"abcd", 4)
 }
 
-// zig: llm.zig:1157-1197
 test "event accumulates content and split tool calls" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -54,18 +48,18 @@ test "event accumulates content and split tool calls" {
         event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"pa\"}}]}}]}", mut t)?
         event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"th\\\":\\\"a\\\"}\"}}]}}]}", mut t)?
         event(mut a, "{\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}", mut t)?
-        assert awl.zig.eql(t.content.items(), "hello é")
+        assert awl.bytes.eql(t.content.items(), "hello é")
         assert t.n == 1
         // no index: a new id opens the next call, deltas without one continue the last
         event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"c2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"co\"}}]}}]}", mut t)?
         event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"mmand\\\":\\\"ls\\\"}\"}}]}}]}", mut t)?
         assert t.n == 2
-        assert awl.zig.eql(t.calls[1].name.get(), "bash")
-        assert awl.zig.eql(t.calls[1].args.items(), "{\"command\":\"ls\"}")
-        assert awl.zig.eql(t.calls[0].args.items(), "{\"path\":\"a\"}")
-        assert awl.zig.eql(t.calls[0].id.get(), "c1")
-        assert awl.zig.eql(t.calls[0].name.get(), "read")
-        assert awl.zig.eql(t.calls[0].args.items(), "{\"path\":\"a\"}")
+        assert awl.bytes.eql(t.calls[1].name.get(), "bash")
+        assert awl.bytes.eql(t.calls[1].args.items(), "{\"command\":\"ls\"}")
+        assert awl.bytes.eql(t.calls[0].args.items(), "{\"path\":\"a\"}")
+        assert awl.bytes.eql(t.calls[0].id.get(), "c1")
+        assert awl.bytes.eql(t.calls[0].name.get(), "read")
+        assert awl.bytes.eql(t.calls[0].args.items(), "{\"path\":\"a\"}")
         assert t.prompt_tokens == 7
         assert t.cached_tokens == 0
         event(mut a, "{\"choices\":[],\"usage\":{\"prompt_tokens\":90,\"completion_tokens\":4,\"prompt_tokens_details\":{\"cached_tokens\":64}}}", mut t)?
@@ -79,9 +73,9 @@ test "event accumulates content and split tool calls" {
         // Gemini: whole calls without an index, ids empty, the signature on the first one
         event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"},\"extra_content\":{\"google\":{\"thought_signature\":\"c2ln\"}}},{\"id\":\"\",\"function\":{\"name\":\"grep\",\"arguments\":\"{}\"}}]}}]}", mut t)?
         assert t.n == 4
-        assert awl.zig.eql(t.calls[2].name.get(), "read")
-        assert awl.zig.eql(t.calls[2].sig.items(), "c2ln")
-        assert awl.zig.eql(t.calls[3].name.get(), "grep")
+        assert awl.bytes.eql(t.calls[2].name.get(), "read")
+        assert awl.bytes.eql(t.calls[2].sig.items(), "c2ln")
+        assert awl.bytes.eql(t.calls[3].name.get(), "grep")
         assert t.calls[3].sig.len() == 0
         t.reset()
         assert t.calls[2].sig.len() == 0
@@ -89,7 +83,6 @@ test "event accumulates content and split tool calls" {
     }
 }
 
-// zig: llm.zig:1199-1277
 test "looping: a reply stuck repeating one block is told from repetitive prose, tables, code and logs" {
     let b = awl.buf.Buf.init(1 << 20)
     let para: [u8] = "Wait, the test expects the parser to return null on an empty line. Let me check parse() again: it trims the line, then returns null when nothing is left. So the empty line case is fine. But what about a line of spaces? Same thing. "
@@ -120,7 +113,7 @@ test "looping: a reply stuck repeating one block is told from repetitive prose, 
     while b.len() < 5000 { b.add("-") }
     assert looping(b.items()).is_none()
     b.reset()
-    let blank = awl.zig.concat(["|", awl.zigref.rep(" ", 70), "|\n"])
+    let blank = awl.bytes.concat(["|", awl.golden.rep(" ", 70), "|\n"])
     while b.len() < 4400 { b.add(blank) }
     assert looping(b.items()).is_none()
     // a 2 KB passage four times
@@ -168,7 +161,6 @@ test "looping: a reply stuck repeating one block is told from repetitive prose, 
     assert looping(b.items()).is_none()
 }
 
-// zig: llm.zig:1279-1321
 test "a looping stream stops: reasoning or text cut after the first copy; not with a call started, nor with AWL_REPEAT=off" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -177,9 +169,9 @@ test "a looping stream stops: reasoning or text cut after the first copy; not wi
         for content_ in [false, true] {
             let key_: [u8] = if content_ { "content" } else { "reasoning_content" }
             let t = Turn.init()
-            event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"", key_, "\":\"First, the plan. \"}}]}"]), mut t)?
+            event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"", key_, "\":\"First, the plan. \"}}]}"]), mut t)?
             let copies: u64 = 0
-            let ev = awl.zig.concat(["{\"choices\":[{\"delta\":{\"", key_, "\":\"", para, "\"}}]}"])
+            let ev = awl.bytes.concat(["{\"choices\":[{\"delta\":{\"", key_, "\":\"", para, "\"}}]}"])
             while t.repeat == .none && copies < 100 {
                 event(mut a, ev, mut t)?
                 copies += 1
@@ -187,16 +179,16 @@ test "a looping stream stops: reasoning or text cut after the first copy; not wi
             assert t.repeat == (if content_ { Where.content } else { Where.reasoning })
             assert t.repeat_block == para.len()
             assert copies * para.len() < rep_span + rep_every + 2 * para.len() // seen within a look or so of the floor
-            let want = awl.zig.concat(["First, the plan. ", para])
-            assert awl.zig.eql(if content_ { t.content.items() } else { t.reasoning.items() }, want)
-            assert t.repeat_cut == 17 + copies * para.len() - want.len() // (not in the Zig test)
+            let want = awl.bytes.concat(["First, the plan. ", para])
+            assert awl.bytes.eql(if content_ { t.content.items() } else { t.reasoning.items() }, want)
+            assert t.repeat_cut == 17 + copies * para.len() - want.len() 
             t.reset()
             assert t.repeat == .none
         }
         // a block cut mid-character keeps the whole character
         {
             let t = Turn.init()
-            let ev = awl.zig.concat(["{\"choices\":[{\"delta\":{\"content\":\"", awl.zigref.rep("é", 150), "\"}}]}"]) // 300 bytes
+            let ev = awl.bytes.concat(["{\"choices\":[{\"delta\":{\"content\":\"", awl.golden.rep("é", 150), "\"}}]}"]) // 300 bytes
             event(mut a, "{\"choices\":[{\"delta\":{\"content\":\"x\"}}]}", mut t)?
             while t.repeat == .none && t.content.len() < 64 * 1024 { event(mut a, ev, mut t)? }
             assert t.repeat == .content
@@ -207,7 +199,7 @@ test "a looping stream stops: reasoning or text cut after the first copy; not wi
             let t = Turn.init()
             if call { event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}}]}", mut t)? }
             a.llm.repeat_on = call
-            let ev = awl.zig.concat(["{\"choices\":[{\"delta\":{\"content\":\"", para, "\",\"reasoning_content\":\"", para, "\"}}]}"])
+            let ev = awl.bytes.concat(["{\"choices\":[{\"delta\":{\"content\":\"", para, "\",\"reasoning_content\":\"", para, "\"}}]}"])
             for _ in 0..100 { event(mut a, ev, mut t)? }
             assert t.repeat == .none
             assert t.content.len() == 100 * para.len()
@@ -216,7 +208,6 @@ test "a looping stream stops: reasoning or text cut after the first copy; not wi
     }
 }
 
-// zig: llm.zig:1323-1347
 test "the first token: a role-only or empty delta is not one; the last token ends before the usage event" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -246,7 +237,6 @@ test "the first token: a role-only or empty delta is not one; the last token end
     }
 }
 
-// zig: llm.zig:1349-1362
 test "a tool call id of any length comes back whole and still names one call" {
     provide { awl.os.Os } {
         // Kept to 128 bytes, a longer id was not the one received, and each delta that repeated the
@@ -254,28 +244,26 @@ test "a tool call id of any length comes back whole and still names one call" {
         let a = awl.app.App.new()
         let t = Turn.init()
         a.ui.quiet = true
-        let id = awl.zig.concat(["call_", awl.zigref.rep("x", 300)])
-        event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"", id, "\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"co\"}}]}}]}"]), mut t)?
-        event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"", id, "\",\"function\":{\"arguments\":\"mmand\\\":\\\"ls\\\"}\"}}]}}]}"]), mut t)?
+        let id = awl.bytes.concat(["call_", awl.golden.rep("x", 300)])
+        event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"", id, "\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"co\"}}]}}]}"]), mut t)?
+        event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"", id, "\",\"function\":{\"arguments\":\"mmand\\\":\\\"ls\\\"}\"}}]}}]}"]), mut t)?
         assert t.n == 1
-        assert awl.zig.eql(t.calls[0].id.get(), id)
-        assert awl.zig.eql(t.calls[0].args.items(), "{\"command\":\"ls\"}")
+        assert awl.bytes.eql(t.calls[0].id.get(), id)
+        assert awl.bytes.eql(t.calls[0].args.items(), "{\"command\":\"ls\"}")
         t.reset()
         assert t.calls[0].id.n == 0
     }
 }
 
 /// One streamed tool-call delta, as a server writes it. `fields` is the inside of the call object.
-// zig: llm.zig:1364-1367
 priv fn delta(mut a: awl.app.App, mut t: Turn, fields: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
-    event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{", fields, "}]}}]}"]), mut t)?
+    event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{", fields, "}]}}]}"]), mut t)?
 }
 priv fn delta_error(mut a: awl.app.App, mut t: Turn, fields: [u8]) -> awl.err.E needs { awl.os.Os } {
     let r = try delta(mut a, mut t, fields)
     match r { .Ok(_) => .Sys, .Err(x) => x.e }
 }
 
-// zig: llm.zig:1369-1402
 test "an id or name too long to keep fails the reply; it is not cut" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -287,24 +275,23 @@ test "an id or name too long to keep fails the reply; it is not cut" {
                 let tail: [u8] = if in_name { "\"}}]}}]}" } else { "\"}]}}]}" }
                 t.reset()
                 a.llm.lasting = false
-                assert event_error(mut a, awl.zig.concat([head, awl.zigref.rep("x", len), tail]), mut t) == .Server
-                assert awl.zig.index_of(a.llm.detail, "longer than").is_some()
-                assert a.llm.lasting // (not in the Zig test)
+                assert event_error(mut a, awl.bytes.concat([head, awl.golden.rep("x", len), tail]), mut t) == .Server
+                assert awl.bytes.index_of(a.llm.detail, "longer than").is_some()
+                assert a.llm.lasting 
             }
         }
         // the longest that is kept comes back whole
         t.reset()
-        event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"", awl.zigref.rep("y", max_id), "\",\"function\":{\"name\":\"bash\"}}]}}]}"]), mut t)?
+        event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"", awl.golden.rep("y", max_id), "\",\"function\":{\"name\":\"bash\"}}]}}]}"]), mut t)?
         assert t.calls[0].id.get().len() == max_id
         // a name sent in pieces is held to the same length
         t.reset()
-        event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"", awl.zigref.rep("n", max_id), "\"}}]}}]}"]), mut t)?
+        event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"", awl.golden.rep("n", max_id), "\"}}]}}]}"]), mut t)?
         assert delta_error(mut a, mut t, "\"index\":0,\"function\":{\"name\":\"n\"}") == .Server
         t.reset()
     }
 }
 
-// zig: llm.zig:1404-1460
 test "tool calls: sixteen, a seventeenth, interleaved and sparse indexes, a late or empty id" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -314,7 +301,7 @@ test "tool calls: sixteen, a seventeenth, interleaved and sparse indexes, a late
         for i in 0..max_calls { delta(mut a, mut t, awl.buf.format("\"index\":{d},\"id\":\"c{d}\",\"function\":{{\"name\":\"read\",\"arguments\":\"{{}}\"}}", [.U(i), .U(i)]))? }
         assert t.n == max_calls
         assert !t.overflow
-        assert awl.zig.eql(t.calls[15].id.get(), "c15")
+        assert awl.bytes.eql(t.calls[15].id.get(), "c15")
         delta(mut a, mut t, "\"index\":16,\"id\":\"c16\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}")?
         assert t.overflow
         assert t.n == max_calls
@@ -326,23 +313,23 @@ test "tool calls: sixteen, a seventeenth, interleaved and sparse indexes, a late
         delta(mut a, mut t, "\"index\":0,\"function\":{\"arguments\":\"th\\\":1}\"}")?
         delta(mut a, mut t, "\"index\":1,\"function\":{\"arguments\":\"mmand\\\":2}\"}")?
         assert t.n == 2
-        assert awl.zig.eql(t.calls[0].args.items(), "{\"path\":1}")
-        assert awl.zig.eql(t.calls[1].args.items(), "{\"command\":2}")
-        assert awl.zig.eql(t.calls[0].id.get(), "a")
-        assert awl.zig.eql(t.calls[1].id.get(), "b")
+        assert awl.bytes.eql(t.calls[0].args.items(), "{\"path\":1}")
+        assert awl.bytes.eql(t.calls[1].args.items(), "{\"command\":2}")
+        assert awl.bytes.eql(t.calls[0].id.get(), "a")
+        assert awl.bytes.eql(t.calls[1].id.get(), "b")
         t.reset()
         // with an index, the id may come after the arguments
         delta(mut a, mut t, "\"index\":0,\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}")?
         delta(mut a, mut t, "\"index\":0,\"id\":\"late\"")?
         assert t.n == 1
-        assert awl.zig.eql(t.calls[0].id.get(), "late")
+        assert awl.bytes.eql(t.calls[0].id.get(), "late")
         t.reset()
         // and without an index: an id for a call that has a name and no id yet is that call's id
         delta(mut a, mut t, "\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}")?
         delta(mut a, mut t, "\"id\":\"late\"")?
         assert t.n == 1
-        assert awl.zig.eql(t.calls[0].id.get(), "late")
-        assert awl.zig.eql(t.calls[0].name.get(), "read")
+        assert awl.bytes.eql(t.calls[0].id.get(), "late")
+        assert awl.bytes.eql(t.calls[0].name.get(), "read")
         delta(mut a, mut t, "\"id\":\"next\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}")?
         assert t.n == 2
         t.reset()
@@ -354,7 +341,7 @@ test "tool calls: sixteen, a seventeenth, interleaved and sparse indexes, a late
         delta(mut a, mut t, "\"index\":5,\"id\":\"f\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}")?
         assert t.n == 6
         assert t.calls[0].name.get().len() == 0
-        assert awl.zig.eql(t.calls[5].id.get(), "f")
+        assert awl.bytes.eql(t.calls[5].id.get(), "f")
         t.reset()
         // an index that is not a count fails the reply
         assert delta_error(mut a, mut t, "\"index\":-1,\"id\":\"f\"") == .Server
@@ -366,7 +353,6 @@ test "tool calls: sixteen, a seventeenth, interleaved and sparse indexes, a late
     }
 }
 
-// zig: llm.zig:1462-1479
 test "an id with quotes, a backslash, a newline, a NUL or a non-ASCII letter goes back as the same JSON string" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -374,13 +360,13 @@ test "an id with quotes, a backslash, a newline, a NUL or a non-ASCII letter goe
         a.ui.quiet = true
         delta(mut a, mut t, "\"index\":0,\"id\":\"a\\\"b\\\\c\\nd\\u0000e\\u00e9\\ud83d\\ude00\",\"function\":{\"name\":\"read\"}")?
         let id: [u8] = b"a\"b\\c\nd\x00e\xc3\xa9\xf0\x9f\x98\x80"
-        assert awl.zig.eql(t.calls[0].id.get(), id)
+        assert awl.bytes.eql(t.calls[0].id.get(), id)
         let out = awl.buf.Buf.init(4096)
         awl.buf.str_(mut out, t.calls[0].id.get())
         let sc = awl.js.Scanner.init_complete_input()
         let back = awl.js.parse_string(mut sc, out.items())?
         awl.js.end_of_document(mut sc, out.items())?
-        assert awl.zig.eql(back, id)
+        assert awl.bytes.eql(back, id)
         t.reset()
         // bytes that are not UTF-8 never become an id: the event is refused
         assert event_error(mut a, b"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\xffb\"}]}}]}", mut t) == .Server
@@ -389,7 +375,6 @@ test "an id with quotes, a backslash, a newline, a NUL or a non-ASCII letter goe
     }
 }
 
-// zig: llm.zig:1481-1504
 test "streamed bash loop requires an oversized argument, respects off and resets for reuse" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -397,8 +382,8 @@ test "streamed bash loop requires an oversized argument, respects off and resets
         let t = Turn.init()
         let prefix: [u8] = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{"
         let suffix: [u8] = "}}]}}]}"
-        let first = awl.zig.concat([prefix, "\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"\"", suffix])
-        let more = awl.zig.concat([prefix, "\"arguments\":\"", awl.zigref.rep("abcXYZ_1234|", 512), "\"", suffix])
+        let first = awl.bytes.concat([prefix, "\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"\"", suffix])
+        let more = awl.bytes.concat([prefix, "\"arguments\":\"", awl.golden.rep("abcXYZ_1234|", 512), "\"", suffix])
         let limit = 32 * awl.os.L.page_size().to_u64()
         for enabled in [false, true, true] {
             a.llm.repeat_on = enabled
@@ -414,7 +399,6 @@ test "streamed bash loop requires an oversized argument, respects off and resets
     }
 }
 
-// Zig: the test's `H.args`.
 priv fn h_args(mut a: awl.app.App, mut t: Turn, i: u64, s: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
     let ev = awl.buf.Buf.init(1 << 20)
     ev.print("{{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":{d},\"function\":{{\"arguments\":", [.U(i)])
@@ -422,21 +406,20 @@ priv fn h_args(mut a: awl.app.App, mut t: Turn, i: u64, s: [u8]) needs { awl.os.
     ev.add("}}]}}]}")
     event(mut a, ev.items(), mut t)?
 }
-/// Zig: the test's `H.open`. Two calls: a small one, then `name` with its content still open.
+/// Two calls: a small one, then `name` with its content still open.
 priv fn h_open(mut a: awl.app.App, mut t: Turn, name: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
     t.reset()
     event(mut a, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"date\\\"}\"}}]}}]}", mut t)?
-    event(mut a, awl.zig.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"b\",\"function\":{\"name\":\"", name, "\",\"arguments\":\"{\\\"path\\\":\\\"x\\\",\\\"content\\\":\\\"\"}}]}}]}"]), mut t)?
+    event(mut a, awl.bytes.concat(["{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"b\",\"function\":{\"name\":\"", name, "\",\"arguments\":\"{\\\"path\\\":\\\"x\\\",\\\"content\\\":\\\"\"}}]}}]}"]), mut t)?
 }
 
-// zig: llm.zig:1506-1571
 test "a streamed call whose arguments repeat for rep_args bytes stops the reply, whatever the tool; less, or a run that ended, does not" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         a.ui.quiet = true
         let t = Turn.init()
         let unit: [u8] = "|foo[0-9]+bar"
-        let units = awl.zigref.rep(unit, 64)
+        let units = awl.golden.rep(unit, 64)
         for name in ["write", "edit", "mcp__x__y", "bash"] { // bash: a loop outside its command
             h_open(mut a, mut t, name)?
             let from = t.calls[1].args.len()
@@ -455,7 +438,7 @@ test "a streamed call whose arguments repeat for rep_args bytes stops the reply,
         // just under the floor, ending in one-byte deltas: zeros, spaces, an escaped newline, one line of a table
         for u in ["0", " ", "\\n", "AAAA", "0.0,0.0,0.0\\n"] {
             h_open(mut a, mut t, "write")?
-            let many = awl.zigref.rep(u, 512)
+            let many = awl.golden.rep(u, 512)
             while t.calls[1].args.len() + 4096 + u.len() * 512 < rep_args { h_args(mut a, mut t, 1, many)? }
             while t.calls[1].args.len() + u.len() < rep_args { h_args(mut a, mut t, 1, u)? }
             assert t.repeat == .none
@@ -464,7 +447,7 @@ test "a streamed call whose arguments repeat for rep_args bytes stops the reply,
         }
         // well past the floor: long runs with something else between them, and lines that differ in a number
         h_open(mut a, mut t, "write")?
-        let zeros = awl.zigref.rep("0", 1024)
+        let zeros = awl.golden.rep("0", 1024)
         for i in 0..6 {
             for _ in 0..100 { h_args(mut a, mut t, 1, zeros)? }
             h_args(mut a, mut t, 1, awl.buf.format("block {d}\\n", [.U(i)]))?
@@ -482,22 +465,22 @@ test "a streamed call whose arguments repeat for rep_args bytes stops the reply,
     }
 }
 
-// ---- whole replies, broken ones too, through `stream` and through the Zig code: scripts/zigref-llm.zig ------
+// ---- whole replies, broken ones too, through `stream` ------
 
 /// The text that repeats, as it stands in JSON.
 priv const PARA: str = "Hmm, the caller passes bytes, not characters. So the cut lands mid-character when there is an \\u00e9 or \\u2713 in it. Let me read the function again, line by line: first it trims, then it looks for the colon, and only then does it copy. No, wait: the copy comes first, which explains the empty name in the third case. What would a test for that look like? "
 /// The request's key, and one of a shape awl.redact knows (in pieces: tests/lint.sh).
 priv fn the_key() -> Vec<u8> { b"local+key/42".to_vec() }
-priv fn shaped() -> Vec<u8> { awl.zig.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"]) }
+priv fn shaped() -> Vec<u8> { awl.bytes.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"]) }
 
 priv fn field_frags() -> Vec<Vec<u8>> {
     let v: Vec<Vec<u8>> = []
     for x in ["\"role\":\"assistant\"", "\"content\":\"hi \"", "\"content\":\"h\\u00e9 \\\"q\\\"\\n\"", "\"content\":\"\"", "\"content\":null"] { v.push(std.bytes.of_str(x)) }
-    v.push(awl.zig.concat(["\"content\":\"", awl.zigref.rep(PARA, 2), "\""]))
-    v.push(awl.zig.concat(["\"content\":\"", awl.zigref.rep(PARA, 2), "\""]))
+    v.push(awl.bytes.concat(["\"content\":\"", awl.golden.rep(PARA, 2), "\""]))
+    v.push(awl.bytes.concat(["\"content\":\"", awl.golden.rep(PARA, 2), "\""]))
     for x in ["\"reasoning_content\":\"hm \"", "\"reasoning_content\":\"\"", "\"reasoning_content\":null", "\"reasoning\":\"why \""] { v.push(std.bytes.of_str(x)) }
-    v.push(awl.zig.concat(["\"reasoning\":\"", awl.zigref.rep(PARA, 2), "\""]))
-    v.push(awl.zig.concat(["\"reasoning_content\":\"", awl.zigref.rep(PARA, 2), "\""]))
+    v.push(awl.bytes.concat(["\"reasoning\":\"", awl.golden.rep(PARA, 2), "\""]))
+    v.push(awl.bytes.concat(["\"reasoning_content\":\"", awl.golden.rep(PARA, 2), "\""]))
     for x in ["\"tool_calls\":[]", "\"tool_calls\":null", "\"content\":5", "\"x\":{\"content\":[1,{}]}"] { v.push(std.bytes.of_str(x)) }
     v
 }
@@ -534,25 +517,25 @@ priv fn usage_frags() -> Vec<Vec<u8>> {
 priv fn err_frags() -> Vec<Vec<u8>> {
     let v: Vec<Vec<u8>> = []
     for x in ["null", "{}", "\"text\"", "{\"message\":null}", "{\"message\":\"Rate limit. Please try again in 1.5s.\",\"code\":\"rate\"}", "{\"message\":\"no credit\",\"type\":\"insufficient_quota\"}"] { v.push(std.bytes.of_str(x)) }
-    v.push(awl.zig.concat(["{\"message\":\"bad key ", the_key(), "\"}"]))
-    v.push(awl.zig.concat(["{\"message\":\"key ", shaped(), " refused\"}"]))
-    v.push(awl.zig.concat(["{\"code\":\"", the_key(), "\"}"]))
-    v.push(awl.zig.concat(["{\"message\":\"", awl.zigref.rep("long ", 120), "\"}"]))
+    v.push(awl.bytes.concat(["{\"message\":\"bad key ", the_key(), "\"}"]))
+    v.push(awl.bytes.concat(["{\"message\":\"key ", shaped(), " refused\"}"]))
+    v.push(awl.bytes.concat(["{\"code\":\"", the_key(), "\"}"]))
+    v.push(awl.bytes.concat(["{\"message\":\"", awl.golden.rep("long ", 120), "\"}"]))
     v
 }
 priv fn odd_frags() -> Vec<Vec<u8>> {
     let v: Vec<Vec<u8>> = []
     for x in ["{}", "[]", "null", "", "{\"choices\":null}", "{\"choices\":[{}]}", "{\"choices\":[{\"delta\":null}]}", " {} ", "{\"choices\":[]} x", "{\"choices\":[}"] { v.push(std.bytes.of_str(x)) }
-    v.push(awl.zig.concat(["{\"id\":\"", the_key(), "\","]))
+    v.push(awl.bytes.concat(["{\"id\":\"", the_key(), "\","]))
     for x in ["not json", "{\"choices\":[],\"choices\":[]}", "[DONE] ", "[DONE"] { v.push(std.bytes.of_str(x)) }
     v
 }
 priv fn loop_events() -> Vec<Vec<u8>> {
     let v: Vec<Vec<u8>> = []
-    v.push(awl.zig.concat(["data: {\"choices\":[{\"delta\":{\"content\":\"", awl.zigref.rep(PARA, 2), "\"}}]}\n\n"]))
-    v.push(awl.zig.concat(["data: {\"choices\":[{\"delta\":{\"reasoning\":\"", awl.zigref.rep(PARA, 2), "\"}}]}\n\n"]))
-    v.push(awl.zig.concat(["data: {\"choices\":[{\"delta\":{\"content\":\"", awl.zigref.rep("\\u00e9", 900), "\"}}]}\r\n"]))
-    v.push(awl.zig.concat(["data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"", awl.zigref.rep("ab. ", 300), "\"}},{\"delta\":{\"content\":\"", awl.zigref.rep("0123456789", 100), "\"}}]}\n\n"]))
+    v.push(awl.bytes.concat(["data: {\"choices\":[{\"delta\":{\"content\":\"", awl.golden.rep(PARA, 2), "\"}}]}\n\n"]))
+    v.push(awl.bytes.concat(["data: {\"choices\":[{\"delta\":{\"reasoning\":\"", awl.golden.rep(PARA, 2), "\"}}]}\n\n"]))
+    v.push(awl.bytes.concat(["data: {\"choices\":[{\"delta\":{\"content\":\"", awl.golden.rep("\\u00e9", 900), "\"}}]}\r\n"]))
+    v.push(awl.bytes.concat(["data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"", awl.golden.rep("ab. ", 300), "\"}},{\"delta\":{\"content\":\"", awl.golden.rep("0123456789", 100), "\"}}]}\n\n"]))
     v
 }
 
@@ -572,7 +555,7 @@ priv struct Frags {
 priv fn frags_new() -> Frags {
     Frags { field: field_frags(), index: index_frags(), callid: callid_frags(), extra: extra_frags(), func: fn_frags(), fin: fin_frags(), usage: usage_frags(), err: err_frags(), odd: odd_frags(), loops: loop_events() }
 }
-priv fn payload(mut g: awl.zigref.Lcg, mut b: awl.buf.Buf, f: Frags) {
+priv fn payload(mut g: awl.golden.Lcg, mut b: awl.buf.Buf, f: Frags) {
     let k = g.rnd() % 40
     if k <= 17 {
         b.add("{\"choices\":[{\"delta\":{")
@@ -610,7 +593,7 @@ priv fn payload(mut g: awl.zigref.Lcg, mut b: awl.buf.Buf, f: Frags) {
     } else { b.add(one(mut g, f.odd)) }
 }
 /// `s` in chunks of random sizes, without the last chunk.
-priv fn chunks(mut g: awl.zigref.Lcg, mut b: awl.buf.Buf, s: [u8]) {
+priv fn chunks(mut g: awl.golden.Lcg, mut b: awl.buf.Buf, s: [u8]) {
     let at: u64 = 0
     while at < s.len() {
         let k = std.num.min(1 + g.rnd() % 3000, s.len() - at)
@@ -625,7 +608,7 @@ priv struct Wire {
     pub b: Vec<u8>
     pub keep: bool
 }
-priv fn wire(mut g: awl.zigref.Lcg, f: Frags) -> Wire {
+priv fn wire(mut g: awl.golden.Lcg, f: Frags) -> Wire {
     let b = awl.buf.Buf.init(16 << 20)
     let body = awl.buf.Buf.init(16 << 20)
     let whole = true
@@ -648,7 +631,7 @@ priv fn wire(mut g: awl.zigref.Lcg, f: Frags) -> Wire {
             if loop_n <= 8 {
                 if loop_n < 8 { body.add(same) } else {
                     body.print("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"function\":{{\"name\":\"{s}\",\"arguments\":\"", [.S(if i == 0 { tool } else { "" })])
-                    if i == 0 { body.add("{\\\"command\\\":\\\"") } else { body.add(awl.zigref.rep(PARA, 18)) }
+                    if i == 0 { body.add("{\\\"command\\\":\\\"") } else { body.add(awl.golden.rep(PARA, 18)) }
                     body.add("\"}}]}}]}\n\n")
                 }
                 continue
@@ -702,7 +685,7 @@ priv fn take_request(fd: i32, mut rq: Vec<u8>) -> bool needs { awl.os.Os } {
     while rq.len() == 0 || rq[rq.len() - 1] != ';' {
         let k = awl.sys.read(fd, mut buf) ?? 0
         if k == 0 { return false }
-        awl.zig.append(mut rq, buf[0..k])
+        awl.bytes.append(mut rq, buf[0..k])
     }
     return true
 }
@@ -714,8 +697,8 @@ priv fn serve(ls: i32, wires: [Wire]) needs { awl.os.Os } {
         if fd < 0 { return }
         let rq: Vec<u8> = []
         while take_request(fd, mut rq) {
-            let at = (awl.zig.last_index_of_scalar(rq, '\n') ?? 0) + 1
-            let i = awl.zig.parse_u64(rq[at..rq.len() - 1], 10) ?? 0
+            let at = (awl.bytes.last_index_of_scalar(rq, '\n') ?? 0) + 1
+            let i = awl.bytes.parse_u64(rq[at..rq.len() - 1], 10) ?? 0
             if i >= wires.len() { // past them: the request itself, as an error's text
                 awl.sys.write_all(fd, awl.buf.format("HTTP/1.1 500 X\r\nContent-Length: {d}\r\n\r\n{s}", [.U(rq.len()), .S(rq)])) ?? break
                 continue
@@ -734,7 +717,7 @@ priv fn stop(pid: i32) needs { awl.os.Os } {
 priv const n_wires: u64 = 2500
 
 priv fn stream_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
-    let g = awl.zigref.Lcg { x: 72 }
+    let g = awl.golden.Lcg { x: 72 }
     let a = awl.app.App.new()
     a.ui.quiet = true
     let f = frags_new()
@@ -765,13 +748,13 @@ priv fn stream_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
         let name: str = "ok"
         if r is .Err(x) { name = awl.err.name(x.e) }
         let retry: u64 = if a.llm.retry_ms is .Some(m) { m + 1 } else { 0 }
-        awl.zig.append(mut w, awl.buf.format("{d} {s} {d} {d} {d}{d}{d}{d} {d}\n", [.U(i), .S(name), .U(a.llm.last_status.to_u64()), .U(retry), bit(a.llm.spent), bit(a.llm.template_err), bit(a.llm.err_event), bit(a.llm.lasting), .U(kept)]))
-        if !ok { awl.zig.append(mut w, awl.buf.format("{s}\n{s}\n", [.S(a.llm.detail), .S(said(a))])) }
-        awl.zig.append(mut w, awl.buf.format("{d} {d} {d} {d} {d} {d}{d}{d} {s} {d} {d} {d} {d}\n", [.U(t.n), .U(t.prompt_tokens), .U(t.completion_tokens), .U(t.cached_tokens), .U(t.reasoning_bytes), bit(t.length_cut), bit(t.overflow), bit(t.think_cut), .S(t.repeat.tag_name()), .U(t.repeat_block), .U(t.repeat_cut), .U(t.reasoning_tokens), bit(t.first_ns > 0 && t.last_ns >= t.first_ns)]))
-        awl.zig.append(mut w, awl.buf.format("{s}\n{s}\n", [.S(t.content.items()), .S(t.reasoning.items())]))
+        awl.bytes.append(mut w, awl.buf.format("{d} {s} {d} {d} {d}{d}{d}{d} {d}\n", [.U(i), .S(name), .U(a.llm.last_status.to_u64()), .U(retry), bit(a.llm.spent), bit(a.llm.template_err), bit(a.llm.err_event), bit(a.llm.lasting), .U(kept)]))
+        if !ok { awl.bytes.append(mut w, awl.buf.format("{s}\n{s}\n", [.S(a.llm.detail), .S(said(a))])) }
+        awl.bytes.append(mut w, awl.buf.format("{d} {d} {d} {d} {d} {d}{d}{d} {s} {d} {d} {d} {d}\n", [.U(t.n), .U(t.prompt_tokens), .U(t.completion_tokens), .U(t.cached_tokens), .U(t.reasoning_bytes), bit(t.length_cut), bit(t.overflow), bit(t.think_cut), .S(t.repeat.tag_name()), .U(t.repeat_block), .U(t.repeat_cut), .U(t.reasoning_tokens), bit(t.first_ns > 0 && t.last_ns >= t.first_ns)]))
+        awl.bytes.append(mut w, awl.buf.format("{s}\n{s}\n", [.S(t.content.items()), .S(t.reasoning.items())]))
         for c in 0..t.n {
             let args = t.calls[c].args.items()
-            awl.zig.append(mut w, awl.buf.format("{s}|{s}|{d} {s}|{s}\n", [.S(t.calls[c].id.get()), .S(t.calls[c].name.get()), .U(args.len()), .S(args[0..std.num.min(args.len(), 3000)]), .S(t.calls[c].sig.items())]))
+            awl.bytes.append(mut w, awl.buf.format("{s}|{s}|{d} {s}|{s}\n", [.S(t.calls[c].id.get()), .S(t.calls[c].name.get()), .U(args.len()), .S(args[0..std.num.min(args.len(), 3000)]), .S(t.calls[c].sig.items())]))
         }
     }
     drop(mut a)
@@ -781,11 +764,11 @@ priv fn stream_out() -> Vec<u8> needs { awl.os.Os } fails { awl.err.Err } {
     w
 }
 
-test "differential: 2500 replies, whole and broken, end as they do in the Zig code" {
+test "golden: 2500 replies, whole and broken, end as pinned" {
     provide { awl.os.Os } {
         let w = stream_out()?
         assert w.len() == 2538325
-        assert awl.zigref.fnv1a(w) == 16239363482282073417
+        assert awl.golden.fnv1a(w) == 16239363482282073417
     }
 }
 
@@ -824,11 +807,11 @@ test "stream: the connection is kept, dropped and made again; a reply held open,
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         a.ui.quiet = true
-        let whole = awl.zig.concat([chunked(awl.zig.concat([HI, "data: [DONE]\n\n"])), "0\r\n\r\n"])
+        let whole = awl.bytes.concat([chunked(awl.bytes.concat([HI, "data: [DONE]\n\n"])), "0\r\n\r\n"])
         let wires: Vec<Wire> = []
         wires.push(Wire { b: whole.clone(), keep: true }) // 0
         wires.push(Wire { b: move whole, keep: false }) // 1: the server hangs up after a whole reply
-        wires.push(Wire { b: chunked(awl.zig.concat([HI, "data: [DONE]\n\n"])), keep: true }) // 2: [DONE], and then nothing
+        wires.push(Wire { b: chunked(awl.bytes.concat([HI, "data: [DONE]\n\n"])), keep: true }) // 2: [DONE], and then nothing
         wires.push(Wire { b: chunked(HI), keep: true }) // 3: silent in the middle
         wires.push(Wire { b: [], keep: false }) // 4: closed without a byte
         awl.sys.setup_signals(mut a)
@@ -844,58 +827,58 @@ test "stream: the connection is kept, dropped and made again; a reply held open,
         let t = Turn.init()
         a.http.idle_ms = 5000
 
-        assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "ok")
-        assert awl.zig.eql(t.content.items(), "hi")
+        assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
+        assert awl.bytes.eql(t.content.items(), "hi")
         let first = kept_from(a)
-        assert first != 0 && a.llm.kept_port.to_u64() == port && !a.llm.kept_tls && awl.zig.eql(a.llm.kept_host, cfg.url.host)
-        assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "ok")
+        assert first != 0 && a.llm.kept_port.to_u64() == port && !a.llm.kept_tls && awl.bytes.eql(a.llm.kept_host, cfg.url.host)
+        assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
         assert kept_from(a) == first // the same one again
         // a kept connection the server closes on the request: once more on a new one, then the error
-        assert awl.zig.eql(ask(mut a, cfg, 4, mut t), "Closed")
+        assert awl.bytes.eql(ask(mut a, cfg, 4, mut t), "Closed")
         assert a.llm.kept_fd == -1
         // idle for too long: not used again
-        assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
         let second = kept_from(a)
         a.llm.kept_at = 0
         if boot_ns() > max_idle_ns {
-            assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "ok")
+            assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
             assert kept_from(a) != second
         }
         // closed by the server while idle
-        assert awl.zig.eql(ask(mut a, cfg, 1, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, cfg, 1, mut t), "ok")
         assert a.llm.kept_fd >= 0
         awl.sys.sleep_ns(20 * awl.sys.ns_per_ms)
         assert !idle(a.llm.kept_fd)
-        assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
         // another name for the same address is another server
         let third = kept_from(a)
         let other = Cfg.init(awl.http.parse_url(mut a, awl.buf.format("http://localhost:{d}", [.U(port)]))?)
-        assert awl.zig.eql(ask(mut a, other, 0, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, other, 0, mut t), "ok")
         assert kept_from(a) != third
         // held open after [DONE]: 250 ms, then the turn goes on without the connection
         let t0 = awl.sys.now_ns()
-        assert awl.zig.eql(ask(mut a, cfg, 2, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, cfg, 2, mut t), "ok")
         let took = (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms
         assert took >= 250 && took < 3000
-        assert awl.zig.eql(t.content.items(), "hi")
+        assert awl.bytes.eql(t.content.items(), "hi")
         assert a.llm.kept_fd == -1 && a.http.idle_ms == 5000
         // silent in the middle
         a.http.idle_ms = 40
-        assert awl.zig.eql(ask(mut a, cfg, 3, mut t), "Timeout")
+        assert awl.bytes.eql(ask(mut a, cfg, 3, mut t), "Timeout")
         assert a.llm.kept_fd == -1 && a.llm.last_status == 0
-        assert awl.zig.eql(t.content.items(), "hi")
+        assert awl.bytes.eql(t.content.items(), "hi")
         // Ctrl-C there, and during the 250 ms after [DONE]
         a.http.idle_ms = 5000
         let k = ctrl_c(60)
-        assert awl.zig.eql(ask(mut a, cfg, 3, mut t), "Cancel")
+        assert awl.bytes.eql(ask(mut a, cfg, 3, mut t), "Cancel")
         let _ = awl.sys.wait_pid(k)
         k = ctrl_c(60)
-        assert awl.zig.eql(ask(mut a, cfg, 2, mut t), "Cancel")
+        assert awl.bytes.eql(ask(mut a, cfg, 2, mut t), "Cancel")
         let _ = awl.sys.wait_pid(k)
         assert a.llm.kept_fd == -1 && a.http.idle_ms == 5000
         // nobody there
         stop(pid)
-        assert awl.zig.eql(ask(mut a, cfg, 0, mut t), "Connect")
+        assert awl.bytes.eql(ask(mut a, cfg, 0, mut t), "Connect")
         assert a.llm.kept_fd == -1
         awl.sys.close(a.sys.sigfd)
         awl.sys.unblock_all()
@@ -926,21 +909,21 @@ test "the key: the one awl.auth holds goes out, and is masked where the server q
         assert awl.auth.init(mut a, cfg.url, mut cfg.key, .None)
         let t = Turn.init()
         let want = awl.buf.format("HTTP 500: POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nUser-Agent: awl\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: keep-alive\r\nAuthorization: Bearer [REDACTED]\r\n\r\n7;", [.U(port)])
-        assert awl.zig.eql(ask(mut a, cfg, 7, mut t), "Status")
-        assert awl.zig.eql(a.llm.key, "token/1/z")
-        assert awl.zig.eql(a.llm.detail, want)
+        assert awl.bytes.eql(ask(mut a, cfg, 7, mut t), "Status")
+        assert awl.bytes.eql(a.llm.key, "token/1/z")
+        assert awl.bytes.eql(a.llm.detail, want)
         assert a.llm.last_status == 500
         assert awl.auth.fresh(mut a, mut cfg.key, true)
-        assert awl.zig.eql(ask(mut a, cfg, 7, mut t), "Status")
-        assert awl.zig.eql(a.llm.key, "token/2/z")
-        assert awl.zig.eql(a.llm.detail, want)
+        assert awl.bytes.eql(ask(mut a, cfg, 7, mut t), "Status")
+        assert awl.bytes.eql(a.llm.key, "token/2/z")
+        assert awl.bytes.eql(a.llm.detail, want)
         // seven bytes or fewer are no secret (a stand-in such as "none"); no key: no header
         cfg.key = .Some(b"none".to_vec())
-        assert awl.zig.eql(ask(mut a, cfg, 7, mut t), "Status")
-        assert awl.zig.index_of(a.llm.detail, "Authorization: Bearer none\r\n").is_some()
+        assert awl.bytes.eql(ask(mut a, cfg, 7, mut t), "Status")
+        assert awl.bytes.index_of(a.llm.detail, "Authorization: Bearer none\r\n").is_some()
         cfg.key = .None
-        assert awl.zig.eql(ask(mut a, cfg, 7, mut t), "Status")
-        assert awl.zig.index_of(a.llm.detail, "Authorization").is_none()
+        assert awl.bytes.eql(ask(mut a, cfg, 7, mut t), "Status")
+        assert awl.bytes.index_of(a.llm.detail, "Authorization").is_none()
         assert a.llm.key.len() == 0
         drop(mut a)
         awl.sys.close(a.sys.sigfd)
@@ -955,13 +938,13 @@ priv fn serve_models(ls: i32, reply: [u8]) needs { awl.os.Os } {
         if fd < 0 { return }
         let rq: Vec<u8> = []
         let buf: [u8; 4096] = [0; 4096]
-        while !awl.zig.ends_with(rq, "\r\n\r\n") {
+        while !awl.bytes.ends_with(rq, "\r\n\r\n") {
             let k = awl.sys.read(fd, mut buf) ?? 0
             if k == 0 { break }
-            awl.zig.append(mut rq, buf[0..k])
+            awl.bytes.append(mut rq, buf[0..k])
         }
-        let good = awl.zig.starts_with(rq, "GET /v1/models HTTP/1.1\r\n") && awl.zig.index_of(rq, "\r\nAuthorization: Bearer local+key/42\r\n").is_some()
-        let _ = try awl.sys.write_all(fd, if good { reply } else { awl.zig.b("HTTP/1.1 400 X\r\nContent-Length: 0\r\n\r\n") })
+        let good = awl.bytes.starts_with(rq, "GET /v1/models HTTP/1.1\r\n") && awl.bytes.index_of(rq, "\r\nAuthorization: Bearer local+key/42\r\n").is_some()
+        let _ = try awl.sys.write_all(fd, if good { reply } else { awl.bytes.b("HTTP/1.1 400 X\r\nContent-Length: 0\r\n\r\n") })
         awl.sys.close(fd)
     }
 }
@@ -994,14 +977,14 @@ test "pick_model: the first, the wanted one, one the listing does not name; a re
     provide { awl.os.Os } {
         let two: [u8] = "{\"data\":[{\"id\":\"models/first\",\"context_length\":5},{\"id\":\"second\",\"max_model_len\":9,\"architecture\":{\"input_modalities\":[\"image\"]}}]}"
         let one_: [u8] = "{\"data\":[{\"id\":\"only\",\"context_length\":7,\"architecture\":{\"input_modalities\":[]}}]}"
-        assert awl.zig.eql(pick(two, "200 OK", .None, 256)?, "200 first 5 -")
-        assert awl.zig.eql(pick(two, "200 OK", .Some("second"), 256)?, "200 second 9 yes")
-        assert awl.zig.eql(pick(two, "200 OK", .Some("second"), 3)?, "200 sec 9 yes")
-        assert awl.zig.eql(pick(two, "200 OK", .Some("alias"), 256)?, "200 first 0 -")
-        assert awl.zig.eql(pick(one_, "200 OK", .Some("alias"), 256)?, "200 only 7 no")
-        assert awl.zig.eql(pick(one_, "404 Not Found", .None, 256)?, "404 Status")
-        assert awl.zig.eql(pick("{\"data\":[]}", "200 OK", .None, 256)?, "200 Server")
-        assert awl.zig.eql(pick("<html>", "200 OK", .None, 256)?, "200 Server")
+        assert awl.bytes.eql(pick(two, "200 OK", .None, 256)?, "200 first 5 -")
+        assert awl.bytes.eql(pick(two, "200 OK", .Some("second"), 256)?, "200 second 9 yes")
+        assert awl.bytes.eql(pick(two, "200 OK", .Some("second"), 3)?, "200 sec 9 yes")
+        assert awl.bytes.eql(pick(two, "200 OK", .Some("alias"), 256)?, "200 first 0 -")
+        assert awl.bytes.eql(pick(one_, "200 OK", .Some("alias"), 256)?, "200 only 7 no")
+        assert awl.bytes.eql(pick(one_, "404 Not Found", .None, 256)?, "404 Status")
+        assert awl.bytes.eql(pick("{\"data\":[]}", "200 OK", .None, 256)?, "200 Server")
+        assert awl.bytes.eql(pick("<html>", "200 OK", .None, 256)?, "200 Server")
     }
 }
 
@@ -1010,8 +993,9 @@ test "https: one TLS session for many requests; another handshake in between end
         if !awl.sys.exists("/usr/bin/openssl") { return }
         let dir = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(dir)
-        let (free, port) = listener()?
-        awl.sys.close(free)
+        let held = awl.testing.hold_port()
+        defer awl.sys.close(held.fd)
+        let port = held.port.to_u64()
         // openssl prints what the client sends and sends what it reads: this process answers over two pipes
         let to = awl.sys.pipe(awl.os.O_CLOEXEC)?
         let from = awl.sys.pipe(awl.os.O_CLOEXEC)?
@@ -1028,7 +1012,7 @@ test "https: one TLS session for many requests; another handshake in between end
         defer stop(srv)
         awl.sys.close(to.r)
         awl.sys.close(from.w)
-        let whole = awl.zig.concat([chunked(awl.zig.concat([HI, "data: [DONE]\n\n"])), "0\r\n\r\n"])
+        let whole = awl.bytes.concat([chunked(awl.bytes.concat([HI, "data: [DONE]\n\n"])), "0\r\n\r\n"])
         let helper = awl.os.L.fork()
         if helper == 0 {
             let rq: Vec<u8> = []
@@ -1052,17 +1036,17 @@ test "https: one TLS session for many requests; another handshake in between end
         let cfg = Cfg.init(awl.http.parse_url(mut a, awl.buf.format("https://localhost:{d}", [.U(port)]))?)
         cfg.key = .Some(the_key())
         let t = Turn.init()
-        assert awl.zig.eql(ask(mut a, cfg, 1, mut t), "ok")
-        assert awl.zig.eql(t.content.items(), "hi")
+        assert awl.bytes.eql(ask(mut a, cfg, 1, mut t), "ok")
+        assert awl.bytes.eql(t.content.items(), "hi")
         assert a.tls.epoch == 1 && a.llm.kept_tls && a.llm.kept_epoch == 1 && a.llm.kept_fd >= 0
-        // the second request may find the first session's tickets unread: Zig's poll sees them too
-        assert awl.zig.eql(ask(mut a, cfg, 2, mut t), "ok")
+        // the second request may find the first session's tickets unread: the poll sees them too
+        assert awl.bytes.eql(ask(mut a, cfg, 2, mut t), "ok")
         let e = a.tls.epoch
-        assert awl.zig.eql(ask(mut a, cfg, 3, mut t), "ok")
+        assert awl.bytes.eql(ask(mut a, cfg, 3, mut t), "ok")
         assert a.tls.epoch == e && a.llm.kept_epoch == e // the same session
         a.tls.epoch += 1 // fetch or a token request used TLS since
-        assert awl.zig.eql(ask(mut a, cfg, 4, mut t), "ok")
-        assert awl.zig.eql(t.content.items(), "hi")
+        assert awl.bytes.eql(ask(mut a, cfg, 4, mut t), "ok")
+        assert awl.bytes.eql(t.content.items(), "hi")
         assert a.tls.epoch == e + 2 && a.llm.kept_epoch == e + 2
         drop(mut a)
     }

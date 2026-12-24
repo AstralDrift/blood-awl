@@ -21,13 +21,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
 WD=/tmp/awl-qa/$NAME
 OUT=$HERE/results/qa/$NAME
-Z=$(cd "$REPO" && mise where zig) && export PATH="$Z:$PATH"
+Z=$(cd "$HERE" && mise where zig) && export PATH="$Z:$PATH"
 BIN=$OUT/awl # frozen copy: rebuilding the repo mid-run changes nothing
 if [ -z "$CONT" ]; then
   [ -e "$WD" ] && { echo "qa: $WD exists; remove it or pick a new NAME"; exit 2; }
   mkdir -p /tmp/awl-qa "$OUT"
-  (cd "$REPO" && zig build -Doptimize=ReleaseSmall)
-  cp "$REPO/zig-out/bin/awl" "$BIN"
+  (cd "$REPO" && ./dev build)
+  cp "$REPO/blood-out/awl" "$BIN"
   git clone -q --no-hardlinks "$REPO" "$WD"
   git -C "$WD" remote remove origin
   [ -f "$HERE/qa/$NAME.setup.sh" ] && (cd "$WD" && bash "$HERE/qa/$NAME.setup.sh" && git add -A && git -c user.name=qa -c user.email=qa@localhost commit -q --amend --no-edit)
@@ -79,7 +79,7 @@ git -C "$WD" add -N . 2>/dev/null || true
 BASE=$(cat "$OUT/base")
 git -C "$WD" diff "$BASE" >"$OUT/diff-$TAG.patch"
 CHECKS=""
-for c in "zig build test" "zig build e2e" "zig build -Doptimize=ReleaseSmall" "bash tests/check.sh"; do
+for c in "./dev test" "./dev e2e" "./dev build" "bash tests/check.sh"; do
   if (cd "$WD" && timeout 900 $c >"$OUT/check-$(echo $c | tr ' /' '__').txt" 2>&1 </dev/null); then
     CHECKS="$CHECKS ok:${c##* }"
   else

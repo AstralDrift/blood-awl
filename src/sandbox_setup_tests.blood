@@ -1,15 +1,13 @@
-/// Tests of src/sandbox_setup.blood: the Zig test of sandbox.zig:1771, and what Zig does not test
-/// alone. The texts titled `zig 0.16: ..` are what sandbox.zig itself printed for the same steps
-/// (scripts/zigref-sandbox.zig: `setup`, `sweep`, `ops`, `describe`); @D is the test's folder.
+/// Tests of src/sandbox_setup.blood. The expected texts are pinned ("golden") outputs: a change to
+/// one must be explained by an intended change of behaviour. @D is the test's folder.
 namespace awl.sandbox
 
-// zig: sandbox.zig:1771-1780
 test "a sandbox Ubuntu's AppArmor blocks names the set-up page, another failure does not" {
     let said: [u8] = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
-    assert awl.zig.ends_with(ubuntu_hint("1\n", said), "docs/ubuntu.md")
-    assert awl.zig.ends_with(ubuntu_hint("1\n", "bwrap: setting up uid map: Permission denied"), "docs/ubuntu.md")
-    assert awl.zig.eql("", ubuntu_hint("0\n", said))
-    assert awl.zig.eql("", ubuntu_hint("1\n", "bwrap: Can't find source path /x: No such file or directory"))
+    assert awl.bytes.ends_with(ubuntu_hint("1\n", said), "docs/ubuntu.md")
+    assert awl.bytes.ends_with(ubuntu_hint("1\n", "bwrap: setting up uid map: Permission denied"), "docs/ubuntu.md")
+    assert awl.bytes.eql("", ubuntu_hint("0\n", said))
+    assert awl.bytes.eql("", ubuntu_hint("1\n", "bwrap: Can't find source path /x: No such file or directory"))
 }
 
 /// `script` by /bin/sh; its $1 is `d`.
@@ -31,25 +29,25 @@ priv fn t_sh(d: [u8], script: [u8]) needs { awl.os.Os } {
 priv fn t_masked(text: [u8], d: [u8]) -> Vec<u8> {
     let out: Vec<u8> = Vec.new()
     let at: u64 = 0
-    while awl.zig.index_of_pos(text, at, d) is .Some(i) {
-        awl.zig.append(mut out, text[at..i])
-        awl.zig.append(mut out, "@D")
+    while awl.bytes.index_of_pos(text, at, d) is .Some(i) {
+        awl.bytes.append(mut out, text[at..i])
+        awl.bytes.append(mut out, "@D")
         at = i + d.len()
     }
-    awl.zig.append(mut out, text[at..])
+    awl.bytes.append(mut out, text[at..])
     out
 }
 
 /// The two texts are the same; else the first line that differs is shown.
-priv fn t_same(got: [u8], want: [u8]) needs { awl.os.Os } {
-    if awl.zig.eql(got, want) { return }
-    let i = awl.zig.index_of_diff(got, want) ?? 0
-    let from = if awl.zig.last_index_of_scalar(got[0..i], '\n') is .Some(x) { x + 1 } else { 0 }
+priv fn t_same(got: [u8], want: [u8]) -> bool needs { awl.os.Os } {
+    if awl.bytes.eql(got, want) { return true }
+    let i = awl.bytes.index_of_diff(got, want) ?? 0
+    let from = if awl.bytes.last_index_of_scalar(got[0..i], '\n') is .Some(x) { x + 1 } else { 0 }
     awl.sys.show(2, awl.buf.format("at byte {d}\ngot:  {s}\nwant: {s}\n", [.U(i), .S(got[from..std.num.min(from + 600, got.len())]), .S(want[from..std.num.min(from + 600, want.len())])]))
-    assert false
+    false
 }
 
-priv fn t_bool(x: bool) -> [u8] { if x { awl.zig.b("true") } else { awl.zig.b("false") } }
+priv fn t_bool(x: bool) -> [u8] { if x { awl.bytes.b("true") } else { awl.bytes.b("false") } }
 
 priv fn t_names(mut w: awl.buf.Buf, what: [u8], xs: [bool]) {
     w.add(what)
@@ -250,7 +248,7 @@ links
 quiet true stale false
 "#
 
-test "zig 0.16: what setup finds: the git folder, the guarded paths, the settings" {
+test "golden: what setup finds: the git folder, the guarded paths, the settings" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let d = awl.testing.tmp_dir()
@@ -273,7 +271,7 @@ test "zig 0.16: what setup finds: the git folder, the guarded paths, the setting
         t_setup(mut a, mut w, d, "the network on", "plain", ["AWL_SANDBOX_NET=on", "AWL_SANDBOX=", "AWL_SANDBOX_SOCKETS=/a:/b"])
         t_setup(mut a, mut w, d, "no network", "plain", ["AWL_SANDBOX_NET=on", "AWL_NETWORK=off", "AWL_SANDBOX=on"])
         t_setup(mut a, mut w, d, "off", "plain", ["AWL_SANDBOX=off"])
-        t_same(t_masked(w.items(), d), t_setup_want)
+        assert t_same(t_masked(w.items(), d), t_setup_want)
     }
 }
 
@@ -379,7 +377,7 @@ objects
 refs
 "#
 
-test "zig 0.16: guarded paths a command made are moved aside, the user's stay" {
+test "golden: guarded paths a command made are moved aside, the user's stay" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let d = awl.testing.tmp_dir()
@@ -407,7 +405,7 @@ test "zig 0.16: guarded paths a command made are moved aside, the user's stay" {
         t_flags(a, mut w)
         t_sh(d, r#"cd "$1/plain"; ls -A | sed 's/refused-.*/refused-R/' > ../ls; ls -A .git >> ../ls"#)
         w.add(awl.testing.read_file(awl.testing.join(d, "ls")))
-        t_same(t_masked(w.items(), d), t_sweep_want)
+        assert t_same(t_masked(w.items(), d), t_sweep_want)
     }
 }
 
@@ -415,7 +413,7 @@ test "zig 0.16: guarded paths a command made are moved aside, the user's stay" {
 priv fn t_sweep_ops(mut a: awl.app.App, mut w: awl.buf.Buf) needs { awl.os.Os } {
     let said: Vec<Vec<u8>> = []
     sweep_ops(mut a) { mut _x, p, ok => said.push(awl.buf.format("{s} {s}\n", [.S(p), .S(t_bool(ok))])) }
-    said.sort_by { x, y => if awl.zig.less_than(x, y) { .Less } else if awl.zig.eql(x, y) { .Equal } else { .Greater } }
+    said.sort_by { x, y => std.slice.cmp(x, y) }
     for s in said { w.add(s) }
 }
 
@@ -451,7 +449,7 @@ quiet true stale false
 @D/p/.git/rebase-merge true
 "#
 
-test "zig 0.16: an unfinished git operation that would run something new is moved aside as awl ends" {
+test "golden: an unfinished git operation that would run something new is moved aside as awl ends" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let d = awl.testing.tmp_dir()
@@ -473,7 +471,7 @@ test "zig 0.16: an unfinished git operation that would run something new is move
         t_sweep_ops(mut a, mut w)
         a.sandbox.ops_full = false
         t_sweep_ops(mut a, mut w)
-        t_same(t_masked(w.items(), d), t_ops_want)
+        assert t_same(t_masked(w.items(), d), t_ops_want)
     }
 }
 
@@ -509,7 +507,7 @@ sandbox: writes only to the project (which is your whole home folder: start awl 
 
 priv fn t_say(a: awl.app.App, mut w: awl.buf.Buf, cap: u64) { w.print("{s}\n", [.S(describe(a, cap))]) }
 
-test "zig 0.16: describe says what the sandbox is" {
+test "golden: describe says what the sandbox is" {
     let a = awl.app.App.new()
     let w = awl.buf.Buf.init(1 << 20)
     a.sandbox.enforce = true
@@ -544,9 +542,9 @@ test "zig 0.16: describe says what the sandbox is" {
     a.docker.config.tmp_mb = 5
     a.docker.image_arch = b"arm64".to_vec()
     t_say(a, mut w, 2000)
-    a.docker.config.image = awl.zigref.rep("i", 400)
+    a.docker.config.image = awl.golden.rep("i", 400)
     t_say(a, mut w, 2000)
-    assert awl.zig.eql(w.items(), t_describe_want)
+    assert awl.bytes.eql(w.items(), t_describe_want)
 }
 
 test "unusable: not when the user chose, or there is no sandbox to ask for; what a failed start is said as" {
@@ -555,19 +553,19 @@ test "unusable: not when the user chose, or there is no sandbox to ask for; what
         assert unusable(mut a) is .None
         a.sandbox.enforce = true
         a.sandbox.missing = true
-        assert awl.zig.eql(unusable(mut a) ?? Vec.new(), "the model's commands run in a bubblewrap sandbox and /usr/bin/bwrap is missing (install bubblewrap)")
+        assert awl.bytes.eql(unusable(mut a) ?? Vec.new(), "the model's commands run in a bubblewrap sandbox and /usr/bin/bwrap is missing (install bubblewrap)")
         a.sandbox.chosen = true
         assert unusable(mut a) is .None
         a.sandbox.chosen = false
         a.sandbox.backend = .docker
         assert unusable(mut a) is .None
-        // the texts: Zig's formats, by hand
-        assert awl.zig.eql(unusable_text("the sandbox did not start: bwrap: no", ". H"), "the model's commands run in a bubblewrap sandbox, which cannot start here (bwrap: no. H)")
-        assert awl.zig.eql(unusable_text(awl.zigref.rep("x", 600), ""), "the model's commands run in a bubblewrap sandbox, which cannot start here")
-        assert awl.zig.eql(probe_text(" bwrap: no\n", 50), "bwrap: no")
-        assert awl.zig.eql(probe_text("\r\n", 50), "bwrap exited without saying why")
-        assert awl.zig.eql(probe_text("", 20000), "bwrap did not finish in 20 s")
-        assert awl.zig.eql(probe_text("x\n", 20000), "bwrap did not finish in 20 s: x")
+        // the texts, by hand
+        assert awl.bytes.eql(unusable_text("the sandbox did not start: bwrap: no", ". H"), "the model's commands run in a bubblewrap sandbox, which cannot start here (bwrap: no. H)")
+        assert awl.bytes.eql(unusable_text(awl.golden.rep("x", 600), ""), "the model's commands run in a bubblewrap sandbox, which cannot start here")
+        assert awl.bytes.eql(probe_text(" bwrap: no\n", 50), "bwrap: no")
+        assert awl.bytes.eql(probe_text("\r\n", 50), "bwrap exited without saying why")
+        assert awl.bytes.eql(probe_text("", 20000), "bwrap did not finish in 20 s")
+        assert awl.bytes.eql(probe_text("x\n", 20000), "bwrap did not finish in 20 s: x")
     }
 }
 
@@ -600,10 +598,10 @@ test "scratch: in the session folder when there is one, else in /tmp" {
         let b: [u8; 200] = [0; 200]
         let pid = awl.os.L.getpid().to_i64()
         let n = scratch(a, mut b, "x") ?? 0
-        assert awl.zig.eql(b[0..n], awl.buf.format("/tmp/.awl-{d}-x", [.I(pid)])) && b[n] == 0
+        assert awl.bytes.eql(b[0..n], awl.buf.format("/tmp/.awl-{d}-x", [.I(pid)])) && b[n] == 0
         a.sandbox.sessions = d.clone()
         let k = scratch(a, mut b, "x") ?? 0
-        assert awl.zig.eql(b[0..k], awl.buf.format("{s}/.awl-{d}-x", [.S(d), .I(pid)]))
+        assert awl.bytes.eql(b[0..k], awl.buf.format("{s}/.awl-{d}-x", [.S(d), .I(pid)]))
         a.sandbox.sessions = b"/nonexistent-awl".to_vec()
         assert (scratch(a, mut b, "x") ?? 0) == n
         assert scratch(a, mut b[0..10], "x") is .None

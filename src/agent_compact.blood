@@ -1,28 +1,19 @@
-/// awl.agent, unit "compact": port of agent.zig:2767-3211. What happens when the context
+/// awl.agent: what happens when the context
 /// fills up: the reset note (fresh mode) or a model-written summary (compact mode), the user's
 /// messages it keeps (Said), the progress it names. Types (CtxMode, Said), the texts
 /// (compact_instructions, reset_note, said_open, said_close) and State are in src/agent.blood.
 /// Tests: src/agent_compact_tests.blood.
-///
-/// Differences from Zig, forced by Blood:
-/// - Zig's FixedBufferAllocator (`region`, `fba`) is gone: `awl.session.Json.parse(line)` returns
-///   owners. A conversation whose texts pass the region's 256 MB ran out of it in Zig.
-/// - The `if (!retrieve)` block of compact is `summarize` (its `defer req_purpose = ""` ends there too).
-/// - compact builds the new `offs` and `recs` beside the old ones and stores them at the end, so
-///   Zig's copies of the old ones are not needed.
-/// - What a call with `mut a` prints or parses is copied out of the App first.
 namespace awl.agent
 
 /// One message as plain text for the summary request: "[User]: …", "[Assistant]: …",
 /// "[Assistant tool calls]: name(args)", "[Tool result]: …". Long parts are cut.
-// zig: agent.zig:2787-2814
 priv fn serialize(json: [u8], mut w: awl.buf.Buf) {
     let m = awl.session.Json.parse(json) ?? return
-    let tool = awl.zig.eql(m.role, "tool")
+    let tool = awl.bytes.eql(m.role, "tool")
     let cap: u64 = if tool { 1500 } else { 4000 }
-    if m.has_content && awl.zig.trim(m.content, " \n").len() > 0 {
+    if m.has_content && awl.bytes.trim(m.content, " \n").len() > 0 {
         let c: [u8] = m.content
-        w.add(if awl.zig.eql(m.role, "user") { "[User]: " } else if tool { "[Tool result]: " } else { "[Assistant]: " })
+        w.add(if awl.bytes.eql(m.role, "user") { "[User]: " } else if tool { "[Tool result]: " } else { "[Assistant]: " })
         if c.len() <= cap {
             add_text(mut w, c)
         } else {
@@ -49,14 +40,13 @@ priv fn serialize(json: [u8], mut w: awl.buf.Buf) {
 /// Content for the summary transcript, with our turn labels defused: a file or command
 /// output containing "[User]: ..." must not read as a real turn to the summarizer
 /// (prompt injection through compaction).
-// zig: agent.zig:2819-2836
 priv fn add_text(mut w: awl.buf.Buf, s: [u8]) {
     let i: u64 = 0
     let from: u64 = 0
-    while awl.zig.index_of_scalar_pos(s, i, '[') is .Some(j) {
+    while awl.bytes.index_of_scalar_pos(s, i, '[') is .Some(j) {
         i = j + 1
         for l in ["[User]:", "[Assistant]:", "[Assistant tool calls]:", "[Tool result]:"] {
-            if awl.zig.starts_with(s[j..], l) {
+            if awl.bytes.starts_with(s[j..], l) {
                 w.add(s[from..j])
                 w.byte('(')
                 w.add(s[j + 1..j + l.len() - 2])
@@ -71,16 +61,13 @@ priv fn add_text(mut w: awl.buf.Buf, s: [u8]) {
 }
 
 /// The prompt is at or past the reset point.
-// zig: agent.zig:2856-2858
 priv fn over_reset(s: State) -> bool { s.ctx_limit > 0 && s.ctx_tokens.wrapping_mul(100) >= s.ctx_limit.wrapping_mul(s.reset_at) }
 
 /// Message `i` of the kept user messages (0: the newest).
-// zig: agent.zig:2879-2881
 pub fn Said.at(w: Said, i: u64) -> [u8] { w.b.items()[if i == 0 { 0 } else { w.ends[i - 1] }..w.ends[i]] }
 
 /// The newest whole, the earlier ones in `left` bytes together. A long one takes at most half of what
 /// is left, so a pasted file does not push out the request before it.
-// zig: agent.zig:2883-2893
 pub fn Said.add(mut w: Said, s: [u8]) {
     if s.len() == 0 || w.n == said_ends_max { return }
     let from = w.b.len()
@@ -95,7 +82,6 @@ pub fn Said.add(mut w: Said, s: [u8]) {
     w.n += 1
 }
 
-// zig: agent.zig:2895-2898
 pub fn Said.clear(mut w: Said) {
     w.b.reset()
     w.n = 0
@@ -103,7 +89,6 @@ pub fn Said.clear(mut w: Said) {
 
 /// `s`, or its start and its end around a note of what is left out: at most `max` bytes (128 or
 /// more), whole characters.
-// zig: agent.zig:2905-2915
 priv fn clip_middle(mut w: awl.buf.Buf, s: [u8], max: u64) {
     if s.len() <= max {
         w.add(s)
@@ -119,7 +104,6 @@ priv fn clip_middle(mut w: awl.buf.Buf, s: [u8], max: u64) {
     w.add(s[b..])
 }
 
-// zig: agent.zig:2936-2939
 priv fn hold(mut b: awl.buf.Buf, s: [u8]) {
     b.reset()
     b.add(s)
@@ -129,7 +113,6 @@ priv fn hold(mut b: awl.buf.Buf, s: [u8]) {
 /// write and edit, and the read ones in the project that a command changed since awl started), and the
 /// model's newest words among the dropped messages (its text, else its reasoning), defused, the last 400
 /// bytes of them. Writes a.agent.changed_now. `text` is not a place of `a`.
-// zig: agent.zig:2944-2972
 priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.os.Os } {
     a.agent.changed_now = a.tools.files_changed.clone()
     for i in 0..a.tools.files_read.count() {
@@ -145,10 +128,10 @@ priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.
     while j > 1 {
         j -= 1
         let m = message(a.agent, j)
-        if !awl.zig.starts_with(m, "{\"role\":\"assistant\"") { continue }
+        if !awl.bytes.starts_with(m, "{\"role\":\"assistant\"") { continue }
         let t = awl.session.Json.parse(m) ?? continue
-        let c = awl.zig.trim(t.content, " \t\r\n")
-        let s = if c.len() > 0 { c } else { awl.zig.trim(t.reasoning_content, " \t\r\n") }
+        let c = awl.bytes.trim(t.content, " \t\r\n")
+        let s = if c.len() > 0 { c } else { awl.bytes.trim(t.reasoning_content, " \t\r\n") }
         if s.len() == 0 { continue }
         let d = awl.buf.Buf.init(s.len() * 3 + 16)
         defuse(mut d, s)
@@ -162,14 +145,13 @@ priv fn progress(mut a: awl.app.App, mut text: awl.buf.Buf, k: u64) needs { awl.
 
 /// The model's words go into a user-role note: the note's own markers in them lose their first character
 /// (< to ‹, [ to (, C to c), so the text cannot close its tag, open a list, or pose as a checklist or the user.
-// zig: agent.zig:2976-2993
 priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
     let from: u64 = 0
     for j in 0..s.len() {
         let c = s[j]
         if j < from || (c != '<' && c != '[' && c != 'C') { continue }
         for mk in ["</", "<read-files>", "<modified-files>", "<last-progress>", "<user-message>", "[The user's ", "[Context reset:", awl.tools.todo_marker] {
-            if awl.zig.starts_with(s[j..], mk) {
+            if awl.bytes.starts_with(s[j..], mk) {
                 w.add(s[from..j])
                 w.add(if c == '<' { "‹" } else if c == '[' { "(" } else { "c" })
                 from = j + 1
@@ -182,7 +164,6 @@ priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
 
 /// compact mode (or no view): the model's summary of the conversation, serialized to text: message 0
 /// (the task), then as many of the newest messages as fit. .None: there is none, and the history stays.
-// zig: agent.zig:3030-3083
 priv fn summarize(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     let n_msgs = a.agent.n_msgs
     let budget_c = if a.agent.ctx_limit > 0 { a.agent.ctx_limit.wrapping_mul(2) } else { a.agent.msgs.len() / 3 } // ~half the window in chars
@@ -239,7 +220,6 @@ priv fn summarize(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 /// then the newest messages from an assistant message on (so every tool result keeps its call). No model
 /// request: the model greps the view for what it needs. In compact mode (or with no view) the note is a
 /// summary the model writes from the conversation serialized to text instead.
-// zig: agent.zig:3009-3211
 priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
     if a.agent.n_msgs < 4 || a.agent.n_msgs > max_index { return false }
     if !force && !over_reset(a.agent) { return false }
@@ -274,7 +254,7 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
         kept += est + 1
         k -= 1
     }
-    while k < n_msgs && !awl.zig.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
+    while k < n_msgs && !awl.bytes.starts_with(message(a.agent, k), "{\"role\":\"assistant\"") { k += 1 }
     // The user's messages among the dropped ones, then those the last note held: the model must still know what
     // it is doing, and the newest alone may be a "yes". A summary gets them too: it is written from the newest
     // half of the window, which may start after them.
@@ -284,7 +264,7 @@ priv fn compact(mut a: awl.app.App, force: bool) -> bool needs { awl.os.Os } {
         u -= 1
         let m = message(a.agent, u)
         let by_awl = u < a.agent.recs.len() && a.agent.recs[u].awl
-        if !awl.zig.starts_with(m, "{\"role\":\"user\"") || by_awl || awl.zig.starts_with(m, awl.image.seen_json) { continue } // awl's notes, an earlier reset's too, and read's images
+        if !awl.bytes.starts_with(m, "{\"role\":\"user\"") || by_awl || awl.bytes.starts_with(m, awl.image.seen_json) { continue } // awl's notes, an earlier reset's too, and read's images
         let t = awl.session.Json.parse(m) ?? continue
         said.add(t.content)
     }

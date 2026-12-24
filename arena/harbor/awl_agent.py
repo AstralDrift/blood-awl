@@ -4,7 +4,7 @@ as other harnesses read it).
 awl needs no runtime, so install is one file copy.
 
 Env (host side, read when the job starts):
-  AWL_BIN      path to the awl binary (default: <repo>/zig-out/bin/awl)
+  AWL_BIN      path to the awl binary (default: <repo>/blood-out/awl)
   AWL_TB_URL   model endpoint as seen from the container, IPv4 literal
                (awl has no DNS), e.g. http://172.21.0.9:18080/run/awl
   AWL_TB_MODEL model id
@@ -83,7 +83,7 @@ class Awl(BaseInstalledAgent):
         return PurePosixPath("/logs/agent/state/awl/sessions")
 
     async def install(self, environment: BaseEnvironment) -> None:
-        binary = os.environ.get("AWL_BIN") or str(REPO / "zig-out/bin/awl")
+        binary = os.environ.get("AWL_BIN") or str(REPO / "blood-out/awl")
         await environment.upload_file(binary, "/installed-agent/awl")
         await self.exec_as_root(environment, "chmod 755 /installed-agent/awl")
 

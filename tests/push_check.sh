@@ -8,10 +8,10 @@
 #        push_check.sh REMOTE              as the hook, git's lines on stdin (local-ref sha remote-ref remote-sha)
 #
 # The commit is checked, not the working tree, which may hold other changes. It may be a contributor's,
-# and lint.sh, build.zig and the tests are its code: they run in bubblewrap, in a throwaway clone, with no
+# and lint.sh, the scripts and the tests are its code: they run in bubblewrap, in a throwaway clone, with no
 # network, no home folder, no /run, and nothing to write but that clone and a cache of its own. The tools
 # are the ones --install found: nothing of the commit chooses them (a mise.toml can run commands), and no
-# git command runs in the clone once the commit's code has. Without bubblewrap only zig fmt runs.
+# git command runs in the clone once the commit's code has. Without bubblewrap nothing of it runs.
 set -u
 top=$(git rev-parse --show-toplevel) || exit 2
 common=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
@@ -38,6 +38,8 @@ ours() { # ours NAME: no hook is there, or one awl wrote
   esac
 }
 
+pin() { sed -n 's/^ *toolchain: "\([0-9A-Za-z.+-]*\)"$/\1/p' | head -n 1; } # the Blood version of a package.blood
+
 case "${1:-}" in
 --install)
   path=$(git config core.hooksPath || true)
@@ -50,13 +52,13 @@ case "${1:-}" in
   done
   mkdir -p "$own" || exit 1
   # the real files of the tools: a mise shim would read the mise.toml of wherever it is run
-  for t in zig shellcheck ruff actionlint; do
+  for t in shellcheck ruff actionlint; do
     p=
     if command -v mise >/dev/null; then p=$(cd "$top" && mise which "$t" 2>/dev/null); fi
     p=${p:-$(command -v "$t")} && p=$(realpath "$p") && [ "$(basename "$p")" != mise ] && printf '%s\t%s\n' "$t" "$p"
   done >"$own/tools"
-  zig=$(awk -F'\t' '$1 == "zig" {print $2}' "$own/tools")
-  [ -z "$zig" ] || (cd / && "$zig" env) | sed -n 's/^ *"\{0,1\}\.\{0,1\}lib_dir"\{0,1\} *[=:] *"\(.*\)",$/ziglib\t\1/p' >>"$own/tools"
+  blood=$HOME/.blood/toolchains/v$(pin <"$top/package.blood")
+  [ ! -x "$blood/blood" ] || printf 'blood\t%s\n' "$blood" >>"$own/tools"
   for f in attribution push_check; do
     # by a rename: a hook that is running keeps reading the file it started with
     cp "$top/tests/$f.sh" "$own/$f.new" && chmod +x "$own/$f.new" && mv "$own/$f.new" "$own/$f.sh" || exit 1
@@ -65,7 +67,7 @@ case "${1:-}" in
     { body $h >"$hooks/$h" && chmod +x "$hooks/$h"; } || exit 1
   done
   echo "push_check: commit-msg and pre-push hooks installed in $hooks; a push runs lint and the unit tests"
-  grep -q '^zig	' "$own/tools" || echo "push_check: but no zig was found: run \`mise install\`, then this again"
+  grep -q '^blood	' "$own/tools" || echo "push_check: but the Blood that package.blood pins was not found: install it (docs/development.md), then this again"
   exit 0
   ;;
 --uninstall)
@@ -118,13 +120,13 @@ for d in "$state"/push.*; do # left by a check that was killed; the name holds i
   p=${d##*/push.}
   [ ! -d "$d" ] || kill -0 "${p%%.*}" 2>/dev/null || rm -rf "${d:?}"
 done
-if [ "$(du -sm "$state/cache" | cut -f1)" -ge 2000 ]; then rm -rf "${state:?}/cache" && mkdir "$state/cache"; fi # Zig never removes what it cached
+if [ "$(du -sm "$state/cache" | cut -f1)" -ge 2000 ]; then rm -rf "${state:?}/cache" && mkdir "$state/cache"; fi # the compiler's store only grows
 trap scrap EXIT
 trap 'exit 130' INT TERM HUP
 
 tool() { awk -F'\t' -v t="$1" '$1 == t {print $2}' "$own/tools" 2>/dev/null; }
-tools=() # each tool's file, and Zig's library; none of the folders they are in
-[ ! -x "$(tool zig)" ] || tools+=(--ro-bind "$(tool zig)" "$(tool zig)" --ro-bind "$(tool ziglib)" "$(tool ziglib)")
+tools=() # each tool's file, and Blood's own folder; none of the folders they are in
+[ ! -x "$(tool blood)/blood" ] || tools+=(--ro-bind "$(tool blood)" /opt/blood)
 for t in shellcheck ruff actionlint; do
   [ ! -x "$(tool $t)" ] || tools+=(--ro-bind "$(tool $t)" "/awl-tools/$t")
 done
@@ -143,8 +145,8 @@ else boxed=yes; fi
 clean() { env -i PATH="$PATH" HOME="$T" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 "$@"; }
 inside() { # inside COMMAND...: in the throwaway clone, in the sandbox
   "${box[@]}" "${tools[@]}" "${borrowed[@]}" --bind "$T/awl" "$T/awl" --bind "$state/cache" "$state/cache" \
-    --chdir "$T/awl" --setenv HOME "$HOME" --setenv PATH "/awl-tools:/usr/local/bin:/usr/bin:/bin" --setenv LANG C.UTF-8 \
-    --setenv ZIG_GLOBAL_CACHE_DIR "$state/cache/global" --setenv ZIG_LOCAL_CACHE_DIR "$state/cache/local" \
+    --chdir "$T/awl" --setenv HOME "$HOME" --setenv PATH "/opt/blood:/awl-tools:/usr/local/bin:/usr/bin:/bin" --setenv LANG C.UTF-8 \
+    --setenv BLOOD_DB "$state/cache/blood" \
     --setenv AWL_LINT_TEST 1 "$@" # AWL_LINT_TEST: without the lint rules' own tests, which run in CI
 }
 # no terminal escapes from a commit
@@ -163,12 +165,12 @@ check() { # check WHAT HOW COMMAND...: silent when it passes, its output and how
 
 for sha in $commits; do
   at=$(git rev-parse --short "$sha")
-  zig=$(tool zig)
-  want=$(git show "$sha:mise.toml" 2>/dev/null | sed -n 's/^zig = "\([0-9A-Za-z.+-]*\)"$/\1/p' | head -n 1)
-  if has tests/lint.sh || has build.zig; then
-    [ -x "$zig" ] || stop "no zig here${want:+, and this commit needs $want}: run \`mise install\` in $top (https://mise.jdx.dev) or install Zig, then tests/push_check.sh --install"
-    got=$(cd / && "$zig" version 2>&1)
-    [ -z "$want" ] || [ "$got" = "$want" ] || stop "the zig found at install says '$got', and this commit needs $want: run \`mise install\` in $top, then tests/push_check.sh --install"
+  blood=$(tool blood)/blood
+  want=$(git show "$sha:package.blood" 2>/dev/null | pin)
+  if [ -n "$want" ]; then
+    [ -x "$blood" ] || stop "no Blood here, and this commit needs $want: \`blood toolchain install $want\`, then tests/push_check.sh --install"
+    got=$(cd / && "$blood" --version 2>&1 | awk '{print $2}')
+    [ "$got" = "$want" ] || stop "the Blood found at install says '$got', and this commit needs $want: \`blood toolchain install $want\`, then tests/push_check.sh --install"
   fi
   # a new clone for each commit: the last one's .git is whatever that commit's code left there
   scrap
@@ -179,29 +181,27 @@ for sha in $commits; do
     clean git config user.name "$name"
     clean git config user.email "$mail"
     [ -z "$main" ] || clean git update-ref refs/remotes/origin/main "$main" || exit 1 # what lint compares with, as in this clone
-    mkdir -p .git/hooks .zig-cache # .zig-cache: where some unit tests write
+    mkdir -p .git/hooks
     clean git checkout -qf "$sha"
   ) || stop "cannot check out $at in $state"
   borrowed=() # the objects of this clone, and of any it borrows from
   while read -r d; do borrowed+=(--ro-bind "$d" "$d"); done < <(clean git -C "$T/awl" count-objects -v | sed -n 's/^alternate: //p')
 
   if [ "$boxed" != yes ]; then
-    echo "pre-push: $boxed, so nothing of commit $at is run, only read: lint and the unit tests are left to CI"
-    # shellcheck disable=SC2016 # sh's arguments
-    if has build.zig && has src; then check "zig fmt" "zig fmt --check src build.zig" sh -c 'cd "$1" && "$2" fmt --check src build.zig' _ "$T/awl" "$zig"; fi
+    echo "pre-push: $boxed, so nothing of commit $at is run: lint and the unit tests are left to CI"
     continue
   fi
-  echo "pre-push: checking commit $at: lint and unit tests, 1 to 1.5 minutes"
+  echo "pre-push: checking commit $at: lint and unit tests, 2 to 3 minutes"
   if has tests/lint.sh; then
     # its own hooks first, for its lint to compare with
     # shellcheck disable=SC2016
-    check lint "zig build lint" inside sh -c 'if grep -qs -- "^--install)" tests/attribution.sh; then bash tests/attribution.sh --install >/dev/null; fi; exec sh tests/lint.sh "$1"' _ "$zig"
+    check lint "./dev lint" inside sh -c 'if grep -qs -- "^--install)" tests/attribution.sh; then bash tests/attribution.sh --install >/dev/null; fi; exec sh tests/lint.sh'
   else
     echo "pre-push: skip lint (commit $at has no tests/lint.sh)"
   fi
-  if has build.zig; then
-    check "unit tests" "zig build test" inside "$zig" build test
+  if has dev; then
+    check "unit tests" "./dev test" inside ./dev test
   else
-    echo "pre-push: skip unit tests (commit $at has no build.zig)"
+    echo "pre-push: skip unit tests (commit $at has no ./dev)"
   fi
 done

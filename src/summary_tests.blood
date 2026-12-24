@@ -4,20 +4,20 @@ namespace awl.summary
 test "notRunReason: first line, at most 300 bytes, whole code points" {
     assert not_run_reason("not run: AWL_NETWORK=off: x\nmore").eq(b"not run: AWL_NETWORK=off: x")
     assert not_run_reason("").eq(b"")
-    let long = awl.zigref.rep("a", 310)
+    let long = awl.golden.rep("a", 310)
     assert not_run_reason(long).len() == 300
-    let s = awl.zigref.rep(b"\xc3\xa9", 150) // 300 bytes of é, then a byte that does not fit
+    let s = awl.golden.rep(b"\xc3\xa9", 150) // 300 bytes of é, then a byte that does not fit
     s.push('z')
-    assert not_run_reason(s).eq(awl.zigref.rep(b"\xc3\xa9", 150))
-    let s2 = awl.zigref.rep("a", 299) // é straddles byte 300: dropped whole
+    assert not_run_reason(s).eq(awl.golden.rep(b"\xc3\xa9", 150))
+    let s2 = awl.golden.rep("a", 299) // é straddles byte 300: dropped whole
     s2.push(0xc3)
     s2.push(0xa9)
-    assert not_run_reason(s2).eq(awl.zigref.rep("a", 299))
+    assert not_run_reason(s2).eq(awl.golden.rep("a", 299))
 }
 
-// ---- not in summary.zig: the port against the Zig code ------------------------------------------
+// ---- pinned outputs -------------------------------------------------------------------------
 
-/// What the Zig code writes for the same calls (zig run, Zig 0.16).
+/// Pinned ("golden"): a change to one must be explained by an intended change of behaviour.
 priv const WANT_1: str = r#"{"version":1,"awl":"awl 0.6.0 (abc1234)","status":"done","exit":0,"steps":3,"tool_calls":{"read":2,"bash":5,"a_tool_with_a_name_longer_than_t":2,"t0":1,"t1":1,"t2":1,"t3":2,"t4":1,"t5":1,"t6":1,"t7":1,"t8":1,"t9":1,"t10":1,"t11":1,"t19":9},"commands":[{"command":"ls -la","exit":2},{"command":"a\"b\n","then":2,"timed_out":true},{"command":"s","interrupted":true},{"command":null,"background":7},{"command":null,"then":1,"not_run":"not run: AWL_NETWORK=off: x"}],"files_written":["src/a.zig","b \"q\".txt"],"session":"/s/one.jsonl"}"#
 priv const WANT_2: str = r#"{"version":1,"awl":"awl","status":"error","exit":2,"steps":3,"tool_calls":{"read":2,"bash":5,"a_tool_with_a_name_longer_than_t":2,"t0":1,"t1":1,"t2":1,"t3":2,"t4":1,"t5":1,"t6":1,"t7":1,"t8":1,"t9":1,"t10":1,"t11":1,"t19":9},"commands":[{"command":"ls -la","exit":2},{"command":"a\"b\n","then":2,"timed_out":true},{"command":"s","interrupted":true},{"command":null,"background":7},{"command":null,"then":1,"not_run":"not run: AWL_NETWORK=off: x"}],"files_written":[],"session":"","error":"boom 5: why \"so\""}"#
 priv const WANT_3: str = r#"{"version":1,"awl":"awl","status":"step_limit","exit":1,"steps":3,"tool_calls":{"read":2,"bash":5,"a_tool_with_a_name_longer_than_t":2,"t0":1,"t1":1,"t2":1,"t3":2,"t4":1,"t5":1,"t6":1,"t7":1,"t8":1,"t9":1,"t10":1,"t11":1,"t19":9},"commands":[{"command":"ls -la","exit":2},{"command":"a\"b\n","then":2,"timed_out":true},{"command":"s","interrupted":true},{"command":null,"background":7},{"command":null,"then":1,"not_run":"not run: AWL_NETWORK=off: x"}],"files_written":[],"session":"s"}"#
@@ -28,7 +28,7 @@ priv fn line(s: [u8]) -> Vec<u8> {
     o
 }
 
-test "a run's calls and the summary written for them are what the Zig code writes" {
+test "a run's calls and the summary written for them" {
     provide { awl.os.Os } {
         let dir = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(dir)
@@ -89,7 +89,7 @@ test "a run's calls and the summary written for them are what the Zig code write
 test "note_error: a long message is cut at 1024 bytes" {
     let a = awl.app.App.new()
     assert last_error(a).eq(b"")
-    let long = awl.zigref.rep("0123456789", 110)
+    let long = awl.golden.rep("0123456789", 110)
     note_error(mut a, "ab{s}cd{d}", [.S(long), .U(7)])
     assert a.summary.err_n == 1024
     assert last_error(a)[0..12].eq(b"ab0123456789") && last_error(a)[1020..].eq(b"8901")
@@ -103,10 +103,10 @@ test "status_name is the tag's name" {
 }
 
 priv fn cmd_is(args: [u8], want: [u8]) -> bool {
-    if args_command(args) is .Some(x) { awl.zig.eql(x, want) } else { false }
+    if args_command(args) is .Some(x) { awl.bytes.eql(x, want) } else { false }
 }
 
-test "a bash call's command: command, else cmd, else script; anything std.json refuses is none" {
+test "a bash call's command: command, else cmd, else script; anything awl.js refuses is none" {
     assert cmd_is("{\"command\":\"ls\"}", "ls")
     assert cmd_is("{\"cmd\":\"a\",\"command\":\"b\"}", "b")
     assert cmd_is("{\"script\":\"s\",\"cmd\":null}", "s")
@@ -347,20 +347,19 @@ priv fn one(mut w: Vec<u8>, args: [u8]) {
     w.push('\n')
 }
 
-/// What scripts/zigref-summary.zig (the same steps around std.json.parseFromSlice, as summary.zig calls it)
-/// prints: the command of each text of `hand`, then of 20000 texts made from `base` by dropping,
+/// The command of each text of `hand`, then of 20000 texts made from `base` by dropping,
 /// adding and changing bytes; "null" where there is none, else its bytes in hex.
 pub fn diff_out() -> Vec<u8> {
     let w: Vec<u8> = []
     for h in hand() { one(mut w, h) }
-    let g = awl.zigref.Lcg { x: 7 }
+    let g = awl.golden.Lcg { x: 7 }
     let bases = base()
     let alphas = alpha()
     let s: [u8; 1024] = [0; 1024]
     for _ in 0..20000 {
         let b: [u8] = bases[g.rnd() % bases.len()]
         let n = b.len()
-        awl.zig.copy(mut s[0..n], b)
+        awl.bytes.copy(mut s[0..n], b)
         let times = 1 + g.rnd() % 3
         for _ in 0..times {
             let op = g.rnd() % 3
@@ -368,15 +367,15 @@ pub fn diff_out() -> Vec<u8> {
             let x: [u8] = alphas[g.rnd() % alphas.len()]
             if op == 0 { // drop one or two bytes
                 let k = std.num.min(1 + g.rnd() % 2, n - pos)
-                awl.zig.copy_within(mut s, pos, pos + k, n - pos - k)
+                awl.bytes.copy_within(mut s, pos, pos + k, n - pos - k)
                 n -= k
             } else if op == 1 || pos == n { // put `x` in
-                awl.zig.copy_within(mut s, pos + x.len(), pos, n - pos)
-                awl.zig.copy(mut s[pos..pos + x.len()], x)
+                awl.bytes.copy_within(mut s, pos + x.len(), pos, n - pos)
+                awl.bytes.copy(mut s[pos..pos + x.len()], x)
                 n += x.len()
             } else { // `x` in place of one byte
-                awl.zig.copy_within(mut s, pos + x.len(), pos + 1, n - pos - 1)
-                awl.zig.copy(mut s[pos..pos + x.len()], x)
+                awl.bytes.copy_within(mut s, pos + x.len(), pos + 1, n - pos - 1)
+                awl.bytes.copy(mut s[pos..pos + x.len()], x)
                 n = n + x.len() - 1
             }
         }
@@ -386,8 +385,8 @@ pub fn diff_out() -> Vec<u8> {
 }
 
 
-test "differential: the command of 20156 argument texts, sound and broken, is what std.json gives" {
+test "golden: the command of 20156 argument texts, sound and broken" {
     let w = diff_out()
     assert w.len() == 121340
-    assert awl.zigref.fnv1a(w) == 12643121487459487779
+    assert awl.golden.fnv1a(w) == 12643121487459487779
 }

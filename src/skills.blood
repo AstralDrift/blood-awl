@@ -1,23 +1,7 @@
-/// awl.skills: Agent Skills (Zig: src/skills.zig): list each SKILL.md's name and description in
+/// awl.skills: Agent Skills: list each SKILL.md's name and description in
 /// the system prompt; the model reads the full file with the read tool only when a task matches.
 /// Folders: ~/.agents/skills/<name>/SKILL.md and <project>/.agents/skills/<name>/SKILL.md.
-/// One unit: skills.zig:1-359; tests in src/skills_tests.blood.
-///
-/// Parameter style: `a` / `mut a` (scan calls awl.sandbox.user_hidden / show_skill). The parsers
-/// (`parse`, `unquote`, `join`, `valid_name`, `clean`, `off_text`, `trusts`, `cut`) are pure.
-///
-/// What differs from Zig, by CONVENTIONS.md:
-/// - `table[512]` + `known` is ONE `Vec<Skill>` (at most `table_cap`); a `Skill` OWNS its texts,
-///   so `store` is gone, but `stored` still counts their bytes against `store_cap` (1 MiB), and
-///   `keep` returns the owned copy (`.None` past the cap).
-/// - `Meta` owns `name` and `desc` (Zig: views of the text and of `out`); `parse` still joins the
-///   description into `out`, whose length cuts it.
-/// - `note_b[4096]` + `note_n` is the owner `note_b` (cap `note_cap`; notes stop at `note_room`).
-///   `notes` returns an owner (Zig wrote the "N more notes" tail into the buffer's free end).
-/// - `clean(mut dst, s)`, `off_text(mut buf, ..)`, `trust_path(a, mut buf)` fill the buffer and
-///   return the length.
-/// - `scan(head: ?*Buf, .., listed: ?*[2]usize)`: `quiet` is Zig's `head == null` (count() passes a
-///   scratch Buf and counter that are then ignored).
+/// Tests in src/skills_tests.blood.
 namespace awl.skills
 
 priv const max_skills: u64 = 32
@@ -35,11 +19,10 @@ pub struct Meta { pub name: Vec<u8>, pub desc: Vec<u8>, pub model: bool }
 pub struct Skill { pub name: Vec<u8>, pub desc: Vec<u8>, pub path: Vec<u8>, pub id: [u64; 2] }
 
 pub struct State {
-    /// Zig: table[512] + known.
     pub table: Vec<Skill>
-    /// bytes of the table's strings (Zig: the fill of store[1 << 20])
+    /// bytes of the table's strings
     pub stored: u64 = 0
-    /// Problems found while loading, one line each. Zig: note_b[4096] + note_n.
+    /// Problems found while loading, one line each.
     pub note_b: Vec<u8>
     /// notes past the buffer: counted, and the count is the last line
     pub note_lost: u64 = 0
@@ -54,18 +37,17 @@ pub struct State {
 }
 pub fn new_state() -> State { State { table: [], note_b: [] } }
 
-// zig: skills.zig:24-26. A view of a.skills.table.
+// A view of a.skills.table.
 pub fn all(a: awl.app.App) -> [Skill] { a.skills.table[0..] }
 
-// zig: skills.zig:28-31. A copy.
 pub fn find(a: awl.app.App, name: [u8]) -> Option<Skill> {
     for i in 0..a.skills.table.len() {
-        if awl.zig.eql(a.skills.table[i].name, name) { return .Some(a.skills.table[i].clone()) }
+        if awl.bytes.eql(a.skills.table[i].name, name) { return .Some(a.skills.table[i].clone()) }
     }
     return .None
 }
 
-// zig: skills.zig:33-38. The owned copy; `.None` when a.skills.stored + s.len() passes store_cap.
+// The owned copy; `.None` when a.skills.stored + s.len() passes store_cap.
 priv fn keep(mut a: awl.app.App, s: [u8]) -> Option<Vec<u8>> {
     if a.skills.stored + s.len() > store_cap { return .None }
     a.skills.stored += s.len()
@@ -76,32 +58,32 @@ priv fn keep(mut a: awl.app.App, s: [u8]) -> Option<Vec<u8>> {
 /// `disable-model-invocation: true`: only the user invokes it (/skill:NAME, awl.prompts). Handles inline values (quoted or
 /// not) and folded/literal blocks (`>`, `>-`, `|`) whose lines are indented. The folded
 /// description is joined into `out` with single spaces.
-// zig: skills.zig:44-76. The folded description is joined into `out` (cut at its length).
+// The folded description is joined into `out` (cut at its length).
 pub fn parse(text: [u8], mut out: [u8]) -> Option<Meta> {
-    if !awl.zig.starts_with(text, "---") { return .None }
+    if !awl.bytes.starts_with(text, "---") { return .None }
     let rest = text[3..]
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     let _ = it.next(rest) // rest of the opening --- line
     let name: Vec<u8> = []
     let n: u64 = 0
     let in_block = false
     let model = true
     while it.next(rest) is .Some(raw) {
-        let line = awl.zig.trim_right(rest[raw.a..raw.b], " \t\r")
-        if awl.zig.eql(line, "---") { break }
+        let line = awl.bytes.trim_right(rest[raw.a..raw.b], " \t\r")
+        if awl.bytes.eql(line, "---") { break }
         if in_block {
             if line.len() > 0 && (line[0] == ' ' || line[0] == '\t') {
-                n = join(mut out, n, awl.zig.trim(line, " \t"))
+                n = join(mut out, n, awl.bytes.trim(line, " \t"))
                 continue
             }
             in_block = false
         }
-        if awl.zig.starts_with(line, "disable-model-invocation:") {
-            if awl.zig.eql(awl.zig.trim(line[25..], " \t\"'"), "true") { model = false }
-        } else if awl.zig.starts_with(line, "name:") {
-            name = unquote(awl.zig.trim(line[5..], " \t")).to_vec()
-        } else if awl.zig.starts_with(line, "description:") {
-            let v = awl.zig.trim(line[12..], " \t")
+        if awl.bytes.starts_with(line, "disable-model-invocation:") {
+            if awl.bytes.eql(awl.bytes.trim(line[25..], " \t\"'"), "true") { model = false }
+        } else if awl.bytes.starts_with(line, "name:") {
+            name = unquote(awl.bytes.trim(line[5..], " \t")).to_vec()
+        } else if awl.bytes.starts_with(line, "description:") {
+            let v = awl.bytes.trim(line[12..], " \t")
             if v.len() == 0 || v[0] == '>' || v[0] == '|' {
                 in_block = true
             } else {
@@ -113,13 +95,11 @@ pub fn parse(text: [u8], mut out: [u8]) -> Option<Meta> {
     return .Some(Meta { name: move name, desc: out[0..n].to_vec(), model })
 }
 
-// zig: skills.zig:78-81
 priv fn unquote(v: [u8]) -> [u8] {
     if v.len() >= 2 && (v[0] == '"' || v[0] == '\'') && v[v.len() - 1] == v[0] { return v[1..v.len() - 1] }
     v
 }
 
-// zig: skills.zig:83-92
 priv fn join(mut out: [u8], n0: u64, s: [u8]) -> u64 {
     let n = n0
     if n > 0 && n < out.len() {
@@ -127,12 +107,11 @@ priv fn join(mut out: [u8], n0: u64, s: [u8]) -> u64 {
         n += 1
     }
     let k = std.num.min(s.len(), out.len() - n)
-    awl.zig.copy(mut out[n..n + k], s[0..k])
+    awl.bytes.copy(mut out[n..n + k], s[0..k])
     n + k
 }
 
 /// Whether `name` is an Agent Skills name: 1-64 of a-z 0-9 and inner single hyphens.
-// zig: skills.zig:95-103
 pub fn valid_name(name: [u8]) -> bool {
     if name.len() == 0 || name.len() > 64 || name[0] == '-' || name[name.len() - 1] == '-' { return false }
     for i in 0..name.len() {
@@ -145,7 +124,7 @@ pub fn valid_name(name: [u8]) -> bool {
 
 /// `s` in `dst` with every control byte as `?`: C0 (tab too), DEL and the
 /// UTF-8 C1 controls U+0080..U+009F. What a repository wrote reaches the terminal only so.
-// zig: skills.zig:107-119. Into `dst` (at least as long as `s`); the length.
+// Into `dst` (at least as long as `s`); the length.
 pub fn clean(mut dst: [u8], s: [u8]) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
@@ -165,20 +144,17 @@ pub fn clean(mut dst: [u8], s: [u8]) -> u64 {
 
 /// Problems found while loading (an invalid name, a hidden duplicate), one line each, control
 /// bytes made visible. The TUI notes them at start; -p writes them to stderr.
-// zig: skills.zig:127-131
 pub fn notes(a: awl.app.App) -> Vec<u8> {
     let v = a.skills.note_b.clone()
     if a.skills.note_lost == 0 { return v }
-    // Zig: bufPrint into the free end of note_b, which note_room leaves long enough
-    awl.zig.append(mut v, awl.buf.format("skills: {d} more note{s} not shown\n", [.U(a.skills.note_lost), .S(if a.skills.note_lost == 1 { awl.zig.b("") } else { awl.zig.b("s") })]))
+    awl.bytes.append(mut v, awl.buf.format("skills: {d} more note{s} not shown\n", [.U(a.skills.note_lost), .S(if a.skills.note_lost == 1 { awl.bytes.b("") } else { awl.bytes.b("s") })]))
     v
 }
 
-// zig: skills.zig:133-142
 priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
     let l = awl.buf.format(f, args)
     l.push('\n')
-    if l.len() > 1200 { return } // Zig: bufPrint into a [1200]u8, `catch return`
+    if l.len() > 1200 { return }
     if a.skills.note_b.len() + l.len() > note_room {
         a.skills.note_lost += 1
         return
@@ -186,12 +162,12 @@ priv fn note(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) {
     let c: [u8; 1200] = [0; 1200]
     let n = clean(mut c, l)
     c[n - 1] = '\n'
-    awl.zig.append(mut a.skills.note_b, c[0..n])
+    awl.bytes.append(mut a.skills.note_b, c[0..n])
 }
 
 /// "2 skills, 1 prompt file and 1 AGENTS.md file": what an untrusted folder holds, for the
 /// question and the notices. Only the kinds it has are named.
-// zig: skills.zig:156-169. Into `buf`; the length.
+// Into `buf`; the length.
 pub fn off_text(mut buf: [u8], n: u64, np: u64, na: u64) -> u64 {
     let counts: [u64; 3] = [n, np, na]
     let kinds: u64 = 0
@@ -202,27 +178,25 @@ pub fn off_text(mut buf: [u8], n: u64, np: u64, na: u64) -> u64 {
         let c = counts[i]
         if c == 0 { continue }
         seen += 1
-        let name: [u8] = if i == 0 { awl.zig.b("skill") } else if i == 1 { awl.zig.b("prompt file") } else { awl.zig.b("AGENTS.md file") }
-        let between: [u8] = if seen == 1 { awl.zig.b("") } else if seen == kinds { awl.zig.b(" and ") } else { awl.zig.b(", ") }
-        let plural: [u8] = if c == 1 { awl.zig.b("") } else { awl.zig.b("s") }
+        let name: [u8] = if i == 0 { awl.bytes.b("skill") } else if i == 1 { awl.bytes.b("prompt file") } else { awl.bytes.b("AGENTS.md file") }
+        let between: [u8] = if seen == 1 { awl.bytes.b("") } else if seen == kinds { awl.bytes.b(" and ") } else { awl.bytes.b(", ") }
+        let plural: [u8] = if c == 1 { awl.bytes.b("") } else { awl.bytes.b("s") }
         len += awl.buf.buf_print(mut buf[len..], "{s}{d} {s}{s}", [.S(between), .U(c), .S(name), .S(plural)]) ?? return len
     }
     len
 }
 
 /// Whether `trust_file` (one project root per line) names `root`.
-// zig: skills.zig:172-176
 pub fn trusts(trust_file: [u8], root: [u8]) -> bool {
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(trust_file) is .Some(l) {
-        if awl.zig.eql(awl.zig.trim_right(trust_file[l.a..l.b], "\r"), root) { return true }
+        if awl.bytes.eql(awl.bytes.trim_right(trust_file[l.a..l.b], "\r"), root) { return true }
     }
     false
 }
 
 /// Whether the trust file at `path` names `root`. Read whole, so a line is never cut; a file of
 /// 64 MiB or more trusts nothing and says so.
-// zig: skills.zig:180-193
 pub fn trusted_in(mut a: awl.app.App, path: [u8], root: [u8]) -> bool needs { awl.os.Os } {
     if path.len() == 0 { return false }
     let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return false
@@ -236,12 +210,11 @@ pub fn trusted_in(mut a: awl.app.App, path: [u8], root: [u8]) -> bool needs { aw
     false
 }
 
-// zig: skills.zig:196-198. Into `buf`; the length (0 when neither folder is known).
+// Into `buf`; the length (0 when neither folder is known).
 pub fn trust_path(a: awl.app.App, mut buf: [u8]) -> u64 { awl.sys.config_path(a, mut buf, "awl/trusted") }
 
 /// How many skills in `dir` would load: those add() keeps (a usable name, the first of each
 /// name). Nothing is noted, shown to the sandbox or kept.
-// zig: skills.zig:202-212
 pub fn count(mut a: awl.app.App, dir: [u8]) -> u64 needs { awl.os.Os } {
     forget(mut a.skills)
     let head = awl.buf.Buf.init(0)
@@ -252,7 +225,6 @@ pub fn count(mut a: awl.app.App, dir: [u8]) -> u64 needs { awl.os.Os } {
     n
 }
 
-/// Zig: `known = 0; stored = 0; dropped = 0;`
 priv fn forget(mut s: State) {
     s.table = []
     s.stored = 0
@@ -263,20 +235,19 @@ priv fn forget(mut s: State) {
 /// fill the table all() returns. The first name wins; a later skill of that name is noted, unless
 /// it is the same file reached by another link. At most max_skills are listed for the model; the
 /// list says how many more there are, and so does a note.
-// zig: skills.zig:221-233
 pub fn add(mut a: awl.app.App, mut head: awl.buf.Buf, dirs: [[u8]]) -> u64 needs { awl.os.Os } {
     forget(mut a.skills)
     let listed: [u64; 2] = [0, 0] // listed, and left out of the list
     for i in 0..dirs.len() { if dirs[i].len() > 0 { scan(mut a, mut head, false, dirs[i], mut listed) } }
     if listed[1] > 0 {
-        awl.buf.escape(mut head, awl.buf.format("\n({d} more skill{s} not listed here.)", [.U(listed[1]), .S(if listed[1] == 1 { awl.zig.b("") } else { awl.zig.b("s") })]))
+        awl.buf.escape(mut head, awl.buf.format("\n({d} more skill{s} not listed here.)", [.U(listed[1]), .S(if listed[1] == 1 { awl.bytes.b("") } else { awl.bytes.b("s") })]))
         note(mut a, "skills: {d} of {d} listed for the model (awl lists {d}); /skill:NAME runs any of them", [.U(listed[0]), .U(listed[0] + listed[1]), .U(max_skills)])
     }
     listed[0]
 }
 
 /// One folder of add(); with `quiet` (count()) nothing is listed, noted or shown.
-// zig: skills.zig:236-306. `quiet`: Zig's `head == null` (nothing listed, noted or shown to the sandbox).
+// `quiet`: nothing listed, noted or shown to the sandbox.
 priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], mut listed: [u64; 2]) needs { awl.os.Os } {
     let dfd = awl.sys.open(dir, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
     defer awl.sys.close(dfd)
@@ -313,7 +284,7 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
                 let typable = m.name.len() <= 64
                 if typable { for c in m.name { if c <= ' ' || c >= 0x7f { typable = false } } }
                 if !quiet {
-                    note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(m.name[0..std.num.min(m.name.len(), 80)]), .S(if typable { awl.zig.b("") } else { awl.zig.b("; not loaded") })])
+                    note(mut a, "skill {s}: {s} is not a valid name (1-64 of a-z, 0-9, single inner hyphens){s}", [.S(path), .S(m.name[0..std.num.min(m.name.len(), 80)]), .S(if typable { awl.bytes.b("") } else { awl.bytes.b("; not loaded") })])
                 }
                 if !typable { continue }
             }
@@ -321,7 +292,7 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
             m.desc = db[0..dn].to_vec()
             let won: Option<u64> = .None
             for i in 0..a.skills.table.len() {
-                if awl.zig.eql(a.skills.table[i].name, m.name) {
+                if awl.bytes.eql(a.skills.table[i].name, m.name) {
                     won = .Some(i)
                     break
                 }
@@ -339,9 +310,9 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
                 if !quiet { note(mut a, "skill {s}: not loaded, awl keeps {d} skills", [.S(path), .U(table_cap)]) }
                 continue
             }
-            let k_name = keep(mut a, m.name) ?? awl.zig.never()
-            let k_desc = keep(mut a, m.desc) ?? awl.zig.never()
-            let k_path = keep(mut a, path) ?? awl.zig.never()
+            let k_name = keep(mut a, m.name) ?? awl.bytes.never()
+            let k_desc = keep(mut a, m.desc) ?? awl.bytes.never()
+            let k_path = keep(mut a, path) ?? awl.bytes.never()
             a.skills.table.push(Skill { name: move k_name, desc: move k_desc, path: move k_path, id })
             if quiet { continue }
             if !m.model { continue }
@@ -350,22 +321,20 @@ priv fn scan(mut a: awl.app.App, mut head: awl.buf.Buf, quiet: bool, dir: [u8], 
                 continue
             }
             if listed[0] == 0 { awl.buf.escape(mut head, "\n\n# Skills\nWhen a task matches a skill below, read its SKILL.md with the read tool (limit 2000) before you start, then follow it.") }
-            // Zig prints the two lines below into a [1600]u8 and skips the entry when they do not fit:
-            // `dir` and `folder` are inside a path of at most 1024 bytes, so they always do.
+            // `dir` and `folder` are inside a path of at most 1024 bytes, so the two lines below always fit.
             if !listed_dir {
                 awl.buf.escape(mut head, awl.buf.format("\nIn {s}/<name>/SKILL.md:", [.S(dir)]))
                 listed_dir = true
             }
             let desc = cut(m.desc, max_desc)
             // The model reads <dir>/<name>/SKILL.md: a folder named otherwise is given.
-            let named: Vec<u8> = if awl.zig.eql(folder, m.name) { [] } else { awl.buf.format(" (folder {s})", [.S(folder)]) }
-            awl.buf.escape(mut head, awl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { awl.zig.b("…") } else { awl.zig.b("") })]))
+            let named: Vec<u8> = if awl.bytes.eql(folder, m.name) { [] } else { awl.buf.format(" (folder {s})", [.S(folder)]) }
+            awl.buf.escape(mut head, awl.buf.format("\n- {s}{s}: {s}{s}", [.S(m.name), .S(named), .S(desc), .S(if desc.len() < m.desc.len() { awl.bytes.b("…") } else { awl.bytes.b("") })]))
             listed[0] += 1
         }
     }
 }
 
-// zig: skills.zig:308-313
 pub fn cut(s: [u8], w: u64) -> [u8] {
     if s.len() <= w { return s }
     let n = w

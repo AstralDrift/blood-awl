@@ -1,7 +1,7 @@
 #!/bin/sh
 # Budget gate. Usage: tests/check.sh [path/to/awl]
 set -eu
-B=${1:-zig-out/bin/awl}
+B=${1:-blood-out/awl}
 fail() { echo "CHECK FAIL: $*"; exit 1; }
 ok() { echo "ok  $*"; }
 
@@ -10,66 +10,44 @@ size=$(stat -c %s "$B")
 # must not fail the build. Startup and peak RSS stay gates.
 echo "    size $size B (reported, not checked)"
 
-# Source rules ('== {}', test imports) moved to tests/lint.sh (zig build lint).
-
 file "$B" | grep -q 'statically linked' || fail "not static"
 ok "static"
 
-# Release builds (stripped) panic through shortPanic: one line, exit 134, no stack trace, so
-# unwind tables would be dead bytes. A Debug build keeps them for std's full panic trace, and
-# neither check applies to it. A core is unwound with the .debug file `zig build release` writes
-# beside the binary: it must be the same link.
-if file "$B" | grep -q 'not stripped'; then
-  echo "skip unwind tables and short panic (Debug build)"
+# awl ends on a fault with one line and exit 134, no stack trace: unwind tables would be dead bytes.
+if command -v readelf >/dev/null; then
+  ! readelf -lW "$B" | grep -q GNU_EH_FRAME || fail "unwind tables (PT_GNU_EH_FRAME) in a release binary"
+  ok "no unwind tables"
 else
-  # A program header, not a section: the shipped awl-linux-* file has no section headers.
-  if command -v readelf >/dev/null; then
-    ! readelf -lW "$B" | grep -q GNU_EH_FRAME || fail "unwind tables (PT_GNU_EH_FRAME) in a release binary"
-    ok "no unwind tables"
-  else
-    [ "${CI:-}" = true ] && fail "no readelf: the unwind-table and build-id checks cannot run"
-    echo "skip unwind tables (no readelf)"
-  fi
-  case $(basename "$B") in awl-linux-*)
-    D=$B.debug
-    [ -f "$D" ] || fail "no $D beside a release binary"
-    # The shipped file is the .debug file's first $size bytes, but for the section header
-    # fields (e_shoff at 40, e_shnum and e_shstrndx at 60).
-    cmp -s -n 40 "$B" "$D" && cmp -s -i 48 -n 12 "$B" "$D" && cmp -s -i 64 -n $((size - 64)) "$B" "$D" ||
-      fail "$D is not the link $B was cut from"
-    if command -v readelf >/dev/null; then
-      readelf -SW "$D" | grep -q ' \.debug_frame ' && readelf -SW "$D" | grep -q ' \.symtab ' ||
-        fail "$D has no .debug_frame or .symtab"
-    fi
-    ok "$(basename "$D") is the same link, with symbols and .debug_frame"
-    # gdb matches a core to its .debug by this id; it hashes only the shipped bytes, which
-    # are the same on every machine (scripts/strip.zig).
-    if command -v readelf >/dev/null; then
-      id=$(readelf -n "$B" | sed -n 's/^ *Build ID: //p')
-      python3 -c 'import hashlib,sys
-b=bytearray(open(sys.argv[1],"rb").read()); i=bytes.fromhex(sys.argv[2]); n=b.find(i,0,4096)
-assert len(i)==16 and n>0 and any(i); b[n:n+16]=bytes(16)
-sys.exit(hashlib.sha256(b).digest()[:16]!=i)' "$B" "$id" 2>/dev/null ||
-        fail "build id '$id' is not the SHA-256 of the shipped bytes"
-      ok "build id $id, from the shipped bytes"
-    fi
-    ;;
-  esac
-  # Address space for the binary itself (its loadable segments, read from the file) and 512 KB more:
-  # less than the arena reserves at start, so the mmap fails and panics. (A fixed 4 MB stopped the
-  # kernel from loading a binary near that size at all: exit 139, nothing printed.)
-  as_kb=$(python3 -c 'import struct,sys
-b=open(sys.argv[1],"rb").read(); o,=struct.unpack_from("<Q",b,32); es,n=struct.unpack_from("<HH",b,54); t=0
-for i in range(n):
-  q=o+i*es
-  if struct.unpack_from("<I",b,q)[0]==1:
-    v,=struct.unpack_from("<Q",b,q+16); m,=struct.unpack_from("<Q",b,q+40); t+=((v+m+65535)//65536-v//65536)*65536
-print(t//1024+512)' "$B")
-  code=0
-  msg=$(bash -c 'ulimit -c 0; ulimit -v "$1"; exec "$0" -p hi' "$B" "$as_kb" 2>&1 >/dev/null) || code=$?
-  [ "$code" = 134 ] && [ "$msg" = "awl: panic: mmap" ] || fail "release panic under ulimit -v $as_kb: exit $code, stderr '$msg' (want 134, 'awl: panic: mmap')"
-  ok "release panic prints one line and exits 134"
+  [ "${CI:-}" = true ] && fail "no readelf: the unwind-table check cannot run"
+  echo "skip unwind tables (no readelf)"
 fi
+
+# Too little address space for what awl reserves at start: the binary's own segments (read from the
+# file) and 512 KB. The limit is set and awl started by one process, with no shell between: awl needs so
+# little that a shell cannot start under the same limit.
+out=$(python3 - "$B" <<'PY'
+import resource, struct, subprocess, sys
+b = open(sys.argv[1], "rb").read()
+o, = struct.unpack_from("<Q", b, 32)
+size, n = struct.unpack_from("<HH", b, 54)
+t = 512 << 10
+for i in range(n):
+    q = o + i * size
+    if struct.unpack_from("<I", b, q)[0] == 1:
+        v, = struct.unpack_from("<Q", b, q + 16)
+        m, = struct.unpack_from("<Q", b, q + 40)
+        t += ((v + m + 65535) // 65536 - v // 65536) * 65536
+def limit():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_AS, (t, t))
+p = subprocess.run([sys.argv[1], "-p", "hi"], preexec_fn=limit, capture_output=True, stdin=subprocess.DEVNULL)
+print(t >> 10, 128 - p.returncode if p.returncode < 0 else p.returncode, p.stderr.decode("utf-8", "replace").strip())
+PY
+)
+case $out in
+*" 134 awl: panic: mmap") ok "out of memory: one line and exit 134" ;;
+*) fail "out of memory: limit in KB, exit, stderr: $out (want 134, 'awl: panic: mmap')" ;;
+esac
 
 idle=$("$B" --idle-rss)
 echo "    idle RSS ${idle} KB (reported, not checked)"

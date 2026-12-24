@@ -2,7 +2,7 @@
 # Interactive awl on an OpenRouter model. awl speaks plain HTTP only, so this starts the
 # arena proxy (HTTPS, key, cost log) on localhost for the session and stops it on exit.
 #
-#   awl-or [awl args...]      e.g. awl-or, awl-or -c, awl-or -p "explain src/http.zig"
+#   awl-or [awl args...]      e.g. awl-or, awl-or -c, awl-or -p "explain src/http.blood"
 # Env: AWL_OR_MODEL (default deepseek/deepseek-v4.1-flash), AWL_OR_PROVIDER (default coreweave,inference-net)
 set -u
 HERE=$(dirname "$(readlink -f "$0")")
@@ -18,7 +18,7 @@ python3 "$REPO/arena/proxy.py" --upstream https://openrouter.ai/api --out "$LOG"
 PROXY=$!
 trap 'kill $PROXY 2>/dev/null' EXIT
 for _ in $(seq 100); do [ -s "$LOG/port" ] && break; sleep 0.05; done
-AWL_REASONING=${AWL_REASONING:-low} AWL_URL=http://127.0.0.1:$(cat "$LOG/port") AWL_KEY=openrouter AWL_MODEL=$MODEL "$REPO/zig-out/bin/awl" "$@"
+AWL_REASONING=${AWL_REASONING:-low} AWL_URL=http://127.0.0.1:$(cat "$LOG/port") AWL_KEY=openrouter AWL_MODEL=$MODEL "$REPO/blood-out/awl" "$@"
 rc=$?
 cat "$LOG"/none.jsonl 2>/dev/null | python3 -c "
 import sys, json

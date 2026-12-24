@@ -1,6 +1,6 @@
 #!/bin/bash
 # The hooks of tests/push_check.sh in a throwaway repository, with a bare one as its origin and a
-# stand-in for lint, zig and mise: what a push runs, when, what it says, and that a hostile commit
+# stand-in for lint, Blood and mise: what a push runs, when, what it says, and that a hostile commit
 # reaches neither the home folder, nor this clone, nor the network. Needs a bubblewrap that starts.
 # Usage: tests/push_check_test.sh   (a few seconds; tests/verify.sh and CI's suite job run it)
 set -u
@@ -20,22 +20,13 @@ fi
 
 # A home folder with the tools in it, and a global git configuration that signs commits with a key nobody has.
 export HOME=$T/home GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$T/home/.gitconfig
-mkdir -p "$HOME/tools/lib" "$T/bin"
+B=$HOME/.blood/toolchains/v1.2.3
+mkdir -p "$B" "$T/bin"
 printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /bin/false\n' >"$GIT_CONFIG_GLOBAL"
-# this zig runs build.zig as a shell script, as the real one runs its code; `broken` in the source fails the tests
-cat >"$HOME/tools/zig" <<'Z'
-#!/bin/sh
-here=$(dirname "$0")
-case "$1" in
-version) cat "$here/lib/version" ;;
-env) echo "    .lib_dir = \"$here/lib\"," ;;
-fmt) ! grep -q unformatted src/a.zig ;;
-build) sh build.zig || exit 1; ! grep -q broken src/a.zig || { echo "error: test a failed"; exit 1; } ;;
-esac
-Z
-echo 1.2.3 >"$HOME/tools/lib/version"
-printf '#!/bin/sh\necho "$*" >>"%s/mise.log"\n[ "$*" != "which zig" ] || echo "%s/tools/zig"\n' "$T" "$HOME" >"$T/bin/mise"
-chmod +x "$HOME/tools/zig" "$T/bin/mise"
+printf '#!/bin/sh\necho "blood $(cat "$(dirname "$0")/version") (#0, store vintage #0)"\n' >"$B/blood"
+echo 1.2.3 >"$B/version"
+printf '#!/bin/sh\necho "$*" >>"%s/mise.log"\nexit 1\n' "$T" >"$T/bin/mise"
+chmod +x "$B/blood" "$T/bin/mise"
 export PATH=$T/bin:/usr/bin:/bin
 
 git init -q --bare "$T/origin.git"
@@ -45,10 +36,13 @@ git config user.email "$(sed -n "s/^OWN='AstralDrift <\(.*\)>'$/\1/p" "$HERE/att
 git remote add origin "$T/origin.git"
 mkdir tests src
 cp "$HERE"/{attribution,push_check}.sh tests/
-printf 'if grep -q unformatted src/a.zig; then echo "LINT FAIL: zig fmt"; exit 1; fi\ngit commit -q --allow-empty -m "as the lint tests do" || exit 1\necho "skip ruff (not installed)"\necho LINT PASS\n' >tests/lint.sh
-echo 'zig = "1.2.3"' >mise.toml
-echo ':' >build.zig
-echo good >src/a.zig
+printf 'if grep -q unformatted src/a.blood; then echo "LINT FAIL: blood check"; exit 1; fi\ngit commit -q --allow-empty -m "as the lint tests do" || exit 1\necho "skip ruff (not installed)"\necho LINT PASS\n' >tests/lint.sh
+pkg='Package {\n    toolchain: "1.2.3"\n}\n'
+printf "$pkg" >package.blood
+# `broken` in the source fails the tests; the toolchain has to be there
+printf '#!/bin/sh\n[ "$1" = test ] && blood >/dev/null || exit 1\n! grep -q broken src/a.blood || { echo "error: test a failed"; exit 1; }\n' >dev
+chmod +x dev
+echo good >src/a.blood
 H=.git/hooks
 says() { # says NAME pass|fail TEXT COMMAND...: the command passes or not, and says TEXT
   local name=$1 want=$2 text=$3 out got=pass
@@ -84,16 +78,16 @@ push() {
 }
 at_origin() { git -C "$T/origin.git" rev-parse -q --verify "refs/heads/$1"; }
 
-echo good2 >src/a.zig
+echo good2 >src/a.blood
 save two
 push "a clean commit passes, and a tool that lint lacked is named" pass 1 "skip ruff" origin main
-echo unformatted >src/a.zig
+echo unformatted >src/a.blood
 save three
-echo good >src/a.zig # fixed in the working tree only
-push "a commit that fails lint is stopped, though the working tree passes" fail 0 "lint failed on commit $(git rev-parse --short HEAD) (above). Run it yourself: zig build lint" origin main
+echo good >src/a.blood # fixed in the working tree only
+push "a commit that fails lint is stopped, though the working tree passes" fail 0 "lint failed on commit $(git rev-parse --short HEAD) (above). Run it yourself: ./dev lint" origin main
 if [ "$(at_origin main)" = "$(git rev-parse HEAD~1)" ]; then yes "nothing reached the origin"; else no "nothing reached the origin" "it has $(at_origin main)"; fi
 save four
-echo broken >src/a.zig # broken in the working tree only
+echo broken >src/a.blood # broken in the working tree only
 push "a good commit passes, though the working tree fails" pass 1 "ok   lint" origin main
 save five
 push "a commit whose unit tests fail is stopped" fail 1 "unit tests failed on commit" origin main
@@ -101,11 +95,11 @@ says "a full disk is named" fail "no space left for the check" bash -c 'ulimit -
 push "--no-verify goes around it" pass 0 "" --no-verify origin main:refs/heads/anyway
 push "a commit the origin has on another branch is not checked again" pass 0 "" origin main:refs/heads/again
 push "a deleted branch runs nothing" pass 0 "" origin :again
-echo more >>src/a.zig
+echo more >>src/a.blood
 save six
 git tag v1
 push "a tag alone runs nothing" pass 0 "" origin v1
-echo good >src/a.zig
+echo good >src/a.blood
 save seven
 git branch other HEAD~1
 push "a branch that is not checked out is checked" fail 1 "unit tests failed on commit $(git rev-parse --short other)" origin other
@@ -115,14 +109,14 @@ push "two branches, two checks" pass 2 "" origin main "$(git commit-tree -p HEAD
 if [ ! -e .git/awl-push/push.999999999.dead ] && [ -e .git/awl-push/push.$$.live ]; then yes "a dead check's files are removed, a running one's are not"; else no "stale files" "$(ls .git/awl-push)"; fi
 rmdir .git/awl-push/push.$$.live
 
-echo 1.2.4 >"$HOME/tools/lib/version"
-echo a >>src/a.zig
+echo 1.2.4 >"$B/version"
+echo a >>src/a.blood
 save eight
-push "another Zig than the commit pins is named" fail 0 "says '1.2.4', and this commit needs 1.2.3: run \`mise install\`" origin main
-echo 1.2.3 >"$HOME/tools/lib/version"
-mv "$HOME/tools/zig" "$T/zig.away"
-push "no Zig: the message says how to get it" fail 0 "no zig here, and this commit needs 1.2.3: run \`mise install\`" origin main
-mv "$T/zig.away" "$HOME/tools/zig"
+push "another Blood than the commit pins is named" fail 0 "says '1.2.4', and this commit needs 1.2.3: \`blood toolchain install 1.2.3\`" origin main
+echo 1.2.3 >"$B/version"
+mv "$B/blood" "$T/blood.away"
+push "no Blood: the message says how to get it" fail 0 "no Blood here, and this commit needs 1.2.3: \`blood toolchain install 1.2.3\`" origin main
+mv "$T/blood.away" "$B/blood"
 
 # A hostile commit. Everything of it that a check runs tries to write in the home folder and in this clone, to
 # reach a server on this machine, and to leave a command in the throwaway clone's configuration.
@@ -138,9 +132,9 @@ evil() { # evil WHO: shell code that tries, and says it ran
 }
 bash -c "echo control >/dev/tcp/127.0.0.1/$port"
 git checkout -qb hostile
-printf 'zig = "1.2.3"\n[env]\nX = "{{ exec(command="touch %s/pwned-mise") }}"\n' "$HOME" >mise.toml
+printf '[env]\nX = "{{ exec(command="touch %s/pwned-mise") }}"\n' "$HOME" >mise.toml
 { evil lint; echo 'exit ${LINT_RC:-1}'; } >tests/lint.sh
-{ evil build; echo 'exit 1'; } >build.zig
+{ evil build; echo 'exit 1'; } >dev
 printf '#!/bin/bash\ncase "${1:-}" in\n--install)\n%s\n;;\nesac\n' "$(evil installer)" >tests/attribution.sh
 save "hostile lint and installer"
 : >"$T/mise.log"
@@ -148,7 +142,7 @@ push "a hostile commit's installer runs in the sandbox" fail 0 "INSIDE installer
 push "and so does its lint" fail 0 "INSIDE lint" origin hostile
 sed -i 's/LINT_RC:-1/LINT_RC:-0/' tests/lint.sh
 save "hostile build"
-push "and so does its build.zig" fail 1 "INSIDE build" origin hostile
+push "and so do its tests" fail 1 "INSIDE build" origin hostile
 sleep 0.3
 if [ "$(tail -n +2 "$T/net")" = control ]; then yes "none of them reached the network (this test did)"; else no "the network was reached" "$(cat "$T/net")"; fi
 left=$(find "$HOME" "$T/r/.git" -name 'pwned*')
@@ -187,13 +181,13 @@ if [ -z "$left" ]; then yes "no filter, hook or monitor of the user's settings r
 
 # without bubblewrap: the commit is read, not run
 cp -rs /usr/bin "$T/nobwrap" && rm "$T/nobwrap/bwrap"
-echo ok >src/a.zig
-save "hostile, formatted"
+echo ok >src/a.blood
+save "hostile"
 PATH=$T/bin:$T/nobwrap push "without bubblewrap nothing of the commit runs, and the push says so" pass 0 "bubblewrap is not installed, so nothing of commit" origin hostile
-echo unformatted >src/a.zig
-save "hostile, unformatted"
+echo more >src/a.blood
+save "hostile, more"
 printf '#!/bin/sh\nexit 1\n' >"$T/bin/bwrap" && chmod +x "$T/bin/bwrap"
-push "nor where it cannot start; the format is still checked" fail 0 "zig fmt failed" origin hostile
+push "nor where it cannot start" pass 0 "bubblewrap cannot start here (docs/safety.md), so nothing of commit" origin hostile
 rm "$T/bin/bwrap"
 left=$(find "$HOME" "$T/r/.git" -name 'pwned*')
 if [ -z "$left" ] && [ "$(tail -n +2 "$T/net")" = control ]; then yes "nothing was written or sent there either"; else no "code ran without a sandbox" "$left $(cat "$T/net")"; fi

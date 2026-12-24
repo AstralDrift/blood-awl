@@ -98,7 +98,7 @@ own session transcript (with `write` alone, today, without running a command), a
 receipts from that file. Hearth already treats the scratch directory as hostile and hashes the
 transcript, but the hash is of whatever the file holds at the end. A fix in awl, independent of the
 options above: make awl's session directory non-writable to `write`/`edit` and mount it read-only in
-the command sandbox. Found by reading `src/sandbox.zig` and `src/tools.zig`.
+the command sandbox. Found by reading `src/sandbox.blood` and `src/tools.blood`.
 
 Fixed since: commands see an empty folder in place of the session directory (only this run's view,
 read-only), and `write`/`edit` refuse every path in it, wherever it is. Both are tested in

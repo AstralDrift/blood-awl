@@ -1,25 +1,19 @@
-/// awl.main: the entry point (Zig: src/main.zig). One unit: main.zig:1-686; tests in
-/// src/main_tests.blood (main.zig has no test of its own: its `test { _ = @import(..) }` block
-/// only pulls the other files in).
+/// awl.main: the entry point. Tests in src/main_tests.blood.
 ///
-/// What differs from Zig, by CONVENTIONS.md:
-/// - Zig's `main` is `main` (the one `provide`) + `real_main` (arguments) + `run` (the rest); the
+/// - `main` (the one `provide`) calls `real_main` (arguments), then `run` (the rest); the
 ///   argument loop's locals are the struct `Args`. `run` ends in `run_session`, which ends in
-///   `run_prompt`: Zig's `defer`s (tools.killJobs, session.dropView, mcp.stop, agents.end,
-///   session.close) are the statements after those calls, in the same order. Zig runs none of them
-///   on `sys.exit` (die, sandboxGate); neither does this.
-/// - `reserve` takes the place of what tui.bigBuffersLazy does to the address space: the three 4 MiB
-///   mappings are tried first thing, `awl: panic: mmap` when there is no room for them, and given
-///   back, because the buffers here grow into the room when they are used.
-/// - `shortPanic` (main.zig:25-31) has no port: traps and awl.sys.panic go through src/shim.c
-///   and awl.sys.term_guard (CONVENTIONS section 9).
-/// - `num(comptime name, comptime T, default)` is `num(mut a, name, max, default)` with `max` the
-///   largest value of T (`std.u32.MAX.to_u64()`, `std.u64.MAX`).
-/// - `die` and `noModel` are noreturn: `die(..)` typed `()`, plus `die_as<T>` / `no_model_as<T>`
-///   where Zig uses them as values (`catch die(..)`, `orelse noModel(..)`).
-/// - advisorSettings' local `getenv` is `advisor_getenv` (an owner: it is stored in a.tools.advisor).
+///   `run_prompt`: the clean-up (tools.killJobs, session.dropView, mcp.stop, agents.end,
+///   session.close) is the statements after those calls. None of it runs on `sys.exit`
+///   (die, sandboxGate).
+/// - `reserve`: the three 4 MiB mappings are tried first thing, `awl: panic: mmap` when there is
+///   no room for them, and given back, because the buffers here grow into the room when they
+///   are used.
+/// - Traps and awl.sys.panic go through src/shim.c and awl.sys.term_guard.
+/// - `die` and `noModel` never return: `die(..)` typed `()`, plus `die_as<T>` / `no_model_as<T>`
+///   where a value is expected.
+/// - `advisor_getenv` returns an owner: it is stored in a.tools.advisor.
 /// - `gateway_key(a, mut buf)` fills `buf` and returns the length.
-/// - Numbers from settings: `4 * AWL_THINK_MAX` wraps, as the Zig release build does.
+/// - Numbers from settings: `4 * AWL_THINK_MAX` wraps.
 namespace awl.main
 
 pub const version: str = awl.build_options.version
@@ -114,7 +108,7 @@ pub fn main() -> u8 {
     }
 }
 
-/// What the command line asked for (Zig: the locals of `main`).
+/// What the command line asked for.
 pub struct Args {
     pub prompt: Option<Vec<u8>> = .None
     pub resume_path: Option<Vec<u8>> = .None
@@ -146,7 +140,7 @@ priv fn usage_error() -> u8 needs { awl.os.Os } {
     2
 }
 
-/// The address space of tui.bigBuffersLazy (tui.zig:803-810), tried and given back.
+/// The address space of tui.bigBuffersLazy, tried and given back.
 priv fn reserve() needs { awl.os.Os } {
     let at: [u64; 3] = [0; 3]
     let len: u64 = 4 << 20
@@ -157,10 +151,8 @@ priv fn reserve() needs { awl.os.Os } {
     for p in at { let _ = awl.os.L.munmap(p, len) }
 }
 
-// zig: main.zig:158-239
 pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
     reserve()
-    awl.tui.big_buffers_lazy(mut a)
     a.sys.envp = awl.sys.os_environ()
     let argv = awl.sys.os_args()
 
@@ -240,9 +232,9 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
     run(mut a, move x)
 }
 
-// zig: main.zig:239-375, the rest of Zig's `main` up to `agent.init`.
+// The rest of the start-up, up to `agent.init`.
 priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
-    // Zig's loop writes these as it reads the arguments; every way out of the loop ends the program.
+    // Every way out of the argument loop ends the program.
     if x.effort is .Some(e) {
         a.agent.has_effort = true
         a.agent.effort = e.clone()
@@ -349,7 +341,6 @@ priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
 }
 
 /// The model of this run into a.agent.cfg.model, with what the server says of it.
-// zig: main.zig:351-374
 priv fn pick(mut a: awl.app.App, want: Option<Vec<u8>>) needs { awl.os.Os } {
     if awl.sys.isatty(awl.sys.stderr) {
         a.sys.settle = .MainSlowServer
@@ -388,8 +379,7 @@ priv fn pick(mut a: awl.app.App, want: Option<Vec<u8>>) needs { awl.os.Os } {
     if ctx_override > 0 { a.agent.ctx_limit = ctx_override }
 }
 
-/// The settings main checks, in Zig's order.
-// zig: main.zig:271-322
+/// The settings main checks, in order.
 priv fn settings(mut a: awl.app.App, x: Args, have_prompt: bool) needs { awl.os.Os } {
     // Numeric settings: a value that is not a whole number is a mistake, not a default (exit 2,
     // like a bad AWL_MODE), so an embedder's typo cannot run 10000 steps or 65536 tokens unnoticed.
@@ -404,7 +394,7 @@ priv fn settings(mut a: awl.app.App, x: Args, have_prompt: bool) needs { awl.os.
     let dl: Option<Vec<u8>> = if x.deadline is .Some(d) { .Some(d.clone()) } else { env(a, "AWL_DEADLINE") }
     if dl is .Some(d) {
         let at = d.len() > 0 && d[0] == '@'
-        let v = awl.zig.parse_uint(d[(if at { 1u64 } else { 0u64 })..], 10, U32) ?? die_as(mut a, "AWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)])
+        let v = awl.bytes.parse_uint(d[(if at { 1u64 } else { 0u64 })..], 10, U32) ?? die_as(mut a, "AWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)])
         if at && v == 0 { die(mut a, "AWL_DEADLINE (--deadline) must be whole seconds or @UNIX_TIME, not \"{s}\"", [.S(d)]) }
         if at { a.agent.deadline_at = v.to_i64() } else { a.agent.deadline_s = v }
     }
@@ -413,7 +403,7 @@ priv fn settings(mut a: awl.app.App, x: Args, have_prompt: bool) needs { awl.os.
     if have_prompt { a.agent.deadline_from = x.t_start }
     let bt: Option<Vec<u8>> = if x.budget is .Some(b) { .Some(b.clone()) } else { env(a, "AWL_BUDGET_TOKENS") }
     if bt is .Some(b) {
-        a.agent.budget_tokens = awl.zig.parse_uint(b, 10, U32) ?? die_as(mut a, "AWL_BUDGET_TOKENS (--budget-tokens) must be a whole number of tokens, not \"{s}\"", [.S(b)])
+        a.agent.budget_tokens = awl.bytes.parse_uint(b, 10, U32) ?? die_as(mut a, "AWL_BUDGET_TOKENS (--budget-tokens) must be a whole number of tokens, not \"{s}\"", [.S(b)])
     }
     if env(a, "AWL_METER") is .Some(s) {
         if s.eq(b"full") { a.agent.meter_full = true } else if !s.eq(b"short") { die(mut a, "AWL_METER must be short or full, not \"{s}\"", [.S(s)]) }
@@ -456,8 +446,7 @@ priv fn settings(mut a: awl.app.App, x: Args, have_prompt: bool) needs { awl.os.
     advisor_settings(mut a)
 }
 
-/// From the session on: Zig's `main` after `agent.init(cwd)`, less the defer of tools.killJobs.
-// zig: main.zig:377-470
+/// From the session on: what follows `agent.init(cwd)`.
 priv fn run_session(mut a: awl.app.App, x: Args, cwd: [u8], root: [u8]) -> u8 needs { awl.os.Os } {
     a.ui.cwd = cwd.to_vec()
 
@@ -511,7 +500,6 @@ priv fn run_session(mut a: awl.app.App, x: Args, cwd: [u8], root: [u8]) -> u8 ne
 }
 
 /// The prompt of -p, --bg and --sub, or the TUI.
-// zig: main.zig:408-470
 priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os.Os } {
     let have_prompt = x.prompt.is_some()
     if have_prompt && !x.bg {
@@ -540,7 +528,7 @@ priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os
         match r {
             .Ok(k) => { expanded = k.is_some() },
             .Err(e) => {
-                let end = awl.zig.index_of_scalar(p, ' ') ?? p.len()
+                let end = awl.bytes.index_of_scalar(p, ' ') ?? p.len()
                 let why: [u8] = if e.e == .UnknownSkill { "no such skill" } else if e.e == .TooBig { "SKILL.md is 1 MiB or more" } else { "cannot read its SKILL.md" }
                 die(mut a, "{s}: {s}", [.S(p[0..end]), .S(why)])
             },
@@ -560,7 +548,6 @@ priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os
     rc
 }
 
-// zig: main.zig:433-466
 priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.os.Os } {
     let t0 = awl.sys.now_ns()
     awl.agent.user(mut a, sent)
@@ -571,10 +558,10 @@ priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.o
         let last: Vec<u8> = awl.agent.last_text(a.agent).to_vec()
         awl.sys.show(awl.sys.stdout, match o {
             .done => last[0..], // empty: the parent says it ended without an answer
-            .max_steps => awl.zig.b("the subagent reached its step limit (AWL_MAX_STEPS) before it answered"),
-            .deadline => if last.len() > 0 { last[0..] } else { awl.zig.b("the subagent stopped at its deadline (AWL_DEADLINE) before it answered") },
-            .budget => if last.len() > 0 { last[0..] } else { awl.zig.b("the subagent stopped at its token budget (AWL_BUDGET_TOKENS) before it answered") },
-            .cancelled => awl.zig.b("the subagent was stopped"),
+            .max_steps => awl.bytes.b("the subagent reached its step limit (AWL_MAX_STEPS) before it answered"),
+            .deadline => if last.len() > 0 { last[0..] } else { awl.bytes.b("the subagent stopped at its deadline (AWL_DEADLINE) before it answered") },
+            .budget => if last.len() > 0 { last[0..] } else { awl.bytes.b("the subagent stopped at its token budget (AWL_BUDGET_TOKENS) before it answered") },
+            .cancelled => awl.bytes.b("the subagent was stopped"),
             .failed => awl.summary.last_error(a),
         })
     }
@@ -603,26 +590,26 @@ priv fn env(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
     return .None
 }
 
-// zig: main.zig:117-120. A numeric setting: unset gives `default`; anything but a whole number
-// (or one over `max`, the largest value of Zig's T) is exit 2 through `die`.
+// A numeric setting: unset gives `default`; anything but a whole number
+// (or one over `max`, the largest value of its type) is exit 2 through `die`.
 priv fn num(mut a: awl.app.App, name: [u8], max: u64, default: u64) -> u64 needs { awl.os.Os } {
     let s = env(a, name) ?? return default
-    let r = try awl.zig.parse_uint(s, 10, max)
+    let r = try awl.bytes.parse_uint(s, 10, max)
     match r {
         .Ok(v) => v,
-        .Err(_) => die_as(mut a, awl.zig.concat([name, " must be a whole number, not \"{s}\""]), [.S(s)]),
+        .Err(_) => die_as(mut a, awl.bytes.concat([name, " must be a whole number, not \"{s}\""]), [.S(s)]),
     }
 }
 
-// zig: main.zig:124-129, advisorSettings' local `getenv`: a blank value is unset. An owner.
+// AdvisorSettings' local `getenv`: a blank value is unset. An owner.
 priv fn advisor_getenv(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
     let v = awl.sys.getenv(a, name) ?? return .None
-    if awl.zig.trim(v, " \t").len() == 0 { return .None }
+    if awl.bytes.trim(v, " \t").len() == 0 { return .None }
     return .Some(v.to_vec())
 }
 
 /// AWL_ADVISOR*: the model (or headless command) the advisor tool asks; checked at start, as AWL_MODE is.
-// zig: main.zig:123-139. Writes a.tools.advisor; awl.http.parse_url writes a.http.
+// Writes a.tools.advisor; awl.http.parse_url writes a.http.
 priv fn advisor_settings(mut a: awl.app.App) needs { awl.os.Os } {
     a.tools.advisor.model = advisor_getenv(a, "AWL_ADVISOR")
     a.tools.advisor.cmd = advisor_getenv(a, "AWL_ADVISOR_CMD")
@@ -634,14 +621,14 @@ priv fn advisor_settings(mut a: awl.app.App) needs { awl.os.Os } {
     if r.is_err() { die(mut a, "AWL_ADVISOR_URL must look like http://127.0.0.1:12434 or https://host/prefix", []) }
 }
 
-// zig: main.zig:141-145. noreturn: ui.err, summary.write(.error_, 2, ..), exit 2.
+// Noreturn: ui.err, summary.write(.error_, 2, ..), exit 2.
 priv fn die(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
     awl.ui.err(mut a, f, args)
     awl.summary.write(a, .error_, 2, a.session.path, a.tools.files_changed.items, version_line)
     awl.sys.exit(2)
 }
 
-// `die` in expression position (Zig: `catch die(..)`, `orelse die(..)`).
+// `die` in expression position.
 priv fn die_as<T>(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) -> T needs { awl.os.Os } {
     die(mut a, f, args)
     awl.sys.exit_as(2)
@@ -650,7 +637,6 @@ priv fn die_as<T>(mut a: awl.app.App, f: [u8], args: [awl.buf.Arg]) -> T needs {
 /// Whether the project's AGENTS.md, skills and prompt files load (skills.project_trusted): --trust,
 /// the root's line in the trust file, or, when `ask`, a yes to the question asked here before the
 /// TUI starts.
-// zig: main.zig:478-487
 priv fn trust_project(mut a: awl.app.App, root: [u8], cwd: [u8], flag: bool, ask: bool) needs { awl.os.Os } {
     if flag {
         a.skills.project_trusted = true
@@ -667,14 +653,13 @@ priv fn trust_project(mut a: awl.app.App, root: [u8], cwd: [u8], flag: bool, ask
     if some { trust_existing(mut a, root, na, ask) }
 }
 
-// zig: main.zig:489-512
 priv fn trust_existing(mut a: awl.app.App, root: [u8], na: u64, ask: bool) needs { awl.os.Os } {
     let rb: [u8; 4200] = [0; 4200]
     let pb: [u8; 4200] = [0; 4200]
     let sn = awl.buf.buf_print(mut rb, "{s}/.agents/skills", [.S(root)]) ?? return
     let rn = awl.buf.buf_print(mut pb, "{s}/.agents/prompts", [.S(root)]) ?? return
     if awl.sys.getenv_in(a.sys.envp, "HOME") is .Some(h) {
-        if awl.zig.eql(awl.zig.trim_right(h, "/"), root) { // the home folder: these are yours
+        if awl.bytes.eql(awl.bytes.trim_right(h, "/"), root) { // the home folder: these are yours
             a.skills.project_trusted = true
             return
         }
@@ -701,27 +686,27 @@ priv fn trust_existing(mut a: awl.app.App, root: [u8], na: u64, ask: bool) needs
 /// Ask whether the project's `n` skills, `np` prompt files and `na` AGENTS.md files may load: y this run, a always (a line in
 /// `trust_path`; this run only when `root` holds a line break), anything else no. Before the TUI takes the terminal, so a plain
 /// line read.
-// zig: main.zig:518-550. No state.
+// No state.
 priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> bool needs { awl.os.Os } {
     let c1: [u8; 4200] = [0; 4200]
     let ob: [u8; 96] = [0; 96]
     let qb: [u8; 9000] = [0; 9000]
     // the trust file is one root a line: a path with a line break would trust another folder
-    let keep = awl.zig.index_of_any(root, "\r\n").is_none()
+    let keep = awl.bytes.index_of_any(root, "\r\n").is_none()
     let cn = awl.skills.clean(mut c1, root)
     let on = awl.skills.off_text(mut ob, n, np, na)
     let always: [u8] = if keep { "a: always for " } else { "a: this time only, a path with a line break is not kept" }
-    let which: [u8] = if keep { c1[0..cn] } else { awl.zig.b("") }
+    let which: [u8] = if keep { c1[0..cn] } else { awl.bytes.b("") }
     let qn = awl.buf.buf_print(mut qb, "{s} has {s} written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · {s}{s} · n: no (Enter) ", [.S(c1[0..cn]), .S(ob[0..on]), .S(always), .S(which)]) ?? return false
     awl.sys.show(awl.sys.stdout, qb[0..qn])
     let ab: [u8; 64] = [0; 64]
     let got = awl.sys.read(awl.sys.stdin, mut ab) ?? 0
-    let said = awl.zig.trim(ab[0..got], " \t\r\n")
+    let said = awl.bytes.trim(ab[0..got], " \t\r\n")
     if said.len() == 0 || (said[0] != 'y' && said[0] != 'Y' && said[0] != 'a' && said[0] != 'A') { return false }
     if (said[0] == 'a' || said[0] == 'A') && keep && trust_path.len() > 0 {
         // ~/.config, then ~/.config/awl: an existing folder is fine
-        let awl_dir = awl.zig.dirname(trust_path) ?? return true
-        if awl.zig.dirname(awl_dir) is .Some(cfg) { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(cfg), 493) }
+        let awl_dir = awl.bytes.dirname(trust_path) ?? return true
+        if awl.bytes.dirname(awl_dir) is .Some(cfg) { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(cfg), 493) }
         let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl_dir), 493)
         let fd = awl.sys.open(trust_path, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_APPEND | awl.os.O_CLOEXEC, 420) ?? return true
         defer awl.sys.close(fd)
@@ -740,7 +725,7 @@ priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> boo
 
 /// --bg: a background agent. Messages sent to it meanwhile (its inbox) run as follow-ups;
 /// questions wait for an answer from the dashboard; SIGINT stops it.
-// zig: main.zig:554-578. Sets a.tools.ask = .AgentsBgAsk, a.agent.steer = .AgentsBgSteer.
+// Sets a.tools.ask = .AgentsBgAsk, a.agent.steer = .AgentsBgSteer.
 priv fn background(mut a: awl.app.App, prompt: [u8]) -> u8 needs { awl.os.Os } {
     a.tools.ask = .AgentsBgAsk
     a.agent.steer = .AgentsBgSteer
@@ -759,7 +744,7 @@ priv fn background(mut a: awl.app.App, prompt: [u8]) -> u8 needs { awl.os.Os } {
 }
 
 /// --output-format json: the result object, one line on stdout (the reply was not printed).
-// zig: main.zig:581-605. Reads a.ui.reply, a.session.path, a.agent, a.summary.
+// Reads a.ui.reply, a.session.path, a.agent, a.summary.
 priv fn json_result(a: awl.app.App, o: awl.agent.Outcome, t0: u64) needs { awl.os.Os } {
     let w = awl.buf.Buf.init(a.ui.reply.len() * 6 + 8192)
     w.add("{\"conversation_id\":")
@@ -794,7 +779,7 @@ priv fn json_result(a: awl.app.App, o: awl.agent.Outcome, t0: u64) needs { awl.o
 /// them unsandboxed on its own: AWL_SANDBOX=off is the person's choice (docs/safety.md, "Running awl
 /// in a benchmark or CI container"), and AWL_SANDBOX=on keeps the run going with commands refused.
 /// After the model is picked: a run with no model at AWL_URL says that first.
-// zig: main.zig:612-623. Returns only when the run may go on; else exit 2.
+// Returns only when the run may go on; else exit 2.
 priv fn sandbox_gate(mut a: awl.app.App, json: bool) needs { awl.os.Os } {
     let locked = awl.sandbox.unlockable(a)
     if locked is .Some(why) {
@@ -811,11 +796,11 @@ priv fn sandbox_gate(mut a: awl.app.App, json: bool) needs { awl.os.Os } {
     awl.sys.exit(2)
 }
 
-// zig: main.zig:625-631. noreturn (it ends in `die`).
+// Noreturn (it ends in `die`).
 priv fn no_model(mut a: awl.app.App, no_server: bool) needs { awl.os.Os } {
     let host = a.agent.cfg.url.host.clone()
     let pb: [u8; 512] = [0; 512]
-    let pn = awl.buf.buf_print(mut pb, "{s}/.local/share/omarchy", [.S(awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.zig.b(""))]) ?? 0
+    let pn = awl.buf.buf_print(mut pb, "{s}/.local/share/omarchy", [.S(awl.sys.getenv_in(a.sys.envp, "HOME") ?? awl.bytes.b(""))]) ?? 0
     let local = awl.sys.exists("/usr/share/omarchy") || awl.sys.exists(pb[0..pn])
     if no_server {
         let begin: [u8] = if local { "Start a model in Omarchy Local AI" } else { "Start one" }
@@ -826,27 +811,27 @@ priv fn no_model(mut a: awl.app.App, no_server: bool) needs { awl.os.Os } {
 }
 
 /// Omarchy Local AI keeps its gateway key here.
-// zig: main.zig:639-645. Into `buf`; the length.
+// Into `buf`; the length.
 priv fn gateway_key(a: awl.app.App, mut buf: [u8]) -> Option<u64> needs { awl.os.Os } {
     let home = awl.sys.getenv_in(a.sys.envp, "HOME") ?? return .None
     let pb: [u8; 512] = [0; 512]
     let pn = awl.buf.buf_print(mut pb, "{s}/.local/state/omarchy/local-ai/gateway.key", [.S(home)]) ?? return .None
     let n = awl.sys.read_file(pb[0..pn], mut buf) ?? return .None
-    let k: Vec<u8> = awl.zig.trim(buf[0..n], " \r\n\t").to_vec()
+    let k: Vec<u8> = awl.bytes.trim(buf[0..n], " \r\n\t").to_vec()
     if k.len() == 0 { return .None }
-    awl.zig.copy(mut buf[0..k.len()], k)
+    awl.bytes.copy(mut buf[0..k.len()], k)
     return .Some(k.len())
 }
 
 // Hook targets (awl.hooks).
 
-// zig: main.zig:33-35. session.on_lost (awl.hooks.SessionLost.MainNotSaved).
+// session.on_lost (awl.hooks.SessionLost.MainNotSaved).
 pub fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
     let p: Vec<u8> = if a.session.path.len() > 0 { a.session.path.clone() } else { b"a session file (no HOME)".to_vec() }
     awl.ui.note(mut a, "this conversation is not being saved: awl cannot write {s} (no permission, or the disk is full); awl log and -c will not have it", [.S(p)])
 }
 
-// zig: main.zig:633-636. sys.settle while main waits for the model server
+// sys.settle while main waits for the model server
 // (awl.hooks.Settle.MainSlowServer).
 pub fn slow_server(mut a: awl.app.App) needs { awl.os.Os } {
     a.sys.settle_at = 0

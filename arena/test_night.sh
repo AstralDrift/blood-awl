@@ -1,6 +1,6 @@
 #!/bin/bash
 # Offline test of overnight.sh and sweep.sh: copies of the two scripts run in a temp dir against stubs (Local AI,
-# tb.sh, harbor's process list, pgrep/pkill, sleep, curl, nvidia-smi, mise, zig). No model, no Docker, no Harbor.
+# tb.sh, harbor's process list, pgrep/pkill, sleep, curl, nvidia-smi, ./dev). No model, no Docker, no Harbor.
 #
 #   arena/test_night.sh
 set -u
@@ -49,8 +49,7 @@ mv "$W/procs.new" "$W/procs"
 EOF
 stub nvidia-smi <<<'echo 300'
 stub curl <<<'echo "curl" >>"$W/curls"'
-stub mise <<<'echo "$W/zig"'
-stub zig <<<'exit 0'
+printf '#!/bin/sh\nexit 0\n' >"$W/dev" && chmod +x "$W/dev" # ./dev build, from the folder above
 stub harbor <<<'echo "harbor must not run in this test" >&2; exit 99'
 stub docker <<<'echo "docker must not run in this test" >&2; exit 99'
 LAI=$H/.config/omarchy/plugins/sero.local-ai/bin/omarchy-local-ai

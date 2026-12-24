@@ -1,5 +1,4 @@
-/// Tests of src/main.blood. main.zig has none of its own; the whole program is judged by tests/*.sh.
-/// The expected texts here are main.zig's literals, and what /opt/awl-ref/awl printed.
+/// Tests of src/main.blood; the whole program is judged by tests/*.sh.
 namespace awl.main
 
 /// What `f` writes to `fd` (1 or 2) in a child of its own, and its exit status. `input` is its stdin.
@@ -35,9 +34,9 @@ test "num: unset is the default, a bad value is exit 2" {
         assert num(mut a, "AWL_B", U32, 7) == 10
         assert num(mut a, "AWL_C", U64, 7) == 4294967296
         let r = child(2, "", || { let _ = num(mut a, "AWL_C", U32, 7); 0 })?
-        assert r.1 == 2 && awl.zig.eql(r.0, "AWL_C must be a whole number, not \"4294967296\"\n")
+        assert r.1 == 2 && awl.bytes.eql(r.0, "AWL_C must be a whole number, not \"4294967296\"\n")
         r = child(2, "", || { let _ = num(mut a, "AWL_D", U64, 7); 0 })?
-        assert r.1 == 2 && awl.zig.eql(r.0, "AWL_D must be a whole number, not \"\"\n")
+        assert r.1 == 2 && awl.bytes.eql(r.0, "AWL_D must be a whole number, not \"\"\n")
     }
 }
 
@@ -50,7 +49,7 @@ test "advisor settings: a blank value is unset" {
         assert a.tools.advisor.server.url == .Some(b"http://127.0.0.1:1".to_vec()) && a.tools.advisor.server.key.is_none() && a.tools.advisor.server.key_cmd.is_none()
         awl.sys.set_envp(mut a, ["AWL_ADVISOR_URL=http://127.0.0.1:1"])
         let r = child(2, "", || { advisor_settings(mut a); 0 })?
-        assert r.1 == 2 && awl.zig.eql(r.0, "AWL_ADVISOR_URL needs AWL_ADVISOR, the advisor's model\n")
+        assert r.1 == 2 && awl.bytes.eql(r.0, "AWL_ADVISOR_URL needs AWL_ADVISOR, the advisor's model\n")
     }
 }
 
@@ -86,19 +85,19 @@ test "the question about a project's own files: once, always, no" {
         let tp = awl.testing.join(d, "c/awl/trusted")
         let q = "/w/p has 2 skills, 1 prompt file and 1 AGENTS.md file written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · a: always for /w/p · n: no (Enter) "
         let r = child(1, " Y\n", || if ask_trust("/w/p", 2, 1, 1, tp) { 1 } else { 0 })?
-        assert r.1 == 1 && awl.zig.eql(r.0, q)
+        assert r.1 == 1 && awl.bytes.eql(r.0, q)
         assert !awl.sys.exists(tp)
         assert child(1, "\n", || if ask_trust("/w/p", 2, 1, 1, tp) { 1 } else { 0 })?.1 == 0
         assert child(1, "", || if ask_trust("/w/p", 2, 1, 1, tp) { 1 } else { 0 })?.1 == 0
         assert child(1, "a\n", || if ask_trust("/w/p", 2, 1, 1, tp) { 1 } else { 0 })?.1 == 1
-        assert awl.zig.eql(awl.testing.read_file(tp), "/w/p\n")
+        assert awl.bytes.eql(awl.testing.read_file(tp), "/w/p\n")
         awl.testing.write_file(tp, "/x") // a hand edit without a newline
         assert child(1, "A", || if ask_trust("/w/p", 0, 0, 1, tp) { 1 } else { 0 })?.1 == 1
-        assert awl.zig.eql(awl.testing.read_file(tp), "/x\n/w/p\n")
+        assert awl.bytes.eql(awl.testing.read_file(tp), "/x\n/w/p\n")
         // a path with a line break is not kept, nor written raw to the terminal
         r = child(1, "a\n", || if ask_trust("/w\np", 1, 0, 0, tp) { 1 } else { 0 })?
-        assert r.1 == 1 && awl.zig.eql(r.0, "/w?p has 1 skill written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · a: this time only, a path with a line break is not kept · n: no (Enter) ")
-        assert awl.zig.eql(awl.testing.read_file(tp), "/x\n/w/p\n")
+        assert r.1 == 1 && awl.bytes.eql(r.0, "/w?p has 1 skill written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · a: this time only, a path with a line break is not kept · n: no (Enter) ")
+        assert awl.bytes.eql(awl.testing.read_file(tp), "/x\n/w/p\n")
     }
 }
 
@@ -107,7 +106,7 @@ test "a project's own files load in a trusted folder only" {
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
         let a = awl.app.App.new()
-        a.sys.envp = [awl.zig.concat(["HOME=", d, "/home"])]
+        a.sys.envp = [awl.bytes.concat(["HOME=", d, "/home"])]
         let p = awl.testing.join(d, "p")
         let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(p), 448)
         trust_project(mut a, p, p, false, false) // nothing there
@@ -118,7 +117,7 @@ test "a project's own files load in a trusted folder only" {
         trust_project(mut a, p, p, true, false)
         assert a.skills.project_trusted
         a.skills.project_trusted = false
-        a.sys.envp = [awl.zig.concat(["HOME=", p, "/"])] // the home folder: these are yours
+        a.sys.envp = [awl.bytes.concat(["HOME=", p, "/"])] // the home folder: these are yours
         trust_project(mut a, p, p, false, false)
         assert a.skills.project_trusted
     }
@@ -133,15 +132,15 @@ test "--output-format json: one line" {
         a.agent.tokens_out = 3
         let t0 = awl.sys.now_ns()
         let r = child(1, "", || { json_result(a, .done, t0); 0 })?
-        assert awl.zig.eql(r.0, "{\"conversation_id\":\"/s \\\"1\\\".jsonl\",\"status\":\"SUCCESS\",\"response\":\"a\\nb\",\"duration_seconds\":0.00,\"num_turns\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}\n")
+        assert awl.bytes.eql(r.0, "{\"conversation_id\":\"/s \\\"1\\\".jsonl\",\"status\":\"SUCCESS\",\"response\":\"a\\nb\",\"duration_seconds\":0.00,\"num_turns\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}\n")
         a.agent.budget_tokens = 20
         r = child(1, "", || { json_result(a, .budget, t0); 0 })?
-        assert awl.zig.index_of(r.0, "\"status\":\"ERROR\",\"response\":\"a\\nb\",\"error\":\"the run's token budget was reached (AWL_BUDGET_TOKENS)\",").is_some()
-        assert awl.zig.ends_with(r.0, "\"total_tokens\":15},\"budget\":{\"limit_tokens\":20,\"used_tokens\":0}}\n")
+        assert awl.bytes.index_of(r.0, "\"status\":\"ERROR\",\"response\":\"a\\nb\",\"error\":\"the run's token budget was reached (AWL_BUDGET_TOKENS)\",").is_some()
+        assert awl.bytes.ends_with(r.0, "\"total_tokens\":15},\"budget\":{\"limit_tokens\":20,\"used_tokens\":0}}\n")
         r = child(1, "", || { json_result(a, .max_steps, t0); json_result(a, .deadline, t0); json_result(a, .cancelled, t0); 0 })?
-        assert awl.zig.index_of(r.0, "\"error\":\"the step limit was reached (AWL_MAX_STEPS)\"").is_some()
-        assert awl.zig.index_of(r.0, "\"error\":\"the run's deadline was reached (AWL_DEADLINE)\"").is_some()
-        assert awl.zig.index_of(r.0, "\"status\":\"CANCELLED\",\"response\":\"a\\nb\",\"error\":\"\"").is_some()
+        assert awl.bytes.index_of(r.0, "\"error\":\"the step limit was reached (AWL_MAX_STEPS)\"").is_some()
+        assert awl.bytes.index_of(r.0, "\"error\":\"the run's deadline was reached (AWL_DEADLINE)\"").is_some()
+        assert awl.bytes.index_of(r.0, "\"status\":\"CANCELLED\",\"response\":\"a\\nb\",\"error\":\"\"").is_some()
     }
 }
 
@@ -151,11 +150,11 @@ test "no model: what to do about it" {
         a.agent.cfg.url.host = b"h:1".to_vec()
         let r = child(2, "", || { no_model(mut a, true); 0 })?
         assert r.1 == 2
-        if !awl.sys.exists("/usr/share/omarchy") { assert awl.zig.eql(r.0, "no model server at h:1. Start one, or say where yours is:\n  export AWL_URL=http://127.0.0.1:8080\n") }
+        if !awl.sys.exists("/usr/share/omarchy") { assert awl.bytes.eql(r.0, "no model server at h:1. Start one, or say where yours is:\n  export AWL_URL=http://127.0.0.1:8080\n") }
         r = child(2, "", || { no_model(mut a, false); 0 })?
-        assert r.1 == 2 && awl.zig.eql(r.0, "the server at h:1 answers but lists no model (is it a model server?). Load one there, or name it:\n  export AWL_MODEL=NAME\n")
+        assert r.1 == 2 && awl.bytes.eql(r.0, "the server at h:1 answers but lists no model (is it a model server?). Load one there, or name it:\n  export AWL_MODEL=NAME\n")
         r = child(2, "", || { a.llm.last_status = 200; no_model(mut a, false); 0 })?
-        assert awl.zig.starts_with(r.0, "the server at h:1 answers but lists no model. Load one")
+        assert awl.bytes.starts_with(r.0, "the server at h:1 answers but lists no model. Load one")
     }
 }
 
@@ -166,11 +165,11 @@ test "the gateway key of Omarchy Local AI, trimmed" {
         let a = awl.app.App.new()
         let b: [u8; 512] = [0; 512]
         assert gateway_key(a, mut b).is_none()
-        a.sys.envp = [awl.zig.concat(["HOME=", d])]
+        a.sys.envp = [awl.bytes.concat(["HOME=", d])]
         assert gateway_key(a, mut b).is_none()
         let at = awl.testing.join(d, ".local")
         for s in ["", "/state", "/omarchy", "/local-ai"] {
-            awl.zig.append(mut at, s)
+            awl.bytes.append(mut at, s)
             let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(at), 448)
         }
         let f = awl.testing.join(at, "gateway.key")
@@ -190,11 +189,11 @@ test "notices of the hooks: not saved, a slow server" {
         slow_server(mut a)
         assert a.sys.settle_at == 0
         let r = child(2, "", || { slow_server(mut a); 0 })?
-        assert awl.zig.eql(r.0, "waiting for the model server at h:1 (Ctrl-C stops)\n")
+        assert awl.bytes.eql(r.0, "waiting for the model server at h:1 (Ctrl-C stops)\n")
         a.ui.oneshot = false
         a.ui.capture_on = true
         not_saved(mut a)
-        assert awl.zig.index_of(a.ui.capture.items(), "awl cannot write a session file (no HOME)").is_some()
+        assert awl.bytes.index_of(a.ui.capture.items(), "awl cannot write a session file (no HOME)").is_some()
     }
 }
 
@@ -207,6 +206,6 @@ test "the address space of the input buffers is tried and given back" {
             reserve()
             0
         })?
-        assert r.1 == 134 && awl.zig.eql(r.0, "awl: panic: mmap\n")
+        assert r.1 == 134 && awl.bytes.eql(r.0, "awl: panic: mmap\n")
     }
 }

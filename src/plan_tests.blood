@@ -1,8 +1,7 @@
-/// Tests of awl.plan: the three of src/plan.zig, then a differential against the Zig code
-/// (scripts/zigref-prompts.zig, part "plan").
+/// Tests of awl.plan. The expected values are pinned ("golden") outputs: a change to one must be
+/// explained by an intended change of behaviour.
 namespace awl.plan
 
-// zig: plan.zig:229-251
 test "member and strip: first, middle, last and only member, nested then untouched" {
     let o = awl.buf.Buf.init(4096)
     let cases: Vec<[str; 2]> = [
@@ -15,13 +14,13 @@ test "member and strip: first, middle, last and only member, nested then untouch
     ]
     for c in cases {
         assert strip(c[0], mut o)
-        assert awl.zig.eql(o.items(), c[1])
+        assert awl.bytes.eql(o.items(), c[1])
         assert awl.js.validate(o.items())
     }
     o.reset()
     o.add("kept")
     assert !strip("{\"command\":\"a\",\"x\":{\"then\":1}}", mut o)
-    assert awl.zig.eql(o.items(), "kept")
+    assert awl.bytes.eql(o.items(), "kept")
 }
 
 /// The steps of `p`; an empty list when it is not `.steps`.
@@ -30,17 +29,16 @@ priv fn steps_of(move p: Parsed) -> Vec<Step> { match p { .steps(v) => v, _ => [
 priv fn bad_of(move p: Parsed) -> Vec<u8> { match p { .bad(m) => m, _ => [] } }
 priv fn is_none(p: Parsed) -> bool { match p { .none => true, _ => false } }
 
-// zig: plan.zig:253-287
 test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated root" {
     let s = new_state()
     assert is_none(parse(mut s, "{\"command\":\"make\"}"))
     assert is_none(parse(mut s, "{\"command\":\"make\",\"then\":[]}"))
     let p = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\"make test\",\"timeout\":\"30\",\"contains\":\"PASS\"},{\"command\":\"grep -q x f\",\"exit\":1.0}]}"))
     assert p.len() == 2
-    assert awl.zig.eql(p[0].command, "make test")
+    assert awl.bytes.eql(p[0].command, "make test")
     assert p[0].timeout == .Some(30)
     assert p[0].exit == 0
-    assert p[0].has_contains && awl.zig.eql(p[0].contains, "PASS")
+    assert p[0].has_contains && awl.bytes.eql(p[0].contains, "PASS")
     assert p[1].exit == 1
     assert !p[1].has_contains
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":\"make test\"}")).len() > 0
@@ -48,12 +46,12 @@ test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated 
     let nul = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\"make test\",\"timeout\":null,\"exit\":null,\"contains\":null}]}"))
     assert nul[0].timeout == .None && nul[0].exit == 0 && !nul[0].has_contains
     let bare = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":[\"make test\",{\"command\":\"make lint\",\"exit\":2}]}"))
-    assert awl.zig.eql(bare[0].command, "make test")
+    assert awl.bytes.eql(bare[0].command, "make test")
     assert bare[1].exit == 2
     let text = steps_of(parse(mut s, "{\"command\":\"make\",\"then\":\"[{\\\"command\\\":\\\"make test\\\"}]\"}"))
-    assert awl.zig.eql(text[0].command, "make test")
+    assert awl.bytes.eql(text[0].command, "make test")
     let k = bad_of(parse(mut s, "{\"command\":\"echo FAIL\",\"then\":[{\"command\":\"deploy\",\"if_contains\":\"PASS\"}]}"))
-    assert awl.zig.eql(k, "a step has the key \"if_contains\", which steps do not take: their keys are command, timeout, exit and contains")
+    assert awl.bytes.eql(k, "a step has the key \"if_contains\", which steps do not take: their keys are command, timeout, exit and contains")
     assert bad_of(parse(mut s, "{\"command\":\"a\",\"then\":[{\"command\":\"b\",\"\\u001b[2J\":1}]}"))[20] == '?'
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"timeout\":3}]}")).len() > 0
     assert bad_of(parse(mut s, "{\"command\":\"make\",\"then\":[{\"command\":\" \"}]}")).len() > 0
@@ -61,27 +59,25 @@ test "parse: steps, defaults, lenient numbers; bad shapes, too many, a repeated 
     assert bad_of(parse(mut s, "{\"command\":\"a\",\"then\":[{\"command\":\"1\"},{\"command\":\"2\"},{\"command\":\"3\"},{\"command\":\"4\"},{\"command\":\"5\"},{\"command\":\"6\"},{\"command\":\"7\"},{\"command\":\"8\"},{\"command\":\"9\"}]}")).len() > 0
 }
 
-// zig: plan.zig:289-301
 test "refused: exit code, contains, and every way the command before can end without one" {
     let b = awl.buf.Buf.init(4096)
     let s = Step { command: std.bytes.of_str("x"), contains: [] }
     assert !refused(s, .exited(0), "", mut b)
     assert refused(s, .exited(2), "", mut b)
-    assert awl.zig.eql(b.items(), "the command before it exited 2, not 0")
+    assert awl.bytes.eql(b.items(), "the command before it exited 2, not 0")
     assert !refused(Step { command: std.bytes.of_str("x"), exit: 1, contains: [] }, .exited(1), "", mut b)
     let c = Step { command: std.bytes.of_str("x"), has_contains: true, contains: std.bytes.of_str("PASS") }
     assert !refused(c, .exited(0), "3 tests PASS\n", mut b)
     b.reset()
     assert refused(c, .exited(0), "FAIL", mut b)
-    assert awl.zig.eql(b.items(), "the output before it does not contain \"PASS\"")
+    assert awl.bytes.eql(b.items(), "the output before it does not contain \"PASS\"")
     let ends: [awl.summary.Ran; 4] = [.timed_out, .background(1), .interrupted, .not_run]
     for r in ends { assert refused(s, r, "", mut b) }
 }
 
-// ---- beyond the Zig tests ------------------------------------------------------------------------
 
-/// `n` pieces of `frags`, `sep` between them, as zigref-prompts.zig's `glue` draws them.
-priv fn glue(mut b: awl.buf.Buf, mut g: awl.zigref.Lcg, n: u64, sep: [u8], frags: [str]) {
+/// `n` pieces of `frags`, `sep` between them.
+priv fn glue(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, n: u64, sep: [u8], frags: [str]) {
     for i in 0..n {
         if i > 0 { b.add(sep) }
         b.add(frags[g.rnd() % frags.len()])
@@ -116,8 +112,8 @@ priv fn soup_frags() -> Vec<str> {
     ["{", "}", "[", "]", ",", ":", "\"then\"", "\"then\":", "\"", "\\", "\\\"", " ", "\n", "1", "null", "\"a\""]
 }
 
-/// One text of the differential in `b`.
-priv fn plan_text(mut b: awl.buf.Buf, mut g: awl.zigref.Lcg, i: u64, steps: [str], odds: [str], members: [str], soup: [str]) {
+/// One made-up text in `b`.
+priv fn plan_text(mut b: awl.buf.Buf, mut g: awl.golden.Lcg, i: u64, steps: [str], odds: [str], members: [str], soup: [str]) {
     b.reset()
     b.add("{")
     if i % 4 == 3 {
@@ -160,10 +156,10 @@ priv fn plan_parse(mut w: awl.buf.Buf, mut s: State, args: [u8]) {
     }
 }
 
-test "differential: then is read, cut out and guarded as the Zig code does it; the schema's text" {
+test "golden: then is read, cut out and guarded; the schema's text" {
     let w = awl.buf.Buf.init(1 << 28)
     let s = new_state()
-    let g = awl.zigref.Lcg { x: 21 }
+    let g = awl.golden.Lcg { x: 21 }
     let steps = step_frags()
     let odds = odd_frags()
     let members = member_frags()
@@ -205,7 +201,7 @@ test "differential: then is read, cut out and guarded as the Zig code does it; t
         Step { command: std.bytes.of_str("x"), exit: 7, contains: [] },
         Step { command: std.bytes.of_str("x"), has_contains: true, contains: std.bytes.of_str("PASS") },
         Step { command: std.bytes.of_str("x"), has_contains: true, contains: [] },
-        Step { command: std.bytes.of_str("x"), has_contains: true, contains: awl.zigref.rep("w", 230) },
+        Step { command: std.bytes.of_str("x"), has_contains: true, contains: awl.golden.rep("w", 230) },
     ]
     let ends: [awl.summary.Ran; 7] = [.not_run, .exited(0), .exited(7), .exited(4294967295), .timed_out, .interrupted, .background(3)]
     for i in 0..st.len() {
@@ -217,12 +213,12 @@ test "differential: then is read, cut out and guarded as the Zig code does it; t
         }
     }
     assert w.len() == 987152
-    assert awl.zigref.fnv1a(w.items()) == 3683179656599987414
+    assert awl.golden.fnv1a(w.items()) == 3683179656599987414
 }
 
 test "state: the refusal of an unknown key is written to the state and handed out as a copy" {
     let a = awl.app.App.new()
     let m = bad_of(parse(mut a.plan, "{\"then\":[{\"command\":\"b\",\"k\":1}]}"))
-    assert awl.zig.starts_with(a.plan.bad, "a step has the key \"k\"") && awl.zig.eql(m, a.plan.bad)
+    assert awl.bytes.starts_with(a.plan.bad, "a step has the key \"k\"") && awl.bytes.eql(m, a.plan.bad)
     assert !a.plan.on && max_steps == 8 && header_max == 2000
 }

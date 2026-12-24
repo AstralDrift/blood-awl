@@ -6,13 +6,13 @@
 set -u
 PART=${2:-all}
 case $PART in all | core | tui1 | tui2) ;; *) echo "e2e: no part '$PART' (core, tui1, tui2)" >&2; exit 2 ;; esac
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
 # /tmp is tmpfs; the session-lock checks also run on the disk the repo is on (btrfs, ext4), whose lock table
 # names devices as stat does not
-mkdir -p "$HERE/../.zig-cache"
-D=$(mktemp -d "$HERE/../.zig-cache/e2e.XXXXXX")
+mkdir -p "$HERE/../blood-out/tmp"
+D=$(mktemp -d "$HERE/../blood-out/tmp/e2e.XXXXXX")
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W" "$D"; [ -n "${ended:-}" ] || { echo "FAIL e2e.sh ended before its last line"; exit 1; }' EXIT
 export XDG_STATE_HOME=$W/state
 export XDG_RUNTIME_DIR=$D/run # where awl writes down links (not the real /run/user/UID); not in /tmp, which commands write
@@ -46,7 +46,7 @@ out=$(cd "$W" && "$AWL" -p hi 2>&1)
 [ "$out" = "héllo ✓ there" ] && ok "stream with SSE comment lines" || bad "stream with SSE comment lines" "$out"
 stop
 
-# 1b. https (std.crypto.tls, no libc) against a self-signed CA, and a host name from /etc/hosts
+# 1b. https against a self-signed CA, and a host name from /etc/hosts
 if command -v openssl >/dev/null; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$W/k.pem" -out "$W/c.pem" \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 2 >/dev/null 2>&1
@@ -1188,7 +1188,7 @@ t0=$(date +%s%N)
 out=$(cd "$W/proj" && "$AWL" -p go 2>"$W/err")
 ms=$((($(date +%s%N) - t0) / 1000000))
 [ "$out" = "done" ] && [ "$(wc -l <"$LOG")" -eq 21 ] && [ $ms -lt 400 ] && ok "keep-alive: 21 turns in ${ms} ms, no delayed-ACK stall" || bad "keep-alive turn gap" "out=$out ms=$ms (40 ms a turn is a delayed ACK) $(tail -2 "$W/err")"
-# the same over TLS: tls.zig reads the socket itself, and must ACK at once too (920 ms for 20 turns without)
+# the same over TLS: awl reads the socket itself, and must ACK at once too (920 ms for 20 turns without)
 if [ -r "$W/c.pem" ]; then
   serve "$W/acks.json" --keepalive 1 --cert "$W/c.pem" --key "$W/k.pem"
   t0=$(date +%s%N)
@@ -2515,7 +2515,7 @@ import json, sys
 items = [{"text": "port the parser", "status": "doing"}, {"text": "run tests", "status": "pending"}]
 t = [{"tool_calls": [{"name": "todo", "arguments": {"items": items}}], "usage": {"prompt_tokens": 500, "completion_tokens": 5}}]
 t += [{"tool_calls": [{"name": "read", "arguments": {"path": "big.txt"}}], "usage": {"prompt_tokens": p, "completion_tokens": 5}} for p in (1000, 1500, 2000, 2700)]
-t.append({"content": "SUMMARY: goal is X; parser half ported in src/p.zig; next run zig build test.", "usage": {"prompt_tokens": 2700, "completion_tokens": 30}})
+t.append({"content": "SUMMARY: goal is X; parser half ported in src/p.zig; next run ./dev test.", "usage": {"prompt_tokens": 2700, "completion_tokens": 30}})
 t.append({"content": "done"})
 json.dump(t, open(sys.argv[1], "w"))
 EOF
@@ -3647,7 +3647,7 @@ assert row["timed_out"] == 1 and row["refused"] == 1 and row["declined"] == 1 an
 assert row["tokens_in"] == 306 and row["tokens_out"] == 30 and row["ui"] == "bg" and row["first_prompt"] == "tidy the project", row
 EOF
 # ATIF export of this session: arena/atif.py (the converter is not in the binary: size budget)
-mkdir -p "$HERE/../.zig-cache"
+mkdir -p "$HERE/../blood-out/tmp"
 python3 "$HERE/../arena/atif.py" "$LG" -o "$W/lg/trajectory.json" && python3 - "$W/lg/trajectory.json" "$LG" <<'EOF' && ok "atif: the e2e session converts to ATIF-v1.7" || bad "atif e2e session" "$(head -c 400 "$W/lg/trajectory.json" 2>/dev/null)"
 import json, sys
 t = json.load(open(sys.argv[1]))
@@ -3659,7 +3659,7 @@ assert agent["observation"]["results"][0]["source_call_id"] == agent["tool_calls
 assert t["final_metrics"]["total_prompt_tokens"] == 306 and t["final_metrics"]["total_steps"] == len(t["steps"]), t["final_metrics"]
 assert t["extra"]["end"]["outcome"] == "done", t["extra"].get("end")
 EOF
-cp "$LG" "$HERE/../.zig-cache/atif-e2e-session.jsonl"
+cp "$LG" "$HERE/../blood-out/tmp/atif-e2e-session.jsonl"
 # Harbor's ATIF validator runs in CI after this suite (harbor is not a local test dep).
 if python3 -c "import harbor.utils.trajectory_validator" 2>/dev/null; then
   python3 -m harbor.utils.trajectory_validator "$W/lg/trajectory.json" >/dev/null && ok "atif: Harbor validator accepts the e2e session" || bad "atif Harbor validator" "$(python3 -m harbor.utils.trajectory_validator "$W/lg/trajectory.json" 2>&1 | tail -5)"

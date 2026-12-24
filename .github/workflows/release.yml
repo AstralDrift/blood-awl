@@ -1,12 +1,10 @@
 name: Release
 
-# Push a tag vX.Y.Z (matching build.zig.zon's version) on a main commit that passed CI to
-# publish awl-linux-x86_64, awl-linux-aarch64 and SHA256SUMS (and each binary's .debug file
-# for crash cores, from the same link but not byte-reproducible). Both runners build both
-# binaries with scripts/release.sh; the release goes out only if all four builds are
-# byte-identical, with a signed build provenance attestation. Run it by hand
-# (workflow_dispatch) on a branch to check reproducibility without publishing; on a tag it
-# publishes. Steps: docs/releasing.md.
+# Push a tag vX.Y.Z (matching package.blood's version) on a main commit that passed CI to publish
+# awl-linux-x86_64 and SHA256SUMS. Two runners build it (tests/arch.sh --release); it goes out only if
+# both made the same bytes and those pass every suite, with a signed build provenance attestation. Run it
+# by hand (workflow_dispatch) on a branch to check that without publishing; on a tag it publishes.
+# Steps: docs/releasing.md.
 on:
   push:
     tags: ["v*"]
@@ -27,10 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Tag matches build.zig.zon
+      - name: Tag matches package.blood
         run: |
-          want=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)
-          [ "$GITHUB_REF_NAME" = "v$want" ] || { echo "tag $GITHUB_REF_NAME, build.zig.zon says $want"; exit 1; }
+          want=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+          [ "$GITHUB_REF_NAME" = "v$want" ] || { echo "tag $GITHUB_REF_NAME, package.blood says $want"; exit 1; }
       - name: Tagged commit is on main
         run: |
           sha=$(git rev-parse "$GITHUB_SHA^{commit}") # the commit, even for an annotated tag
@@ -44,10 +42,8 @@ jobs:
           runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" \
             --jq '.check_runs[] | "\(.name)=\(.conclusion)"')
           echo "$runs"
-          # each part of the suite by name too: tests/parts_test.sh runs this step with one job missing at a time
-          for job in "lint" "test (ubuntu-24.04)" "test (ubuntu-24.04-arm)" "sandbox (ubuntu-24.04)" "sandbox (ubuntu-24.04-arm)" \
-            "suite (ubuntu-24.04, core)" "suite (ubuntu-24.04, tui1)" "suite (ubuntu-24.04, tui2)" \
-            "suite (ubuntu-24.04-arm, core)" "suite (ubuntu-24.04-arm, tui1)" "suite (ubuntu-24.04-arm, tui2)"; do
+          # each job by name, not `test` alone: tests/parts_test.sh runs this step with one missing at a time
+          for job in "lint" "unit" "sandbox" "release" "suite (core)" "suite (tui1)" "suite (tui2)" "test"; do
             echo "$runs" | grep -qxF "$job=success" ||
               { echo "CI job '$job' has not passed on $SHA. Still running: wait. Never ran or was cancelled: gh workflow run ci.yml --ref $GITHUB_REF_NAME. Then re-run this workflow."; exit 1; }
           done
@@ -57,37 +53,35 @@ jobs:
     if: ${{ !failure() && !cancelled() }} # gate is skipped on workflow_dispatch
     strategy:
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+        run: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: echo "XDG_CACHE_HOME=$RUNNER_TEMP/cache" >>"$GITHUB_ENV" # where release.sh keeps the pinned Zig
-      - name: Release build (pinned Zig, checked against ziglang.org's sha256)
-        run: scripts/release.sh
-      - name: The unit tests pass (a Debug build of the same source), and the release bytes pass every suite and budget
+      - name: The sandbox inside the container needs user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Release build
+        run: tests/arch.sh --release ./dev release
+      - name: The unit tests pass, and the release bytes pass every suite and budget
+        if: matrix.run == 1
         env:
           CI: "true" # no check may skip
         run: |
-          arch=$(uname -m)
-          rel="$PWD/zig-out/release/awl-linux-$arch"
-          "$rel" --version
-          "$XDG_CACHE_HOME/awl-release/zig-$arch-linux-0.16.0/zig" build test
-          sudo apt-get update -q >/dev/null
-          sudo apt-get install -yq bubblewrap ripgrep fd-find cargo hyperfine poppler-utils >/dev/null # cargo: the sandbox test builds with it; poppler: read on a PDF
-          sudo ln -sf "$(command -v fdfind)" /usr/bin/fd
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null
-          echo "127.0.0.1 awl-e2e.test" | sudo tee -a /etc/hosts >/dev/null
-          sudo mkdir -p "/run/user/$(id -u)" && sudo chown "$(id -u)" "/run/user/$(id -u)"
-          sh tests/check.sh "$rel" # budgets, and the .debug beside it is the link it was cut from
-          bash tests/e2e.sh "$rel"
-          bash tests/embed.sh "$rel"
-          PATH="$XDG_CACHE_HOME/awl-release/zig-$arch-linux-0.16.0:$PATH" bash tests/sandbox.sh "$rel" # zig: the sandbox test builds with it
-          bash tests/nosandbox.sh "$rel"
+          # shellcheck disable=SC2016 # the container's shell expands it
+          tests/arch.sh bash -ec '
+            rel=$PWD/blood-out/release/awl-linux-x86_64
+            "$rel" --version
+            ./dev test
+            sh tests/check.sh "$rel"
+            bash tests/e2e.sh "$rel"
+            bash tests/embed.sh "$rel"
+            bash tests/sandbox.sh "$rel"
+            bash tests/nosandbox.sh "$rel"'
+          (cd blood-out/release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ matrix.os }}
-          path: zig-out/release/
+          name: release-${{ matrix.run }}
+          path: blood-out/release/
           if-no-files-found: error
 
   publish:
@@ -109,19 +103,19 @@ jobs:
       - name: Both runners built the same bytes
         run: |
           cat release-*/SHA256SUMS
-          cmp release-ubuntu-24.04/SHA256SUMS release-ubuntu-24.04-arm/SHA256SUMS
-          cd release-ubuntu-24.04 && sha256sum -c SHA256SUMS
-      - name: Attest that this workflow built both binaries from this tag
+          cmp release-1/SHA256SUMS release-2/SHA256SUMS
+          cd release-1 && sha256sum -c SHA256SUMS
+      - name: Attest that this workflow built the binary from this tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: release-ubuntu-24.04/awl-linux-*
+          subject-path: release-1/awl-linux-*
       - name: The attestation verifies with the command in docs/releasing.md
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for f in release-ubuntu-24.04/awl-linux-*; do
+          for f in release-1/awl-linux-*; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done
@@ -130,22 +124,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd release-ubuntu-24.04
+          cd release-1
           # shellcheck disable=SC2016 # the backticks are Markdown
           {
             # This version's section of CHANGELOG.md (from its "## vX.Y.Z" heading to the next "## ")
             awk -v tag="$GITHUB_REF_NAME" '/^## /{p = index($0, "## " tag) == 1} p' ../CHANGELOG.md | tail -n +2
             echo
-            echo 'Static Linux binaries (no libc). Check a download with `sha256sum -c SHA256SUMS --ignore-missing`.'
+            echo 'A static Linux binary, x86_64. Check a download with `sha256sum -c SHA256SUMS --ignore-missing`.'
             echo "Verify that this repository's CI built it: \`gh attestation verify FILE --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref $GITHUB_REF\`."
             echo
             echo '```'
             cat SHA256SUMS
             echo '```'
             echo
-            echo "Rebuild and compare: \`git checkout $GITHUB_REF_NAME && scripts/release.sh\` (Zig 0.16.0, \`zig build release\`: ReleaseSmall, -Dcpu=baseline)."
-            echo "Both binaries were built on x86_64 and on aarch64 runners and were identical."
+            echo "Rebuild and compare: \`git checkout $GITHUB_REF_NAME && tests/arch.sh --release ./dev release\`. Two runners built it and made the same bytes."
           } >notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "awl $GITHUB_REF_NAME" \
-            --verify-tag --notes-file notes.md --generate-notes awl-linux-x86_64 awl-linux-aarch64 SHA256SUMS \
-            awl-linux-x86_64.debug awl-linux-aarch64.debug ../LICENSE
+            --verify-tag --notes-file notes.md --generate-notes awl-linux-x86_64 SHA256SUMS ../LICENSE

@@ -7,7 +7,7 @@
 The converter lives here, not in the awl binary: the release size budget
 (tests/check.sh) has little room, Harbor conversion runs on the host after
 the trial, and the session file already holds every message. Tool schemas
-are not in the session; this file reads the built-in set from src/tools.zig
+are not in the session; this file reads the built-in set from src/tools.blood
 and adds a stub for any other name a call used (MCP).
 """
 from __future__ import annotations
@@ -23,24 +23,17 @@ REPO = Path(__file__).resolve().parents[1]
 THEN_RECORD = "then"
 
 
-def _zig_strings(text, name):
-    m = re.search(rf"const {name} =\n((?:    \\\\.*\n)+)", text)
-    if not m:
-        return ""
-    parts = []
-    for line in m.group(1).splitlines():
-        s = line.strip()
-        if s.startswith("\\\\"):
-            parts.append(s[2:])
-    return "".join(parts)
+def _raw_const(text, name):
+    m = re.search(rf'^pub const {name}: str = r#"(.*?)"#$', text, re.S | re.M)
+    return m.group(1) if m else ""
 
 
 def builtin_tools(subagent=False):
-    """OpenAI tool objects from src/tools.zig. Subagents get no agent tool."""
-    src = (REPO / "src" / "tools.zig").read_text(encoding="utf-8")
-    raw = _zig_strings(src, "schema_core") + _zig_strings(src, "schema_todo")
+    """OpenAI tool objects from src/tools.blood. Subagents get no agent tool."""
+    src = (REPO / "src" / "tools.blood").read_text(encoding="utf-8")
+    raw = _raw_const(src, "schema_core") + _raw_const(src, "schema_todo")
     if not subagent:
-        raw += _zig_strings(src, "schema_agent")
+        raw += _raw_const(src, "schema_agent")
     raw = raw.lstrip(",")
     if not raw:
         return []
@@ -479,7 +472,7 @@ def convert_session(path, sessions_dir=None, embed_children=True):
 
     extra = {
         "session": str(path),
-        "tool_schemas": "built-in set from src/tools.zig; the session file does not store the schemas sent",
+        "tool_schemas": "built-in set from src/tools.blood; the session file does not store the schemas sent",
     }
     if commit:
         extra["commit"] = commit

@@ -1,4 +1,4 @@
-/// Proof that the vendored TLS package (src/xtls_*.blood, namespace `tls`) does what the port
+/// Proof that the vendored TLS package (src/xtls_*.blood, namespace `tls`) does what awl
 /// needs: a TLS 1.3 handshake and a request against `openssl s_server` holding the very
 /// certificate tests/e2e.sh makes (self-signed, cA set, its own trust anchor), with the session
 /// kept in `a.tls.sess` between calls, and the refusal of a server the bundle does not know.
@@ -38,9 +38,12 @@ priv fn pump_in(fd: i32, mut rx: std.bytes.Bytes) -> u64 needs { awl.os.Os } {
 }
 
 /// The handshake; the session goes into the App. The name of what went wrong otherwise.
-priv fn connect(mut a: awl.app.App, fd: i32, pem: [u8], mut rx: std.bytes.Bytes, mut tx: std.bytes.Bytes) -> Vec<u8> needs { awl.os.Os } {
-    let roots = tls.TrustStore.from_pem(pem) catch { _ => return b"pem".to_vec() }
-    let name = tls.ServerName.parse("localhost") catch { _ => return b"name".to_vec() }
+priv fn connect(mut a: awl.app.App, fd: i32, bundle: [u8], mut rx: std.bytes.Bytes, mut tx: std.bytes.Bytes) -> Vec<u8> needs { awl.os.Os } {
+    a.sys.envp = [awl.buf.format("AWL_CA_FILE={s}", [.S(bundle)])]
+    a.tls.bundle_loaded = false
+    if (try awl.tls.load_bundle(mut a)).is_err() { return b"pem".to_vec() }
+    let .Some(roots) = std.mem.replace(mut a.tls.roots, .None) else { return b"pem".to_vec() }
+    let .Ok(name) = try tls.ServerName.parse("localhost") else { return b"name".to_vec() }
     let seed: [u8; 32] = [0; 32]
     let _ = awl.os.L.getrandom(mut seed, 0)
     let now = std.time.Timestamp { ns: awl.sys.wall_sec() * 1000000000 }
@@ -108,30 +111,30 @@ test "vendored tls: the e2e certificate is accepted, the session lives in the Ap
         let req = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout \"{s}/{s}k.pem\" -out \"{s}/{s}c.pem\" -subj /CN={s} -addext subjectAltName=DNS:localhost -days 2 >/dev/null 2>&1"
         assert awl.os.WEXITSTATUS(awl.sys.wait_pid(sh(a, awl.buf.format(req, [.S(dir), .S(""), .S(dir), .S(""), .S("localhost")])))) == 0
         assert awl.os.WEXITSTATUS(awl.sys.wait_pid(sh(a, awl.buf.format(req, [.S(dir), .S("x"), .S(dir), .S("x"), .S("elsewhere")])))) == 0
-        let port: u16 = (20000 + awl.os.L.getpid() % 20000).to_u16()
-        let srv = sh(a, awl.buf.format("exec openssl s_server -accept {d} -cert \"{s}/c.pem\" -key \"{s}/k.pem\" -www -quiet >/dev/null 2>&1", [.U(port.to_u64()), .S(dir), .S(dir)]))
+        let held = awl.testing.hold_port()
+        defer awl.sys.close(held.fd)
+        let port = held.port
+        let srv = sh(a, awl.buf.format("exec openssl s_server -accept 127.0.0.1:{d} -cert \"{s}/c.pem\" -key \"{s}/k.pem\" -www -quiet >/dev/null 2>&1", [.U(port.to_u64()), .S(dir), .S(dir)]))
         defer { let _ = awl.os.L.kill(srv, awl.os.SIGKILL); let _ = awl.sys.wait_pid(srv) }
 
-        let pem = awl.testing.read_file(awl.testing.join(dir, "c.pem"))
         let fd = dial(port)
         assert fd >= 0
         let rx = std.bytes.Bytes.new()
         let tx = std.bytes.Bytes.new()
-        let why = connect(mut a, fd, pem, mut rx, mut tx)
+        let why = connect(mut a, fd, awl.testing.join(dir, "c.pem"), mut rx, mut tx)
         assert why.len() == 0
         assert a.tls.sess is .Some(_)
         let page = get(mut a, fd, mut rx, mut tx)
-        assert awl.zig.starts_with(page, "HTTP/1.0 200 ok")
+        assert awl.bytes.starts_with(page, "HTTP/1.0 200 ok")
         if std.mem.replace(mut a.tls.sess, .None) is .Some(s) { s.abort() }
         awl.sys.close(fd)
 
-        let other = awl.testing.read_file(awl.testing.join(dir, "xc.pem"))
         let fd2 = dial(port)
         assert fd2 >= 0
         let rx2 = std.bytes.Bytes.new()
         let tx2 = std.bytes.Bytes.new()
-        let why2 = connect(mut a, fd2, other, mut rx2, mut tx2)
-        assert awl.zig.eql(why2, "UnknownIssuer")
+        let why2 = connect(mut a, fd2, awl.testing.join(dir, "xc.pem"), mut rx2, mut tx2)
+        assert awl.bytes.eql(why2, "UnknownIssuer")
         awl.sys.close(fd2)
     }
 }

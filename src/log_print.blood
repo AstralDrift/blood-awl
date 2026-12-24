@@ -1,11 +1,10 @@
-/// awl.log, unit 2: log.zig:729-1173 and 1821-1900. An event as lines of a timeline, the summary
-/// under it, an event as JSON, a session as one row of the list (text and JSON).
+/// awl.log: an event as lines of a timeline, the summary under it, an event as JSON, a session as
+/// one row of the list (text and JSON).
 /// `Opts`, the colour constants, every other type and the header notes are in src/log.blood.
 ///
 /// All PURE: no App, no OS (awl.agent.fmt_tokens and awl.session.stamp fill a buffer and return
 /// the length; so do `fmt_dur`, `Zone.fmt`, `Zone.name`). `e`, `st`, `opts`, `r` are borrows.
-/// `dur`, `tok`, `fit96` and `opt_num` are not in Zig: they return as owners what Zig prints into
-/// a buffer of its own beside the call (`var db: [24]u8`, `ib: [16]u8`, `sb: [96]u8`, `{?d}`).
+/// `dur`, `tok`, `fit96` and `opt_num` return owners.
 namespace awl.log
 
 /// `fmtDur(ms, &db)`.
@@ -20,7 +19,7 @@ priv fn tok(n: u64) -> Vec<u8> {
     let k = awl.agent.fmt_tokens(n, mut b)
     b[0..k].to_vec()
 }
-/// `std.fmt.bufPrint(&sb, f, args) catch z` with `sb: [96]u8`.
+/// The formatted text, or `z` when it is over 96 bytes.
 priv fn fit96(z: [u8], f: [u8], args: [awl.buf.Arg]) -> Vec<u8> {
     let b: [u8; 96] = [0; 96]
     let n = awl.buf.buf_print(mut b, f, args) ?? return z.to_vec()
@@ -33,23 +32,21 @@ priv fn opt_num(x: Option<u64>) -> Vec<u8> {
 }
 /// "s" for any count but one.
 priv fn plural(n: u64) -> str { if n == 1 { "" } else { "s" } }
-/// `"{d:0>2}"` of a time's part: `@as(u64, @intCast(x))`.
 priv fn u(x: i64) -> awl.buf.Arg { .U(x.to_u64()) }
 
-// zig: log.zig:738-742
 priv fn paint(mut o: awl.buf.Buf, opts: Opts, code: [u8], text: [u8]) {
     if opts.color && text.len() > 0 { o.add(code) }
     o.add(text)
     if opts.color && text.len() > 0 { o.add(plain) }
 }
 
-// zig: log.zig:745-772. `text` as indented lines: all of it, or the first `keep` lines and a
+// `text` as indented lines: all of it, or the first `keep` lines and a
 // count of the rest.
 priv fn block(mut o: awl.buf.Buf, opts: Opts, text0: [u8], keep: u64, label: [u8]) {
-    let text = awl.zig.trim(text0, "\r\n")
+    let text = awl.bytes.trim(text0, "\r\n")
     if text.len() == 0 { return }
-    let total = awl.zig.count(text, "\n") + 1
-    let it = awl.zig.split_scalar('\n')
+    let total = awl.bytes.count(text, "\n") + 1
+    let it = awl.bytes.split_scalar('\n')
     let n: u64 = 0
     while it.next(text) is .Some(sp) {
         let line = text[sp.a..sp.b]
@@ -77,7 +74,7 @@ priv fn block(mut o: awl.buf.Buf, opts: Opts, text0: [u8], keep: u64, label: [u8
     }
 }
 
-// zig: log.zig:774-797. What a session holds is whatever a model wrote and a command printed.
+// What a session holds is whatever a model wrote and a command printed.
 // Before it reaches the reader's terminal, every control byte in `b` except a line break and a tab
 // becomes "?", and so does a C1 control character (U+0080 to U+009F: some terminals obey U+009B
 // like ESC [). With `color`, the four codes awl writes itself stay. `after_c2`: the bytes before
@@ -104,12 +101,12 @@ priv fn scrub(mut b: [u8], color: bool, after_c2: bool) {
     }
 }
 
-// zig: log.zig:799-802. A command of several lines, whole: the later lines indented under the first.
+// A command of several lines, whole: the later lines indented under the first.
 priv fn add_lines(mut o: awl.buf.Buf, t: [u8]) {
     for c in t { if c == '\n' { o.add("\n            ") } else { o.byte(c) } }
 }
 
-// zig: log.zig:804-810. At most `max` bytes of `t`, whole UTF-8 characters.
+// At most `max` bytes of `t`, whole UTF-8 characters.
 priv fn cut_at(t: [u8], max: u64) -> u64 {
     if t.len() <= max { return t.len() }
     let n = max
@@ -117,7 +114,6 @@ priv fn cut_at(t: [u8], max: u64) -> u64 {
     n
 }
 
-// zig: log.zig:812-816
 priv fn one_line(mut o: awl.buf.Buf, t: [u8], max: u64) {
     let cut = cut_at(t, max)
     flat(mut o, t[0..cut])
@@ -128,7 +124,7 @@ priv fn flat(mut o: awl.buf.Buf, t: [u8]) {
     for c in t { o.byte(if c < 0x20 || c == 0x7f { ' ' } else { c }) }
 }
 
-// zig: log.zig:818-838. `day`: the local day of the event before (start with std.i64.MIN).
+// `day`: the local day of the event before (start with std.i64.MIN).
 priv fn clock(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, mut day: i64) {
     let ms = t ?? {
         paint(mut o, opts, dim, "--:--:--")
@@ -149,44 +145,44 @@ priv fn clock(mut o: awl.buf.Buf, opts: Opts, t: Option<i64>, mut day: i64) {
     o.add("  ")
 }
 
-// zig: log.zig:840-843. A literal, or `by` itself (an owner: a literal cannot be returned as a view).
+// A literal, or `by` itself (an owner: a literal cannot be returned as a view).
 priv fn by_word(by: [u8]) -> Vec<u8> {
-    let w: str = if awl.zig.eql(by, "user") { "the user" } else if awl.zig.eql(by, "mode") { "the mode" } else if awl.zig.eql(by, "env") { "a setting" } else if awl.zig.eql(by, "sandbox") { "the sandbox" } else if awl.zig.eql(by, "prefix") { "an allowed prefix" } else { return by.to_vec() }
+    let w: str = if awl.bytes.eql(by, "user") { "the user" } else if awl.bytes.eql(by, "mode") { "the mode" } else if awl.bytes.eql(by, "env") { "a setting" } else if awl.bytes.eql(by, "sandbox") { "the sandbox" } else if awl.bytes.eql(by, "prefix") { "an allowed prefix" } else { return by.to_vec() }
     std.bytes.of_str(w)
 }
 
-/// How a tool call ended, in words (Zig: `const word = …` in `timeline`).
+/// How a tool call ended, in words.
 priv fn tool_word(e: Event, r: Rec) -> Vec<u8> {
     let z: [u8] = e.status
     let job = r.num("job")
     if z.len() == 0 { return b"status not recorded".to_vec() }
-    if awl.zig.eql(z, "failed") {
+    if awl.bytes.eql(z, "failed") {
         if e.exit is .Some(x) { return fit96(z, "FAILED exit {d}", [.U(x.to_u64())]) }
         return b"FAILED".to_vec()
     }
-    if awl.zig.eql(z, "timeout") {
+    if awl.bytes.eql(z, "timeout") {
         if job is .Some(j) { return fit96(z, "TIMED OUT, continues as job {d}", [.U(j)]) }
         return b"TIMED OUT".to_vec()
     }
-    if awl.zig.eql(z, "refused") {
-        if awl.zig.eql(r.str_("by"), "no_terminal") { return b"REFUSED: nobody to ask (no terminal)".to_vec() }
+    if awl.bytes.eql(z, "refused") {
+        if awl.bytes.eql(r.str_("by"), "no_terminal") { return b"REFUSED: nobody to ask (no terminal)".to_vec() }
         return fit96(z, "REFUSED by {s}", [.S(by_word(r.opt("by") ?? b"awl".to_vec()))])
     }
-    if awl.zig.eql(z, "declined") { return b"DECLINED by the user".to_vec() }
-    if awl.zig.eql(z, "interrupted") { return b"INTERRUPTED".to_vec() }
-    if awl.zig.eql(z, "background") {
+    if awl.bytes.eql(z, "declined") { return b"DECLINED by the user".to_vec() }
+    if awl.bytes.eql(z, "interrupted") { return b"INTERRUPTED".to_vec() }
+    if awl.bytes.eql(z, "background") {
         if job is .Some(j) { return fit96(z, "started as job {d}", [.U(j)]) }
         return b"started as a job".to_vec()
     }
-    if awl.zig.eql(z, "cut") { return b"not run (the reply was cut off)".to_vec() }
-    if awl.zig.eql(z, "skipped") { return b"skipped (interrupted before it)".to_vec() }
-    if awl.zig.eql(z, "unfinished") { return b"NO RESULT: awl was stopped before this finished, or is still running it".to_vec() }
-    if awl.zig.eql(z, "invalid") { return b"invalid arguments".to_vec() }
-    if awl.zig.eql(z, "unknown") { return b"unknown tool".to_vec() }
+    if awl.bytes.eql(z, "cut") { return b"not run (the reply was cut off)".to_vec() }
+    if awl.bytes.eql(z, "skipped") { return b"skipped (interrupted before it)".to_vec() }
+    if awl.bytes.eql(z, "unfinished") { return b"NO RESULT: awl was stopped before this finished, or is still running it".to_vec() }
+    if awl.bytes.eql(z, "invalid") { return b"invalid arguments".to_vec() }
+    if awl.bytes.eql(z, "unknown") { return b"unknown tool".to_vec() }
     z.to_vec()
 }
 
-// zig: log.zig:845-996. One event of a timeline as text. `st`: the totals with this event
+// One event of a timeline as text. `st`: the totals with this event
 // already added (an end line shows its run's tokens from them).
 pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i64) {
     let r = e.rec.clone()
@@ -196,23 +192,23 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
             if st.was_open { no_end(mut o, opts) }
             clock(mut o, opts, e.t, mut day)
             let how = r.str_("how")
-            let did: str = if awl.zig.eql(how, "new") { "started" } else if awl.zig.eql(how, "resume") { "resumed the session" } else { "rewound the session" }
+            let did: str = if awl.bytes.eql(how, "new") { "started" } else if awl.bytes.eql(how, "resume") { "resumed the session" } else { "rewound the session" }
             o.print("awl {s} ({s}) {s} · {s} · mode {s} · sandbox {s} · network {s}", [.S(r.str_("version")), .S(r.str_("commit")), .S(did), .S(r.str_("ui")), .S(r.str_("mode")), .S(r.str_("sandbox")), .S(r.str_("network"))])
             o.print("\n          model {s} at {s}", [.S(r.str_("model")), .S(r.str_("endpoint"))])
             if r.opt("git_commit") is .Some(c) {
                 let branch = r.str_("git_branch")
                 if branch.len() == 0 { branch = b"detached".to_vec() }
-                o.print("\n          git {s}{s}{s}", [.S(branch), .S(if c.len() > 0 { awl.zig.b(" ") } else { awl.zig.b("") }), .S(c)])
+                o.print("\n          git {s}{s}{s}", [.S(branch), .S(if c.len() > 0 { awl.bytes.b(" ") } else { awl.bytes.b("") }), .S(c)])
             }
             o.byte('\n')
         },
         .prompt => {
             clock(mut o, opts, e.t, mut day)
             let by = r.str_("by")
-            let who: str = if awl.zig.eql(by, "steer") { "you (while it worked)" } else if awl.zig.eql(by, "awl") || (by.len() == 0 && awl_note(e.text)) { "awl (a note to the model)" } else { "you" }
+            let who: str = if awl.bytes.eql(by, "steer") { "you (while it worked)" } else if awl.bytes.eql(by, "awl") || (by.len() == 0 && awl_note(e.text)) { "awl (a note to the model)" } else { "you" }
             paint(mut o, opts, bold, who)
             o.byte('\n')
-            block(mut o, opts, e.text, if awl.zig.starts_with(who, "a") { 3 } else { 40 }, "")
+            block(mut o, opts, e.text, if awl.bytes.starts_with(who, "a") { 3 } else { 40 }, "")
         },
         .reply => {
             clock(mut o, opts, e.t, mut day)
@@ -226,7 +222,7 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
         .request => {
             clock(mut o, opts, e.t, mut day)
             if r.opt("error") is .Some(err) {
-                if awl.zig.eql(err, "Cancel") {
+                if awl.bytes.eql(err, "Cancel") {
                     o.add("model request stopped by the user")
                 } else {
                     paint(mut o, opts, red, "model request failed")
@@ -239,7 +235,7 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
                     o.byte(')')
                 }
             } else {
-                o.print("model request{s}{s}", [.S(if r.has("purpose") { awl.zig.b(" for a ") } else { awl.zig.b("") }), .S(r.str_("purpose"))])
+                o.print("model request{s}{s}", [.S(if r.has("purpose") { awl.bytes.b(" for a ") } else { awl.bytes.b("") }), .S(r.str_("purpose"))])
             }
             request_tail(mut o, r)
             o.byte('\n')
@@ -249,10 +245,10 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
             clock(mut o, opts, e.t, mut day)
             if e.name.len() > 0 { paint(mut o, opts, bold, e.name) } else { paint(mut o, opts, bold, "tool") }
             o.byte(' ')
-            let is_bash = awl.zig.eql(e.name, "bash")
+            let is_bash = awl.bytes.eql(e.name, "bash")
             if arg(e.args, if is_bash { "command" } else { "path" }) is .Some(v) {
                 if opts.full && is_bash { add_lines(mut o, v) } else if opts.full { o.add(e.args) } else { one_line(mut o, v, 200) }
-                if is_bash && (awl.zig.index_of(e.args, "\"background\": true").is_some() || awl.zig.index_of(e.args, "\"background\":true").is_some()) { o.add(" (background)") }
+                if is_bash && (awl.bytes.index_of(e.args, "\"background\": true").is_some() || awl.bytes.index_of(e.args, "\"background\":true").is_some()) { o.add(" (background)") }
             } else if opts.full {
                 o.add(e.args)
             } else {
@@ -260,12 +256,12 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
             }
             o.add(" · ")
             let z: [u8] = e.status
-            let ran = awl.zig.eql(z, "ok") || awl.zig.eql(z, "failed") || awl.zig.eql(z, "timeout") || awl.zig.eql(z, "background") || awl.zig.eql(z, "interrupted")
-            let bad = (ran && z[0] != 'o' && z[0] != 'b') || awl.zig.eql(z, "refused") || awl.zig.eql(z, "declined") || awl.zig.eql(z, "unfinished")
+            let ran = awl.bytes.eql(z, "ok") || awl.bytes.eql(z, "failed") || awl.bytes.eql(z, "timeout") || awl.bytes.eql(z, "background") || awl.bytes.eql(z, "interrupted")
+            let bad = (ran && z[0] != 'o' && z[0] != 'b') || awl.bytes.eql(z, "refused") || awl.bytes.eql(z, "declined") || awl.bytes.eql(z, "unfinished")
             paint(mut o, opts, if bad { red } else { "" }, tool_word(e, r))
             if r.flag("net") { o.add(" · with network") }
             if r.num("ms") is .Some(m) { o.print(" · {s}", [.S(dur(m))]) }
-            if r.opt("by") is .Some(by) { if ran && !awl.zig.eql(by, "awl") { o.print(" · allowed by {s}", [.S(by_word(by))]) } }
+            if r.opt("by") is .Some(by) { if ran && !awl.bytes.eql(by, "awl") { o.print(" · allowed by {s}", [.S(by_word(by))]) } }
             o.byte('\n')
             block(mut o, opts, e.text, 12, "")
         },
@@ -273,17 +269,17 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
             clock(mut o, opts, e.t, mut day)
             let what = r.str_("for")
             let ans = r.str_("answer")
-            let q = if awl.zig.eql(what, "command") { b"run this command".to_vec() } else if awl.zig.eql(what, "file") { b"change this file".to_vec() } else if awl.zig.eql(what, "guarded") { b"change this guarded file".to_vec() } else if awl.zig.eql(what, "network") { b"give this command the network".to_vec() } else if awl.zig.eql(what, "mcp") { b"run this MCP tool, outside the sandbox".to_vec() } else { what.clone() }
+            let q = if awl.bytes.eql(what, "command") { b"run this command".to_vec() } else if awl.bytes.eql(what, "file") { b"change this file".to_vec() } else if awl.bytes.eql(what, "guarded") { b"change this guarded file".to_vec() } else if awl.bytes.eql(what, "network") { b"give this command the network".to_vec() } else if awl.bytes.eql(what, "mcp") { b"run this MCP tool, outside the sandbox".to_vec() } else { what.clone() }
             o.print("asked the user: {s}? ", [.S(q)])
-            let said = if awl.zig.eql(ans, "no") { b"NO".to_vec() } else if awl.zig.eql(ans, "stop") { b"stopped the run".to_vec() } else if awl.zig.eql(ans, "always") { b"yes, and all from now on".to_vec() } else if awl.zig.eql(ans, "prefix") { b"yes, and always for".to_vec() } else { ans.clone() }
-            paint(mut o, opts, if awl.zig.eql(ans, "no") { red } else { "" }, said)
+            let said = if awl.bytes.eql(ans, "no") { b"NO".to_vec() } else if awl.bytes.eql(ans, "stop") { b"stopped the run".to_vec() } else if awl.bytes.eql(ans, "always") { b"yes, and all from now on".to_vec() } else if awl.bytes.eql(ans, "prefix") { b"yes, and always for".to_vec() } else { ans.clone() }
+            paint(mut o, opts, if awl.bytes.eql(ans, "no") { red } else { "" }, said)
             if r.opt("prefix") is .Some(p) { o.print(" `{s}`", [.S(p)]) }
             if r.num("ms") is .Some(m) { o.print(" · after {s}", [.S(dur(m))]) }
             o.byte('\n')
         },
         .mode => {
             clock(mut o, opts, e.t, mut day)
-            let by = if awl.zig.eql(r.str_("by"), "approval") { b"the answer above".to_vec() } else { by_word(r.str_("by")) }
+            let by = if awl.bytes.eql(r.str_("by"), "approval") { b"the answer above".to_vec() } else { by_word(r.str_("by")) }
             o.print("mode is now {s} (changed by {s})\n", [.S(r.str_("mode")), .S(by)])
         },
         .network => {
@@ -297,10 +293,10 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
         .context => {
             clock(mut o, opts, e.t, mut day)
             let act = r.str_("action")
-            if awl.zig.eql(act, "elide") {
+            if awl.bytes.eql(act, "elide") {
                 o.print("context: {d} old tool outputs cut from what the model is sent", [.U(r.num("outputs") ?? 0)])
             } else {
-                let went: str = if awl.zig.eql(act, "reset") { "dropped from what the model is sent" } else { "replaced by a summary" }
+                let went: str = if awl.bytes.eql(act, "reset") { "dropped from what the model is sent" } else { "replaced by a summary" }
                 o.print("context {s}: {d} older messages {s}", [.S(act), .U(r.num("dropped") ?? 0), .S(went)])
             }
             if r.num("tokens") is .Some(n) { o.print(" (about {s} tokens now)", [.S(tok(n))]) }
@@ -309,15 +305,14 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
         .end => {
             clock(mut o, opts, e.t, mut day)
             let oc = r.str_("outcome")
-            let how: str = if awl.zig.eql(oc, "done") { "run finished" } else if awl.zig.eql(oc, "cancelled") { "run stopped by the user" } else if awl.zig.eql(oc, "max_steps") { "run stopped at the step limit" } else if awl.zig.eql(oc, "deadline") { "run stopped at its deadline" } else if awl.zig.eql(oc, "budget") { "run stopped at its token budget" } else { "run failed" }
-            paint(mut o, opts, if awl.zig.eql(oc, "failed") { red } else { dim }, how)
+            let how: str = if awl.bytes.eql(oc, "done") { "run finished" } else if awl.bytes.eql(oc, "cancelled") { "run stopped by the user" } else if awl.bytes.eql(oc, "max_steps") { "run stopped at the step limit" } else if awl.bytes.eql(oc, "deadline") { "run stopped at its deadline" } else if awl.bytes.eql(oc, "budget") { "run stopped at its token budget" } else { "run failed" }
+            paint(mut o, opts, if awl.bytes.eql(oc, "failed") { red } else { dim }, how)
             if r.opt("error") is .Some(err) {
                 o.add(": ")
                 one_line(mut o, err, 300)
             }
             if r.num("ms") is .Some(m) { o.print(" · {s}", [.S(dur(m))]) }
-            // Zig: `run_in + run_out > 0`. Where that sum wraps to 0 (2^64-1 and 1), Zig's `+` is undefined;
-            // the shipped build tests the two apart, so here too.
+            // `run_in + run_out > 0`, tested apart: the sum may wrap to 0 (2^64-1 and 1).
             if st.run_in > 0 || st.run_out > 0 { o.print(" · ↑{s} ↓{s}", [.S(tok(st.run_in)), .S(tok(st.run_out))]) }
             o.byte('\n')
         },
@@ -325,21 +320,20 @@ pub fn timeline(mut o: awl.buf.Buf, e: Event, st: Stats, opts: Opts, mut day: i6
     o.byte('\n')
 }
 
-// zig: log.zig:998-1003. A run with no `end` record: the line that says so.
+// A run with no `end` record: the line that says so.
 priv fn no_end(mut o: awl.buf.Buf, opts: Opts) {
     o.add("          ")
     paint(mut o, opts, red, "no end recorded for this run: awl was stopped here (killed, its terminal closed), or is still running")
     o.add("\n\n")
 }
 
-// zig: log.zig:1005-1024
 priv fn request_tail(mut o: awl.buf.Buf, r: Rec) {
     if r.num("ms") is .Some(m) {
         o.print(" · {s}", [.S(dur(m))])
         if r.num("ttft_ms") is .Some(f) {
             if f <= m {
                 let hidden = r.flag("reasoning_hidden")
-                o.print(" (first {s}token {s}", [.S(if hidden { awl.zig.b("visible ") } else { awl.zig.b("") }), .S(dur(f))])
+                o.print(" (first {s}token {s}", [.S(if hidden { awl.bytes.b("visible ") } else { awl.bytes.b("") }), .S(dur(f))])
                 if !r.flag("estimated") {
                     if tok_rate(m, f, r.num("last_ms") ?? m, r.num("out") ?? 0, hidden) is .Some(v) { o.print(", {d} tok/s", [.U(v)]) }
                 }
@@ -348,12 +342,12 @@ priv fn request_tail(mut o: awl.buf.Buf, r: Rec) {
         }
     }
     if r.num("in") is .Some(n) {
-        o.print(" · {s}↑{s} ↓{s}", [.S(if r.flag("estimated") { awl.zig.b("~") } else { awl.zig.b("") }), .S(tok(n)), .S(tok(r.num("out") ?? 0))])
+        o.print(" · {s}↑{s} ↓{s}", [.S(if r.flag("estimated") { awl.bytes.b("~") } else { awl.bytes.b("") }), .S(tok(n)), .S(tok(r.num("out") ?? 0))])
         if r.num("cached") is .Some(c) { if c > 0 { o.print(" ({s} cached)", [.S(tok(c))]) } }
     }
 }
 
-// zig: log.zig:1026-1035. Generation speed of one request, from the server's output count (`out`):
+// Generation speed of one request, from the server's output count (`out`):
 // the tokens after the first over the time from the first token to the last (`ms` for a record from
 // before `last_ms`). The whole request (`ms`) instead when that window cannot hold them: reasoning
 // the server did not stream (`hidden`), or over 3000 tok/s, a burst of tokens generated before they
@@ -364,7 +358,7 @@ priv fn tok_rate(ms: u64, ttft: u64, last: u64, out: u64, hidden: bool) -> Optio
     .Some(out.wrapping_mul(1000) / ms)
 }
 
-// zig: log.zig:1066-1071. The runs' time that was not a request, a call or a retry wait: awl
+// The runs' time that was not a request, a call or a retry wait: awl
 // itself, cutting context. `.None` when it is not known: a run with no end record (killed) has
 // requests and calls but no duration.
 priv fn other_ms(st: Stats) -> Option<u64> {
@@ -372,7 +366,7 @@ priv fn other_ms(st: Stats) -> Option<u64> {
     .Some(st.worked_ms.saturating_sub(st.model_ms).saturating_sub(st.tool_ms).saturating_sub(st.retry_ms))
 }
 
-// zig: log.zig:1073-1119. The lines under a timeline: what ran, what did not, what changed, what
+// The lines under a timeline: what ran, what did not, what changed, what
 // it cost.
 pub fn footer(mut o: awl.buf.Buf, st: Stats, opts: Opts) {
     paint(mut o, opts, bold, "summary")
@@ -405,7 +399,7 @@ pub fn footer(mut o: awl.buf.Buf, st: Stats, opts: Opts) {
     if n_files > 0 { o.byte(')') }
     o.print("\n  totals: {d} prompt{s}, {d} tool call{s}", [.U(st.prompts), .S(plural(st.prompts)), .U(st.tools), .S(plural(st.tools))])
     if st.start.is_some() {
-        o.print(", {d} model request{s}, {s}↑{s} ↓{s} tokens", [.U(st.requests), .S(plural(st.requests)), .S(if st.estimated { awl.zig.b("~") } else { awl.zig.b("") }), .S(tok(st.in_)), .S(tok(st.out))])
+        o.print(", {d} model request{s}, {s}↑{s} ↓{s} tokens", [.U(st.requests), .S(plural(st.requests)), .S(if st.estimated { awl.bytes.b("~") } else { awl.bytes.b("") }), .S(tok(st.in_)), .S(tok(st.out))])
         if st.cached > 0 { o.print(" ({s} cached)", [.S(tok(st.cached))]) }
         o.print(", worked {s}", [.S(dur(st.worked_ms))])
         if st.resets > 0 { o.print(", {d} context reset{s}", [.U(st.resets), .S(plural(st.resets))]) }
@@ -414,7 +408,7 @@ pub fn footer(mut o: awl.buf.Buf, st: Stats, opts: Opts) {
             if st.first_missing > 0 {
                 o.add("first tokens unknown")
             } else {
-                o.print("{s} to first {s}tokens", [.S(dur(st.first_ms)), .S(if st.first_hidden { awl.zig.b("visible ") } else { awl.zig.b("") })])
+                o.print("{s} to first {s}tokens", [.S(dur(st.first_ms)), .S(if st.first_hidden { awl.bytes.b("visible ") } else { awl.bytes.b("") })])
             }
             o.print(") · tools {s} ({s} waiting for you)", [.S(dur(st.tool_ms)), .S(dur(st.asked_ms))])
             if st.retry_ms > 0 { o.print(" · retry waits {s}", [.S(dur(st.retry_ms))]) }
@@ -431,7 +425,7 @@ pub fn footer(mut o: awl.buf.Buf, st: Stats, opts: Opts) {
     o.byte('\n')
 }
 
-// zig: log.zig:1121-1173. One event as a JSON object on one line: {"type":…,"t":…} with the
+// One event as a JSON object on one line: {"type":…,"t":…} with the
 // record's fields, then the message's ("text", "reasoning", "calls", "arguments", "output"). "t" is
 // null when not recorded.
 pub fn json_event(mut o: awl.buf.Buf, e: Event) {
@@ -446,7 +440,7 @@ pub fn json_event(mut o: awl.buf.Buf, e: Event) {
     } else if e.rec.raw.len() > 0 {
         // the record as written, from its "t" on, without the closing brace
         let raw: [u8] = e.rec.raw
-        let from = awl.zig.index_of(raw, ",\"t\":") ?? (raw.len() - 1)
+        let from = awl.bytes.index_of(raw, ",\"t\":") ?? (raw.len() - 1)
         o.add(raw[from..raw.len() - 1])
     } else {
         o.add(",\"t\":null")
@@ -489,7 +483,6 @@ pub fn json_event(mut o: awl.buf.Buf, e: Event) {
     o.add("}\n")
 }
 
-// zig: log.zig:1821-1834
 priv fn pad_to(mut o: awl.buf.Buf, text: [u8], w: u64) {
     let cols: u64 = 0
     let i: u64 = 0
@@ -509,14 +502,13 @@ priv fn pad_to(mut o: awl.buf.Buf, text: [u8], w: u64) {
     for _ in cols..w { o.byte(' ') }
 }
 
-// zig: log.zig:1836-1840
 priv fn right(mut o: awl.buf.Buf, text: [u8], w: u64) {
     let cols = awl.utf8.count_or_len(text)
     for _ in cols..std.num.max(w, cols) { o.byte(' ') }
     o.add(text)
 }
 
-// zig: log.zig:1842-1874. One session as a line of the list.
+// One session as a line of the list.
 pub fn row(mut o: awl.buf.Buf, opts: Opts, index: u64, st: Stats, t0: Option<i64>, t1: Option<i64>) {
     o.print("{d: >4}  ", [.U(index)])
     if t0 is .Some(t) {
@@ -531,7 +523,7 @@ pub fn row(mut o: awl.buf.Buf, opts: Opts, index: u64, st: Stats, t0: Option<i64
     if t0 is .Some(x) { if t1 is .Some(y) { if y >= x { took = dur((y - x).to_u64()) } } }
     pad_to(mut o, took, 6)
     o.add("  ")
-    pad_to(mut o, awl.zig.basename(st.cwd), 16)
+    pad_to(mut o, awl.bytes.basename(st.cwd), 16)
     o.add("  ")
     pad_to(mut o, st.model, 18)
     o.add("  ")
@@ -541,9 +533,9 @@ pub fn row(mut o: awl.buf.Buf, opts: Opts, index: u64, st: Stats, t0: Option<i64
     o.add("  ")
     right(mut o, if st.requests > 0 { tok(st.in_.wrapping_add(st.out)) } else { b"-".to_vec() }, 6)
     o.add("  ")
-    if awl.zig.eql(st.ui, "bg") { o.add("[agent] ") }
-    if awl.zig.eql(st.ui, "sub") { o.add("[sub] ") }
-    one_line(mut o, awl.zig.trim(st.first_prompt, " \t\r\n"), 72)
+    if awl.bytes.eql(st.ui, "bg") { o.add("[agent] ") }
+    if awl.bytes.eql(st.ui, "sub") { o.add("[sub] ") }
+    one_line(mut o, awl.bytes.trim(st.first_prompt, " \t\r\n"), 72)
     // what went wrong, each kind that happened: [2 failed, 1 refused, stopped mid-run]
     let sep: str = "  ["
     let any = false
@@ -562,7 +554,6 @@ pub fn row(mut o: awl.buf.Buf, opts: Opts, index: u64, st: Stats, t0: Option<i64
     o.byte('\n')
 }
 
-// zig: log.zig:1876-1898
 priv fn json_row(mut o: awl.buf.Buf, nm: [u8], p: [u8], st: Stats, t0: Option<i64>, t1: Option<i64>) {
     let tb: [u8; 24] = [0; 24]
     o.add("{\"session\":")
@@ -589,7 +580,7 @@ priv fn json_row(mut o: awl.buf.Buf, nm: [u8], p: [u8], st: Stats, t0: Option<i6
     awl.buf.str_(mut o, st.ui)
     let first: Option<u64> = if st.first_missing > 0 { .None } else { .Some(st.first_ms) }
     o.print(",\"recorded\":{s},\"prompts\":{d},\"tool_calls\":{d},\"commands\":{d},\"failed\":{d},\"timed_out\":{d},\"refused\":{d},\"declined\":{d},\"approvals\":{d},\"network_approvals\":{d},\"requests\":{d},\"tokens_in\":{d},\"tokens_out\":{d},\"tokens_cached\":{d},\"worked_ms\":{d},\"model_ms\":{d},\"first_token_ms\":{s},\"tool_ms\":{d},\"approval_ms\":{d},\"retry_ms\":{d},\"other_ms\":{s},\"compact_ms\":{d},\"unfinished\":{d},\"no_end\":{d},\"files_written\":[", [
-        .S(if st.start.is_some() { awl.zig.b("true") } else { awl.zig.b("false") }), .U(st.prompts), .U(st.tools), .U(st.commands), .U(st.failed), .U(st.timed_out), .U(st.refused), .U(st.declined), .U(st.yes), .U(st.net_yes), .U(st.requests), .U(st.in_), .U(st.out), .U(st.cached), .U(st.worked_ms), .U(st.model_ms), .S(opt_num(first)), .U(st.tool_ms), .U(st.asked_ms), .U(st.retry_ms), .S(opt_num(other_ms(st))), .U(st.compact_ms), .U(st.unfinished), .U(st.no_end),
+        .S(if st.start.is_some() { awl.bytes.b("true") } else { awl.bytes.b("false") }), .U(st.prompts), .U(st.tools), .U(st.commands), .U(st.failed), .U(st.timed_out), .U(st.refused), .U(st.declined), .U(st.yes), .U(st.net_yes), .U(st.requests), .U(st.in_), .U(st.out), .U(st.cached), .U(st.worked_ms), .U(st.model_ms), .S(opt_num(first)), .U(st.tool_ms), .U(st.asked_ms), .U(st.retry_ms), .S(opt_num(other_ms(st))), .U(st.compact_ms), .U(st.unfinished), .U(st.no_end),
     ])
     for i in 0..st.files.len() {
         if i > 0 { o.byte(',') }

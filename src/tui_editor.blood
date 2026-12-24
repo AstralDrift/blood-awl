@@ -1,33 +1,20 @@
-/// awl.tui, unit 5 of 5: tui.zig:2498-3357 (the Editor). The struct, `Layout` and State
-/// are in src/tui.blood (read its header). The editor is `a.tui.ed` (Zig: `self`); a method that
-/// needs the App is a free function `ed_xxx(mut a, ..)`, one that touches only the Editor stays
-/// a method (`a.tui.ed.insert(s)`: a `mut` method on a field persists). Tests:
-/// src/tui_editor_tests.blood, src/tui_editor_diff_tests.blood (the Zig file has none for this part).
-///
-/// Changed from Zig (beyond src/tui.blood's header):
-/// - `read` is `ed_read` = `ed_begin` + `ed_step` until it says `.end`: one step is one turn of Zig's
-///   `while (true)`, so a test can look at the editor between two keys.
-/// - `text` grows: `Editor.room(n)` sizes it (doubling, at most input_cap) before a write.
-/// - The input buffer is taken out of the State while it is filled (CONVENTIONS 4.6).
-/// - The file picker keeps the first `max_items` names only: Zig collects up to 20224 and hands the
-///   first 4096 of them to `pick`.
-/// - Ctrl-G with no saved terminal modes (`have_orig` false) leaves the modes alone; Zig would set
-///   its zeroed `orig`. The editor's file is read in pieces, not with one 4 MiB read.
-/// - A history buffer that does not end in 0 ends its last entry at its end (Zig: `.?` on null).
+/// awl.tui: the line editor. The struct, `Layout` and State are in src/tui.blood (read its header).
+/// The editor is `a.tui.ed`; a method that needs the App is a free function `ed_xxx(mut a, ..)`, one
+/// that touches only the Editor stays a method (`a.tui.ed.insert(s)`: a `mut` method on a field
+/// persists). Tests: src/tui_editor_tests.blood, src/tui_editor_golden_tests.blood.
 namespace awl.tui
 
-/// What one turn of Zig's loop in `read` came to: go on, or `read` returns this.
+/// What one turn of `ed_read`'s loop came to: go on, or `read` returns this.
 priv enum Step { go, end(Option<Vec<u8>>) }
 
 /// Make text[0..n] writable.
 pub fn Editor.room(mut ed: Editor, n: u64) {
     if ed.text.len() >= n { return }
     let want = std.num.max(std.num.max(n, ed.text.len() * 2), 4096)
-    awl.zig.bytes_at_least(mut ed.text, std.num.max(n, std.num.min(want, input_cap)))
+    awl.bytes.bytes_at_least(mut ed.text, std.num.max(n, std.num.min(want, input_cap)))
 }
 
-/// Zig: `Editor.upNow`. awl.ui.rows_now caches (so `mut a`).
-// zig: tui.zig:2530-2536
+/// awl.ui.rows_now caches (so `mut a`).
 priv fn ed_up_now(mut a: awl.app.App) -> u64 needs { awl.os.Os } {
     let w = awl.sys.term_cols().to_u64()
     if w >= a.tui.ed.drawn_w || a.tui.ed.row > a.tui.ed.above.len() { return a.tui.ed.row }
@@ -40,7 +27,6 @@ priv fn ed_up_now(mut a: awl.app.App) -> u64 needs { awl.os.Os } {
 }
 
 /// The next input byte; None: the terminal is gone, or background work woke the prompt.
-// zig: tui.zig:2538-2576
 priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n {
         // A Ctrl-C pressed just as a turn ended arrives as SIGINT: treat it as the key.
@@ -79,7 +65,7 @@ priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
         }
         if owl_due(a) != .None && !a.tui.modal && awl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns > a.tui.play.was { owl_tick(mut a) }
         let b = std.mem.take(mut a.tui.ed.in_)
-        awl.zig.bytes_at_least(mut b, in_cap)
+        awl.bytes.bytes_at_least(mut b, in_cap)
         let n = read_keys(mut a, mut b[0..in_cap]) ?? 0
         if n > 0 { keylog(mut a, b[0..n]) }
         a.tui.ed.in_ = move b
@@ -91,7 +77,7 @@ priv fn ed_byte(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
     return .Some(a.tui.ed.in_[a.tui.ed.in_i - 1])
 }
 
-/// How long ed_byte waits for a key before it looks at the rest (Zig: the argument of its wait).
+/// How long ed_byte waits for a key before it looks at the rest.
 priv fn ed_wait_ms(mut a: awl.app.App) -> i32 needs { awl.os.Os } {
     if owl_due(a) is .Some(ms) { return ms }
     if ed_wakeable(a) { return 500 }
@@ -101,14 +87,12 @@ priv fn ed_wait_ms(mut a: awl.app.App) -> i32 needs { awl.os.Os } {
 }
 
 /// At an empty prompt with background jobs or agents running, the wait wakes to look for one that finished.
-// zig: tui.zig:2579-2581
 priv fn ed_wakeable(a: awl.app.App) -> bool {
     a.tui.ed.len == 0 && !a.tui.modal && !a.tui.ed.pasting && awl.tools.jobs_running(a) > 0
 }
 
 /// One finished: its notice is in wake_note, and read() returns so the model hears it at once
 /// (a draft being typed keeps it for the next prompt instead, as agent.user does).
-// zig: tui.zig:2585-2589
 priv fn ed_woken(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     if !ed_wakeable(a) { return false }
     let o = std.mem.replace(mut a.tui.wake_note, awl.buf.Buf.init(0))
@@ -118,7 +102,6 @@ priv fn ed_woken(mut a: awl.app.App) -> bool needs { awl.os.Os } {
 }
 
 /// See in_burst: more input is right behind the byte just read.
-// zig: tui.zig:2592-2598
 priv fn ed_burst(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n && in_burst("", burst_ms) {
         let _ = ed_byte(mut a) ?? return false
@@ -128,7 +111,6 @@ priv fn ed_burst(mut a: awl.app.App) -> bool needs { awl.os.Os } {
 }
 
 /// Next byte if one is already buffered or arrives within 30 ms (to split ESC from Alt-x).
-// zig: tui.zig:2601-2607
 priv fn ed_peek_soon(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
     if a.tui.ed.in_i == a.tui.ed.in_n {
         let ready = awl.http.wait(mut a, awl.sys.stdin, 30) ?? false
@@ -137,9 +119,9 @@ priv fn ed_peek_soon(mut a: awl.app.App) -> Option<u8> needs { awl.os.Os } {
     ed_byte(mut a)
 }
 
-/// One prompt: the line typed (owned; Zig: a slice of `text`, or "" when background work woke
+/// One prompt: the line typed (owned; "" when background work woke
 /// the prompt). None: quit.
-// zig: tui.zig:2609-2736 (with ed_begin and ed_step)
+// With ed_begin and ed_step
 priv fn ed_read(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     ed_begin(mut a)
     loop {
@@ -206,7 +188,7 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
             a.tui.ed.cur = a.tui.ed.len
             ed_leave(mut a)
             let t = a.tui.ed.typed().to_vec()
-            if awl.zig.trim(t, " \n").len() > 0 {
+            if awl.bytes.trim(t, " \n").len() > 0 {
                 hist_push(mut a.tui.ed.hist, t)
                 awl.session.append_history(a, t)
             }
@@ -308,7 +290,6 @@ priv fn ed_step(mut a: awl.app.App) -> Step needs { awl.os.Os } {
     return .go
 }
 
-// zig: tui.zig:2738-2771
 priv fn ed_escape(mut a: awl.app.App) needs { awl.os.Os } {
     let c = ed_peek_soon(mut a) ?? {
         ed_lone_esc(mut a)
@@ -323,35 +304,34 @@ priv fn ed_escape(mut a: awl.app.App) needs { awl.os.Os } {
     let n = read_seq(mut a, mut seq)
     let s = seq[0..n]
     if scroll_key(mut a, s) { return }
-    if awl.zig.eql(s, "200~") {
+    if awl.bytes.eql(s, "200~") {
         a.tui.ed.pasting = true
         a.tui.ed.dropped = 0
-    } else if awl.zig.eql(s, "D") {
+    } else if awl.bytes.eql(s, "D") {
         if a.tui.ed.len == 0 { ed_dashboard(mut a) } else { a.tui.ed.cur = a.tui.ed.prev(a.tui.ed.cur) }
-    } else if awl.zig.eql(s, "C") {
+    } else if awl.bytes.eql(s, "C") {
         a.tui.ed.cur = a.tui.ed.next(a.tui.ed.cur)
-    } else if awl.zig.eql(s, "H") || awl.zig.eql(s, "1~") {
+    } else if awl.bytes.eql(s, "H") || awl.bytes.eql(s, "1~") {
         a.tui.ed.cur = a.tui.ed.line_start()
-    } else if awl.zig.eql(s, "F") || awl.zig.eql(s, "4~") {
+    } else if awl.bytes.eql(s, "F") || awl.bytes.eql(s, "4~") {
         a.tui.ed.cur = a.tui.ed.line_end()
-    } else if awl.zig.eql(s, "3~") {
+    } else if awl.bytes.eql(s, "3~") {
         a.tui.ed.delete()
-    } else if awl.zig.eql(s, "I") {
+    } else if awl.bytes.eql(s, "I") {
         awl.agents.set_focused(mut a, true)
-    } else if awl.zig.eql(s, "O") {
+    } else if awl.bytes.eql(s, "O") {
         awl.agents.set_focused(mut a, false)
-    } else if awl.zig.eql(s, "Z") {
+    } else if awl.bytes.eql(s, "Z") {
         ed_aside(mut a)
         cycle_mode(mut a)
-    } else if awl.zig.eql(s, "A") {
+    } else if awl.bytes.eql(s, "A") {
         a.tui.ed.history(-1)
-    } else if awl.zig.eql(s, "B") {
+    } else if awl.bytes.eql(s, "B") {
         a.tui.ed.history(1)
     }
 }
 
 /// Esc at an empty prompt arms rewind (the status line says so); a second Esc opens it.
-// zig: tui.zig:2774-2782
 priv fn ed_lone_esc(mut a: awl.app.App) needs { awl.os.Os } {
     if a.tui.ed.len > 0 { return }
     let now = awl.sys.now_ns()
@@ -366,7 +346,6 @@ priv fn ed_lone_esc(mut a: awl.app.App) needs { awl.os.Os } {
 /// Esc Esc or /rewind: go back to before an earlier prompt of this conversation. The
 /// conversation as it was is kept as its own session; files changed since can be put
 /// back; the prompt returns to the input line, to edit and send again.
-// zig: tui.zig:2787-2847
 priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
     let um: [u64; 512] = [0; 512]
     let um_n = awl.agent.user_messages(a.agent, mut um)
@@ -380,7 +359,7 @@ priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
     for k in 0..um_n {
         let tn = awl.agents.user_text(awl.agent.message(a.agent, um[um_n - 1 - k]), mut bb)
         let t = prompt_text(bb[0..tn])
-        let line = awl.zig.trim(t[0..awl.zig.index_of_scalar(t, '\n') ?? t.len()], " ")
+        let line = awl.bytes.trim(t[0..awl.bytes.index_of_scalar(t, '\n') ?? t.len()], " ")
         text.print("{s}{s}", [.S(awl.fit.row(line, awl.sys.term_cols().to_u64().saturating_sub(20))), .S(if k == 0 { "  (last)" } else { "" })])
         ends.push(text.len())
     }
@@ -410,7 +389,7 @@ priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
     let sb: [u8; 16384] = [0; 16384]
     let sp = awl.agents.title_of(a.redact.on, old, mut tb, mut sb)
     let title: Vec<u8> = tb[sp.a..sp.b].to_vec()
-    if !awl.zig.ends_with(title, "(before rewind)") {
+    if !awl.bytes.ends_with(title, "(before rewind)") {
         let nb: [u8; 200] = [0; 200]
         let n = awl.buf.buf_print(mut nb, "{s} (before rewind)", [.S(cut_cols(title, 150))]) ?? 0 // (0: it did not fit; never empty otherwise)
         let _ = awl.agents.put_sidecar(old, ".title", if n > 0 { nb[0..n] } else { title[0..] })
@@ -432,7 +411,6 @@ priv fn ed_rewind(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Ctrl-G: write the prompt in $VISUAL / $EDITOR (vi if neither is set).
-// zig: tui.zig:2850-2896
 priv fn ed_external_editor(mut a: awl.app.App) needs { awl.os.Os } {
     // Where commands cannot reach it (a background job could swap a file in /tmp for a
     // link while the editor is open), created fresh and never through a link.
@@ -448,7 +426,7 @@ priv fn ed_external_editor(mut a: awl.app.App) needs { awl.os.Os } {
     let _ = try awl.sys.write_all(f, a.tui.ed.typed())
     awl.sys.close(f)
     ed_run_editor(mut a, path)
-    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, pz, 0) // (Zig: a `defer`)
+    let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, pz, 0)
 }
 
 /// The rest of `externalEditor`: hand the terminal to the editor, take its file back.
@@ -495,7 +473,6 @@ priv fn ed_run_editor(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
 }
 
 /// ← at an empty prompt (or /agents): the agents & sessions view.
-// zig: tui.zig:2899-2913
 priv fn ed_dashboard(mut a: awl.app.App) needs { awl.os.Os } {
     ed_aside(mut a)
     if !a.screen.on { awl.ui.gap(mut a) }
@@ -518,7 +495,6 @@ priv fn ed_after_dash(mut a: awl.app.App, move act: awl.dash.Action) needs { awl
 }
 
 /// The view opened during a turn is still up after it: keys now come the usual way.
-// zig: tui.zig:2916-2930
 priv fn ed_resume_dash(mut a: awl.app.App) needs { awl.os.Os } {
     let act = awl.dash.loop_(mut a, dash_key)
     awl.dash.close(mut a)
@@ -528,7 +504,6 @@ priv fn ed_resume_dash(mut a: awl.app.App) needs { awl.os.Os } {
     ed_after_dash(mut a, move act)
 }
 
-// zig: tui.zig:2932-2938
 priv fn ed_paste_end(mut a: awl.app.App) needs { awl.os.Os } {
     a.tui.ed.pasting = false
     if a.tui.ed.dropped > 0 {
@@ -538,38 +513,35 @@ priv fn ed_paste_end(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Insert `s` at the cursor; what would pass input_cap is counted in `dropped` instead.
-// zig: tui.zig:2940-2949
 pub fn Editor.insert(mut ed: Editor, s: [u8]) {
     if ed.len + s.len() > input_cap {
         ed.dropped += s.len()
         return
     }
     ed.room(ed.len + s.len())
-    awl.zig.copy_within(mut ed.text, ed.cur + s.len(), ed.cur, ed.len - ed.cur)
-    awl.zig.copy(mut ed.text[ed.cur..ed.cur + s.len()], s)
+    awl.bytes.copy_within(mut ed.text, ed.cur + s.len(), ed.cur, ed.len - ed.cur)
+    awl.bytes.copy(mut ed.text[ed.cur..ed.cur + s.len()], s)
     ed.len += s.len()
     ed.cur += s.len()
 }
 
-/// The text typed: Zig's `self.text[0..self.len]`.
+/// The text typed.
 pub fn Editor.typed(ed: Editor) -> [u8] { ed.text[0..ed.len] }
 
 /// `s` (at most input_cap bytes) is the text, the cursor at its end.
 pub fn Editor.set_text(mut ed: Editor, s: [u8]) {
     ed.room(s.len())
-    awl.zig.copy(mut ed.text[0..s.len()], s)
+    awl.bytes.copy(mut ed.text[0..s.len()], s)
     ed.len = s.len()
     ed.cur = s.len()
 }
 
-// zig: tui.zig:2951-2955
 pub fn Editor.cut(mut ed: Editor, from: u64, to: u64) {
-    awl.zig.copy_within(mut ed.text, from, to, ed.len - to)
+    awl.bytes.copy_within(mut ed.text, from, to, ed.len - to)
     ed.len -= to - from
     ed.cur = from
 }
 
-// zig: tui.zig:2957-2959
 pub fn Editor.delete(mut ed: Editor) {
     if ed.cur < ed.len {
         let from = ed.cur
@@ -578,14 +550,12 @@ pub fn Editor.delete(mut ed: Editor) {
     }
 }
 
-// zig: tui.zig:2961-2965
 pub fn Editor.prev(ed: Editor, i: u64) -> u64 {
     let j = i.saturating_sub(1)
     while j > 0 && (ed.text[j] & 0xC0) == 0x80 { j -= 1 }
     j
 }
 
-// zig: tui.zig:2966-2971
 pub fn Editor.next(ed: Editor, i: u64) -> u64 {
     if i >= ed.len { return ed.len }
     let j = i + 1
@@ -593,18 +563,15 @@ pub fn Editor.next(ed: Editor, i: u64) -> u64 {
     j
 }
 
-// zig: tui.zig:2972-2974
 pub fn Editor.line_start(ed: Editor) -> u64 {
-    if awl.zig.last_index_of_scalar(ed.text[0..ed.cur], '\n') is .Some(i) { i + 1 } else { 0 }
+    if awl.bytes.last_index_of_scalar(ed.text[0..ed.cur], '\n') is .Some(i) { i + 1 } else { 0 }
 }
 
-// zig: tui.zig:2975-2977
 pub fn Editor.line_end(ed: Editor) -> u64 {
-    awl.zig.index_of_scalar_pos(ed.text[0..ed.len], ed.cur, '\n') ?? ed.len
+    awl.bytes.index_of_scalar_pos(ed.text[0..ed.len], ed.cur, '\n') ?? ed.len
 }
 
 /// Tab after `@part`: complete a file or directory name; list the choices when several.
-// zig: tui.zig:2980-3051
 priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
     let s = a.tui.ed.cur
     while s > 0 && a.tui.ed.text[s - 1] != ' ' && a.tui.ed.text[s - 1] != '\n' { s -= 1 }
@@ -618,11 +585,11 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
         return
     }
     let p = word[1..]
-    let slash = awl.zig.last_index_of_scalar(p, '/')
+    let slash = awl.bytes.last_index_of_scalar(p, '/')
     let base_at: u64 = if slash is .Some(i) { i + 1 } else { 0 }
     let dir = p[0..base_at]
     let base = p[base_at..]
-    let dfd = awl.sys.open(if dir.len() > 0 { dir } else { awl.zig.b(".") }, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? {
+    let dfd = awl.sys.open(if dir.len() > 0 { dir } else { awl.bytes.b(".") }, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? {
         if !ed_file_picker(mut a, s, p) { out(mut a, "\x07") }
         return
     }
@@ -630,7 +597,7 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
     let nn: u64 = 0
     let ends: [u16; 256] = [0; 256] // end of each match in `names` (after its mark)
     let count: u64 = 0
-    let common: u64 = 0 // Zig: a slice; it always starts the first match, so names[0..common]
+    let common: u64 = 0 // always starts the first match, so names[0..common]
     let b: [u8; 8192] = [0; 8192]
     loop {
         let got = awl.sys.check(awl.os.L.getdents64(dfd, mut b)) ?? break
@@ -640,10 +607,10 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
             let at = off
             off += awl.os.dirent_reclen(b, at)
             let name = awl.os.dirent_name(b, at)
-            if !awl.zig.starts_with(name, base) || awl.zig.eql(name, ".") || awl.zig.eql(name, "..") { continue }
+            if !awl.bytes.starts_with(name, base) || awl.bytes.eql(name, ".") || awl.bytes.eql(name, "..") { continue }
             if name[0] == '.' && (base.len() == 0 || base[0] != '.') { continue }
             if nn + name.len() + 1 > 4096 || count == 256 { continue }
-            awl.zig.copy(mut names[nn..nn + name.len()], name)
+            awl.bytes.copy(mut names[nn..nn + name.len()], name)
             nn += name.len()
             names[nn] = if awl.os.dirent_type(b, at) == awl.os.DT_DIR { '/' } else { ' ' }
             nn += 1
@@ -652,7 +619,7 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
             count += 1
         }
     }
-    awl.sys.close(dfd) // (Zig: a `defer`; nothing below reads it)
+    awl.sys.close(dfd)
     if count == 0 {
         if !ed_file_picker(mut a, s, p) { out(mut a, "\x07") }
         return
@@ -689,17 +656,16 @@ priv fn ed_complete(mut a: awl.app.App) needs { awl.os.Os } {
 
 /// The project's files (fd), filtered by what follows the @; the choice replaces
 /// the word at `s`. False when fd is missing (the caller lists the folder instead).
-// zig: tui.zig:3055-3085
 priv fn ed_file_picker(mut a: awl.app.App, s: u64, typed: [u8]) -> bool needs { awl.os.Os } {
     let o = awl.buf.Buf.init(1 << 20)
     if !awl.tools.list_files(mut a, mut o) { return false }
     let al: Vec<Vec<u8>> = []
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(o.items()) is .Some(r) {
         let l = o.items()[r.a..r.b]
-        if l.len() == 0 || l[0] == '[' || awl.zig.eql(l, "no files found") { continue }
+        if l.len() == 0 || l[0] == '[' || awl.bytes.eql(l, "no files found") { continue }
         if al.len() == max_items { break }
-        al.push(if awl.zig.starts_with(l, "./") { l[2..].to_vec() } else { l.to_vec() })
+        al.push(if awl.bytes.starts_with(l, "./") { l[2..].to_vec() } else { l.to_vec() })
     }
     let q: Vec<u8> = typed[0..std.num.min(typed.len(), 128)].to_vec()
     ed_aside(mut a)
@@ -715,7 +681,6 @@ priv fn ed_file_picker(mut a: awl.app.App, s: u64, typed: [u8]) -> bool needs { 
 }
 
 /// Tab after "/x" at the start: complete a command, or pick one.
-// zig: tui.zig:3088-3139
 priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } {
     // the built-in commands, then prompt commands with their descriptions
     let pl = awl.buf.Buf.init(1 << 16)
@@ -730,10 +695,10 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
         lb.print("{s:<12} {s}", [.S(cmd_name(i)), .S(cmd_desc(i))])
         ends.push(lb.len())
     }
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(pl.items()) is .Some(r) {
         let l = pl.items()[r.a..r.b]
-        let tab = awl.zig.index_of_scalar(l, '\t') ?? continue
+        let tab = awl.bytes.index_of_scalar(l, '\t') ?? continue
         if names.len() == most { break }
         names.push(l[0..tab].to_vec())
         lb.print("{s:<12} {s}", [.S(l[0..tab]), .S(l[tab + 1..])])
@@ -748,7 +713,7 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
     let only: u64 = 0
     let count: u64 = 0
     for i in 0..names.len() {
-        if awl.zig.starts_with(names[i], word) {
+        if awl.bytes.starts_with(names[i], word) {
             only = i
             count += 1
         }
@@ -766,7 +731,7 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
     a.tui.ed.insert(names[at])
     let takes_arg = true // prompt commands take arguments
     for i in 0..commands.len() {
-        if awl.zig.eql(cmd_name(i), names[at]) {
+        if awl.bytes.eql(cmd_name(i), names[at]) {
             takes_arg = cmd_arg(i).len() > 0
             break
         }
@@ -774,8 +739,6 @@ priv fn ed_complete_command(mut a: awl.app.App, word: [u8]) needs { awl.os.Os } 
     if takes_arg { a.tui.ed.insert(" ") }
 }
 
-/// Zig: `Editor.commonLen`.
-// zig: tui.zig:3141-3145
 priv fn common_len(x: [u8], y: [u8]) -> u64 {
     let i: u64 = 0
     while i < x.len() && i < y.len() && x[i] == y[i] { i += 1 }
@@ -783,7 +746,6 @@ priv fn common_len(x: [u8], y: [u8]) -> u64 {
 }
 
 /// Ctrl-R: the newest history entry containing what was typed; again for older ones.
-// zig: tui.zig:3148-3174
 priv fn ed_search(mut a: awl.app.App) needs { awl.os.Os } {
     if !a.tui.ed.search_older() { out(mut a, "\x07") } // no older match
 }
@@ -791,9 +753,9 @@ priv fn ed_search(mut a: awl.app.App) needs { awl.os.Os } {
 /// The part of `search` that needs only the editor; false: no older match.
 pub fn Editor.search_older(mut ed: Editor) -> bool {
     if ed.search_n == .None {
-        let q: Vec<u8> = awl.zig.trim(ed.text[0..ed.len], " \n").to_vec()
+        let q: Vec<u8> = awl.bytes.trim(ed.text[0..ed.len], " \n").to_vec()
         let k = std.num.min(q.len(), 256)
-        awl.zig.copy(mut ed.search_q[0..k], q[0..k])
+        awl.bytes.copy(mut ed.search_q[0..k], q[0..k])
         ed.search_n = .Some(k)
         ed.search_pos = ed.hist.len()
     }
@@ -801,10 +763,10 @@ pub fn Editor.search_older(mut ed: Editor) -> bool {
     let end = ed.search_pos // entries are "text\0"; walk back from `end`
     while end > 0 {
         let stop = end - 1 // the 0 ending this entry
-        let start: u64 = if awl.zig.last_index_of_scalar(ed.hist.items()[0..stop], 0) is .Some(i) { i + 1 } else { 0 }
+        let start: u64 = if awl.bytes.last_index_of_scalar(ed.hist.items()[0..stop], 0) is .Some(i) { i + 1 } else { 0 }
         end = start
         let e = ed.hist.items()[start..stop]
-        if awl.zig.index_of(e, ed.search_q[0..qn]) != .None && !awl.zig.eql(e, ed.text[0..ed.len]) {
+        if awl.bytes.index_of(e, ed.search_q[0..qn]) != .None && !awl.bytes.eql(e, ed.text[0..ed.len]) {
             ed.show_entry(start, stop)
             ed.search_pos = start
             return true
@@ -817,14 +779,13 @@ pub fn Editor.search_older(mut ed: Editor) -> bool {
 pub fn Editor.show_entry(mut ed: Editor, from: u64, to: u64) {
     let n = to - from
     ed.room(n)
-    awl.zig.copy(mut ed.text[0..n], ed.hist.items()[from..to])
+    awl.bytes.copy(mut ed.text[0..n], ed.hist.items()[from..to])
     ed.len = n
     ed.cur = n
     ed.hpos = .Some(from)
 }
 
-/// Walk history entries (newest last). dir -1 = older, +1 = newer. (Zig: i2.)
-// zig: tui.zig:3177-3201
+/// Walk history entries (newest last). dir -1 = older, +1 = newer.
 pub fn Editor.history(mut ed: Editor, dir: i8) {
     let h_len = ed.hist.len()
     if h_len == 0 { return }
@@ -832,10 +793,10 @@ pub fn Editor.history(mut ed: Editor, dir: i8) {
     if dir < 0 {
         if pos == 0 { return }
         let end = pos - 1 // the 0 terminating the previous entry
-        pos = if awl.zig.last_index_of_scalar(ed.hist.items()[0..end], 0) is .Some(i) { i + 1 } else { 0 }
+        pos = if awl.bytes.last_index_of_scalar(ed.hist.items()[0..end], 0) is .Some(i) { i + 1 } else { 0 }
     } else {
         if ed.hpos == .None { return }
-        let end = (awl.zig.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len) + 1
+        let end = (awl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len) + 1
         if end >= h_len {
             ed.hpos = .None
             ed.len = 0
@@ -844,13 +805,12 @@ pub fn Editor.history(mut ed: Editor, dir: i8) {
         }
         pos = end
     }
-    let stop = awl.zig.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len
+    let stop = awl.bytes.index_of_scalar_pos(ed.hist.items(), pos, 0) ?? h_len
     ed.show_entry(pos, stop)
 }
 
 /// Take the prompt off the screen so something can print in its place; the next
 /// render draws it again below.
-// zig: tui.zig:3208-3219
 priv fn ed_aside(mut a: awl.app.App) needs { awl.os.Os } {
     if a.screen.on { return } // the picker places itself; notes go to the conversation
     awl.ui.scene_end(mut a)
@@ -865,10 +825,9 @@ priv fn ed_aside(mut a: awl.app.App) needs { awl.os.Os } {
     a.tui.ed.up = false
 }
 
-// zig: tui.zig:3221-3230
 priv fn ed_leave(mut a: awl.app.App) needs { awl.os.Os } {
     let t: Vec<u8> = a.tui.ed.typed().to_vec()
-    let some = awl.zig.trim(t, " \n").len() > 0
+    let some = awl.bytes.trim(t, " \n").len() > 0
     if a.screen.on { // the message joins the conversation; the input box empties
         a.tui.ed.foot = false
         if some { awl.ui.user_echo(mut a, t) }
@@ -882,7 +841,6 @@ priv fn ed_leave(mut a: awl.app.App) needs { awl.os.Os } {
 /// Redraw the prompt in place and park the cursor. Input taller than the screen
 /// shows a window around the cursor (a cursor-up past the top would spill copies
 /// into the scrollback); Ctrl-G opens all of it in $EDITOR, and sending it prints it.
-// zig: tui.zig:3232-3286
 priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
     if a.screen.on {
         if !a.tui.ed.up { awl.ui.gap(mut a) }
@@ -923,10 +881,10 @@ priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
     let last = hi - 1 - lo + top // screen row (from the prompt top) where output ended
     let cur = r.cur_row - lo + top + blanks
     last += blanks
-    let rows = awl.zig.split_seq("\r\n")
+    let rows = awl.bytes.split_seq("\r\n")
     for k in 0..std.num.min(cur, a.tui.ed.above.len()) {
         let part = b.items()[text_at..]
-        let row = rows.next(part) ?? awl.zig.Span { a: 0, b: 0 }
+        let row = rows.next(part) ?? awl.bytes.Span { a: 0, b: 0 }
         a.tui.ed.above[k] = std.num.min(awl.ui.cells_of(part[row.a..row.b]), 9999).to_u16()
     }
     a.tui.ed.drawn_w = w
@@ -945,8 +903,6 @@ priv fn ed_render(mut a: awl.app.App) needs { awl.os.Os } {
     awl.sys.show(awl.sys.stdout, b.items())
 }
 
-/// Zig: `Editor.wordCols`.
-// zig: tui.zig:3290-3301
 priv fn word_cols(s: [u8], max: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
@@ -961,9 +917,8 @@ priv fn word_cols(s: [u8], max: u64) -> u64 {
 }
 
 /// Walk the text as the terminal will wrap it. Rows in [lo, hi) are written to `b`
-/// (hi == 0 writes nothing). Returns the row count and the cursor position. `draw` false: Zig's
-/// `b == null` (nothing is written). Reads a.tui.ed and the colours of awl.ui.
-// zig: tui.zig:3305-3356
+/// (hi == 0 writes nothing). Returns the row count and the cursor position. `draw` false:
+/// nothing is written. Reads a.tui.ed and the colours of awl.ui.
 priv fn ed_layout(a: awl.app.App, w: u64, lo: u64, hi: u64, mut b: awl.buf.Buf, draw: bool) -> Layout {
     let len = a.tui.ed.len
     let row: u64 = 0
@@ -1019,7 +974,6 @@ priv fn ed_layout(a: awl.app.App, w: u64, lo: u64, hi: u64, mut b: awl.buf.Buf, 
     res
 }
 
-/// Zig: the anonymous `show` in `layout`.
 priv fn layout_shows(r: u64, lo: u64, hi: u64) -> bool {
     r >= lo && r < hi
 }

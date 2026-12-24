@@ -1,8 +1,7 @@
-/// Tests of awl.auth (auth.zig:168-221, and what no Zig test reaches).
+/// Tests of awl.auth.
 ///
-/// The tests titled `direct: ..` check what the three Zig tests do on Urls built by hand, as
-/// parseUrl gives them.
-/// The texts titled `zig 0.16: ..` are what auth.zig itself printed for the same commands.
+/// The tests titled `direct: ..` use Urls built by hand, as parse_url gives them.
+/// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
 namespace awl.auth
 
 test "init: AWL_KEY first, the gateway key to this machine only, no Google key picked up" {
@@ -57,12 +56,12 @@ test "AWL_KEY_CMD: the first line, fetched again on force" {
         assert key_is(key, "tok-1")
         awl.sys.set_envp(mut a, ["AWL_KEY_CMD=echo oops >&2; exit 3", "PATH=/usr/bin:/bin"])
         assert !fresh(mut a, mut key, true)
-        assert awl.zig.index_of(a.auth.detail, "oops").is_some()
+        assert awl.bytes.index_of(a.auth.detail, "oops").is_some()
     }
 }
 
 priv fn key_is(key: Option<Vec<u8>>, want: [u8]) -> bool {
-    if key is .Some(k) { awl.zig.eql(k, want) } else { false }
+    if key is .Some(k) { awl.bytes.eql(k, want) } else { false }
 }
 
 /// What parseUrl gives for a host: `named` for a name (its ip is not looked up yet).
@@ -126,15 +125,15 @@ test "direct: AWL_KEY_CMD: the first line, fetched again on force; the state hol
         let before = awl.sys.wall_sec()
         assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .Some("gw"))
         assert key_is(key, "tok-1")
-        assert awl.zig.eql(a.auth.tok, "tok-1") && a.auth.source == .cmd
+        assert awl.bytes.eql(a.auth.tok, "tok-1") && a.auth.source == .cmd
         assert a.auth.expires >= before + 1800 && a.auth.expires <= awl.sys.wall_sec() + 1800
         assert refreshable(a)
         assert fresh(mut a, mut key, true)
         assert key_is(key, "tok-1")
         awl.sys.set_envp(mut a, ["AWL_KEY_CMD=echo oops >&2; exit 3", "PATH=/usr/bin:/bin"])
         assert !fresh(mut a, mut key, true)
-        assert awl.zig.eql(a.auth.detail, "`echo oops >&2; exit 3` failed: oops")
-        assert key_is(key, "tok-1") && awl.zig.eql(a.auth.tok, "tok-1")
+        assert awl.bytes.eql(a.auth.detail, "`echo oops >&2; exit 3` failed: oops")
+        assert key_is(key, "tok-1") && awl.bytes.eql(a.auth.tok, "tok-1")
         // the first fetch fails: init says so and leaves the key alone
         let other: Option<Vec<u8>> = .Some(std.bytes.of_str("old"))
         assert !init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut other, .Some("gw"))
@@ -173,12 +172,12 @@ priv fn try_cmd(cmd: [u8], tok: [u8], detail: [u8]) needs { awl.os.Os } {
     awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_KEY=sk-secret", "HOME=/h"])
     let ok = from_cmd(mut a, cmd)
     assert ok == (tok.len() > 0)
-    assert awl.zig.eql(a.auth.tok, tok)
-    assert awl.zig.eql(a.auth.detail, detail)
+    assert awl.bytes.eql(a.auth.tok, tok)
+    assert awl.bytes.eql(a.auth.detail, detail)
     assert (a.auth.expires > 0) == ok
 }
 
-test "zig 0.16: from_cmd: the token and the message of each kind of command" {
+test "golden: from_cmd: the token and the message of each kind of command" {
     provide { awl.os.Os } {
         // what it printed on stdout is not in the message
         try_cmd("echo tok-secret; echo ' why ' >&2; echo >&2; exit 3", "", "`echo tok-secret; echo ' why ' >&2; echo >&2; exit 3` failed: why")
@@ -192,18 +191,17 @@ test "zig 0.16: from_cmd: the token and the message of each kind of command" {
         try_cmd(r#"cat; echo $0"#, "/bin/sh", "")
         try_cmd("yes x | head -c 20000", "x", "")
         // cut at the sizes of tok_b (8192), the stderr buffer (400), detail_b (600) and sys.z (4095)
-        let long = awl.zigref.rep("0123456789abcde", 547)
+        let long = awl.golden.rep("0123456789abcde", 547)
         try_cmd(r#"yes 0123456789abcde | tr -d '\n' | head -c 20000"#, long[0..8192], "")
-        let es = awl.zigref.rep("e\n", 200)
-        try_cmd("yes e | head -c 5000 >&2; exit 1", "", awl.zig.concat(["`yes e | head -c 5000 >&2; exit 1` failed: ", es[0..399]]))
-        try_cmd(awl.zig.concat(["exit 1 # ", awl.zigref.rep("c", 600)]), "", "could not get a token")
-        try_cmd(awl.zig.concat([": ", awl.zigref.rep("d", 4200), "; echo cut"]), "", "could not get a token")
+        let es = awl.golden.rep("e\n", 200)
+        try_cmd("yes e | head -c 5000 >&2; exit 1", "", awl.bytes.concat(["`yes e | head -c 5000 >&2; exit 1` failed: ", es[0..399]]))
+        try_cmd(awl.bytes.concat(["exit 1 # ", awl.golden.rep("c", 600)]), "", "could not get a token")
+        try_cmd(awl.bytes.concat([": ", awl.golden.rep("d", 4200), "; echo cut"]), "", "could not get a token")
     }
 }
 
 test "a refetch that fails after it printed something leaves the key as it was" {
     provide { awl.os.Os } {
-        // auth.zig prints "BAD\n-token" here (the file header says why): not ported
         let a = awl.app.App.new()
         awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
         a.auth.default_cmd = .Some(std.bytes.of_str("echo good-token"))
@@ -211,8 +209,8 @@ test "a refetch that fails after it printed something leaves the key as it was" 
         assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
         a.auth.default_cmd = .Some(std.bytes.of_str("echo BAD; exit 1"))
         assert !fresh(mut a, mut key, true)
-        assert key_is(key, "good-token") && awl.zig.eql(a.auth.tok, "good-token")
-        assert awl.zig.eql(a.auth.detail, "`echo BAD; exit 1` failed: ")
+        assert key_is(key, "good-token") && awl.bytes.eql(a.auth.tok, "good-token")
+        assert awl.bytes.eql(a.auth.detail, "`echo BAD; exit 1` failed: ")
     }
 }
 
@@ -227,15 +225,15 @@ test "run: both outputs, cut at the buffers; no AWL_* in the child; no fd left o
         let err: [u8; 8] = [0; 8]
         let en: u64 = 99
         let n = run(mut a, "env; echo err >&2", mut out, mut err, mut en) ?? 0
-        assert awl.zig.index_of(out[0..n], "LEFT=1").is_some()
-        assert awl.zig.index_of(out[0..n], "AWL_").is_none() && awl.zig.index_of(out[0..n], "sk-").is_none()
-        assert awl.zig.eql(err[0..en], "err\n")
+        assert awl.bytes.index_of(out[0..n], "LEFT=1").is_some()
+        assert awl.bytes.index_of(out[0..n], "AWL_").is_none() && awl.bytes.index_of(out[0..n], "sk-").is_none()
+        assert awl.bytes.eql(err[0..en], "err\n")
         let small: [u8; 4] = [0; 4]
         assert run(mut a, "printf 1234567; printf abcdefghijk >&2", mut small, mut err, mut en) == .Some(4)
-        assert awl.zig.eql(small, "1234") && en == 8 && awl.zig.eql(err, "abcdefgh")
+        assert awl.bytes.eql(small, "1234") && en == 8 && awl.bytes.eql(err, "abcdefgh")
         // a failure still gives what it said; the count starts again at each call
         assert run(mut a, "printf no >&2; exit 1", mut small, mut err, mut en).is_none()
-        assert awl.zig.eql(err[0..en], "no")
+        assert awl.bytes.eql(err[0..en], "no")
         assert run(mut a, "true", mut small, mut err, mut en) == .Some(0)
         assert en == 0
         let p1 = awl.sys.pipe(awl.os.O_CLOEXEC)?
@@ -248,7 +246,7 @@ test "run: both outputs, cut at the buffers; no AWL_* in the child; no fd left o
 /// Is process `pid` gone (or a zombie nobody has reaped yet)?
 priv fn gone(pid: [u8]) -> bool needs { awl.os.Os } {
     let st = awl.testing.read_file(awl.buf.format("/proc/{s}/stat", [.S(pid)]))
-    st.len() == 0 || awl.zig.index_of(st, ") Z ").is_some()
+    st.len() == 0 || awl.bytes.index_of(st, ") Z ").is_some()
 }
 
 test "run: Ctrl-C stops the command and all it started" {

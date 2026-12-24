@@ -1,6 +1,5 @@
-/// Tests of awl.width: the Zig tests of the functions it took over (screen.zig's `cells` test,
-/// ui.zig's `clipCells` and `plainText` tests, titles kept), tests of what Zig left untested, and
-/// the differential ones (see awl.zigref).
+/// Tests of awl.width: cells, clipCells and plainText, and pinned ("golden") outputs: a change
+/// to one must be explained by an intended change of behaviour.
 namespace awl.width
 
 test "cells: the signs models put in tables, as tmux, kitty, foot and Ghostty draw them" {
@@ -75,13 +74,13 @@ test "plain_ascii and invisible" {
     for c in [0x20u32, 0x7e, 0xa1, 0xac, 0xae, 0x1161, 0x180a, 0x1810, 0x1fff, 0x2010, 0x2027, 0x2030, 0x205e, 0x2070, 0x2801, 0x3001, 0xfdff, 0xfe10, 0xfffc, 0xfffd, 0x1d172, 0x1d17b, 0xdffff, 0xe1000, 0x10ffff] { assert !invisible(c) }
 }
 
-test "zig 0.16: cells and invisible over every code point" {
-    let x = awl.zigref.H.new()
+test "golden: cells and invisible over every code point" {
+    let x = awl.golden.H.new()
     for i in 0..0x110000 {
         let cp = i.to_u32()
         x.t(invisible(cp))
         let eb: Vec<u8> = []
-        if cp < 0x80 { eb.push(cp.to_u8()) } else { awl.zigref.raw(mut eb, cp, if cp < 0x800 { 2 } else if cp < 0x10000 { 3 } else { 4 }) }
+        if cp < 0x80 { eb.push(cp.to_u8()) } else { awl.golden.raw(mut eb, cp, if cp < 0x800 { 2 } else if cp < 0x10000 { 3 } else { 4 }) }
         x.u(cells(eb))
     }
     let cp: u32 = 0x110000
@@ -93,12 +92,12 @@ test "zig 0.16: cells and invisible over every code point" {
 }
 
 priv fn family(seed: u64, safe: bool) -> u64 {
-    let r = awl.zigref.Rng { seed }
-    let x = awl.zigref.H.new()
+    let r = awl.golden.Rng { seed }
+    let x = awl.golden.H.new()
     let b4: [u8; 512] = [0; 512]
     for _ in 0..100000 {
         let k = r.next()
-        let s = awl.zigref.text(mut r, k % 14, safe)
+        let s = awl.golden.text(mut r, k % 14, safe)
         let w = (k >> 8) % 16
         x.u(cells_of(s)); x.u(clip_cells(s, w)); x.u(row_end(s, w)); x.t(plain_ascii(s))
         let room = if (k >> 16) % 4 == 0 { (k >> 20) % (s.len() + 1) } else { s.len() + 8 * 14 }
@@ -120,14 +119,13 @@ priv fn family(seed: u64, safe: bool) -> u64 {
     x.h
 }
 
-test "zig 0.16: cellsOf, clipCells, rowEnd, plainText, escapeEnd, escEnd, step over 100000 texts" {
-    // texts where the Zig functions are defined in every build mode: Debug and ReleaseSmall agree
+test "golden: cellsOf, clipCells, rowEnd, plainText, escapeEnd, escEnd, step over 100000 texts" {
+    // texts that never cut a character short
     assert family(23, true) == 0x25c1be61d22b7609
 }
 
-test "zig 0.16 ReleaseSmall: the same over texts cut inside a character" {
+test "golden: cells over texts cut inside a character" {
     // `ui.step` hands `screen.cells` a slice shorter than its lead byte asks for when a text ends
-    // inside a character; std.unicode only asserts that, so a Debug build of the Zig code panics
-    // there and the shipped ReleaseSmall build computes on. This pins what the shipped build does.
+    // inside a character. This pins what comes out.
     assert family(22, false) == 0xd48b1824c77d4dc3
 }

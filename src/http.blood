@@ -1,27 +1,7 @@
-/// awl.http: port of src/http.zig. Minimal HTTP/1.1 client over a raw IPv4 socket: plain HTTP, or
+/// awl.http: minimal HTTP/1.1 client over a raw IPv4 socket: plain HTTP, or
 /// HTTPS through awl.tls, with host names resolved by awl.dns. The body is written from
 /// caller-owned segments (no request buffer); the response is read through a fixed 16 KB buffer
 /// and de-chunked line by line.
-///
-/// Parameter style: `mut a: awl.app.App` (every wait runs the hooks: CONVENTIONS 5.5).
-///
-/// Differences from Zig (decided by the skeleton, callers rely on them):
-/// - `Url` OWNS its texts (`host`, `name`, `base` are `Vec<u8>`): Zig's are slices of the URL text
-///   and of `base_b`. Make one with `Url.init()` (Zig: `Url{}`) or `parse_url`; `u.clone()` copies
-///   it (a Url that lives in `a`, such as `a.agent.cfg.url`, is cloned before a call that takes
-///   `mut a`).
-/// - `parse_url` keeps the pinned `mut a` (CONVENTIONS 5.5): Zig's `base_b` is the State field
-///   `base_b` and holds the last base that needed "/v1" added; the Url's own `base` is a copy.
-/// - `Response` is built with `Response.init(fd)` (Zig: `Response{ .fd = fd }`), then `r.tls =
-///   ..`; `buf` is a 16 KB `Vec<u8>`; `location_b` + `location_n` are ONE field `location`.
-/// - A method that needs the App takes it after the receiver: `r.read_head(mut a)`.
-/// - `Response.rawLine` returns a `awl.zig.Span` of `r.buf` (CONVENTIONS 4.7); `Response.body`
-///   and `next_line` still hand out a view for callers that finish with it before the next call;
-///   `body_span` (new) is what `next_line` uses inside.
-/// - `Response.waitMs` is the static `awl.http.Response.wait_ms(v, unit)`.
-/// - `api_head`, `idle_ms` are `a.http.api_head`, `a.http.idle_ms`.
-/// - Errors are `awl.err.Err` (BadUrl, Connect, Http, Closed, Cancel, Resolve, Tls, Timeout, Sys...).
-/// - `linesOf` (a helper of the tests) belongs to src/http_tests.blood.
 namespace awl.http
 
 pub struct State {
@@ -51,25 +31,24 @@ pub struct Url {
     /// ip comes from resolve(), not the URL.
     pub named: bool = false
 }
-/// Zig: `Url{}` (127.0.0.1, port 80, base "/v1").
+/// 127.0.0.1, port 80, base "/v1".
 pub fn Url.init() -> Url {
     Url { host: std.bytes.of_str("127.0.0.1"), name: std.bytes.of_str("127.0.0.1"), base: std.bytes.of_str("/v1") }
 }
 
 /// http://host[:port][/path] or https://...; a host name needs resolve() before connect().
-// zig: http.zig:28-59
 pub fn parse_url(mut a: awl.app.App, s0: [u8]) -> Url fails { awl.err.Err } {
     let s: [u8] = s0
     let u = Url.init()
-    if awl.zig.starts_with(s, "http://") { s = s[7..] } else if awl.zig.starts_with(s, "https://") {
+    if awl.bytes.starts_with(s, "http://") { s = s[7..] } else if awl.bytes.starts_with(s, "https://") {
         s = s[8..]
         u.tls = true
         u.port = 443
-    } else if awl.zig.index_of(s, "://") is .Some(_) { fail awl.err.Err { e: .BadUrl } }
-    if awl.zig.index_of_scalar(s, '/') is .Some(i) {
-        let p = awl.zig.trim_right(s[i..], "/")
+    } else if awl.bytes.index_of(s, "://") is .Some(_) { fail awl.err.Err { e: .BadUrl } }
+    if awl.bytes.index_of_scalar(s, '/') is .Some(i) {
+        let p = awl.bytes.trim_right(s[i..], "/")
         if p.len() > 0 {
-            if awl.zig.ends_with(p, "/v1") || awl.zig.ends_with(p, "/openai") || awl.zig.ends_with(p, "/openapi") {
+            if awl.bytes.ends_with(p, "/v1") || awl.bytes.ends_with(p, "/openai") || awl.bytes.ends_with(p, "/openapi") {
                 u.base = p.to_vec()
             } else {
                 let base_b: [u8; 1024] = [0; 1024]
@@ -82,25 +61,24 @@ pub fn parse_url(mut a: awl.app.App, s0: [u8]) -> Url fails { awl.err.Err } {
     }
     u.host = s.to_vec()
     let name: [u8] = s
-    if awl.zig.last_index_of_scalar(s, ':') is .Some(i) {
-        let port = awl.zig.parse_uint(s[i + 1..], 10, 65535) ?? fail awl.err.Err { e: .BadUrl }
+    if awl.bytes.last_index_of_scalar(s, ':') is .Some(i) {
+        let port = awl.bytes.parse_uint(s[i + 1..], 10, 65535) ?? fail awl.err.Err { e: .BadUrl }
         u.port = port.to_u16()
         name = s[0..i]
     }
     u.name = name.to_vec()
     if name.len() == 0 { fail awl.err.Err { e: .BadUrl } }
-    if awl.zig.eql(name, "localhost") { return move u }
+    if awl.bytes.eql(name, "localhost") { return move u }
     if awl.dns.parse_ip(name) is .Some(ip) {
         u.ip = ip
         return move u
     }
-    for c in name { if !(awl.zig.is_alphanumeric(c) || c == '-' || c == '.') { fail awl.err.Err { e: .BadUrl } } }
+    for c in name { if !(awl.bytes.is_alphanumeric(c) || c == '-' || c == '.') { fail awl.err.Err { e: .BadUrl } } }
     u.named = true
     return move u
 }
 
 /// Look up a host name once (/etc/hosts, then the resolv.conf nameservers). Addresses pass through.
-// zig: http.zig:61-65
 pub fn resolve(mut u: Url) needs { awl.os.Os } fails { awl.err.Err } {
     if !u.named { return }
     u.ip = awl.dns.resolve(u.name) ?? fail awl.err.Err { e: .Resolve }
@@ -108,12 +86,10 @@ pub fn resolve(mut u: Url) needs { awl.os.Os } fails { awl.err.Err } {
 
 /// Block until `fd` is readable. SIGINT (via a.sys.sigfd) turns into .Cancel.
 /// timeout_ms < 0 waits forever; returns false on timeout.
-// zig: http.zig:73-78
 pub fn wait(mut a: awl.app.App, fd: i32, timeout_ms: i32) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     wait_for(mut a, fd, awl.os.POLLIN, timeout_ms)?
 }
 
-// zig: http.zig:80-119
 pub fn wait_for(mut a: awl.app.App, fd: i32, events: i16, timeout_ms: i32) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let p: [awl.os.PollFd; 5] = [
         awl.os.PollFd { fd, events, revents: 0 },
@@ -126,7 +102,7 @@ pub fn wait_for(mut a: awl.app.App, fd: i32, events: i16, timeout_ms: i32) -> bo
     let ev_off = false // copy on select waits for the keys: this wait returns for them first
     loop {
         // rounded up: a wait ends no earlier than asked (a Retry-After of 1 s is not retried at 999 ms)
-        let left: i32 = if timeout_ms < 0 { -1 } else { awl.zig.div_ceil(deadline.saturating_sub(awl.sys.now_ns()), awl.sys.ns_per_ms).to_i32() }
+        let left: i32 = if timeout_ms < 0 { -1 } else { awl.bytes.div_ceil(deadline.saturating_sub(awl.sys.now_ns()), awl.sys.ns_per_ms).to_i32() }
         // With a tick hook, wake in slices to let the UI redraw and read keys.
         awl.sys.settle_due(mut a)
         let tick_ms = awl.sys.tick_ms.to_i32()
@@ -160,7 +136,6 @@ pub fn wait_for(mut a: awl.app.App, fd: i32, events: i16, timeout_ms: i32) -> bo
 }
 
 /// A connected socket; for https the TLS handshake is done (a.tls.detail says why when it fails).
-// zig: http.zig:121-148
 pub fn connect(mut a: awl.app.App, u: Url) -> i32 needs { awl.os.Os } fails { awl.err.Err } {
     let fd = awl.sys.check32(awl.os.L.socket(awl.os.AF_INET, awl.os.SOCK_STREAM | awl.os.SOCK_CLOEXEC, 0))?
     errdefer awl.sys.close(fd)
@@ -185,7 +160,6 @@ pub fn connect(mut a: awl.app.App, u: Url) -> i32 needs { awl.os.Os } fails { aw
     return fd
 }
 
-// zig: http.zig:150-152
 priv fn write_out(mut a: awl.app.App, fd: i32, u: Url, data: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
     if u.tls {
         let r = try awl.tls.write_all(mut a, data)
@@ -195,7 +169,6 @@ priv fn write_out(mut a: awl.app.App, fd: i32, u: Url, data: [u8]) needs { awl.o
 
 /// Send a request. `body` segments are written back to back after the header.
 /// `keep`: ask the server to keep the connection open for the next request (HTTP/1.1 keep-alive).
-// zig: http.zig:158-179
 pub fn send(mut a: awl.app.App, fd: i32, u: Url, method: [u8], path: [u8], key: Option<[u8]>, body: [[u8]], keep: bool) needs { awl.os.Os } fails { awl.err.Err } {
     let total: u64 = 0
     for b in body { total += b.len() }
@@ -204,7 +177,7 @@ pub fn send(mut a: awl.app.App, fd: i32, u: Url, method: [u8], path: [u8], key: 
     let default_port = u.port == (if u.tls { 443u16 } else { 80u16 })
     let hn: u64 = if default_port { 0 } else { awl.buf.buf_print(mut host_b, "{s}:{d}", [.S(u.name), .U(u.port.to_u64())]) ?? 0 }
     let host: [u8] = if default_port { u.name } else if hn > 0 { host_b[0..hn] } else { u.host }
-    let accept: [u8] = if a.http.api_head.len() > 0 { "application/json" } else if awl.zig.eql(method, "GET") { "*/*" } else { "text/event-stream" }
+    let accept: [u8] = if a.http.api_head.len() > 0 { "application/json" } else if awl.bytes.eql(method, "GET") { "*/*" } else { "text/event-stream" }
     let conn: [u8] = if keep { "keep-alive" } else { "close" }
     let n = awl.buf.buf_print(mut hb, "{s} {s}{s} HTTP/1.1\r\nHost: {s}\r\nUser-Agent: awl\r\nAccept: {s}\r\nContent-Type: application/json\r\nContent-Length: {d}\r\nConnection: {s}\r\n", [.S(method), .S(u.base), .S(path), .S(host), .S(accept), .U(total), .S(conn)]) ?? fail awl.err.Err { e: .Http }
     write_out(mut a, fd, u, hb[0..n])?
@@ -223,14 +196,11 @@ pub fn send(mut a: awl.app.App, fd: i32, u: Url, method: [u8], path: [u8], key: 
     }
 }
 
-/// Zig: `location_b: [2048]u8`.
 priv const location_max: u64 = 2048
 
-// zig: http.zig:181-199
 pub struct Response {
     pub fd: i32
     pub tls: bool = false
-    /// 16 KB (Zig: `buf: [16 * 1024]u8`).
     pub buf: Vec<u8>
     pub pos: u64 = 0
     pub end: u64 = 0
@@ -247,24 +217,22 @@ pub struct Response {
     pub html: bool = false
     /// The server ends the connection after this response (Connection: close, or HTTP/1.0).
     pub close: bool = false
-    /// A redirect's Location (fetch), at most 2048 bytes (Zig: location_b + location_n).
+    /// A redirect's Location (fetch), at most 2048 bytes.
     pub location: Vec<u8>
     /// How long the server asks to wait before the next request (Retry-After in seconds, or
     /// retry-after-ms, which wins). A date form is not read: the caller's backoff applies.
     pub retry_ms: Option<u64> = .None
 }
-/// Zig: `Response{ .fd = fd }`.
 pub fn Response.init(fd: i32) -> Response {
     Response { fd, buf: Vec.filled(16 * 1024, 0), line: awl.buf.Buf.init(64 << 20), location: [] }
 }
 
-// zig: http.zig:201-221
 pub fn Response.fill(mut r: Response, mut a: awl.app.App) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     if r.pos == r.end {
         r.pos = 0
         r.end = 0
     } else if r.end == r.buf.len() {
-        awl.zig.copy_within(mut r.buf, 0, r.pos, r.end - r.pos)
+        awl.bytes.copy_within(mut r.buf, 0, r.pos, r.end - r.pos)
         r.end -= r.pos
         r.pos = 0
     }
@@ -286,13 +254,12 @@ pub fn Response.fill(mut r: Response, mut a: awl.app.App) -> bool needs { awl.os
 }
 
 /// A raw CRLF line from the wire (headers, chunk sizes), as a span of `r.buf`. Short lines only.
-// zig: http.zig:223-235
-pub fn Response.raw_line(mut r: Response, mut a: awl.app.App) -> awl.zig.Span needs { awl.os.Os } fails { awl.err.Err } {
+pub fn Response.raw_line(mut r: Response, mut a: awl.app.App) -> awl.bytes.Span needs { awl.os.Os } fails { awl.err.Err } {
     loop {
-        if awl.zig.index_of_scalar(r.buf[r.pos..r.end], '\n') is .Some(i) {
+        if awl.bytes.index_of_scalar(r.buf[r.pos..r.end], '\n') is .Some(i) {
             let from = r.pos
             r.pos += i + 1
-            return awl.zig.Span { a: from, b: from + awl.zig.trim_right(r.buf[from..from + i], "\r").len() }
+            return awl.bytes.Span { a: from, b: from + awl.bytes.trim_right(r.buf[from..from + i], "\r").len() }
         }
         if r.end - r.pos == r.buf.len() { fail awl.err.Err { e: .Http } }
         if !r.fill(mut a)? { fail awl.err.Err { e: .Closed } }
@@ -301,7 +268,6 @@ pub fn Response.raw_line(mut r: Response, mut a: awl.app.App) -> awl.zig.Span ne
 
 /// A Retry-After style value in `unit` ms (1000 for seconds, 1 for ms): a non-negative decimal
 /// number ("30", "1.5"). Null for anything else (an HTTP date, garbage).
-// zig: http.zig:237-255
 pub fn Response.wait_ms(v: [u8], unit: u64) -> Option<u64> {
     let ms: u64 = 0
     let scale = unit // what one digit is worth now: unit before the point, unit/10, unit/100... after
@@ -312,7 +278,7 @@ pub fn Response.wait_ms(v: [u8], unit: u64) -> Option<u64> {
             point = true
             continue
         }
-        if !awl.zig.is_digit(c) { return .None }
+        if !awl.bytes.is_digit(c) { return .None }
         let d = (c - '0').to_u64()
         if point {
             scale /= 10
@@ -322,11 +288,10 @@ pub fn Response.wait_ms(v: [u8], unit: u64) -> Option<u64> {
     return if v.len() == 0 { .None } else { .Some(ms) }
 }
 
-// zig: http.zig:257-284
 pub fn Response.read_head(mut r: Response, mut a: awl.app.App) needs { awl.os.Os } fails { awl.err.Err } {
     let st = r.raw_line(mut a)?
-    if st.len() < 12 || !awl.zig.starts_with(r.buf[st.a..st.b], "HTTP/1.") { fail awl.err.Err { e: .Http } }
-    let code = awl.zig.parse_uint(r.buf[st.a + 9..st.a + 12], 10, 65535) ?? fail awl.err.Err { e: .Http }
+    if st.len() < 12 || !awl.bytes.starts_with(r.buf[st.a..st.b], "HTTP/1.") { fail awl.err.Err { e: .Http } }
+    let code = awl.bytes.parse_uint(r.buf[st.a + 9..st.a + 12], 10, 65535) ?? fail awl.err.Err { e: .Http }
     r.status = code.to_u16()
     r.close = r.buf[st.a + 7] == '0'
     let in_ms = false // retry-after-ms was read: it wins over Retry-After
@@ -334,47 +299,45 @@ pub fn Response.read_head(mut r: Response, mut a: awl.app.App) needs { awl.os.Os
         let sp = r.raw_line(mut a)?
         if sp.len() == 0 { break }
         let h = r.buf[sp.a..sp.b]
-        let c = awl.zig.index_of_scalar(h, ':') ?? continue
+        let c = awl.bytes.index_of_scalar(h, ':') ?? continue
         let name = h[0..c]
-        let val = awl.zig.trim(h[c + 1..], " \t")
-        if awl.zig.eql_ignore_case(name, "transfer-encoding") && awl.zig.index_of_ignore_case(val, "chunked") is .Some(_) { r.chunked = true }
-        if awl.zig.eql_ignore_case(name, "content-length") {
-            let k = try awl.zig.parse_u64(val, 10)
+        let val = awl.bytes.trim(h[c + 1..], " \t")
+        if awl.bytes.eql_ignore_case(name, "transfer-encoding") && awl.bytes.index_of_ignore_case(val, "chunked") is .Some(_) { r.chunked = true }
+        if awl.bytes.eql_ignore_case(name, "content-length") {
+            let k = try awl.bytes.parse_u64(val, 10)
             r.left = if k is .Ok(x) { .Some(x) } else { .None }
         }
-        if awl.zig.eql_ignore_case(name, "connection") { r.close = awl.zig.index_of_ignore_case(val, "close") is .Some(_) }
-        if awl.zig.eql_ignore_case(name, "content-type") { r.html = awl.zig.index_of_ignore_case(val, "html") is .Some(_) }
-        if awl.zig.eql_ignore_case(name, "retry-after-ms") {
+        if awl.bytes.eql_ignore_case(name, "connection") { r.close = awl.bytes.index_of_ignore_case(val, "close") is .Some(_) }
+        if awl.bytes.eql_ignore_case(name, "content-type") { r.html = awl.bytes.index_of_ignore_case(val, "html") is .Some(_) }
+        if awl.bytes.eql_ignore_case(name, "retry-after-ms") {
             if Response.wait_ms(val, 1) is .Some(ms) {
                 r.retry_ms = .Some(ms)
                 in_ms = true
             }
         }
-        if awl.zig.eql_ignore_case(name, "retry-after") && !in_ms {
+        if awl.bytes.eql_ignore_case(name, "retry-after") && !in_ms {
             if Response.wait_ms(val, 1000) is .Some(ms) { r.retry_ms = .Some(ms) }
         }
-        if awl.zig.eql_ignore_case(name, "location") && val.len() <= location_max { r.location = val.to_vec() }
+        if awl.bytes.eql_ignore_case(name, "location") && val.len() <= location_max { r.location = val.to_vec() }
     }
     if r.chunked { r.left = .Some(0) }
 }
 
 /// Next run of decoded body bytes (a view of `r.buf`), or null at end of body.
-// zig: http.zig:286-326
 pub fn Response.body(mut r: Response, mut a: awl.app.App) -> Option<[u8]> needs { awl.os.Os } fails { awl.err.Err } {
     let sp = r.body_span(mut a)? ?? return .None
     return .Some(r.buf[sp.a..sp.b])
 }
-/// `body` as a span of `r.buf` (no Zig counterpart: what `body` and `next_line` share).
-// zig: http.zig:286-326
-pub fn Response.body_span(mut r: Response, mut a: awl.app.App) -> Option<awl.zig.Span> needs { awl.os.Os } fails { awl.err.Err } {
+/// `body` as a span of `r.buf` (what `body` and `next_line` share).
+pub fn Response.body_span(mut r: Response, mut a: awl.app.App) -> Option<awl.bytes.Span> needs { awl.os.Os } fails { awl.err.Err } {
     if r.done { return .None }
-    if r.chunked && (r.left ?? awl.zig.never()) == 0 {
+    if r.chunked && (r.left ?? awl.bytes.never()) == 0 {
         if r.crlf { let _ = r.raw_line(mut a)? } // end of the previous chunk
         r.crlf = true
         let sz = r.raw_line(mut a)?
         let line = r.buf[sz.a..sz.b]
-        let hex = line[0..awl.zig.index_of_scalar(line, ';') ?? line.len()]
-        let size = awl.zig.parse_u64(awl.zig.trim(hex, " "), 16) ?? fail awl.err.Err { e: .Http }
+        let hex = line[0..awl.bytes.index_of_scalar(line, ';') ?? line.len()]
+        let size = awl.bytes.parse_u64(awl.bytes.trim(hex, " "), 16) ?? fail awl.err.Err { e: .Http }
         if size == 0 {
             r.done = true
             // the trailer section ends with an empty line: read it too, so a kept connection starts clean
@@ -404,7 +367,7 @@ pub fn Response.body_span(mut r: Response, mut a: awl.app.App) -> Option<awl.zig
     }
     let n = r.end - r.pos
     if r.left is .Some(l) { n = std.num.min(n, l) }
-    let out = awl.zig.Span { a: r.pos, b: r.pos + n }
+    let out = awl.bytes.Span { a: r.pos, b: r.pos + n }
     r.pos += n
     if r.left is .Some(l) {
         r.left = .Some(l - n)
@@ -415,13 +378,12 @@ pub fn Response.body_span(mut r: Response, mut a: awl.app.App) -> Option<awl.zig
 
 /// Next body line without the trailing newline (a view of `r.line`), or null at end.
 /// The returned slice is valid until the next call.
-// zig: http.zig:328-345
 pub fn Response.next_line(mut r: Response, mut a: awl.app.App) -> Option<[u8]> needs { awl.os.Os } fails { awl.err.Err } {
     r.consume()
     loop {
-        if awl.zig.index_of_scalar(r.line.items(), '\n') is .Some(i) {
+        if awl.bytes.index_of_scalar(r.line.items(), '\n') is .Some(i) {
             r.carry = i + 1
-            return .Some(awl.zig.trim_right(r.line.items()[0..i], "\r"))
+            return .Some(awl.bytes.trim_right(r.line.items()[0..i], "\r"))
         }
         let b = r.body_span(mut a)?
         if b is .Some(sp) { r.line.add(r.buf[sp.a..sp.b]) } else {
@@ -431,23 +393,20 @@ pub fn Response.next_line(mut r: Response, mut a: awl.app.App) -> Option<[u8]> n
         }
     }
 }
-// zig: http.zig:346-352
 pub fn Response.consume(mut r: Response) {
     if r.carry == 0 { return }
     let rest = r.line.len() - r.carry
-    awl.zig.copy_within(mut r.line.items_mut(), 0, r.carry, rest)
+    awl.bytes.copy_within(mut r.line.items_mut(), 0, r.carry, rest)
     r.line.truncate(rest)
     r.carry = 0
 }
 
 /// The connection can carry another request: this response was read to its end and nothing follows it.
-// zig: http.zig:354-357
 pub fn Response.reusable(r: Response, a: awl.app.App) -> bool {
     r.done && !r.close && r.pos == r.end && (r.chunked || r.left is .Some(_)) && (!r.tls || awl.tls.pending(a) == 0)
 }
 
 /// Closes the socket unless fd was set to -1 (kept for the next request).
-// zig: http.zig:359-363
 pub fn Response.deinit(mut r: Response) needs { awl.os.Os } {
     if r.fd >= 0 { awl.sys.close(r.fd) }
     r.line.free()

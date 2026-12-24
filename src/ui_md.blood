@@ -1,23 +1,17 @@
-/// awl.ui, unit 4: the reply. Kept output for /expand, `content`, the sanitizers (`put_safe`,
+/// awl.ui: the reply. Kept output for /expand, `content`, the sanitizers (`put_safe`,
 /// `plain_text`, `write_safe`), and markdown-lite one byte at a time: headings, bold, code,
-/// bullets, fences, tables, links; `forming`, `end_message`, `begin`, `close_message`
-/// (zig 1534-2380). Types and State are in src/ui.blood; tests go to src/ui_md_tests.blood.
-///
-/// Differences from Zig (CONVENTIONS 4.1, 4.6):
-/// - Text that is read across a print is copied out first (`flush_table`: the table, which stays in
-///   `a.ui.tbl` until its end, as in Zig, because the state line counts its rows; `flush_code`: the line).
-/// - `cell_width` and the sums made of it wrap: broken UTF-8 can hide a '*' inside a character, which
-///   then counts less than nothing. Zig's release build wraps there too.
+/// bullets, fences, tables, links; `forming`, `end_message`, `begin`, `close_message`.
+/// Types and State are in src/ui.blood; tests go to src/ui_md_tests.blood.
 namespace awl.ui
 
-// zig: ui.zig:1545-1560   (`text` must not be a view of `a.ui`)
+// `text` must not be a view of `a.ui`
 pub fn keep_output(mut a: awl.app.App, text: [u8], styled: bool, cut_: bool) -> u64 {
     while a.ui.kept_n > 0 && (a.ui.kept_n == kept_at_cap || a.ui.kept.len() + text.len() > a.ui.kept.cap) {
         let h = (a.ui.kept_n + 1) / 2
         let from = a.ui.kept_at[h - 1].end
         let left = a.ui.kept.len() - from
         let all = a.ui.kept.items_mut()
-        awl.zig.copy_within(mut all, 0, from, left)
+        awl.bytes.copy_within(mut all, 0, from, left)
         a.ui.kept.truncate(left)
         for i in 0..a.ui.kept_n - h {
             let k = a.ui.kept_at[h + i]
@@ -33,10 +27,9 @@ pub fn keep_output(mut a: awl.app.App, text: [u8], styled: bool, cut_: bool) -> 
     a.ui.kept_no
 }
 
-// zig: ui.zig:1562-1596
 pub fn content(mut a: awl.app.App, s0: [u8]) needs { awl.os.Os } {
     // Models often open with blank lines; drop them so replies start flush.
-    let s = if a.ui.started { s0 } else { awl.zig.trim_left(s0, " \t\r\n") }
+    let s = if a.ui.started { s0 } else { awl.bytes.trim_left(s0, " \t\r\n") }
     if s.len() == 0 { return }
     let first = !a.ui.started
     if first { a.ui.reply.reset() }
@@ -70,7 +63,7 @@ pub fn content(mut a: awl.app.App, s0: [u8]) needs { awl.os.Os } {
     paint(mut a)
 }
 
-// zig: ui.zig:1598-1619   (`s` must not be a view of `a`: settle_said / expand copy `reply` / `kept` out)
+// `s` must not be a view of `a`: settle_said / expand copy `reply` / `kept` out
 priv fn plain_md(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     if s.len() == 0 { return }
     if !a.ui.color {
@@ -96,7 +89,6 @@ priv fn plain_md(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: ui.zig:1622-1637
 /// put() for text the model or a tool produced: control bytes (except newline and tab), DEL and
 /// C1 controls are left out, so a README or a command's output cannot drive the terminal.
 priv fn put_safe(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
@@ -115,14 +107,11 @@ priv fn put_safe(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     put(mut a, s[start..])
 }
 
-// zig: ui.zig:1639-1681
 /// `s` as plain text into `out`. Returns the length.
 pub fn plain_text(mut out: [u8], s: [u8]) -> u64 { awl.width.plain_text(mut out, s) }
 
-// zig: ui.zig:1683-1706
 priv fn escape_end(s: [u8], i: u64) -> u64 { awl.width.escape_end(s, i) }
 
-// zig: ui.zig:1722-1725
 priv fn stdout_tty(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     if a.ui.stdout_tty is .Some(x) { return x }
     let x = awl.sys.isatty(awl.sys.stdout)
@@ -130,7 +119,6 @@ priv fn stdout_tty(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     x
 }
 
-// zig: ui.zig:1728-1755
 /// awl.sys.write_all for model text: what put_safe leaves out (control bytes but newline and tab, DEL,
 /// C1 controls, also split across pieces) is left out here too.
 priv fn write_safe(mut a: awl.app.App, fd: i32, s: [u8]) needs { awl.os.Os } {
@@ -161,22 +149,21 @@ priv fn write_safe(mut a: awl.app.App, fd: i32, s: [u8]) needs { awl.os.Os } {
     let _ = try awl.sys.write_all(fd, s[start..])
 }
 
-// zig: ui.zig:1809-1833
 // Markdown-lite, one byte at a time so replies still stream: headings, **bold**,
 // `code`, bullets and ``` fences. Markers at a line start are held until they are
 // known (at most a few bytes); everything else prints at once.
 priv fn classify(p: [u8], in_fence: bool) -> Lead {
-    let s = awl.zig.trim_left(p, " ")
+    let s = awl.bytes.trim_left(p, " ")
     if s.len() == 0 { return .wait }
-    if awl.zig.all_equal(s, '`') { return if s.len() >= 3 { .fence } else { .wait } } // ```` fences too
+    if awl.bytes.all_equal(s, '`') { return if s.len() >= 3 { .fence } else { .wait } } // ```` fences too
     if in_fence { return .text }
     if s[0] == '#' {
-        let h = awl.zig.index_of_none(s, "#") ?? return if s.len() <= 6 { .wait } else { .text }
+        let h = awl.bytes.index_of_none(s, "#") ?? return if s.len() <= 6 { .wait } else { .text }
         return if h <= 6 && s[h] == ' ' && h + 1 == s.len() { .heading } else { .text }
     }
     if s[0] == '-' || s[0] == '*' || s[0] == '+' {
         if s.len() == 1 { return .wait }
-        if awl.zig.all_equal(s, s[0]) { return .wait } // maybe a rule (---), decided at the line end
+        if awl.bytes.all_equal(s, s[0]) { return .wait } // maybe a rule (---), decided at the line end
         if s[1] != ' ' { return .text }
         // "- [x] " / "- [ ] ": a task item; "- " then anything else: a bullet
         let box = s[2..]
@@ -191,7 +178,6 @@ priv fn classify(p: [u8], in_fence: bool) -> Lead {
     return .text
 }
 
-// zig: ui.zig:1841-1845
 // Tables are held until they end, then printed with aligned columns: a bold header, a thin rule,
 // two spaces between columns, inline markers dropped. Too wide for the terminal: printed as sent.
 priv fn cell_width(c: [u8]) -> u64 {
@@ -200,23 +186,22 @@ priv fn cell_width(c: [u8]) -> u64 {
     n
 }
 
-// zig: ui.zig:1847-1850
 priv fn is_rule(cell: [u8]) -> bool {
-    let t = awl.zig.trim(cell, " :")
-    t.len() > 0 && awl.zig.all_equal(t, '-')
+    let t = awl.bytes.trim(cell, " :")
+    t.len() > 0 && awl.bytes.all_equal(t, '-')
 }
 
-/// Zig: `std.mem.trim(u8, std.mem.trim(u8, line, " "), "|")`: a row without its outer bars.
-priv fn row_text(line: [u8]) -> [u8] { awl.zig.trim(awl.zig.trim(line, " "), "|") }
+/// A row without its outer bars.
+priv fn row_text(line: [u8]) -> [u8] { awl.bytes.trim(awl.bytes.trim(line, " "), "|") }
 
-/// Zig: the `peek` loop of flushTable and tableRecords: every cell of `cells` is a rule's.
+/// Every cell of `cells` is a rule's.
 priv fn rule_row(cells: [u8]) -> bool {
-    let it = awl.zig.split_scalar('|')
+    let it = awl.bytes.split_scalar('|')
     while it.next(cells) is .Some(r) { if !is_rule(cells[r.a..r.b]) { return false } }
     true
 }
 
-// zig: ui.zig:1852-1939   (take `a.ui.tbl` out for the walk; `defer tbl.reset()` is the put-back of an empty Buf)
+// Take `a.ui.tbl` out for the walk; `defer tbl.reset()` is the put-back of an empty Buf
 priv fn flush_table(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.tbl.len() == 0 { return }
     let text: Vec<u8> = a.ui.tbl.items().to_vec()
@@ -224,16 +209,15 @@ priv fn flush_table(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.tbl.reset()
 }
 
-/// Zig: flushTable without its `defer tbl.reset()`.
 priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
     let widths: [u64; 16] = [0; 16]
     let right: [bool; 16] = [false; 16]
     let ncols: u64 = 0
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(text) is .Some(lr) {
         let line = text[lr.a..lr.b]
         let row_ = row_text(line)
-        let cells = awl.zig.split_scalar('|')
+        let cells = awl.bytes.split_scalar('|')
         let k: u64 = 0
         let rule = true
         while cells.next(row_) is .Some(cr) {
@@ -242,11 +226,11 @@ priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
                 raw_table(mut a, text)
                 return
             }
-            let t = awl.zig.trim(c, " ")
+            let t = awl.bytes.trim(c, " ")
             if !is_rule(c) {
                 rule = false
                 widths[k] = std.num.max(widths[k], cell_width(t))
-            } else { right[k] = awl.zig.ends_with(t, "-:") && t[0] != ':' }
+            } else { right[k] = awl.bytes.ends_with(t, "-:") && t[0] != ':' }
             k += 1
         }
         if line.len() > 0 && !rule { ncols = std.num.max(ncols, k) }
@@ -271,7 +255,7 @@ priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
     }
     let total: u64 = 2
     for w in widths[0..ncols] { total = total.wrapping_add(w).wrapping_add(2) }
-    let lines = awl.zig.split_scalar('\n')
+    let lines = awl.bytes.split_scalar('\n')
     let row: u64 = 0
     let cb: Vec<u8> = Vec.new() // this row's cells, markers dropped (at most 8192 bytes)
     while lines.next(text) is .Some(lr) {
@@ -279,15 +263,15 @@ priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
         if line.len() == 0 { continue }
         let row_ = row_text(line)
         if rule_row(row_) { continue }
-        let cell: [awl.zig.Span; 16] = [awl.zig.Span { a: 0, b: 0 }; 16]
+        let cell: [awl.bytes.Span; 16] = [awl.bytes.Span { a: 0, b: 0 }; 16]
         cb.truncate(0)
-        let cells = awl.zig.split_scalar('|')
+        let cells = awl.bytes.split_scalar('|')
         let k: u64 = 0
         while cells.next(row_) is .Some(cr) {
             if k == ncols { break }
             let start_n = cb.len()
-            for b in awl.zig.trim(row_[cr.a..cr.b], " ") { if b != '`' && b != '*' && cb.len() < 8192 { cb.push(b) } }
-            cell[k] = awl.zig.Span { a: start_n, b: cb.len() }
+            for b in awl.bytes.trim(row_[cr.a..cr.b], " ") { if b != '`' && b != '*' && cb.len() < 8192 { cb.push(b) } }
+            cell[k] = awl.bytes.Span { a: start_n, b: cb.len() }
             k += 1
         }
         loop { // one screen line per pass, each column taking its next wrapped piece
@@ -303,7 +287,7 @@ priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
                 let to_right = right[kk] && piece.len() > 0
                 if to_right { for _ in 0..room { put(mut a, " ") } }
                 put(mut a, piece)
-                cell[kk].a = cell[kk].b - awl.zig.trim_left(c[piece.len()..], " ").len()
+                cell[kk].a = cell[kk].b - awl.bytes.trim_left(c[piece.len()..], " ").len()
                 if kk + 1 < ncols { for _ in 0..(if to_right { 0 } else { room }) + 2 { put(mut a, " ") } }
             }
             put(mut a, reset(a))
@@ -320,22 +304,21 @@ priv fn print_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: ui.zig:1941-1947
 /// The longest start of `s` that fits `w` columns, broken after a space when there is one.
 priv fn wrap_piece(s: [u8], w: u64) -> [u8] {
     let end = std.num.max(clip_cells(s, w), std.num.min(s.len(), 1))
     if end >= s.len() || s[end] == ' ' { return s[0..end] }
-    let sp = awl.zig.last_index_of_scalar(s[0..end], ' ') ?? 0
+    let sp = awl.bytes.last_index_of_scalar(s[0..end], ' ') ?? 0
     s[0..if sp > 0 { sp } else { end }]
 }
 
-// zig: ui.zig:1949-1991   (`text` must not be a view of `a`)
+// `text` must not be a view of `a`
 /// A table too wide for the terminal: each row as a record, its first cell bold, then "Header: value" lines
 /// that the terminal wraps. Readable at any width, unlike pipes broken across lines.
 priv fn table_records(mut a: awl.app.App, text: [u8], ncols: u64) needs { awl.os.Os } {
-    let head: [awl.zig.Span; 16] = [awl.zig.Span { a: 0, b: 0 }; 16] // a ragged row may have more cells than the header
+    let head: [awl.bytes.Span; 16] = [awl.bytes.Span { a: 0, b: 0 }; 16] // a ragged row may have more cells than the header
     let headers: [u8] = ""
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     let row: u64 = 0
     while it.next(text) is .Some(lr) {
         let line = text[lr.a..lr.b]
@@ -343,14 +326,14 @@ priv fn table_records(mut a: awl.app.App, text: [u8], ncols: u64) needs { awl.os
         let row_ = row_text(line)
         if rule_row(row_) { continue }
         if row == 0 { headers = row_ }
-        let cells = awl.zig.split_scalar('|')
+        let cells = awl.bytes.split_scalar('|')
         let k: u64 = 0
         while cells.next(row_) is .Some(cr) {
             if k == ncols { break }
-            let c = awl.zig.trim(row_[cr.a..cr.b], " ")
+            let c = awl.bytes.trim(row_[cr.a..cr.b], " ")
             if row == 0 {
-                let from = cr.b - awl.zig.trim_left(row_[cr.a..cr.b], " ").len()
-                head[k] = awl.zig.Span { a: from, b: from + c.len() }
+                let from = cr.b - awl.bytes.trim_left(row_[cr.a..cr.b], " ").len()
+                head[k] = awl.bytes.Span { a: from, b: from + c.len() }
             } else if k == 0 {
                 prose(mut a, "   ")
                 put(mut a, sty_bold(a, .strong))
@@ -373,15 +356,14 @@ priv fn table_records(mut a: awl.app.App, text: [u8], ncols: u64) needs { awl.os
     }
 }
 
-// zig: ui.zig:1993-1995
 priv fn plain_cell(mut a: awl.app.App, c: [u8]) needs { awl.os.Os } {
     for b in c { if b != '`' && b != '*' { put(mut a, [b]) } }
 }
 
-// zig: ui.zig:1997-2004   (`text` must not be a view of `a`)
+// `text` must not be a view of `a`
 priv fn raw_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
-    let s = awl.zig.trim_right(text, "\n")
-    let it = awl.zig.split_scalar('\n')
+    let s = awl.bytes.trim_right(text, "\n")
+    let it = awl.bytes.split_scalar('\n')
     while it.next(s) is .Some(r) {
         prose(mut a, "   ")
         put(mut a, s[r.a..r.b])
@@ -389,7 +371,6 @@ priv fn raw_table(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: ui.zig:2006-2010
 priv fn prose(mut a: awl.app.App, indent: [u8]) needs { awl.os.Os } {
     if !a.ui.color { return }
     if a.screen.on { put(mut a, awl.screen.prose_mark) } else {
@@ -399,7 +380,6 @@ priv fn prose(mut a: awl.app.App, indent: [u8]) needs { awl.os.Os } {
     put(mut a, indent)
 }
 
-// zig: ui.zig:2012-2024
 priv fn line_start(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.answer {
         a.ui.answer = false
@@ -415,22 +395,21 @@ priv fn line_start(mut a: awl.app.App) needs { awl.os.Os } {
     put(mut a, restyled(a))
 }
 
-// zig: ui.zig:2026-2028
 priv fn restyled(a: awl.app.App) -> Vec<u8> {
     if !a.ui.color { return Vec.new() }
     awl.look.on(a, if a.ui.heading { .live } else if a.ui.remark { .text } else { .strong }, .none, awl.look.Style { bold: a.ui.heading || a.ui.bold })
 }
 
-// zig: ui.zig:2030-2035   (no static `bar`: `a.ui.prose_line.start(w, term, bar)` copies it)
+// `a.ui.prose_line.start(w, term, bar)` copies `bar`
 priv fn start_prose(mut a: awl.app.App, w: u64, term: u64, indent: [u8]) {
     let bar: [u8; 96] = [0; 96]
     let n = awl.buf.buf_print(mut bar, "{s}{s}│{s} ", [.S(indent), .S(sty(a, .quiet)), .S(reset(a))]) ?? 0
     a.ui.prose_line.start(w, term, bar[0..n])
 }
 
-// zig: ui.zig:2037-2058   (`s` must not be a view of `a`: note / warn / err take `print_buf` out)
+// `s` must not be a view of `a`: note / warn / err take `print_buf` out
 priv fn put_lines(mut a: awl.app.App, s: [u8], role: awl.look.Role, mark: Option<[u8]>) needs { awl.os.Os } {
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     let first = true
     while it.next(s) is .Some(r) {
         if !first { put(mut a, "\n") }
@@ -455,7 +434,6 @@ priv fn put_lines(mut a: awl.app.App, s: [u8], role: awl.look.Role, mark: Option
     }
 }
 
-// zig: ui.zig:2060-2184
 priv fn md(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
     if a.ui.tline { // collecting a table row
         a.ui.tbl.byte(c)
@@ -493,8 +471,8 @@ priv fn md(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
         } else if a.ui.lead { flush_pend(mut a) }
         end_line(mut a)
         if !a.ui.fence_bare { put(mut a, "\n") } else if a.ui.fence {
-            let w = awl.zig.trim(a.ui.info, " {.}")
-            let l = awl.lex.lang_of(w[0..awl.zig.index_of_any(w, " ,:") ?? w.len()])
+            let w = awl.bytes.trim(a.ui.info, " {.}")
+            let l = awl.lex.lang_of(w[0..awl.bytes.index_of_any(w, " ,:") ?? w.len()])
             a.ui.code_lang = l
         }
         a.ui.fence_bare = false
@@ -513,7 +491,7 @@ priv fn md(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
     }
     a.ui.pend.push(c)
     let p: Vec<u8> = a.ui.pend.clone()
-    let indent = p[0..p.len() - awl.zig.trim_left(p, " ").len()]
+    let indent = p[0..p.len() - awl.bytes.trim_left(p, " ").len()]
     let r = classify(p, a.ui.fence)
     if r != .wait && r != .table && r != .fence && !(r == .text && a.ui.fence) {
         if r == .heading { a.ui.heading = true }
@@ -530,7 +508,7 @@ priv fn md(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
             put(mut a, " ")
             a.ui.lead = false
             a.ui.pend.truncate(0)
-            for b in awl.zig.trim_left(p, " ")[2..] { inline_(mut a, b) } // characters held past "- "
+            for b in awl.bytes.trim_left(p, " ")[2..] { inline_(mut a, b) } // characters held past "- "
             return
         },
         .done | .todo => {
@@ -584,13 +562,13 @@ priv fn md(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
     a.ui.pend.truncate(0)
 }
 
-/// Zig: md's test of a line that is a rule (---, ***, ___).
+/// Is the line a rule (---, ***, ___)?
 priv fn is_hr(pend: [u8]) -> bool {
-    let hp = awl.zig.trim_left(pend, " ")
-    hp.len() >= 3 && (hp[0] == '-' || hp[0] == '*' || hp[0] == '_') && awl.zig.all_equal(hp, hp[0])
+    let hp = awl.bytes.trim_left(pend, " ")
+    hp.len() >= 3 && (hp[0] == '-' || hp[0] == '*' || hp[0] == '_') && awl.bytes.all_equal(hp, hp[0])
 }
 
-// zig: ui.zig:2194-2215   (awl.diff.code(a, mut row, ..) with a local row Buf, then `put`)
+// awl.diff.code(a, mut row, ..) with a local row Buf, then `put`
 priv fn flush_code(mut a: awl.app.App) needs { awl.os.Os } {
     if !a.ui.cline { return }
     a.ui.cline = false
@@ -616,16 +594,14 @@ priv fn flush_code(mut a: awl.app.App) needs { awl.os.Os } {
     awl.lex.skip(line, lang, mut a.ui.code_state)
 }
 
-// zig: ui.zig:2217-2224
 priv fn flush_pend(mut a: awl.app.App) needs { awl.os.Os } {
     let p = std.mem.take(mut a.ui.pend)
-    if awl.zig.all_equal(p, ' ') { return }
+    if awl.bytes.all_equal(p, ' ') { return }
     if a.ui.fence { put(mut a, "     ") } else if a.ui.lead { line_start(mut a) }
     a.ui.lead = false
     for b in p { inline_(mut a, b) }
 }
 
-// zig: ui.zig:2232-2267
 // [text](url): held until it is known; printed as an OSC 8 hyperlink (clickable in kitty, foot, ghostty,
 // alacritty; other terminals show the underlined text). Anything else that started with '[' prints as typed.
 priv fn link_char(mut a: awl.app.App, c: u8) -> bool needs { awl.os.Os } {
@@ -665,14 +641,12 @@ priv fn link_char(mut a: awl.app.App, c: u8) -> bool needs { awl.os.Os } {
     true
 }
 
-// zig: ui.zig:2269-2274
 priv fn flush_link(mut a: awl.app.App) needs { awl.os.Os } {
     let l = std.mem.take(mut a.ui.link)
     a.ui.link_mid = 0
     put(mut a, l)
 }
 
-// zig: ui.zig:2276-2311
 priv fn inline_(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
     if a.ui.link.len() > 0 {
         if link_char(mut a, c) { return }
@@ -715,7 +689,6 @@ priv fn inline_(mut a: awl.app.App, c: u8) needs { awl.os.Os } {
     put(mut a, [c])
 }
 
-// zig: ui.zig:2313-2321
 priv fn end_line(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.link.len() > 0 { flush_link(mut a) }
     if a.ui.star { put(mut a, "*") }
@@ -726,7 +699,6 @@ priv fn end_line(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.code = false
 }
 
-// zig: ui.zig:2323-2338
 pub fn forming(mut a: awl.app.App, name: [u8], bytes: u64) needs { awl.os.Os } {
     if !a.ui.color || a.ui.oneshot { return }
     retry_over(mut a, .Some(true))
@@ -742,20 +714,17 @@ pub fn forming(mut a: awl.app.App, name: [u8], bytes: u64) needs { awl.os.Os } {
     paint(mut a)
 }
 
-// zig: ui.zig:2343-2347
 /// End of an assistant message: close any open line and color.
 pub fn end_message(mut a: awl.app.App) needs { awl.os.Os } {
     close_message(mut a)
     if zoned(a) { later(mut a) }
 }
 
-// zig: ui.zig:2348-2351
 priv fn begin(mut a: awl.app.App) needs { awl.os.Os } {
     close_message(mut a)
     settle_said(mut a, .answer)
 }
 
-// zig: ui.zig:2352-2380
 priv fn close_message(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.said_on { a.ui.said_end = true }
     a.ui.started = false

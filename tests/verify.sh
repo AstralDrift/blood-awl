@@ -2,7 +2,7 @@
 # The proof for a change: runs the suites the changed files call for, one at a time, and prints
 # one result line per suite plus the size / startup / RSS figures.
 # Usage: tests/verify.sh          the suites for what this branch changed over main (uncommitted too)
-#        tests/verify.sh --all    every suite, the lint self-test too (not CI's arena/test_night.sh)
+#        tests/verify.sh --all    every suite, the lint self-test too
 # One at a time on purpose: the end-to-end and TUI checks time Ctrl-C and startup, and two suites
 # on a busy machine fail checks that pass alone. Ends VERIFY PASS, or VERIFY FAIL and exit 1.
 set -u
@@ -24,7 +24,7 @@ run() { # run NAME COMMAND...: one line saying how it went; the full output stay
   local name=$1 t0=$SECONDS line
   shift
   if "$@" >"$out/$name.log" 2>&1 </dev/null; then
-    line=$(grep -E '^(LINT PASS|CHECK PASS|(e2e|sandbox|embed|nosandbox): [0-9]+ passed|Build Summary)|tests passed|^PUSH CHECK TEST PASS' "$out/$name.log" | tr '\n' ';' | sed 's/;$//; s/;/; /g')
+    line=$(grep -E '^(LINT PASS|CHECK PASS|(e2e|sandbox|embed|nosandbox): [0-9]+ passed)|passed=[0-9]+|^(PUSH CHECK TEST|ARENA) PASS' "$out/$name.log" | tr '\n' ';' | sed 's/;$//; s/;/; /g')
     printf 'ok   %-8s %4d s  %s\n' "$name" $((SECONDS - t0)) "${line:-$(tail -n 1 "$out/$name.log")}"
   else
     printf 'FAIL %-8s %4d s  %s   (full output: %s)\n' "$name" $((SECONDS - t0)) "$*" "$out/$name.log"
@@ -35,44 +35,31 @@ run() { # run NAME COMMAND...: one line saying how it went; the full output stay
 }
 
 if [ "${1:-}" = --all ]; then
-  run lint env AWL_LINT_TEST=1 zig build lint # without its self-test, which is the next line
+  run lint env AWL_LINT_TEST=1 ./dev lint # without its self-test, which is the next line
   run lintself bash tests/lint_test.sh
 else
-  run lint zig build lint # runs the self-test when the lint files changed
+  run lint ./dev lint # runs the self-test when the lint files changed
 fi
-# mise.toml pins the Zig version: a change to it is a change to every build
-if touched '^(src/|build\.zig|mise\.toml)'; then
-  run test zig build test --summary all
-  run build zig build -Doptimize=ReleaseSmall # zig-out/bin/awl: the proxy test and tests/screen.sh run that file
-  run check zig build check -Doptimize=ReleaseSmall
+code='^(src/|package\.blood|scripts/(build\.sh|no-unwind\.c))'
+if touched "$code"; then
+  run test ./dev test
+  run build ./dev build # the suites below run blood-out/awl
+fi
+if touched "$code" || touched '^tests/(check|peak)\.sh'; then
+  run check ./dev check
   grep -E '^    (size|idle RSS)|startup|peak RSS' "$out/check.log" | sed 's/^ *\(ok  \)\{0,1\}/     /'
-elif touched '^tests/(check|peak)\.sh'; then
-  run check zig build check -Doptimize=ReleaseSmall
 fi
-if touched '^(src/|build\.zig|mise\.toml|tests/(e2e|embed)\.sh|tests/(tui|tui_part|fake_sse|budget|ctx_check|ctx_script)\.py|tests/lib\.sh)'; then
-  run e2e zig build e2e -Doptimize=ReleaseSmall
+if touched "$code" || touched '^tests/((e2e|embed|lib)\.sh|(tui|tui_part|fake_sse|budget|ctx_check|ctx_script)\.py)'; then
+  run e2e ./dev e2e
 fi
 if touched '^tests/(push_check|push_check_test|attribution)\.sh'; then
   run hooks bash tests/push_check_test.sh
 fi
-# any src file: the suite takes seconds, and the session view, the skills and the background agents
-# it probes live outside the five files this line used to name
-if touched '^(src/|build\.zig|mise\.toml|tests/(sandbox|nosandbox|lib)\.sh|tests/claims\.txt|tests/fake_sse\.py)'; then
-  run sandbox zig build sandbox -Doptimize=ReleaseSmall
+if touched "$code" || touched '^tests/((sandbox|nosandbox|lib)\.sh|claims\.txt|fake_sse\.py)'; then
+  run sandbox ./dev sandbox
 fi
-if touched '^(src/|build\.zig|mise\.toml|arena/(proxy|test_proxy)\.py)'; then
-  [ -e "$out/build.log" ] || run build zig build -Doptimize=ReleaseSmall
-  run proxy python3 arena/test_proxy.py "$PWD/zig-out/bin/awl"
-fi
-if touched '^arena/(evolve|test_evolve|test_guard|canary|expected|run|report|tb_report|tb)\.|^arena/(adapters|harbor|tasks)/'; then
-  run evolve python3 arena/test_evolve.py
-  run guard python3 arena/test_guard.py
-  run tbreport python3 arena/test_tb_report.py
-fi
-if touched '^(arena/(atif|test_atif)\.py|arena/harbor/awl_agent\.py|tests/e2e\.sh)'; then
-  sess=""
-  [ -f .zig-cache/atif-e2e-session.jsonl ] && sess=.zig-cache/atif-e2e-session.jsonl
-  run atif python3 arena/test_atif.py $sess
+if touched "$code" || touched '^(arena/|tests/(e2e|arena)\.sh)'; then
+  run arena bash tests/arena.sh
 fi
 if [ $rc = 0 ]; then
   rm -rf "$out"

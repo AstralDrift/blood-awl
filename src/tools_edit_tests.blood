@@ -1,13 +1,11 @@
-/// awl.tools, tests of unit 6 (src/tools_edit.blood). Zig's `tmpdir` folder is one of
-/// `awl.testing.tmp_dir()` here, removed at the end.
-/// The comparison with Zig over made-up files: src/tools_files_diff_tests.blood.
+/// awl.tools, tests of src/tools_edit.blood. Their folder is one of `awl.testing.tmp_dir()`, removed at
+/// the end. Made-up files: src/tools_files_golden_tests.blood.
 namespace awl.tools
 
 priv fn pair(old: [u8], new: [u8]) -> Pair { Pair { old: old.to_vec(), new: new.to_vec() } }
 /// `awl.testing.read_file(f)` is `text`.
-priv fn file_is(f: [u8], text: [u8]) -> bool needs { awl.os.Os } { awl.zig.eql(awl.testing.read_file(f), text) }
+priv fn file_is(f: [u8], text: [u8]) -> bool needs { awl.os.Os } { awl.bytes.eql(awl.testing.read_file(f), text) }
 
-// zig: tools.zig:4253-4281
 test "edit and read on a CRLF file" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -21,7 +19,7 @@ test "edit and read on a CRLF file" {
         assert edit(mut a, f, "def f():\n    return 1", "def f():\n    return 2", mut out)
         out.reset()
         assert read(mut a, f, 1, .Some(10), mut out, true)?
-        assert awl.zig.eql(out.items(), "1→def f():\n    return 2\n")
+        assert awl.bytes.eql(out.items(), "1→def f():\n    return 2\n")
         assert file_is(f, "def f():\r\n    return 2\r\n")
         // one line found as sent, new text of two lines: they end in \r\n like the rest
         out.reset()
@@ -39,7 +37,6 @@ test "edit and read on a CRLF file" {
     }
 }
 
-// zig: tools.zig:4434-4463
 test "edit: several changes in one call, all or nothing" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -52,28 +49,27 @@ test "edit: several changes in one call, all or nothing" {
         // matched against the original text, applied in file order whatever the list order
         out.reset()
         assert edit_file(mut a, f, [pair("d = 4", "d = 40"), pair("a = 1", "a = 10\na2 = 11")], mut out)
-        assert awl.zig.starts_with(out.items(), awl.zig.concat(["edited ", d]))
-        assert awl.zig.ends_with(out.items(), ": 2 changes at lines 1, 4 (-2 +3 lines):\n1→a = 10\na2 = 11\nb = 2\n4→c = 3\nd = 40\n")
+        assert awl.bytes.starts_with(out.items(), awl.bytes.concat(["edited ", d]))
+        assert awl.bytes.ends_with(out.items(), ": 2 changes at lines 1, 4 (-2 +3 lines):\n1→a = 10\na2 = 11\nb = 2\n4→c = 3\nd = 40\n")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
         // one missing old_string: nothing is written
         out.reset()
         assert !edit_file(mut a, f, [pair("b = 2", "B"), pair("zzzzzzzz", "Z")], mut out)
-        assert awl.zig.starts_with(out.items(), "edit 2 of 2: old_string not found in ")
-        assert awl.zig.ends_with(out.items(), "No changes were made.")
+        assert awl.bytes.starts_with(out.items(), "edit 2 of 2: old_string not found in ")
+        assert awl.bytes.ends_with(out.items(), "No changes were made.")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
         // overlapping old_strings are refused
         out.reset()
         assert !edit_file(mut a, f, [pair("b = 2\nc", "x"), pair("c = 3", "y")], mut out)
-        assert awl.zig.starts_with(out.items(), "edits 1 and 2 overlap in ")
+        assert awl.bytes.starts_with(out.items(), "edits 1 and 2 overlap in ")
         // ambiguous old_string names the edit
         out.reset()
         assert !edit_file(mut a, f, [pair("c = 3", "C"), pair(" = ", "=")], mut out)
-        assert awl.zig.starts_with(out.items(), "edit 2 of 2: old_string matches 5 places")
+        assert awl.bytes.starts_with(out.items(), "edit 2 of 2: old_string matches 5 places")
         assert file_is(f, "a = 10\na2 = 11\nb = 2\nc = 3\nd = 40\n")
     }
 }
 
-// zig: tools.zig:4465-4476
 test "edit: several changes on a CRLF file" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -89,7 +85,6 @@ test "edit: several changes on a CRLF file" {
     }
 }
 
-// zig: tools.zig:4496-4518
 test "edit: quotes escaped as in JSON still match once; real escapes are left alone" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -105,7 +100,7 @@ test "edit: quotes escaped as in JSON still match once; real escapes are left al
         let r = run(mut a, "edit", args, mut out)?
         assert r.ok
         assert file_is(f, "x = t[\"when\"]\ny = 'a\\'b'\n")
-        assert awl.zig.ends_with(out.items(), "new_string unescaped the same way):\n1→x = t[\"when\"]\ny = 'a\\'b'\n")
+        assert awl.bytes.ends_with(out.items(), "new_string unescaped the same way):\n1→x = t[\"when\"]\ny = 'a\\'b'\n")
         // a backslash that is really in the file is matched as sent, untouched
         out.reset()
         let args2 = awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"'a\\\\'b'\",\"new_string\":\"'a\\\\'c'\"}}", [.S(f)])
@@ -115,7 +110,6 @@ test "edit: quotes escaped as in JSON still match once; real escapes are left al
     }
 }
 
-// zig: tools.zig:4630-4651
 test "edit replace_all" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -128,36 +122,35 @@ test "edit replace_all" {
         out.reset()
         let r = run(mut a, "edit", awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"foo\",\"new_string\":\"baz\",\"replace_all\":true}}", [.S(f)]), mut out)?
         assert r.ok
-        assert awl.zig.starts_with(out.items(), "replaced 3 occurrences in ")
-        assert awl.zig.ends_with(out.items(), "ra.txt:\n1→baz(1); baz(2);\nbar(baz);\n")
+        assert awl.bytes.starts_with(out.items(), "replaced 3 occurrences in ")
+        assert awl.bytes.ends_with(out.items(), "ra.txt:\n1→baz(1); baz(2);\nbar(baz);\n")
         assert file_is(f, "baz(1); baz(2);\nbar(baz);\n")
         out.reset() // more than three: the first three are shown
         assert write(mut a, f, ["q\n\n\nq\n\n\nq\n\n\nq\n\n\nq\n"], mut out)
         out.reset()
         let r2 = run(mut a, "edit", awl.buf.format("{{\"path\":\"{s}\",\"old_string\":\"q\",\"new_string\":\"Q\",\"replace_all\":true}}", [.S(f)]), mut out)?
         assert r2.ok
-        assert awl.zig.index_of(out.items(), "replaced 5 occurrences in ") is .Some(_)
-        assert awl.zig.index_of(out.items(), " (the first 3 shown):\n1→Q\n\n3→\nQ\n\n6→\nQ\n\n") is .Some(_)
+        assert awl.bytes.index_of(out.items(), "replaced 5 occurrences in ") is .Some(_)
+        assert awl.bytes.index_of(out.items(), " (the first 3 shown):\n1→Q\n\n3→\nQ\n\n6→\nQ\n\n") is .Some(_)
     }
 }
 
-// zig: tools.zig:4653-4683
 test "an edit's result shows the changed lines as the file now reads" {
     let out = awl.buf.Buf.init(1 << 20)
     let text = awl.buf.Buf.init(1 << 20)
     for i in 1..31 { text.print("l{d}\r\n", [.U(i)]) }
-    let at5 = awl.zig.index_of(text.items(), "l5\r") ?? awl.zig.never()
-    let at25 = awl.zig.index_of(text.items(), "l25\r") ?? awl.zig.never()
+    let at5 = awl.bytes.index_of(text.items(), "l5\r") ?? awl.bytes.never()
+    let at25 = awl.bytes.index_of(text.items(), "l25\r") ?? awl.bytes.never()
     show_changed(true, text.items(), [Span { at: at5, len: 2 }, Span { at: at25, len: 0 }], mut out)
-    assert awl.zig.eql(out.items(), ":\n4→l4\nl5\nl6\n…\n24→l24\nl25\nl26\n")
+    assert awl.bytes.eql(out.items(), ":\n4→l4\nl5\nl6\n…\n24→l24\nl25\nl26\n")
     out.reset()
     show_changed(true, text.items(), [Span { at: 0, len: text.len() }], mut out) // the whole file: line 10 numbered too
-    assert awl.zig.starts_with(out.items(), ":\n1→l1\nl2\n") && awl.zig.index_of(out.items(), "\n10→l10\n") is .Some(_)
+    assert awl.bytes.starts_with(out.items(), ":\n1→l1\nl2\n") && awl.bytes.index_of(out.items(), "\n10→l10\n") is .Some(_)
     out.reset()
     let big = awl.buf.Buf.init(1 << 20)
     for _ in 0..400 { big.add("a fairly long line of new code, repeated\n") }
     show_changed(true, big.items(), [Span { at: 0, len: big.len() }], mut out)
-    assert out.len() < 3 * 1024 + 200 && awl.zig.ends_with(out.items(), "[… more changed lines; read the file to see them]\n")
+    assert out.len() < 3 * 1024 + 200 && awl.bytes.ends_with(out.items(), "[… more changed lines; read the file to see them]\n")
     out.reset() // a change far into a minified line: shown from a little before it
     let long = awl.buf.Buf.init(8192)
     for _ in 0..2000 { long.byte('x') }
@@ -165,13 +158,13 @@ test "an edit's result shows the changed lines as the file now reads" {
     long.add("CHANGED")
     for _ in 0..2000 { long.byte('y') }
     show_changed(true, long.items(), [Span { at: at_c, len: 7 }], mut out)
-    assert awl.zig.starts_with(out.items(), ":\n1→…xxx") && awl.zig.index_of(out.items(), "CHANGED") is .Some(_) && awl.zig.ends_with(out.items(), "y…\n")
+    assert awl.bytes.starts_with(out.items(), ":\n1→…xxx") && awl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && awl.bytes.ends_with(out.items(), "y…\n")
     out.reset() // a second change further on that line: said, not hidden
     show_changed(true, long.items(), [Span { at: at_c, len: 7 }, Span { at: at_c + 1500, len: 1 }], mut out)
-    assert awl.zig.index_of(out.items(), "CHANGED") is .Some(_) && awl.zig.ends_with(out.items(), "y… [this line has more changes further on; read it to see them]\n")
+    assert awl.bytes.index_of(out.items(), "CHANGED") is .Some(_) && awl.bytes.ends_with(out.items(), "y… [this line has more changes further on; read it to see them]\n")
     out.reset()
     show_changed(true, "", [Span { at: 0, len: 0 }], mut out)
-    assert awl.zig.eql(out.items(), "; the file is now empty")
+    assert awl.bytes.eql(out.items(), "; the file is now empty")
 }
 
 /// edit_in finds nothing in `file` for `old`, and says `want`.
@@ -179,17 +172,15 @@ priv fn hint(path: [u8], file: [u8], old: [u8], want: [u8]) needs { awl.os.Os } 
     let a = awl.app.App.new()
     let out = awl.buf.Buf.init(1 << 20)
     assert !edit_in(mut a, path, file, [pair(old, "")], false, mut out)
-    assert awl.zig.eql(out.items(), want)
+    assert awl.bytes.eql(out.items(), want)
 }
 
-// zig: tools.zig:4778-4782
 test "edit: not-found hint when only whitespace differs" {
     provide { awl.os.Os } {
         hint("src/a.zig", "fn main() {\n    const x = foo(1);\n}\n", "\tconst x = foo(1);", "old_string not found in src/a.zig. It occurs at line 2 with different whitespace around it: `    const x = foo(1);`")
     }
 }
 
-// zig: tools.zig:4784-4798
 test "edit: not-found hint names the first line that differs" {
     provide { awl.os.Os } {
         let file = "}\nfn main() {\n    const x = foo(1);\n    const y = bar(2);\n}\n"
@@ -202,54 +193,47 @@ test "edit: not-found hint names the first line that differs" {
     }
 }
 
-// zig: tools.zig:4800-4804
 test "edit: not-found hint on a near miss" {
     provide { awl.os.Os } {
         hint("src/a.zig", "pub fn readFile(path: []const u8) void\n", "pub fn readFile(path: []const u8, n: usize) void", "old_string not found in src/a.zig. It matches the file up to line 1, where the file has `pub fn readFile(path: []const u8) void` and old_string has `pub fn readFile(path: []const u8, n: usize) void`.")
     }
 }
 
-// zig: tools.zig:4806-4811
 test "edit: not-found hint retries a fragment without its stray leading backtick" {
     provide { awl.os.Os } {
         hint("a.js", "const a = 1;\n  return `$${n} x @ $${fmt(p, c)} = $${fmt(t)}`;\n", "`@ $${fmt(p, c)} = $${fmt(t, c)}`", "old_string not found in a.js. Without its leading ` it matches the file up to line 2, where the file has `  return `$${n} x @ $${fmt(p, c)} = $${fmt(t)}`;` and old_string has `@ $${fmt(p, c)} = $${fmt(t, c)}``.")
     }
 }
 
-// zig: tools.zig:4813-4817
 test "edit: not-found hint when a stray leading backtick is the only difference" {
     provide { awl.os.Os } {
         hint("a.js", "  return `$${n} @ $${fmt(p)}`;\n", "`@ $${fmt(p)}`;", "old_string not found in a.js. Without its leading ` it occurs at line 1: `  return `$${n} @ $${fmt(p)}`;`")
     }
 }
 
-// zig: tools.zig:4819-4827
 test "edit: not-found hint keeps a late difference in a long line in view, and names empty lines" {
     provide { awl.os.Os } {
-        let long = awl.zigref.rep("y", 300)
-        let y159 = awl.zigref.rep("y", 159)
-        hint("a", awl.zig.concat(["a();\n", long, "Z\n"]), awl.zig.concat(["a();\n", long, "Q"]), awl.zig.concat(["old_string not found in a. It matches the file up to line 2, where the file has `", y159, "Z` and old_string has `", y159, "Q`."]))
+        let long = awl.golden.rep("y", 300)
+        let y159 = awl.golden.rep("y", 159)
+        hint("a", awl.bytes.concat(["a();\n", long, "Z\n"]), awl.bytes.concat(["a();\n", long, "Q"]), awl.bytes.concat(["old_string not found in a. It matches the file up to line 2, where the file has `", y159, "Z` and old_string has `", y159, "Q`."]))
         hint("a", "fn a() {\n  b();\n}\n", "fn a() {\n\n  b();", "old_string not found in a. It matches the file up to line 2, where the file has `  b();` and old_string has an empty line.")
     }
 }
 
-// zig: tools.zig:4829-4834
 test "edit: long file line in the hint is cut on a utf-8 boundary" {
     provide { awl.os.Os } {
-        let x159 = awl.zigref.rep("x", 159)
-        let x20 = awl.zigref.rep("x", 20)
-        hint("a", awl.zig.concat([x159, "é and more\n"]), awl.zig.concat([x20, "y"]), awl.zig.concat(["old_string not found in a. It matches the file up to line 1, where the file has `", x159, "` and old_string has `", x20, "y`."]))
+        let x159 = awl.golden.rep("x", 159)
+        let x20 = awl.golden.rep("x", 20)
+        hint("a", awl.bytes.concat([x159, "é and more\n"]), awl.bytes.concat([x20, "y"]), awl.bytes.concat(["old_string not found in a. It matches the file up to line 1, where the file has `", x159, "` and old_string has `", x20, "y`."]))
     }
 }
 
-// zig: tools.zig:4836-4843
 test "edit: no hint without a useful match" {
     provide { awl.os.Os } {
         hint("src/a.zig", "const a = 1;\nconst b = 2;\n", "zzzzzzzzzzzz", "old_string not found in src/a.zig. Read the file and copy the text exactly, including whitespace.")
     }
 }
 
-// ---- beyond the Zig tests ----
 
 test "edit: an empty old_string, a missing file, a folder; dry writes nothing and is reset" {
     provide { awl.os.Os } {
@@ -261,19 +245,19 @@ test "edit: an empty old_string, a missing file, a folder; dry writes nothing an
         let f = awl.testing.join(d, "a.txt")
         let out = awl.buf.Buf.init(1 << 20)
         assert !edit(mut a, f, "", "x", mut out)
-        assert awl.zig.eql(out.items(), "old_string is empty; use write to create a file")
+        assert awl.bytes.eql(out.items(), "old_string is empty; use write to create a file")
         out.reset()
         assert !edit_file(mut a, f, [pair("a", "b"), pair("", "b")], mut out)
-        assert awl.zig.eql(out.items(), "edit 2 of 2: old_string is empty; use write to create a file")
+        assert awl.bytes.eql(out.items(), "edit 2 of 2: old_string is empty; use write to create a file")
         out.reset()
         assert !replace_all(mut a, f, "", "x", mut out)
-        assert awl.zig.eql(out.items(), "old_string is empty")
+        assert awl.bytes.eql(out.items(), "old_string is empty")
         out.reset()
         assert !edit(mut a, f, "a", "b", mut out)
-        assert awl.zig.eql(out.items(), awl.zig.concat(["edit ", f, ": no such file or directory"]))
+        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edit ", f, ": no such file or directory"]))
         out.reset()
         assert !replace_all(mut a, d, "a", "b", mut out)
-        assert awl.zig.eql(out.items(), awl.zig.concat(["edit ", d, ": is a directory"]))
+        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edit ", d, ": is a directory"]))
         out.reset()
         awl.testing.write_file(f, "one two\n")
         assert preview(mut a, f, [pair("one", "1")], false, mut out)
@@ -283,7 +267,7 @@ test "edit: an empty old_string, a missing file, a folder; dry writes nothing an
         assert !a.tools.dry
         out.reset() // the whole text goes
         assert edit(mut a, f, "one two\n", "", mut out)
-        assert awl.zig.eql(out.items(), awl.zig.concat(["edited ", f, " at line 1 (-2 +1 lines); the file is now empty"]))
+        assert awl.bytes.eql(out.items(), awl.bytes.concat(["edited ", f, " at line 1 (-2 +1 lines); the file is now empty"]))
         assert file_is(f, "")
     }
 }

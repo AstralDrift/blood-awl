@@ -1,29 +1,19 @@
-/// awl.hooks: every stored function pointer of the Zig program, as an enum tag plus a dispatcher.
-///
-/// Zig kept hooks in variables (`pub var tick: ?*const fn () void`). Blood cannot store a function
-/// that needs the OS or takes the App, so the variable holds a tag and the call goes through here:
-///
-///     Zig:   sys.tick = &pump;                     Blood: a.sys.tick = .TuiPump
-///     Zig:   sys.tick = null;                      Blood: a.sys.tick = .None
-///     Zig:   if (tick) |f| f();                    Blood: let h = a.sys.tick; awl.hooks.tick(mut a, h)
-///     Zig:   const f = tools.ask orelse return x;  Blood: let h = a.tools.ask; if h == .None { return x }
-///            switch (f()) { ... }                         match awl.hooks.ask(mut a, h) { ... }
+/// awl.hooks: every stored callback, as an enum tag plus a dispatcher.
 ///
 /// ALWAYS copy the tag into a local first. `awl.hooks.tick(mut a, a.sys.tick)` is refused
 /// (`aliased_call_arguments: argument 2 uses the same place argument 1 lends mut`), because the
-/// hook's target may write the very variable it was read from (tui.zig does: leaveFull sets
+/// hook's target may write the very variable it was read from (the TUI does: leave_full sets
 /// ui.redraw = null from inside the redraw hook).
 ///
-/// The tag lives where the Zig variable lived (`a.sys.tick`, `a.tools.ask`, `a.agent.steer`,
+/// The tag lives in State (`a.sys.tick`, `a.tools.ask`, `a.agent.steer`,
 /// `a.session.on_start`, `a.ui.redraw`, a `Wrap`'s `out` field ...). A new hook target is a new
 /// variant here and a new arm in its dispatcher; a test double is a variant too (`.Count`,
-/// `.Fixed(answer)`, `.Capture` below cover the Zig tests' inline functions).
+/// `.Fixed(answer)`, `.Capture` below are for tests).
 ///
 /// A dispatcher takes `mut a` and reaches the whole program, so to the compiler a call of one
 /// (and of anything that calls one: `awl.sys.maybe_tick`, every wait) may write any field of `a`:
-/// hold no view into `a` across such a call (CONVENTIONS.md, "Views into the App"). Every
-/// dispatcher starts with `awl.app.clobber(mut a)`, which makes the compiler enforce exactly that
-/// while the targets are still stubs.
+/// hold no view into `a` across such a call. Every dispatcher starts with
+/// `awl.app.clobber(mut a)`, which makes the compiler enforce exactly that.
 namespace awl.hooks
 
 /// State of the test doubles.
@@ -101,8 +91,8 @@ pub fn resized(mut a: awl.app.App, h: Resized) needs { awl.os.Os } {
     }
 }
 
-/// tools.ask: put the approval question to the person. Callers test for `.None` first (Zig: null
-/// means nobody can be asked); a `.None` that gets here answers `.cancel`.
+/// tools.ask: put the approval question to the person. Callers test for `.None` first (nobody can
+/// be asked); a `.None` that gets here answers `.cancel`.
 @derive(Copy, Eq)
 pub enum Ask { None, TuiAskUser, AgentsBgAsk, Fixed(awl.tools.Answer), Prefix }
 pub fn ask(mut a: awl.app.App, h: Ask) -> awl.tools.Answer needs { awl.os.Os } {
@@ -112,7 +102,7 @@ pub fn ask(mut a: awl.app.App, h: Ask) -> awl.tools.Answer needs { awl.os.Os } {
         .TuiAskUser => awl.tui.ask_user(mut a)
         .AgentsBgAsk => awl.agents.bg_ask(mut a)
         .Fixed(x) => x
-        .Prefix => { // the TUI's `p` (tui.zig:833, 943)
+        .Prefix => { // the TUI's `p`
             let p = awl.tools.session_prefix(a.tools.ask_command).to_vec()
             awl.tools.allow_prefix(mut a, p)
             awl.tools.Answer.yes
@@ -120,8 +110,7 @@ pub fn ask(mut a: awl.app.App, h: Ask) -> awl.tools.Answer needs { awl.os.Os } {
     }
 }
 
-/// agent.steer: text the person typed while the agent worked (owned: Zig returned a slice of a
-/// static buffer).
+/// agent.steer: text the person typed while the agent worked (owned).
 @derive(Copy, Eq)
 pub enum Steer { None, TuiTakeQueued, AgentsBgSteer, Fixed }
 pub fn steer(mut a: awl.app.App, h: Steer) -> Option<Vec<u8>> needs { awl.os.Os } {

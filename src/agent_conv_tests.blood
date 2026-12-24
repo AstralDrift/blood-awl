@@ -1,17 +1,17 @@
-/// Tests of src/agent_conv.blood: the Zig tests of the unit in their order, then what no Zig test
-/// reaches, then the conversations Zig pins by scripts/zigref-agent-conv.zig (its header says how to run it).
+/// Tests of src/agent_conv.blood. The expected values are pinned ("golden") outputs: a change to one
+/// must be explained by an intended change of behaviour.
 namespace awl.agent
 
 priv fn no_rec() -> awl.session.Rec { awl.session.Rec {} }
-priv fn msg_is(a: awl.app.App, i: u64, want: [u8]) -> bool { awl.zig.eql(message(a.agent, i), want) }
+priv fn msg_is(a: awl.app.App, i: u64, want: [u8]) -> bool { awl.bytes.eql(message(a.agent, i), want) }
 
 test "withholdAt: one scan (a key id in a job notice covers the secret after it); own moves with the notices" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         a.redact.on = true
         let o = awl.buf.Buf.init(4096)
-        let id = awl.zig.concat(["AKIA", "IOSFODNN7EXAMPLE"]) // in pieces: no credential shape in the repository
-        let notice = awl.zig.concat(["[background job 1 (echo ", id, ") exited with code 0; output in /tmp/awl-job-1.log]\n"])
+        let id = awl.bytes.concat(["AKIA", "IOSFODNN7EXAMPLE"]) // in pieces: no credential shape in the repository
+        let notice = awl.bytes.concat(["[background job 1 (echo ", id, ") exited with code 0; output in /tmp/awl-job-1.log]\n"])
         o.add(notice)
         o.add("wJalrXUtnFEMI")
         o.add("/K7MDENG/")
@@ -19,10 +19,10 @@ test "withholdAt: one scan (a key id in a job notice covers the secret after it)
         o.add("EXAMPLEKEY\nPASS\n")
         let own = notice.len()
         withhold_at(mut a, mut o, mut own, true)
-        assert awl.zig.index_of(o.items(), id) == .None
-        assert awl.zig.index_of(o.items(), "wJalrXUtnFEMI") == .None
-        assert awl.zig.starts_with(o.items()[own..], "[REDACTED]\nPASS\n")
-        assert awl.zig.ends_with(o.items()[0..own], ") exited with code 0; output in /tmp/awl-job-1.log]\n")
+        assert awl.bytes.index_of(o.items(), id) == .None
+        assert awl.bytes.index_of(o.items(), "wJalrXUtnFEMI") == .None
+        assert awl.bytes.starts_with(o.items()[own..], "[REDACTED]\nPASS\n")
+        assert awl.bytes.ends_with(o.items()[0..own], ") exited with code 0; output in /tmp/awl-job-1.log]\n")
     }
 }
 
@@ -68,19 +68,19 @@ test "a reply's calls and their results go into the next request as valid JSON, 
         for len in [0u64, 40, 5000, awl.llm.max_id] {
             let a = awl.app.App.new()
             a.agent.turn.n = 2
-            let id = awl.zigref.rep("\"", len) // every byte doubles when escaped
+            let id = awl.golden.rep("\"", len) // every byte doubles when escaped
             assert a.agent.turn.calls[1].id.add(id)
             assert a.agent.turn.calls[1].name.add("read")
             a.agent.turn.calls[1].args.add("{\"path\":\"")
-            a.agent.turn.calls[1].args.add(awl.zigref.rep("p", 2 << 20))
+            a.agent.turn.calls[1].args.add(awl.golden.rep("p", 2 << 20))
             a.agent.turn.calls[1].args.add("\"}")
             push_assistant(mut a, 3)
             push_result(mut a, 3, 1, "ok", ToolEv.init(0))
             let m = awl.session.Json.parse(message(a.agent, 0))?
             let r = awl.session.Json.parse(message(a.agent, 1))?
-            assert awl.zig.eql(m.tool_calls[0].id, "call_3_0") // a call that came without an id is given one
-            assert awl.zig.eql(m.tool_calls[1].id, if len == 0 { b"call_3_1".to_vec() } else { id })
-            assert awl.zig.eql(r.tool_call_id, m.tool_calls[1].id)
+            assert awl.bytes.eql(m.tool_calls[0].id, "call_3_0") // a call that came without an id is given one
+            assert awl.bytes.eql(m.tool_calls[1].id, if len == 0 { b"call_3_1".to_vec() } else { id })
+            assert awl.bytes.eql(r.tool_call_id, m.tool_calls[1].id)
             assert m.tool_calls[1].function.arguments.len() == a.agent.turn.calls[1].args.len()
         }
     }
@@ -111,12 +111,12 @@ test "what a reset's note holds goes with the note: a rewind to it or before it,
     for to in 0u64..4 {
         clear(mut a)
         for _ in 0..4 { add(mut a, "{\"role\":\"user\",\"content\":\"x\"}", no_rec()) }
-        a.agent.note_said.b.add("second task") // Zig: note_said.add, whose first text is stored as it is
+        a.agent.note_said.b.add("second task") // the first text of note_said is stored as it is
         a.agent.note_said.n = 1
         hold(mut a.agent.note_todo, "Checklist (current):")
         rewind(mut a, to)
-        assert awl.zig.eql(a.agent.note_said.b.items(), if to > 1 { "second task" } else { "" })
-        assert awl.zig.eql(a.agent.note_todo.items(), if to > 1 { "Checklist (current):" } else { "" })
+        assert awl.bytes.eql(a.agent.note_said.b.items(), if to > 1 { "second task" } else { "" })
+        assert awl.bytes.eql(a.agent.note_todo.items(), if to > 1 { "Checklist (current):" } else { "" })
     }
     clear(mut a)
     assert a.agent.note_said.b.len() == 0 && a.agent.note_said.n == 0
@@ -126,12 +126,12 @@ test "what a reset's note holds goes with the note: a rewind to it or before it,
 test "a prompt after read's images joins them; a rewind to it keeps the images for the results before" {
     let a = awl.app.App.new()
     clear(mut a)
-    let seen_msg = awl.zig.concat([awl.image.seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
+    let seen_msg = awl.bytes.concat([awl.image.seen_json, "a.png]\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QQ==\"}}]}"])
     add(mut a, "{\"role\":\"tool\",\"tool_call_id\":\"c\",\"content\":\"a.png: attached below\"}", no_rec())
     add(mut a, seen_msg, no_rec())
     add(mut a, "{\"role\":\"user\",\"content\":\"next\"}", awl.session.Rec { n: 9 })
     assert a.agent.n_msgs == 2
-    assert awl.zig.starts_with(message(a.agent, 1), "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"next\"},")
+    assert awl.bytes.starts_with(message(a.agent, 1), "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"next\"},")
     assert a.agent.recs[1].n == 9 // the prompt's line: a rewind copies the images line before it
     assert a.agent.img_n == 1
     rewind(mut a, 1)
@@ -152,25 +152,25 @@ test "the record of files read goes with the messages: a rewind and /new, not a 
             awl.reads.begin(mut a) // the file is gone
             let o = awl.buf.Buf.init(4096)
             awl.reads.note(mut a, mut o, "bash", true)
-            assert awl.zig.eql(o.items(), if how == 'n' { "\n[changed since you read it: /nonexistent/a (gone)]" } else { "" })
+            assert awl.bytes.eql(o.items(), if how == 'n' { "\n[changed since you read it: /nonexistent/a (gone)]" } else { "" })
         }
     }
 }
 
-/// scripts/zigref-agent-conv.zig, step by step. `r`: its generator; `notes` is `a.ui.capture`.
+/// `r`: the generator; `notes` is `a.ui.capture`.
 priv fn rc_frags() -> Vec<Vec<u8>> {
     let l: Vec<Vec<u8>> = []
     for s in ["fix ", "\"quoted\" ", "\\back\\", "\n", "é€"] { l.push(std.bytes.of_str(s)) }
     l.push(b"\xff\xc3".to_vec())
     for s in ["\x01\x7f\t", "[image 1]", "[image 2] ", "日本", "</user-message>", "{\"a\":1}"] { l.push(std.bytes.of_str(s)) }
-    l.push(awl.zig.concat(["AKIA", "IOSFODNN7EXAMPLE "])) // in pieces: no credential shape in the repository
+    l.push(awl.bytes.concat(["AKIA", "IOSFODNN7EXAMPLE "])) // in pieces: no credential shape in the repository
     for s in ["Checklist (current):\n", "the tests pass. ", "\r\n"] { l.push(std.bytes.of_str(s)) }
     l
 }
 priv const RC_ARGS: [str; 10] = ["{\"command\":\"make test\"}", "{\"path\":\"a \\\"b\\\".py\",\"old\":\"\\u00e9\\n\"}", "{\"command\":\"cut", "", " {\"a\":[1,2,{\"b\":null}]} \n", "[1]", "{}", "{\"a\":1}}", "{bad}", "{\"p\":\"é\"}"]
 priv const RC_NAMES: [str; 6] = ["bash", "read", "todo", "write", "edit", "mcp__x\"y"]
 
-priv fn rc_text(mut r: awl.zigref.Lcg, frags: [Vec<u8>], mut b: awl.buf.Buf, max: u64) {
+priv fn rc_text(mut r: awl.golden.Lcg, frags: [Vec<u8>], mut b: awl.buf.Buf, max: u64) {
     b.reset()
     let n = r.rnd() % (max + 1)
     for _ in 0..n { b.add(frags[r.rnd() % frags.len()]) }
@@ -179,14 +179,14 @@ priv fn rc_text(mut r: awl.zigref.Lcg, frags: [Vec<u8>], mut b: awl.buf.Buf, max
         for _ in 0..k { b.byte('x') }
     }
 }
-priv fn rc_picture(mut r: awl.zigref.Lcg, mut b: awl.buf.Buf) {
+priv fn rc_picture(mut r: awl.golden.Lcg, mut b: awl.buf.Buf) {
     b.reset()
     b.add(b"\x89PNG\r\n\x1a\n")
     let n = r.rnd() % 400
     for _ in 0..n { b.byte(r.rnd().to_u8()) }
 }
 
-priv fn rc_state(mut a: awl.app.App, mut r: awl.zigref.Lcg, mut out: awl.buf.Buf, op: u64) {
+priv fn rc_state(mut a: awl.app.App, mut r: awl.golden.Lcg, mut out: awl.buf.Buf, op: u64) {
     let turn = turn_from(a, r.rnd() % 12)
     out.print("\n== {d}: n {d} img {d} {d} ctx {d} head {d} turn {d}\n", [.U(op), .U(a.agent.n_msgs), .U(a.agent.img_n), .U(a.agent.img_bytes), .U(a.agent.ctx_tokens), .U(a.agent.head.len()), .U(turn.to_u64())])
     out.add(a.agent.msgs.items())
@@ -209,22 +209,22 @@ priv fn rc_state(mut a: awl.app.App, mut r: awl.zigref.Lcg, mut out: awl.buf.Buf
 priv fn rc_file(mut out: awl.buf.Buf, path: [u8]) needs { awl.os.Os } {
     if !awl.sys.exists(path) { return }
     let whole = awl.testing.read_file(path)
-    let all = whole[awl.zig.index_of(whole, "\",\"model\"") ?? 0..].to_vec() // after awl's version
+    let all = whole[awl.bytes.index_of(whole, "\",\"model\"") ?? 0..].to_vec() // after awl's version
     let i: u64 = 0
-    while awl.zig.index_of_pos(all, i, ",\"t\":\"20") is .Some(k) {
+    while awl.bytes.index_of_pos(all, i, ",\"t\":\"20") is .Some(k) {
         for j in k + 6..k + 30 { all[j] = 'T' }
         i = k + 30
     }
     let key: [u8] = "\"from\":["
-    let line = all[0..awl.zig.index_of_scalar(all, '\n') ?? 0]
-    if awl.zig.index_of(line, key) is .Some(j) {
+    let line = all[0..awl.bytes.index_of_scalar(all, '\n') ?? 0]
+    if awl.bytes.index_of(line, key) is .Some(j) {
         let at = j + key.len()
         out.add(all[0..at])
-        out.add(all[awl.zig.index_of_scalar_pos(all, at, ']') ?? awl.zig.never()..])
+        out.add(all[awl.bytes.index_of_scalar_pos(all, at, ']') ?? awl.bytes.never()..])
     } else { out.add(all) }
 }
 
-priv fn rc_step(mut a: awl.app.App, mut r: awl.zigref.Lcg, frags: [Vec<u8>], k: u64) needs { awl.os.Os } {
+priv fn rc_step(mut a: awl.app.App, mut r: awl.golden.Lcg, frags: [Vec<u8>], k: u64) needs { awl.os.Os } {
     let b = awl.buf.Buf.init(1 << 20)
     a.agent.turn.reset()
     if r.rnd() % 3 != 0 {
@@ -279,7 +279,7 @@ priv fn rc_run(to: u64, huge: bool) -> awl.buf.Buf needs { awl.os.Os } {
     let d = awl.testing.tmp_dir()
     defer awl.testing.remove_tree(d)
     let home = awl.buf.format("XDG_STATE_HOME={s}", [.S(d)])
-    awl.sys.set_envp(mut a, [std.bytes.to_str(home) ?? awl.zig.never()])
+    awl.sys.set_envp(mut a, [std.bytes.to_str(home) ?? awl.bytes.never()])
     a.ui.capture_on = true
     a.ui.color = false
     let out = awl.buf.Buf.init(1 << 28)
@@ -288,10 +288,10 @@ priv fn rc_run(to: u64, huge: bool) -> awl.buf.Buf needs { awl.os.Os } {
     let frags = rc_frags()
     let models: Vec<Vec<u8>> = []
     for s in ["a", "gemini-3-pro", "vendor/m\"q\"", "模"] { models.push(std.bytes.of_str(s)) }
-    models.push(awl.zigref.rep("m", 300))
+    models.push(awl.golden.rep("m", 300))
     let view = awl.buf.format("{s}/awl/sessions/view-{d}.txt", [.S(d), .I(awl.os.L.getpid().to_i64())])
     for k in 0..to {
-        let r = awl.zigref.Lcg { x: 1000 + k }
+        let r = awl.golden.Lcg { x: 1000 + k }
         a.agent.head.reset()
         a.agent.head.add("{\"model\":\"a\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: a\\nDate: 1\"}")
         a.agent.cfg.model = b"a".to_vec()
@@ -381,19 +381,19 @@ priv fn rc_run(to: u64, huge: bool) -> awl.buf.Buf needs { awl.os.Os } {
     out
 }
 
-test "differential: 20 conversations, their files and their resumes are what the Zig code writes" {
+test "golden: 20 conversations, their files and their resumes" {
     provide { awl.os.Os } {
         let o = rc_run(20, false)
         assert o.len() == 3476475
-        assert awl.zigref.fnv1a(o.items()) == 4283587529263607316
+        assert awl.golden.fnv1a(o.items()) == 4283587529263607316
     }
 }
 
-test "differential: 20 conversations with token counts that wrap are what the Zig code writes" {
+test "golden: 20 conversations with token counts that wrap" {
     provide { awl.os.Os } {
         let o = rc_run(20, true)
         assert o.len() == 3713716
-        assert awl.zigref.fnv1a(o.items()) == 15933981829797724672
+        assert awl.golden.fnv1a(o.items()) == 15933981829797724672
     }
 }
 
@@ -419,7 +419,7 @@ test "readers answer empty while the conversation is taken out" {
         a.agent.head = move head
         a.agent.turn = move turn
         last_exchange(a.agent, true, mut p, mut q)
-        assert awl.zig.eql(p.items(), "hi") && msg_is(a, 2, "{\"role\":\"user\",\"content\":\"hi\"}")
+        assert awl.bytes.eql(p.items(), "hi") && msg_is(a, 2, "{\"role\":\"user\",\"content\":\"hi\"}")
     }
 }
 

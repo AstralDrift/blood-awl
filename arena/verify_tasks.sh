@@ -4,8 +4,8 @@
 cd "$(dirname "$0")/tasks" || exit
 T=$(pwd)
 rc=0
-# Sandboxes live outside the repo (like arena runs); zig comes from the repo's mise pin.
-Z=$(cd "$T/../.." && mise where zig 2>/dev/null) && export PATH="$Z:$PATH"
+# Sandboxes live outside the repo (like arena runs); zig comes from arena/mise.toml's pin.
+Z=$(cd "$T/.." && mise where zig 2>/dev/null) && export PATH="$Z:$PATH"
 mkdir -p /tmp/awl-arena
 [ $# -gt 0 ] || set -- */
 for t in "$@"; do

@@ -1,6 +1,6 @@
 # awl on WSL
 
-**WSL is not maintained.** Native Linux (x86_64 and aarch64) is the supported platform. CI does
+**WSL is not maintained.** awl is made for Omarchy. CI does
 not run WSL. The notes below are from when WSL was tested. The WSL masks in the sandbox code
 remain. macOS is not supported and is not maintained.
 
@@ -20,7 +20,7 @@ combined sandbox (run 5). WSL1 is not supported.
 - **Before the masks, 15 of 22 WSL-only probes got through** (run 1, main's `src/`). The worst:
   a sandboxed command that set `WSL_INTEROP` to a socket in `/run/WSL` ran `cmd.exe`, a Windows
   process outside the sandbox with the network.
-- **With the masks, all 23 probes are blocked** (runs 3 and 4). `src/sandbox.zig` now covers
+- **With the masks, all 23 probes are blocked** (runs 3 and 4). `src/sandbox.blood` now covers
   `/run/WSL`, `/mnt/wslg` and every drvfs drive with an empty read-only tmpfs, the read tool
   refuses the same paths, and `PATH` loses its Windows folders. In run 3 one control failed: a
   project on `/mnt/c` could write `../x` into the tmpfs that stands in for the drive (not onto
@@ -57,7 +57,7 @@ needs on bare metal is not needed here.
 CI no longer runs WSL. The last WSL workflow used a GitHub-hosted `windows-2025` runner, with
 `Vampire/setup-wsl` installing Ubuntu-24.04 once as WSL2 and once as WSL1. It first asserted the
 version (`wsl.exe -l -v` and `uname -r`), then, as a non-root user, on the release binary
-(`zig build release`), with the tree on the distro's own disk:
+(`./dev release`), with the tree on the distro's own disk:
 
 | Step | WSL2 | WSL1 |
 |---|---|---|

@@ -422,7 +422,7 @@ Commands see an empty home folder with these put back, and `read` follows the sa
 | caches: `~/.cache`, `~/.npm`, `~/.cargo/registry`, `~/go/pkg`; `AWL_SANDBOX_WRITE` folders | write |
 | in them, what your own builds and hooks later run: `~/.cache/pre-commit`, `~/.cargo/registry/src`, `~/go/pkg/mod`; `~/.cache/zig`, where commands get a cache of their own (`~/.cache/awl-sandbox/zig`) | read |
 | every folder on your `PATH`, with the `lib` beside a `bin`, and all of a version manager whose `shims` folder is on it (pyenv, asdf) | read |
-| where toolchain variables point: `RUSTUP_HOME`, `GOROOT`, `JAVA_HOME`, `NVM_DIR`, `VIRTUAL_ENV`, `PYTHONPATH` and the like (`vars` in `src/sandbox.zig`) | read |
+| where toolchain variables point: `RUSTUP_HOME`, `GOROOT`, `JAVA_HOME`, `NVM_DIR`, `VIRTUAL_ENV`, `PYTHONPATH` and the like (`vars` in `src/sandbox.blood`) | read |
 | `~/.rustup`, `~/.cargo/git`, `~/.local/lib`, `~/.local/go`, `~/.local/share/mise`, mise's trusted configs (`~/.local/state/mise`), uv's and pipx's tools, gems, `~/.m2/repository`, `~/.nuget/packages` | read |
 | `~/.config/mise/config.toml` and `~/.cargo/config.toml`, unless anything in them is named like a secret (TOKEN, KEY, PASS, ...) | read |
 | `~/.agents/skills` and the folders its links lead to | read |
@@ -656,30 +656,34 @@ missing, and says it once when the sandbox does not start at the first command.
 
 ## Where the sandbox is tested
 
-Each row is a CI job or step (`.github/workflows/ci.yml`), with no check allowed to skip. Ubuntu 24.04
-runs on every change; the other rows run nightly and by hand (Actions > CI > Run workflow), so a
-mirror or registry outage does not block a merge.
+Every suite runs on Arch Linux, which Omarchy is built on, as an ordinary user in a container
+(`.github/workflows/ci.yml`, `tests/arch.sh`): on every change, and nightly because Arch's packages move. No check
+is allowed to skip there.
 
 | Where | What is checked |
 |---|---|
-| Ubuntu 24.04, x86_64 and aarch64 | every suite, for the host build; on `main` and nightly, the same suites on the release binary |
-| Ubuntu 24.04 with its protection on (`kernel.apparmor_restrict_unprivileged_userns=1`) | the sandbox suite with Ubuntu's own bubblewrap profile, but for the checks that put awl inside a second bubblewrap, which that profile forbids |
-| Ubuntu 26.04, x86_64 | every suite; and the sandbox suite with its protection on and no set-up |
-| Arch Linux | the sandbox suite |
-| root in a container | the sandbox suite: no capability survives into a command |
-| Stock Ubuntu 24.04 | commands are refused with the reason and the page that says what to do; see below |
-| A container without privileges, a host without bubblewrap | `awl -p` stops before its first request (exit 2) with the reason; with `AWL_SANDBOX=on` commands are refused with the reason and read/write keep their rules |
+| Arch Linux, x86_64 | every suite |
+| bubblewrap missing, or unable to start (`tests/nosandbox.sh`) | `awl -p` stops before its first request (exit 2) with the reason; with `AWL_SANDBOX=on` commands are refused with the reason and read/write keep their rules |
 | `AWL_SANDBOX=off` | commands run; the environment allowlist still applies |
-| `AWL_SANDBOX=docker` (Ubuntu 24.04, Docker's `ubuntu:24.04`) | `tests/docker.sh`: the mounts, limits, settings, network, the container ending with awl, refusals |
-| WSL2 | not maintained: CI does not run it. The masks in the code remain; see [docs/wsl.md](wsl.md) |
-| WSL1 | not supported: commands are refused, and the reason names WSL1 and how to convert the distro to WSL2. Not maintained with WSL2. |
+| `AWL_SANDBOX=docker` (Docker's `ubuntu:24.04`) | `tests/docker.sh`: the mounts, limits, settings, network, the container ending with awl, refusals |
+
+Other systems are not tested now. What was built for them is still there:
 
 Ubuntu 24.04 blocks bubblewrap through AppArmor until its own profile for it is loaded, once, with sudo;
 Ubuntu 26.04 comes with that profile loaded. [ubuntu.md](ubuntu.md) has the commands and the choices
 without sudo. Until then awl refuses the model's commands rather than run them unsandboxed (and `awl -p`
 stops before it starts, as above), and the message names that page.
 
-WSL is not
-maintained. The code still masks the Windows drives (`/mnt/c`), `/run/WSL` and `/mnt/wslg` on
-WSL, and CI does not check that. WSL1 is not supported (convert the distro:
-`wsl.exe --set-version <distro> 2`). awl is maintained on native Linux only.
+On WSL the code still masks the Windows drives (`/mnt/c`), `/run/WSL` and `/mnt/wslg`; see [wsl.md](wsl.md).
+
+## The connection to the model
+
+awl brings its own TLS: Blood's `tls` package, copied into `src/`. **Its authors call it early and unaudited, and so
+do we.** If that is not good enough for your keys, let a proxy you trust speak https and point `AWL_URL` at it on
+`127.0.0.1`.
+
+- It speaks TLS 1.3 only, with X25519 or P-256. A server that has only TLS 1.2 is refused (`TlsAlert`).
+- The server's certificate must lead to one in `AWL_CA_FILE`, or in your system's bundle. A certificate in the
+  bundle that awl cannot read or that has expired is passed over; the others still count.
+- Without random bytes from the system awl stops, and makes no connection.
+- The keys of a connection are wiped when the next one is made, not when it ends; awl's exit gives the memory back.

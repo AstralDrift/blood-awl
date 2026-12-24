@@ -1,35 +1,8 @@
-/// awl.lex: a one-line-at-a-time syntax tokenizer for colouring (Zig: src/lex.zig).
-///
-/// Differences from Zig, all forced by Blood or by the port's conventions:
-///   - lex.zig has no file-level variable, and it has a type of its own called `State` (what a
-///     line leaves open: a triple-quoted string, a block comment). That type keeps its name, so
-///     `awl.lex.State` is the LEXER's state, `new_state()` gives a fresh one, and the field
-///     `a.lex` of the App is one that nothing uses.
-///   - `Lang` (Zig: `packed struct(u8)` of four bools) is a struct of four bools: nothing reads
-///     its bits. `Lang {}` is Zig's `.{}`.
-///   - `Kind.type` is `Kind.type_` (`type` is a Blood keyword). `kind_code` is `@intFromEnum`.
-///   - `next(s, lang, &st, &kind)` is `next(s, lang, mut st, mut kind)`.
-///   - `lang_of`: where the Zig code reads the byte after the table's last word it finds the
-///     literal's terminating 0 (a name that ends in a blank: "x.ada4 "); here that read is
-///     guarded and gives "no digit", the same answer.
-/// Everything is pure: no `needs`, no App.
+/// awl.lex: a one-line-at-a-time syntax tokenizer for colouring.
 namespace awl.lex
 
 @derive(Copy, Eq)
 pub enum Kind { plain, comment, string, number, keyword, call, type_ }
-
-/// `@intFromEnum(k)`
-pub fn kind_code(k: Kind) -> u64 {
-    match k {
-        .plain => 0,
-        .comment => 1,
-        .string => 2,
-        .number => 3,
-        .keyword => 4,
-        .call => 5,
-        .type_ => 6
-    }
-}
 
 @derive(Copy, Eq)
 pub struct State {
@@ -48,7 +21,7 @@ pub struct Lang {
 
 priv const exts: str = " py1 pyi1 python1 sh1 bash1 zsh1 shell1 console1 fish1 rb1 ruby1 pl1 r1 toml1 yaml1 yml1 ini1 conf1 cfg1 cmake1 mk1 make1 dockerfile1 makefile1 zig2 zon2 c2 h2 cc2 cpp2 hpp2 c++2 cs2 rs2 rust2 go2 js2 jsx2 mjs2 javascript2 ts2 tsx2 typescript2 java2 kt2 kotlin2 swift2 scala2 dart2 proto2 css2 scss2 json2 jsonc2 php3 tf3 nix1 lua4 sql4 hs4 elm4 ada4 "
 
-/// std.fs.path.basename (POSIX): the last component, trailing slashes aside.
+/// The last component, trailing slashes aside.
 priv fn basename(path: [u8]) -> [u8] {
     if path.len() == 0 { return path }
     let end_index = path.len() - 1
@@ -67,20 +40,20 @@ priv fn basename(path: [u8]) -> [u8] {
 
 pub fn lang_of(name: [u8]) -> Lang {
     let base = basename(name)
-    let dot = awl.zig.last_index_of_scalar(base, '.')
+    let dot = awl.bytes.last_index_of_scalar(base, '.')
     let b: [u8; 16] = [0; 16]
     let e = if dot is .Some(i) { base[i + 1..] } else { base }
     if e.len() == 0 || e.len() > b.len() - 2 { return Lang {} }
     b[0] = ' '
-    for k in 0..e.len() { b[1 + k] = awl.zig.to_lower(e[k]) }
+    for k in 0..e.len() { b[1 + k] = awl.bytes.to_lower(e[k]) }
     let l = e.len()
     let x: [u8] = exts
     let i: u64 = 0
     let bits: u8 = 0
     loop {
-        let at = awl.zig.index_of_pos(x, i, b[0..l + 1]) ?? return Lang {}
+        let at = awl.bytes.index_of_pos(x, i, b[0..l + 1]) ?? return Lang {}
         let d: u8 = if at + 1 + l < x.len() { x[at + 1 + l] } else { 0 }
-        if awl.zig.is_digit(d) {
+        if awl.bytes.is_digit(d) {
             bits = d - '0'
             break
         }
@@ -96,38 +69,38 @@ priv fn among(list: [u8], w: [u8]) -> bool {
     let b: [u8; 18] = [0; 18]
     if w.len() > b.len() - 2 { return false }
     b[0] = ' '
-    awl.zig.copy(mut b[1..w.len() + 1], w)
+    awl.bytes.copy(mut b[1..w.len() + 1], w)
     b[w.len() + 1] = ' '
-    awl.zig.index_of(list, b[0..w.len() + 2]) is .Some(_)
+    awl.bytes.index_of(list, b[0..w.len() + 2]) is .Some(_)
 }
 
 priv fn word(c: u8) -> bool {
-    awl.zig.is_alphanumeric(c) || c == '_' || c >= 0x80
+    awl.bytes.is_alphanumeric(c) || c == '_' || c >= 0x80
 }
 
 pub fn next(s: [u8], lang: Lang, mut st: State, mut kind: Kind) -> u64 {
     kind = .plain
     if !lang.known { return s.len() }
-    // a line that ends in `/*` asks again with nothing left: Zig reads the byte past it, and does not use it
+    // a line that ends in `/*` asks again with nothing left: the byte read then is not used
     let c: u8 = if s.len() > 0 { s[0] } else { 0 }
     if st.block {
         kind = .comment
-        let e = awl.zig.index_of(s, "*/") ?? return s.len()
+        let e = awl.bytes.index_of(s, "*/") ?? return s.len()
         st.block = false
         return e + 2
     }
     if st.triple != 0 {
         kind = .string
         let q: [u8; 3] = [st.triple; 3]
-        let e = awl.zig.index_of(s, q) ?? return s.len()
+        let e = awl.bytes.index_of(s, q) ?? return s.len()
         st.triple = 0
         return e + 3
     }
-    if lang.hash && c == '#' || lang.slash && awl.zig.starts_with(s, "//") || lang.dash && awl.zig.starts_with(s, "--") {
+    if lang.hash && c == '#' || lang.slash && awl.bytes.starts_with(s, "//") || lang.dash && awl.bytes.starts_with(s, "--") {
         kind = .comment
         return s.len()
     }
-    if lang.slash && awl.zig.starts_with(s, "/*") {
+    if lang.slash && awl.bytes.starts_with(s, "/*") {
         st.block = true
         let n = next(s[2..], lang, mut st, mut kind) + 2
         kind = .comment
@@ -151,9 +124,9 @@ pub fn next(s: [u8], lang: Lang, mut st: State, mut kind: Kind) -> u64 {
         }
         return 1
     }
-    if awl.zig.is_digit(c) {
+    if awl.bytes.is_digit(c) {
         let i: u64 = 1
-        while i < s.len() && (word(s[i]) || s[i] == '.' && i + 1 < s.len() && awl.zig.is_digit(s[i + 1])) { i += 1 }
+        while i < s.len() && (word(s[i]) || s[i] == '.' && i + 1 < s.len() && awl.bytes.is_digit(s[i + 1])) { i += 1 }
         kind = .number
         return i
     }
@@ -163,7 +136,7 @@ pub fn next(s: [u8], lang: Lang, mut st: State, mut kind: Kind) -> u64 {
         let w = s[0..i]
         kind = if among(words, w) {
             .keyword
-        } else if among(types, w) || awl.zig.is_upper(c) {
+        } else if among(types, w) || awl.bytes.is_upper(c) {
             .type_
         } else if i < s.len() && s[i] == '(' {
             .call
@@ -173,7 +146,7 @@ pub fn next(s: [u8], lang: Lang, mut st: State, mut kind: Kind) -> u64 {
         return i
     }
     let i: u64 = 1
-    while i < s.len() && !word(s[i]) && awl.zig.index_of_scalar("\"'`#/-", s[i]) is .None { i += 1 }
+    while i < s.len() && !word(s[i]) && awl.bytes.index_of_scalar("\"'`#/-", s[i]) is .None { i += 1 }
     i
 }
 

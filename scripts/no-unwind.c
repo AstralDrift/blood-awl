@@ -1,4 +1,4 @@
-/* Take the unwind tables out of a linked binary: scripts/build-blood.sh runs this on a release build.
+/* Take the unwind tables out of a linked binary: scripts/build.sh runs this on a release build.
  *
  *   no-unwind FILE
  *

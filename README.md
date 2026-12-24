@@ -13,22 +13,21 @@ model. Say it "owl".*
 - **Use the model you want.** awl works with any OpenAI-compatible server: a model on your own GPU, or a hosted API.
 - **Fewer questions.** Commands run in a sandbox, so awl doesn't ask before each one. It asks when a command
   needs the network.
-- **Little to install.** One program of just over 1 MB, plus bubblewrap for the sandbox. No telemetry.
+- **Little to install.** One program of 3 MB, plus bubblewrap for the sandbox. No telemetry.
 
 ## Install
 
-awl runs on Linux (x86_64 or aarch64) and needs [bubblewrap](https://github.com/containers/bubblewrap):
+awl is made for [Omarchy](https://omarchy.org) and is developed and tested on Arch Linux, x86_64. It needs
+[bubblewrap](https://github.com/containers/bubblewrap):
 
-- **Omarchy and Arch:** `sudo pacman -S --needed bubblewrap`
-- **Ubuntu 24.04:** follow [the one-time set-up](docs/ubuntu.md).
-- **Other distributions:** most have a package named `bubblewrap`.
+    sudo pacman -S --needed bubblewrap
 
-awl is not maintained for WSL or macOS.
+It may work on other distributions ([Ubuntu](docs/ubuntu.md) needs a set-up step), but nothing tests that now.
 
 Then download the latest release, check it and put it in `~/.local/bin`:
 
     base=https://github.com/AstralDrift/awl/releases/latest/download
-    file=awl-linux-$(uname -m)
+    file=awl-linux-x86_64
     curl -fsSLO "$base/$file" &&
     curl -fsSL "$base/SHA256SUMS" | sha256sum -c --ignore-missing &&
     install -D "$file" ~/.local/bin/awl && rm "$file"
@@ -36,11 +35,11 @@ Then download the latest release, check it and put it in `~/.local/bin`:
 If your shell cannot find `awl` afterwards, add `~/.local/bin` to your PATH. Releases are signed too:
 [verify a download](docs/releasing.md#verifying-a-download).
 
-To build awl yourself, with [mise](https://mise.jdx.dev):
+This repository is the rewrite of awl in [Blood](https://github.com/anomalyco/blood) and has no release of its own
+yet. To build it, with the set-up of [docs/development.md](docs/development.md#setup):
 
-    git clone https://github.com/AstralDrift/awl && cd awl
-    mise install && mise exec -- zig build
-    install -D zig-out/bin/awl ~/.local/bin/awl
+    ./dev build
+    install -D blood-out/awl ~/.local/bin/awl
 
 ## First session
 

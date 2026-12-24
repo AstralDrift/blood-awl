@@ -7,12 +7,12 @@
 #   missing  no /usr/bin/bwrap (run this one on a host without bubblewrap): -p stops, or commands are refused
 # Default: off blocked.
 set -u
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 shift
 [ $# -gt 0 ] || set -- off blocked
-mkdir -p "$HERE/../.zig-cache"
-W=$(mktemp -d -p "$(realpath "$HERE/../.zig-cache")")
+mkdir -p "$HERE/../blood-out/tmp"
+W=$(mktemp -d -p "$(realpath "$HERE/../blood-out/tmp")")
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
 unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_RSS AWL_AGENTS AWL_MODE AWL_SANDBOX AWL_SANDBOX_NET AWL_SANDBOX_WRITE AWL_NETWORK
 export XDG_STATE_HOME=$W/state XDG_CONFIG_HOME=/nonexistent HOME=$W/home PROBE_SECRET_TOKEN=hunter2

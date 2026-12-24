@@ -49,7 +49,7 @@ no model.
 
 ## Arena: awl's own tasks
 
-    python3 arena/run.py t0                                   # no model: zig build check + e2e
+    python3 arena/run.py t0                                   # no model: ./dev check + e2e
     python3 arena/run.py t3                                   # the t3 tasks, twice each, on Local AI
     python3 arena/run.py t3 --upstream openrouter --budget 1  # the same on OpenRouter, at most $1
     python3 arena/run.py t3 --h "awl" --tasks flaky,refactor  # one harness, chosen tasks
@@ -214,4 +214,4 @@ session file.
 ## Recording a result
 
 Add a row to [arena/LOG.md](../arena/LOG.md) for every experiment, kept or not. A decision that
-says `next: …` is a promise: `zig build lint` fails once it is 14 days old without a follow-up.
+says `next: …` is a promise: `./dev lint` fails once it is 14 days old without a follow-up.

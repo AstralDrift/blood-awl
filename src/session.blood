@@ -1,26 +1,13 @@
-/// awl.session: sessions, one JSON message per line in ~/.local/state/awl/sessions/<utc>.jsonl
-/// (Zig: src/session.zig).
+/// awl.session: sessions, one JSON message per line in ~/.local/state/awl/sessions/<utc>.jsonl.
 ///
-/// Unit 1 (this file, tests in src/session_tests.blood): session.zig:1-590, files, records, the
-/// view, the line parser. Unit 2 (src/session_load.blood, tests in src/session_load_tests.blood):
-/// session.zig:591-1030. The Zig tests (713, 842, 1032-1208) are split between the two by what they exercise.
-///
-/// Parameter style: the module writes its own state, calls hooks (on_start, on_lost) and other
-/// modules (awl.agents.begin / end), so its functions take `a` / `mut a`.
-///
-/// What differs from Zig, by CONVENTIONS.md:
-/// - `path_b` + `path`, `cwd_b` + `start_cwd`, `meta_b` + `start_meta`, `view_b` + `view_path`
-///   are ONE owner each (`Vec<u8>`); the caps are the consts `path_cap`, `cwd_cap`, `meta_cap`.
-/// - newFile's statics are `a.session.new_file_sec` / `new_file_next`.
-/// - a function that filled `buf: []u8` and returned the slice takes `mut buf: [u8]` and returns
-///   the length (`Option<u64>` for `?[]const u8`); `new_file`, `new_child` and `busy_note` return
-///   owners (their Zig results may point at a literal, or at the caller's buffer AND be stored).
+/// - The caps of the path, cwd and meta texts are `path_cap`, `cwd_cap`, `meta_cap`.
+/// - A function that writes into `mut buf: [u8]` returns the length (`Option<u64>` when there may
+///   be no text); `new_file`, `new_child` and `busy_note` return owners.
 /// - `event` returns bool: the caller prints into `a.session.rec`, then calls `event_end`.
-/// - `Parser.msg` is `Parser.step` + `Parser.view` (section 4.7); the arena is gone: the parser
-///   owns the last line's texts (`cur`), so Zig's `calls: [16]Call` is the start of `cur.tool_calls`.
+/// - The parser owns the last line's texts (`cur`).
 /// - `new_file` is a cover of `make_file`, which also gives the path when no file could be made:
-///   Zig wrote it through `out`, and main names it in the "not being saved" note.
-/// - `Json` owns its texts; an optional field `x` is `x` + `has_x` (section 4.2).
+///   main names it in the "not being saved" note.
+/// - `Json` owns its texts; an optional field `x` is `x` + `has_x`.
 namespace awl.session
 
 pub const path_cap: u64 = 512
@@ -29,11 +16,9 @@ pub const meta_cap: u64 = 8192
 
 pub struct State {
     pub fd: i32 = -1
-    /// Zig: path_b[512] + path.
     pub path: Vec<u8>
-    /// Zig: cwd_b[4096] + start_cwd (starts as ".").
+    /// Starts as ".".
     pub start_cwd: Vec<u8>
-    /// Zig: meta_b[8192] + start_meta.
     pub start_meta: Vec<u8>
     pub on_lost: awl.hooks.SessionLost = .None
     pub lost: bool = false
@@ -45,7 +30,6 @@ pub struct State {
     /// changes (the file is append-only), so the model and the view can cite it.
     pub lines: u32 = 0
     pub view_fd: i32 = -1
-    /// Zig: view_b[512] + view_path.
     pub view_path: Vec<u8>
     pub view_lines: u32 = 0
     pub view_on: bool = false
@@ -74,15 +58,15 @@ pub struct Rec { pub n: u32 = 0, pub at: u32 = 0, pub len: u32 = 0, pub todo: bo
 pub struct Call { pub name: [u8], pub args: [u8] }
 pub struct Msg { pub role: [u8], pub text: [u8], pub calls: Vec<Call>, pub of: Option<Call> = .None }
 
-/// What `new_file` made (Zig: the fd, and the path through `out: *[]const u8`).
+/// What `new_file` made.
 pub struct NewFile { pub fd: i32, pub path: Vec<u8> }
 
 /// A message's content as text: a string, or a list of parts whose text parts are joined and
 /// whose images read `[image]`.
 pub struct Content { pub v: Vec<u8> }
 
-/// One message line, as std.json parses it (awl.agent and awl.log use it too). Zig's `?T` field
-/// `x` is `has_x` + `x` (empty when absent or null).
+/// One message line (awl.agent and awl.log use it too). An optional field `x` is `has_x` + `x`
+/// (empty when absent or null).
 pub struct JsonFn { pub name: Vec<u8>, pub arguments: Vec<u8> }
 pub struct JsonCall { pub id: Vec<u8>, pub function: JsonFn }
 pub struct Json {
@@ -99,17 +83,16 @@ pub struct Json {
 pub fn Json.empty() -> Json { Json { role: [], content: [], reasoning_content: [], tool_call_id: [], tool_calls: [] } }
 
 /// Parses session lines for the view (the last assistant's calls kept for its tool results).
-/// Zig's arena (`region`, `fba`) is replaced by owned texts of the last line: `cur`.
+/// The texts of the last line are owned: `cur`.
 pub struct Parser {
-    /// the last line `step` accepted (Zig: slices into the arena until the next call)
+    /// the last line `step` accepted
     pub cur: Json
-    /// how many of `cur.tool_calls` the Msg shows (Zig: out.calls = p.calls[0..p.n_calls])
+    /// how many of `cur.tool_calls` the Msg shows
     pub n_out: u64 = 0
-    /// the call the last tool result answers (Zig: out.of = sums[i])
+    /// the call the last tool result answers
     pub of_i: Option<u64> = .None
-    /// each call's id as a hash (awl.zig.wyhash(0, id))
+    /// each call's id as a hash (awl.bytes.wyhash(0, id))
     pub ids: [u64; 16] = [0; 16]
-    /// Zig: sums[16][320] + sum_n[16]
     pub sums: Vec<Vec<u8>>
     pub n_calls: u64 = 0
     /// The result each call gets if its own never came (awl was killed while it ran): a request with a call and
@@ -146,12 +129,11 @@ pub struct Entry {
     pub first_n: u64 = 0
 }
 
-// ---- unit 1: session.zig:1-590 ----
+// ---- records, files, the parser ----
 
-// zig: session.zig:14-16. The sessions folder into `buf`; its length.
+// The sessions folder into `buf`; its length.
 pub fn dir_path(a: awl.app.App, mut buf: [u8]) -> Option<u64> { dir(a, mut buf) }
 
-// zig: session.zig:18-22
 priv fn dir(a: awl.app.App, mut buf: [u8]) -> Option<u64> {
     if awl.sys.getenv_in(a.sys.envp, "XDG_STATE_HOME") is .Some(x) {
         let n = awl.buf.buf_print(mut buf, "{s}/awl/sessions", [.S(x)]) ?? return .None
@@ -162,7 +144,6 @@ priv fn dir(a: awl.app.App, mut buf: [u8]) -> Option<u64> {
     return .Some(n)
 }
 
-// zig: session.zig:24-31
 pub fn mkdirs(p: [u8]) needs { awl.os.Os } {
     let zb: [u8; 512] = [0; 512]
     let i: u64 = 1
@@ -180,7 +161,7 @@ pub fn mkdirs(p: [u8]) needs { awl.os.Os } {
 /// The meta line (line 1) of the session files this process starts: awl's version, the model, the
 /// working directory. `cwd` stays last: `describe` matches the line's end. Set at startup and again
 /// when /model switches, so a later /new names the model in use.
-// zig: session.zig:41-58. Buf only: no OS. Always copies `cwd` (Zig skipped the copy when cwd was cwd_b).
+// Buf only: no OS. Always copies `cwd`.
 pub fn set_meta(mut a: awl.app.App, model: [u8], cwd: [u8]) {
     let w = awl.buf.Buf.init(8192)
     w.add("{\"awl\":\"")
@@ -197,7 +178,6 @@ pub fn set_meta(mut a: awl.app.App, model: [u8], cwd: [u8]) {
 }
 
 /// Start a new session file with the saved meta line (see main).
-// zig: session.zig:61-64
 pub fn restart(mut a: awl.app.App) needs { awl.os.Os } {
     close(mut a)
     let meta = a.session.start_meta.clone()
@@ -205,14 +185,12 @@ pub fn restart(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Start a new session file. Failure leaves sessions off (fd = -1).
-// zig: session.zig:67-70
 pub fn create(mut a: awl.app.App, meta: [u8]) needs { awl.os.Os } {
     if !open_(mut a, meta) { return }
     let h = a.session.on_start
     if h != .None { awl.hooks.session_start(mut a, h, "new") }
 }
 
-// zig: session.zig:78-82
 priv fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
     if a.session.lost { return }
     a.session.lost = true
@@ -220,7 +198,6 @@ priv fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
     if h != .None { awl.hooks.session_lost(mut a, h) }
 }
 
-// zig: session.zig:84-97
 priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
     a.session.lines = 0
     a.session.lost = false
@@ -250,11 +227,11 @@ priv fn open_(mut a: awl.app.App, meta: [u8]) -> bool needs { awl.os.Os } {
 // produced, `tool` before a tool result.
 
 /// "2026-12-12T18:03:11.482Z" for `ms` (milliseconds since 1970, UTC).
-// zig: session.zig:114-120. "2026-12-12T18:03:11.482Z" into `out` (24 bytes); the length (0: Zig's "").
+// "2026-12-12T18:03:11.482Z" into `out` (24 bytes); the length (0: no text).
 pub fn stamp(ms: i64, mut out: [u8]) -> u64 {
     let secs = std.num.max(div_floor(ms, 1000), 0).to_u64()
-    let day = awl.zig.epoch_ymd(secs)
-    let ds = awl.zig.day_seconds(secs)
+    let day = awl.bytes.epoch_ymd(secs)
+    let ds = awl.bytes.day_seconds(secs)
     awl.buf.buf_print(mut out[0..24], "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z", [
         .U(day.year), .U(day.month), .U(day.day),
         .U(ds / 3600), .U(ds % 3600 / 60), .U(ds % 60), .U(mod_floor(ms, 1000).to_u64()),
@@ -272,7 +249,7 @@ priv fn mod_floor(x: i64, d: i64) -> i64 {
 
 /// Begin a record of `kind` that happened at `t_ms`. False when sessions are off; else add its
 /// other fields to `a.session.rec` (each as `,"key":value`) and call `event_end`.
-// zig: session.zig:124-130. True: add fields to `a.session.rec`, then `event_end`. (needs Os: pinned in CONVENTIONS 5.5.)
+// True: add fields to `a.session.rec`, then `event_end`. Needs Os.
 pub fn event(mut a: awl.app.App, kind: [u8], t_ms: i64) -> bool needs { awl.os.Os } {
     if a.session.fd < 0 { return false }
     a.session.rec.reset()
@@ -285,7 +262,6 @@ pub fn event(mut a: awl.app.App, kind: [u8], t_ms: i64) -> bool needs { awl.os.O
 /// Close the record begun by `event` and append it: one write, like a message. Credentials in it
 /// (an error text from the server) are replaced as in tool results. A record that does not fit
 /// the buffer (a model name of many kilobytes) is left out: a line cut short is not JSON.
-// zig: session.zig:135-140
 pub fn event_end(mut a: awl.app.App) needs { awl.os.Os } {
     a.session.rec.byte('}')
     if a.session.rec.full() { return }
@@ -297,23 +273,21 @@ pub fn event_end(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// A new, empty session file named for the current UTC time.
-// zig: session.zig:143-171. Pinned (CONVENTIONS 5.5): no `buf`; a path longer than `path_cap` is `.None`
-// (Zig: bufPrint into the caller's buffer failed; the callers' buffers are 512 bytes; dash.zig's is 600).
+// No `buf`; a path longer than `path_cap` is `.None`.
 pub fn new_file(mut a: awl.app.App) -> Option<NewFile> needs { awl.os.Os } {
     let path: Vec<u8> = []
     let fd = make_file(mut a, mut path) ?? return .None
     return .Some(NewFile { fd, path: move path })
 }
 
-/// The body of Zig's newFile: `out` gets the path that was tried last, also when no file was made (open_ keeps it).
-// zig: session.zig:143-171
+/// `out` gets the path that was tried last, also when no file was made (open_ keeps it).
 priv fn make_file(mut a: awl.app.App, mut out: Vec<u8>) -> Option<i32> needs { awl.os.Os } {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return .None
     mkdirs(db[0..dn])
     let now = awl.sys.wall_sec()
-    let day = awl.zig.epoch_ymd(now.to_u64())
-    let ds = awl.zig.day_seconds(now.to_u64())
+    let day = awl.bytes.epoch_ymd(now.to_u64())
+    let ds = awl.bytes.day_seconds(now.to_u64())
     // Another session in the same second: _1, _2 (sorts after the first). A parent makes its
     // subagents' files under its own pid, any number a second: it starts past the last it made.
     let seq: u64 = if a.session.new_file_sec == now { a.session.new_file_next } else { 0 }
@@ -347,12 +321,12 @@ priv fn make_file(mut a: awl.app.App, mut out: Vec<u8>) -> Option<i32> needs { a
 // (so -c and /resume) skips such a file; `awl log` marks it [sub].
 
 /// A new subagent session file whose meta line names `parent`.
-// zig: session.zig:179-193. The child's path, owned (Zig: in the caller's `buf`).
+// The child's path, owned.
 pub fn new_child(mut a: awl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
     let made = new_file(mut a) ?? return .None
     let f = made.fd
     defer awl.sys.close(f)
-    let k = awl.zig.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
+    let k = awl.bytes.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
     let w = awl.buf.Buf.init(a.session.start_meta.len() + parent.len() * 6 + 32)
     w.add(a.session.start_meta[0..k])
     w.add(",\"parent\":")
@@ -368,53 +342,49 @@ pub fn new_child(mut a: awl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { aw
 /// `current`, or one `current` was rewound from: a follow-up may continue only a subagent of this
 /// conversation (not another project's). Compared by file name: -r may name the same file by
 /// another path (relative, through a symlink).
-// zig: session.zig:199-217
 pub fn is_child(a: awl.app.App, p: [u8], current: [u8]) -> bool needs { awl.os.Os } {
     let db: [u8; 400] = [0; 400]
     let dn = dir(a, mut db) ?? return false
-    if p.len() <= dn + 1 || !awl.zig.starts_with(p, db[0..dn]) || p[dn] != '/' { return false }
+    if p.len() <= dn + 1 || !awl.bytes.starts_with(p, db[0..dn]) || p[dn] != '/' { return false }
     let name = p[dn + 1..]
-    if awl.zig.index_of_scalar(name, '/') != .None || !awl.zig.ends_with(name, ".jsonl") { return false }
+    if awl.bytes.index_of_scalar(name, '/') != .None || !awl.bytes.ends_with(name, ".jsonl") { return false }
     let fb: Vec<u8> = Vec.filled(16384, 0)
     let mn = first_line(p, mut fb)
     let meta = fb[0..mn]
-    if !awl.zig.starts_with(meta, "{\"awl\":") { return false }
-    let i = awl.zig.index_of(meta, ",\"parent\":\"") ?? return false
-    let k = awl.zig.last_index_of(meta, "\",\"cwd\":") ?? return false // new_child puts "parent" right before "cwd"
+    if !awl.bytes.starts_with(meta, "{\"awl\":") { return false }
+    let i = awl.bytes.index_of(meta, ",\"parent\":\"") ?? return false
+    let k = awl.bytes.last_index_of(meta, "\",\"cwd\":") ?? return false // new_child puts "parent" right before "cwd"
     if k < i + 11 { return false }
     let want = base_name(meta[i + 11..k])
     if want.len() == 0 { return false }
-    if awl.zig.eql(want, base_name(current)) { return true }
+    if awl.bytes.eql(want, base_name(current)) { return true }
     let cb: Vec<u8> = Vec.filled(16384, 0)
     let q: [u8; 80] = [0; 80]
     let cn = first_line(current, mut cb)
     let qn = awl.buf.buf_print(mut q, "\"{s}\"", [.S(want)]) ?? return false
-    awl.zig.index_of(from_list(cb[0..cn]), q[0..qn]) != .None
+    awl.bytes.index_of(from_list(cb[0..cn]), q[0..qn]) != .None
 }
 
-// zig: session.zig:219-221
 priv fn base_name(p: [u8]) -> [u8] {
-    let from: u64 = if awl.zig.last_index_of_scalar(p, '/') is .Some(i) { i + 1 } else { 0 }
+    let from: u64 = if awl.bytes.last_index_of_scalar(p, '/') is .Some(i) { i + 1 } else { 0 }
     p[from..]
 }
 
 /// Line 1 of file `p`, or "" (cut at `fb`'s size).
-// zig: session.zig:224-227. Line 1 of file `p` into `fb`; its length.
+// Line 1 of file `p` into `fb`; its length.
 priv fn first_line(p: [u8], mut fb: [u8]) -> u64 needs { awl.os.Os } {
     let n = awl.sys.read_file(p, mut fb) ?? return 0
-    awl.zig.index_of_scalar(fb[0..n], '\n') ?? 0
+    awl.bytes.index_of_scalar(fb[0..n], '\n') ?? 0
 }
 
 /// A rewound copy's meta line names the files it was copied from, oldest first: `"from":["a.jsonl",..]`
 /// (file names: digits, '-', '_', no escapes). The list's items, or "".
-// zig: session.zig:231-235
 priv fn from_list(meta: [u8]) -> [u8] {
-    let i = awl.zig.index_of(meta, ",\"from\":[") ?? return meta[0..0]
+    let i = awl.bytes.index_of(meta, ",\"from\":[") ?? return meta[0..0]
     let v = meta[i + 9..]
-    v[0..awl.zig.index_of_scalar(v, ']') ?? 0]
+    v[0..awl.bytes.index_of_scalar(v, ']') ?? 0]
 }
 
-// zig: session.zig:237-242
 pub fn size(p: [u8]) -> u64 needs { awl.os.Os } {
     let zb: [u8; 512] = [0; 512]
     let st = awl.os.Statx.zero()
@@ -424,7 +394,6 @@ pub fn size(p: [u8]) -> u64 needs { awl.os.Os } {
 }
 
 /// The model requests recorded in session file `p` from byte `from` on, and their tokens.
-// zig: session.zig:247-269
 pub fn usage_since(p: [u8], from: u64) -> Usage needs { awl.os.Os } {
     let u = Usage {}
     let f = awl.sys.open(p, awl.os.O_CLOEXEC, 0) ?? return u
@@ -436,10 +405,10 @@ pub fn usage_since(p: [u8], from: u64) -> Usage needs { awl.os.Os } {
         if n == 0 { break }
     }
     let text = mb.items()
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(text) is .Some(r) {
         let line = text[r.a..r.b]
-        if !awl.zig.starts_with(line, "{\"awl\":\"request\"") { continue }
+        if !awl.bytes.starts_with(line, "{\"awl\":\"request\"") { continue }
         u.requests += 1
         u.in_ += field(line, ",\"in\":")
         u.out += field(line, ",\"out\":")
@@ -448,16 +417,14 @@ pub fn usage_since(p: [u8], from: u64) -> Usage needs { awl.os.Os } {
     u
 }
 
-// zig: session.zig:271-276
 priv fn field(line: [u8], key: [u8]) -> u64 {
-    let k = awl.zig.index_of(line, key) ?? return 0
+    let k = awl.bytes.index_of(line, key) ?? return 0
     let e = k + key.len()
-    while e < line.len() && awl.zig.is_digit(line[e]) { e += 1 }
-    awl.zig.parse_u64(line[k + key.len()..e], 10) ?? 0
+    while e < line.len() && awl.bytes.is_digit(line[e]) { e += 1 }
+    awl.bytes.parse_u64(line[k + key.len()..e], 10) ?? 0
 }
 
 /// One write per record, newline included: a crash can tear only the last line, never glue two.
-// zig: session.zig:283-303
 pub fn append(mut a: awl.app.App, json: [u8]) needs { awl.os.Os } {
     let fd = a.session.fd
     if fd < 0 { return }
@@ -486,17 +453,15 @@ pub fn append(mut a: awl.app.App, json: [u8]) needs { awl.os.Os } {
     a.session.lines += 1
 }
 
-// zig: session.zig:314-316
 priv fn is_todo(m: Msg) -> bool {
     if m.of is .Some(c) {
-        let n = awl.zig.index_of_scalar(c.name, ' ') ?? c.name.len() // a loaded call's name has its arguments after it
-        return awl.zig.eql(c.name[0..n], "todo")
+        let n = awl.bytes.index_of_scalar(c.name, ' ') ?? c.name.len() // a loaded call's name has its arguments after it
+        return awl.bytes.eql(c.name[0..n], "todo")
     }
     false
 }
 
 /// Append a message to the session file and the view.
-// zig: session.zig:319-327
 pub fn record(mut a: awl.app.App, json: [u8], m: Msg) -> Rec needs { awl.os.Os } {
     let r = Rec {}
     if a.session.fd >= 0 {
@@ -510,7 +475,6 @@ pub fn record(mut a: awl.app.App, json: [u8], m: Msg) -> Rec needs { awl.os.Os }
 }
 
 /// Append a message given only as JSON (parsed for the view).
-// zig: session.zig:330-338
 pub fn record_json(mut a: awl.app.App, json: [u8]) -> Rec needs { awl.os.Os } {
     if a.session.fd < 0 { return Rec {} }
     append(mut a, json)
@@ -528,7 +492,6 @@ pub fn record_json(mut a: awl.app.App, json: [u8]) -> Rec needs { awl.os.Os } {
 // Reasoning is left out (it is in the session file): it would bury the grep hits.
 
 /// Create the view, or empty it in place (same file: a sandbox mount of it stays valid).
-// zig: session.zig:354-367
 priv fn view_reset(mut a: awl.app.App) needs { awl.os.Os } {
     a.session.view_lines = 0
     if !a.session.view_on { return }
@@ -548,7 +511,6 @@ priv fn view_reset(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// At exit: the view is a copy, the session file stays.
-// zig: session.zig:370-377
 pub fn drop_view(mut a: awl.app.App) needs { awl.os.Os } {
     if a.session.view_fd < 0 { return }
     awl.sys.close(a.session.view_fd)
@@ -560,7 +522,6 @@ pub fn drop_view(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Views left by awl processes that were killed.
-// zig: session.zig:380-399
 priv fn prune_views(d: [u8]) needs { awl.os.Os } {
     let dfd = awl.sys.open(d, awl.os.O_DIRECTORY | awl.os.O_CLOEXEC, 0) ?? return
     defer awl.sys.close(dfd)
@@ -572,8 +533,8 @@ priv fn prune_views(d: [u8]) needs { awl.os.Os } {
         while off < got {
             let name = awl.os.dirent_name(b, off)
             off += awl.os.dirent_reclen(b, off)
-            if !awl.zig.starts_with(name, "view-") || !awl.zig.ends_with(name, ".txt") { continue }
-            let pid = awl.zig.parse_int(name[5..name.len() - 4], 10, 32) ?? continue
+            if !awl.bytes.starts_with(name, "view-") || !awl.bytes.ends_with(name, ".txt") { continue }
+            let pid = awl.bytes.parse_int(name[5..name.len() - 4], 10, 32) ?? continue
             if awl.os.e32(awl.os.L.kill(pid.to_i32(), 0)) != awl.os.ESRCH { continue }
             let zb: [u8; 300] = [0; 300]
             let _ = awl.sys.z(mut zb, name)
@@ -582,7 +543,6 @@ priv fn prune_views(d: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: session.zig:401-428
 priv fn view_add(mut a: awl.app.App, n: u32, m: Msg) -> Rec needs { awl.os.Os } {
     if a.session.view_fd < 0 { return Rec {} }
     let more: u64 = if m.calls.len() > 0 { m.calls.len() * 1024 + total_args(m.calls) } else { 0 }
@@ -606,7 +566,7 @@ priv fn view_add(mut a: awl.app.App, n: u32, m: Msg) -> Rec needs { awl.os.Os } 
         for ch in c.args { w.byte(if ch == '\n' || ch == '\r' { ' ' } else { ch }) }
         w.byte('\n')
     }
-    let body_lines = awl.zig.count(w.items()[body_start..], "\n").to_u32()
+    let body_lines = awl.bytes.count(w.items()[body_start..], "\n").to_u32()
     let r0 = try awl.sys.write_all(a.session.view_fd, w.items())
     if r0.is_err() { return Rec {} }
     let r = Rec { at: a.session.view_lines + 2, len: body_lines }
@@ -614,7 +574,6 @@ priv fn view_add(mut a: awl.app.App, n: u32, m: Msg) -> Rec needs { awl.os.Os } 
     r
 }
 
-// zig: session.zig:430-434
 priv fn total_args(calls: [Call]) -> u64 {
     let n: u64 = 0
     for c in calls { n += c.args.len() }
@@ -622,7 +581,7 @@ priv fn total_args(calls: [Call]) -> u64 {
 }
 
 /// "name args" on one line, cut to fit `out` on a UTF-8 boundary.
-// zig: session.zig:437-450. "name args" on one line into `out`; the length.
+// "name args" on one line into `out`; the length.
 priv fn call_line(c: Call, mut out: [u8]) -> u64 {
     let n: u64 = 0
     let sp: [u8] = " "
@@ -642,11 +601,10 @@ priv fn call_line(c: Call, mut out: [u8]) -> u64 {
 }
 
 /// Text as is, except a line that would read as a record header gets a leading space.
-// zig: session.zig:453-464
 priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
     let from: u64 = 0
     let at: u64 = 0
-    while awl.zig.index_of_pos(s, at, "{\"n\":") is .Some(i) {
+    while awl.bytes.index_of_pos(s, at, "{\"n\":") is .Some(i) {
         at = i + 1
         if i > 0 && s[i - 1] != '\n' { continue }
         w.add(s[from..i])
@@ -656,14 +614,13 @@ priv fn defuse(mut w: awl.buf.Buf, s: [u8]) {
     w.add(s[from..])
 }
 
-// zig: session.zig:471-489
 pub fn Content.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Content fails { awl.err.Err } {
     if sc.peek_next_token_type(s)? != .array_begin {
         let x = awl.jint.Str.json_parse(mut sc, s)?
         return Content { v: move x.v }
     }
-    // Zig parses the whole list into `parts` first; here each part is added as it is read (a list
-    // that breaks further on fails all the same, and nothing of it is kept).
+    // Each part is added as it is read (a list that breaks further on fails all the same, and
+    // nothing of it is kept).
     let out: Vec<u8> = []
     awl.js.array_begin(mut sc, s)?
     let key: Vec<u8> = []
@@ -674,11 +631,11 @@ pub fn Content.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Content fails { aw
         let seen: u64 = 0
         awl.js.object_begin(mut sc, s)?
         while awl.js.next_field(mut sc, s, mut key)? {
-            if awl.zig.eql(key, "type") {
+            if awl.bytes.eql(key, "type") {
                 awl.js.once(mut seen, 0)?
                 let x = awl.jint.Str.json_parse(mut sc, s)?
                 type_ = move x.v
-            } else if awl.zig.eql(key, "text") {
+            } else if awl.bytes.eql(key, "text") {
                 awl.js.once(mut seen, 1)?
                 if !awl.js.parse_null(mut sc, s)? {
                     let x = awl.jint.Str.json_parse(mut sc, s)?
@@ -690,17 +647,16 @@ pub fn Content.json_parse(mut sc: awl.js.Scanner, s: [u8]) -> Content fails { aw
             }
         }
         if !has_text {
-            if !awl.zig.eql(type_, "image_url") { continue }
+            if !awl.bytes.eql(type_, "image_url") { continue }
             text = std.bytes.of_str("[image]")
         }
         if out.len() > 0 { out.push('\n') }
-        awl.zig.append(mut out, text)
+        awl.bytes.append(mut out, text)
     }
     Content { v: move out }
 }
 
-// zig: session.zig:493-499 as used by `std.json.parseFromSliceLeaky(session.Json, .., line,
-// .{ .ignore_unknown_fields = true })` (session.zig:551, agent.zig, log.zig): the whole typed parse.
+// One line of a session file; unknown fields are ignored.
 pub fn Json.parse(line: [u8]) -> Json fails { awl.err.Err } {
     let sc = awl.js.Scanner.init_complete_input()
     let m = Json.empty()
@@ -708,32 +664,32 @@ pub fn Json.parse(line: [u8]) -> Json fails { awl.err.Err } {
     let seen: u64 = 0
     awl.js.object_begin(mut sc, line)?
     while awl.js.next_field(mut sc, line, mut key)? {
-        if awl.zig.eql(key, "role") {
+        if awl.bytes.eql(key, "role") {
             awl.js.once(mut seen, 0)?
             let x = awl.jint.Str.json_parse(mut sc, line)?
             m.role = move x.v
-        } else if awl.zig.eql(key, "content") {
+        } else if awl.bytes.eql(key, "content") {
             awl.js.once(mut seen, 1)?
             if !awl.js.parse_null(mut sc, line)? {
                 let x = Content.json_parse(mut sc, line)?
                 m.has_content = true
                 m.content = move x.v
             }
-        } else if awl.zig.eql(key, "reasoning_content") {
+        } else if awl.bytes.eql(key, "reasoning_content") {
             awl.js.once(mut seen, 2)?
             if !awl.js.parse_null(mut sc, line)? {
                 let x = awl.jint.Str.json_parse(mut sc, line)?
                 m.has_reasoning_content = true
                 m.reasoning_content = move x.v
             }
-        } else if awl.zig.eql(key, "tool_call_id") {
+        } else if awl.bytes.eql(key, "tool_call_id") {
             awl.js.once(mut seen, 3)?
             if !awl.js.parse_null(mut sc, line)? {
                 let x = awl.jint.Str.json_parse(mut sc, line)?
                 m.has_tool_call_id = true
                 m.tool_call_id = move x.v
             }
-        } else if awl.zig.eql(key, "tool_calls") {
+        } else if awl.bytes.eql(key, "tool_calls") {
             awl.js.once(mut seen, 4)?
             if !awl.js.parse_null(mut sc, line)? {
                 m.has_tool_calls = true
@@ -753,27 +709,26 @@ pub fn Json.parse(line: [u8]) -> Json fails { awl.err.Err } {
 }
 
 /// One element of `tool_calls`.
-// zig: session.zig:498
 priv fn json_call(mut sc: awl.js.Scanner, s: [u8]) -> JsonCall fails { awl.err.Err } {
     let c = JsonCall { id: [], function: JsonFn { name: [], arguments: [] } }
     let key: Vec<u8> = []
     let seen: u64 = 0
     awl.js.object_begin(mut sc, s)?
     while awl.js.next_field(mut sc, s, mut key)? {
-        if awl.zig.eql(key, "id") {
+        if awl.bytes.eql(key, "id") {
             awl.js.once(mut seen, 0)?
             let x = awl.jint.Str.json_parse(mut sc, s)?
             c.id = move x.v
-        } else if awl.zig.eql(key, "function") {
+        } else if awl.bytes.eql(key, "function") {
             awl.js.once(mut seen, 1)?
             let seen_f: u64 = 0
             awl.js.object_begin(mut sc, s)?
             while awl.js.next_field(mut sc, s, mut key)? {
-                if awl.zig.eql(key, "name") {
+                if awl.bytes.eql(key, "name") {
                     awl.js.once(mut seen_f, 0)?
                     let x = awl.jint.Str.json_parse(mut sc, s)?
                     c.function.name = move x.v
-                } else if awl.zig.eql(key, "arguments") {
+                } else if awl.bytes.eql(key, "arguments") {
                     awl.js.once(mut seen_f, 1)?
                     let x = awl.jint.Str.json_parse(mut sc, s)?
                     c.function.arguments = move x.v
@@ -788,19 +743,11 @@ priv fn json_call(mut sc: awl.js.Scanner, s: [u8]) -> JsonCall fails { awl.err.E
     c
 }
 
-// zig: session.zig:523-528
 pub fn Parser.init() -> Parser {
     Parser { cur: Json.empty(), sums: [], owed: awl.buf.Buf.init(16 * (8 << 20)), due: awl.buf.Buf.init(16 * (8 << 20)) }
 }
 
-// zig: session.zig:529-533
-pub fn Parser.deinit(mut p: Parser) {
-    p.owed.free()
-    p.due.free()
-}
-
 /// The calls of the last assistant message that have no result will get none: their owed results become due.
-// zig: session.zig:536-543
 pub fn Parser.owe(mut p: Parser) {
     p.due.reset()
     if !p.wide {
@@ -815,9 +762,9 @@ pub fn Parser.owe(mut p: Parser) {
 
 /// Take the message on one session line; false for a line that is none (the meta line, a torn or
 /// broken line): nothing changes then.
-// zig: session.zig:547-585, the bookkeeping half of `msg`: false = null (the meta line, a torn or broken line).
+// The bookkeeping half of `msg`: false = null (the meta line, a torn or broken line).
 pub fn Parser.step(mut p: Parser, line: [u8]) -> bool {
-    if line.len() < 2 || line[0] != '{' || awl.zig.starts_with(line, "{\"awl\"") { return false }
+    if line.len() < 2 || line[0] != '{' || awl.bytes.starts_with(line, "{\"awl\"") { return false }
     let m = Json.parse(line) ?? return false
     p.n_out = 0
     p.of_i = .None
@@ -836,15 +783,15 @@ pub fn Parser.step(mut p: Parser, line: [u8]) -> bool {
             p.owed.add(no_result)
             p.owed.add("\"}")
             p.owed_at[i + 1] = p.owed.len()
-            p.ids[i] = awl.zig.wyhash(0, m.tool_calls[i].id)
+            p.ids[i] = awl.bytes.wyhash(0, m.tool_calls[i].id)
             let sb: [u8; 320] = [0; 320]
             let n = call_line(Call { name: m.tool_calls[i].function.name, args: m.tool_calls[i].function.arguments }, mut sb)
-            awl.zig.put_at(mut p.sums, i, sb[0..n].to_vec(), [])
+            awl.bytes.put_at(mut p.sums, i, sb[0..n].to_vec(), [])
         }
         p.n_out = p.n_calls
     }
     if m.has_tool_call_id {
-        let h = awl.zig.wyhash(0, m.tool_call_id)
+        let h = awl.bytes.wyhash(0, m.tool_call_id)
         // the first open call with this id: two calls that share an id get one result each
         let found = false
         for i in 0..p.n_calls {
@@ -861,7 +808,7 @@ pub fn Parser.step(mut p: Parser, line: [u8]) -> bool {
 }
 
 /// The message `step` accepted last. Views of `p`: finish with it before the next `step`.
-// zig: session.zig:547-585, the result half of `msg`: the Msg of the line `step` accepted (views of `p`).
+// The result half of `msg`: the Msg of the line `step` accepted (views of `p`).
 pub fn Parser.view(p: Parser) -> Msg {
     let calls: Vec<Call> = []
     for i in 0..p.n_out {

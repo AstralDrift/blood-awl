@@ -1,17 +1,15 @@
-/// awl.agent, unit "usage": agent.zig:47-106 and 2506-2730. The token counters'
-/// history and what /usage, /context and the status line show of them. `Usage`, `Req`, `TurnUse`
-/// and their State fields (`token_use`, `hist_req`, `n_reqs`, `hist_turn`, `n_turns`) are in
+/// awl.agent: the token counters' history and what /usage, /context and the status line show of
+/// them. `Usage`, `Req`, `TurnUse` and
+/// their State fields (`token_use`, `hist_req`, `n_reqs`, `hist_turn`, `n_turns`) are in
 /// src/agent.blood; `count_usage`, which fills them per request, is in src/agent_request.blood.
 /// Tests: src/agent_usage_tests.blood.
 ///
-/// Token counts come from servers and session files: sums and products of them wrap, as in Zig's
-/// release build. One difference: a label that is not UTF-8 and longer than its column (`used_cols`
-/// over 26 in usage_panel) counts `for (used_cols..lw)` round the whole of u64 there and hangs awl; here
-/// that padding is empty.
+/// Token counts come from servers and session files: sums and products of them wrap. A label that
+/// is longer than its column (`used_cols` over 26 in usage_panel) gets empty padding.
 namespace awl.agent
 
 /// A subagent's run (its session file's requests): its tokens are this run's too.
-// zig: agent.zig:77-84  (awl.agents.tokens)
+// awl.agents.tokens
 pub fn count_sub(mut a: awl.app.App, input: u64, output: u64, cached: u64, requests: u64) needs { awl.os.Os } {
     a.agent.tokens_in = a.agent.tokens_in.wrapping_add(input)
     a.agent.tokens_out = a.agent.tokens_out.wrapping_add(output)
@@ -27,22 +25,20 @@ pub fn count_sub(mut a: awl.app.App, input: u64, output: u64, cached: u64, reque
 }
 
 /// A prompt you sent starts a turn in the /usage table, labelled with its first line.
-/// `s.hist_turn` is a Vec: `awl.zig.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())`.
-// zig: agent.zig:97-106
+/// `s.hist_turn` is a Vec: `awl.bytes.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())`.
 priv fn start_turn_use(mut s: State, text: [u8]) {
     let t = TurnUse.init()
-    let line = awl.zig.trim(text[0..awl.zig.index_of_scalar(text, '\n') ?? text.len()], " \t\r")
+    let line = awl.bytes.trim(text[0..awl.bytes.index_of_scalar(text, '\n') ?? text.len()], " \t\r")
     let n = std.num.min(line.len(), 48)
     while n > 0 && n < line.len() && line[n] & 0xC0 == 0x80 { n -= 1 } // whole code points
-    awl.zig.copy(mut t.label_b[0..n], line[0..n])
+    awl.bytes.copy(mut t.label_b[0..n], line[0..n])
     t.label_n = n.to_u8()
-    awl.zig.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())
+    awl.bytes.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())
     s.n_turns += 1
 }
 
 /// A token count for people, in at most 6 columns below 100 billion: 950, 34.1k, 182k, 1.24M, 12.4M, 182M.
 /// Into `b`; the length (0 when it does not fit).
-// zig: agent.zig:2508-2512
 pub fn fmt_tokens(n: u64, mut b: [u8]) -> u64 {
     let f = n.to_f64()
     if n < 1000 { return awl.buf.buf_print(mut b, "{d}", [.U(n)]) ?? 0 }
@@ -55,7 +51,6 @@ pub fn fmt_tokens(n: u64, mut b: [u8]) -> u64 {
 
 /// A status line's token item: "↑1.24M ↓34.1k", "~" in front when much of it is estimated, "" when
 /// no request was made. Into `b`; the length.
-// zig: agent.zig:2516-2521
 pub fn usage_short(u: Usage, mut b: [u8]) -> u64 {
     if u.requests == 0 { return 0 }
     let ib: [u8; 16] = [0; 16]
@@ -67,7 +62,6 @@ pub fn usage_short(u: Usage, mut b: [u8]) -> u64 {
 
 /// /context's token lines: input and output as bars on one scale (▒ the input the server served
 /// from its prompt cache, █ the rest), the cached share, and the average per request.
-// zig: agent.zig:2525-2544
 pub fn usage_report(s: State, mut o: awl.buf.Buf) {
     let t = s.token_use
     if t.requests == 0 {
@@ -109,7 +103,6 @@ priv fn turn_at(s: State, i: u64) -> TurnUse {
 
 /// The /usage panel, `cols` wide: the totals (as in /context), a chart of input per request (▒ cached,
 /// █ new; context growing step by step, falling where it was compacted), and a table of the last turns.
-// zig: agent.zig:2548-2603
 pub fn usage_panel(s: State, mut o: awl.buf.Buf, cols: u64) {
     usage_report(s, mut o)
     if s.n_reqs == 0 { return }
@@ -172,7 +165,6 @@ pub fn usage_panel(s: State, mut o: awl.buf.Buf, cols: u64) {
 }
 
 /// `s` cut to at most `w` code points (each taken as one column).
-// zig: agent.zig:2606-2611
 priv fn cut_cols(s: [u8], w: u64) -> [u8] {
     let cols: u64 = 0
     let i: u64 = 0
@@ -183,7 +175,6 @@ priv fn cut_cols(s: [u8], w: u64) -> [u8] {
     s[0..std.num.min(i, s.len())]
 }
 
-// zig: agent.zig:2613-2616
 priv fn padded(mut o: awl.buf.Buf, s: [u8], w: u64) {
     if s.len() < w { for _ in s.len()..w { o.byte(' ') } }
     o.add(s)
@@ -191,7 +182,6 @@ priv fn padded(mut o: awl.buf.Buf, s: [u8], w: u64) {
 
 /// n of max as a bar `w` cells wide: █ per whole cell, an eighth block for the rest (at least ▏ when
 /// n > 0), the cells of the first `light` tokens drawn ▒.
-// zig: agent.zig:2620-2627
 priv fn bar(mut o: awl.buf.Buf, n: u64, light: u64, max: u64, w: u64) {
     if n == 0 || max == 0 { return }
     let eighths = std.num.max(1, n.wrapping_mul(w).wrapping_mul(8) / max)

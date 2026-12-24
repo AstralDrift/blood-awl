@@ -1,10 +1,9 @@
-/// Tests of src/mcp.blood: the nine of src/mcp.zig this unit owns, in its order. The
-/// start's refusals, the link watch and more configs, against the Zig code: src/mcp_diff_tests.blood.
+/// Tests of src/mcp.blood. The start's refusals, the link watch and more configs:
+/// src/mcp_golden_tests.blood.
 namespace awl.mcp
 
-priv fn has(h: [u8], n: [u8]) -> bool { awl.zig.index_of(h, n).is_some() }
+priv fn has(h: [u8], n: [u8]) -> bool { awl.bytes.index_of(h, n).is_some() }
 
-// zig: mcp.zig:1233-1245
 test "config: servers run in the folder of the file a linked config resolves to" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -13,11 +12,10 @@ test "config: servers run in the folder of the file a linked config resolves to"
         parse(mut a, link, "{\"mcpServers\":{\"s\":{\"command\":\"/bin/sh\"}}}")
         let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(link), 0)
         assert a.mcp.servers.len() == 1
-        assert awl.zig.eql(a.mcp.servers[0].cwd, "/etc")
+        assert awl.bytes.eql(a.mcp.servers[0].cwd, "/etc")
     }
 }
 
-// zig: mcp.zig:1247-1295
 test "config: the mcpServers shape; a url, a bad name and a disabled one are skipped" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -32,14 +30,14 @@ test "config: the mcpServers shape; a url, a bad name and a disabled one are ski
   "rel": {"command": "./server.py"}
 }, "other": 1}"#)
         assert a.mcp.servers.len() == 4
-        assert awl.zig.eql(a.mcp.servers[0].name, "files")
-        assert awl.zig.eql(a.mcp.servers[0].path, "/usr/bin/sh") // the config's PATH, not awl's
-        assert awl.zig.eql(a.mcp.servers[0].argv.get(1), "-c")
-        assert awl.zig.eql(a.mcp.servers[0].argv.get(2), "x")
+        assert awl.bytes.eql(a.mcp.servers[0].name, "files")
+        assert awl.bytes.eql(a.mcp.servers[0].path, "/usr/bin/sh") // the config's PATH, not awl's
+        assert awl.bytes.eql(a.mcp.servers[0].argv.get(1), "-c")
+        assert awl.bytes.eql(a.mcp.servers[0].argv.get(2), "x")
         assert a.mcp.servers[0].argv.n == 3
-        assert awl.zig.eql(a.mcp.servers[0].env[0], "TOKEN=t1")
+        assert awl.bytes.eql(a.mcp.servers[0].env[0], "TOKEN=t1")
         assert a.mcp.servers[0].state == .off
-        assert awl.zig.eql(a.mcp.servers[1].path, "/bin/sh")
+        assert awl.bytes.eql(a.mcp.servers[1].path, "/bin/sh")
         assert a.mcp.servers[2].state == .failed && has(a.mcp.servers[2].why, "not found")
         assert a.mcp.servers[3].state == .failed && has(a.mcp.servers[3].why, "absolute path")
         assert has(a.mcp.notes.items(), "server web skipped: awl runs stdio servers")
@@ -50,8 +48,8 @@ test "config: the mcpServers shape; a url, a bad name and a disabled one are ski
         parse(mut a, "f.json", "{\"mcpServers\":[1]}")
         parse(mut a, "g.json", "{\"mcpServers\":{\"x\":{\"command\":\"sh\",\"env\":{\"A\":1}}}}")
         parse(mut a, "h.json", "not json")
-        assert awl.zig.eql(a.mcp.notes.items(), "mcp: e.json: no \"mcpServers\" object\nmcp: f.json: \"mcpServers\" is not an object\nmcp: h.json: not valid JSON\n")
-        assert awl.zig.eql(a.mcp.servers[4].why, "env: each value must be a string")
+        assert awl.bytes.eql(a.mcp.notes.items(), "mcp: e.json: no \"mcpServers\" object\nmcp: f.json: \"mcpServers\" is not an object\nmcp: h.json: not valid JSON\n")
+        assert awl.bytes.eql(a.mcp.servers[4].why, "env: each value must be a string")
     }
 }
 
@@ -61,7 +59,6 @@ priv fn found(a: awl.app.App, cmd: [u8], path: [u8]) -> Vec<u8> needs { awl.os.O
     match r { .Ok(p) => p, .Err(x) => std.bytes.of_str(awl.err.name(x.e)) }
 }
 
-// zig: mcp.zig:1297-1318
 test "program: a command on PATH the model's commands can write is skipped" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -69,7 +66,7 @@ test "program: a command on PATH the model's commands can write is skipped" {
         let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(dir), 493)
         let file = awl.testing.join(dir, "sh")
         awl.sys.close(awl.sys.open(file, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 493)?)
-        let path = awl.zig.concat([dir, ":/bin"])
+        let path = awl.bytes.concat([dir, ":/bin"])
         a.sandbox.enforce = false
         let r1 = found(a, "sh", path)
         a.sandbox.enforce = true // /tmp is writable to commands: the next folder's sh
@@ -77,21 +74,20 @@ test "program: a command on PATH the model's commands can write is skipped" {
         let r3 = found(a, file, path)
         let r4 = found(a, "sh", dir)
         awl.testing.remove_tree(dir)
-        assert awl.zig.eql(r1, file)
-        assert awl.zig.eql(r2, "/bin/sh")
-        assert awl.zig.eql(r3, "Writable")
-        assert awl.zig.eql(r4, "Writable")
+        assert awl.bytes.eql(r1, file)
+        assert awl.bytes.eql(r2, "/bin/sh")
+        assert awl.bytes.eql(r3, "Writable")
+        assert awl.bytes.eql(r4, "Writable")
     }
 }
 
 /// `x` is exactly `want`, in order.
 priv fn args_are(x: awl.sys.Args, want: [str]) -> bool {
     if x.n != want.len() { return false }
-    for i in 0..want.len() { if !awl.zig.eql(x.get(i), want[i]) { return false } }
+    for i in 0..want.len() { if !awl.bytes.eql(x.get(i), want[i]) { return false } }
     true
 }
 
-// zig: mcp.zig:1320-1332
 test "envFor: awl's environment without AWL_* and code-loading variables, the server's env over it" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -101,21 +97,19 @@ test "envFor: awl's environment without AWL_* and code-loading variables, the se
     }
 }
 
-// zig: mcp.zig:1334-1341
 test "notes: a config's name with escapes reaches the terminal without control bytes" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         parse(mut a, "/c.json", "{\"mcpServers\":{\"\\u001b]0;pwn\\u0007\\u001b[2J\\u009b2J\":{\"command\":\"sh\"}}}")
-        assert awl.zig.eql(a.mcp.notes.items(), "mcp: server \" ]0;pwn  [2J  2J\" skipped: a name is 1 to 32 letters, digits, - or _\n")
+        assert awl.bytes.eql(a.mcp.notes.items(), "mcp: server \" ]0;pwn  [2J  2J\" skipped: a name is 1 to 32 letters, digits, - or _\n")
     }
 }
 
-// zig: mcp.zig:1343-1359
 test "envFor: a variable that names a place commands can write is left out (HOME aside), unless the config sets it" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         awl.sys.set_envp(mut a, ["HOME=/tmp/h", "A=/usr/lib", "B=/usr/lib:/tmp/evil", "C=/tmp/x.sock", "D=plain", "E=/tmp/mine", "SSH_AUTH_SOCK=/tmp/ssh-x/agent.1", "SSL_CERT_FILE=/etc/ssl/corp.pem", "F=~/x", "G=@/tmp/args"])
-        a.sys.envp.push(awl.zig.concat(["L=/", awl.zigref.rep("a", 4100)]))
+        a.sys.envp.push(awl.bytes.concat(["L=/", awl.golden.rep("a", 4100)]))
         a.sandbox.enforce = true // /tmp is writable to commands
         let env: Vec<Vec<u8>> = [b"E=/tmp/mine".to_vec()]
         // F: ~/x is under HOME=/tmp/h; G: @/tmp/args; L: too long to check
@@ -123,7 +117,6 @@ test "envFor: a variable that names a place commands can write is left out (HOME
     }
 }
 
-// zig: mcp.zig:1361-1386
 test "interpreter: a script whose #! interpreter commands can write does not start" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -150,23 +143,22 @@ test "interpreter: a script whose #! interpreter commands can write does not sta
     }
 }
 
-// zig: mcp.zig:1418-1455
 test "setup: PATH without folders commands can write, own caches, the config's folder as cwd" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         awl.sys.set_envp(mut a, ["PATH=/tmp/venv/bin:.:/bin:/usr/bin", "XDG_STATE_HOME=/st"])
         a.sandbox.enforce = true
         parse(mut a, "/etc/awl/mcp.json", "{\"mcpServers\":{\"a\":{\"command\":\"sh\",\"env\":{\"UV_CACHE_DIR\":\"/mine\",\"PATH\":\"/tmp/x:/bin\"}}}}")
-        assert awl.zig.eql(a.mcp.servers[0].cwd, "/etc/awl")
-        assert awl.zig.eql(a.mcp.servers[0].path, "/bin/sh")
+        assert awl.bytes.eql(a.mcp.servers[0].cwd, "/etc/awl")
+        assert awl.bytes.eql(a.mcp.servers[0].path, "/bin/sh")
         let got = awl.buf.Buf.init(4096)
         for x in a.mcp.servers[0].env { got.print("{s};", [.S(x)]) }
         let t = tmp_sub_of(a.mcp)
         let w = awl.buf.Buf.init(4096)
         w.print("UV_CACHE_DIR=/mine;PATH=/bin;TMPDIR=/st/awl/sessions{s};TMP=/st/awl/sessions{s};TEMP=/st/awl/sessions{s};", [.S(t), .S(t), .S(t)])
-        assert awl.zig.starts_with(t, "/mcp-tmp-")
-        assert awl.zig.starts_with(got.items(), w.items())
-        assert awl.zig.eql(got.items()[w.len()..], "XDG_CACHE_HOME=/st/awl/sessions/mcp-cache;npm_config_cache=/st/awl/sessions/mcp-cache/npm;GOMODCACHE=/st/awl/sessions/mcp-cache/go-mod;PUPPETEER_CACHE_DIR=/st/awl/sessions/mcp-cache/puppeteer;CYPRESS_CACHE_FOLDER=/st/awl/sessions/mcp-cache/cypress;SE_CACHE_PATH=/st/awl/sessions/mcp-cache/selenium;PLAYWRIGHT_BROWSERS_PATH=/st/awl/sessions/mcp-cache/playwright;")
+        assert awl.bytes.starts_with(t, "/mcp-tmp-")
+        assert awl.bytes.starts_with(got.items(), w.items())
+        assert awl.bytes.eql(got.items()[w.len()..], "XDG_CACHE_HOME=/st/awl/sessions/mcp-cache;npm_config_cache=/st/awl/sessions/mcp-cache/npm;GOMODCACHE=/st/awl/sessions/mcp-cache/go-mod;PUPPETEER_CACHE_DIR=/st/awl/sessions/mcp-cache/puppeteer;CYPRESS_CACHE_FOLDER=/st/awl/sessions/mcp-cache/cypress;SE_CACHE_PATH=/st/awl/sessions/mcp-cache/selenium;PLAYWRIGHT_BROWSERS_PATH=/st/awl/sessions/mcp-cache/playwright;")
         // more than 256 variables: refused, not written past envFor's buffer in the child
         let big = awl.buf.Buf.init(64 << 10)
         big.add("{\"mcpServers\":{\"big\":{\"command\":\"sh\",\"env\":{")
@@ -174,29 +166,28 @@ test "setup: PATH without folders commands can write, own caches, the config's f
         big.add("}}}}")
         parse(mut a, "/etc/awl/big.json", big.items())
         assert a.mcp.servers[1].state == .failed
-        assert awl.zig.eql(a.mcp.servers[1].why, "env: at most 256 variables")
+        assert awl.bytes.eql(a.mcp.servers[1].why, "env: at most 256 variables")
         parse(mut a, "/r/mcp.json", "{\"mcpServers\":{\"p\":{\"command\":\"sh\"}}}")
-        assert awl.zig.eql(a.mcp.servers[2].path, "/bin/sh") // /tmp/venv/bin and . skipped
+        assert awl.bytes.eql(a.mcp.servers[2].path, "/bin/sh") // /tmp/venv/bin and . skipped
     }
 }
 
-// zig: mcp.zig:1627-1643
 test "J: values as text, strings unescaped, items of a list" {
     let o: [u8] = " {\"s\": {\"t\":[1, 2]} , \"b\":\"x\\\"y\", \"n\":-3.5,\"id\":5}"
-    let no = awl.zig.b("")
-    assert awl.zig.eql(get(o, "s") ?? no, "{\"t\":[1, 2]}")
-    assert awl.zig.eql(get(o, "n") ?? no, "-3.5")
-    assert awl.zig.eql(get(o, "id") ?? no, "5")
-    assert awl.zig.eql(str_(get(o, "b") ?? no) ?? [], "x\"y")
+    let no = awl.bytes.b("")
+    assert awl.bytes.eql(get(o, "s") ?? no, "{\"t\":[1, 2]}")
+    assert awl.bytes.eql(get(o, "n") ?? no, "-3.5")
+    assert awl.bytes.eql(get(o, "id") ?? no, "5")
+    assert awl.bytes.eql(str_(get(o, "b") ?? no) ?? [], "x\"y")
     assert get(o, "none").is_none() && get("[1]", "s").is_none() && get("{\"s\":", "s").is_none()
     assert str_(get(o, "n") ?? no).is_none()
     let t: [u8] = "[ \"a\" ,{\"k\":[]}, 3 ]"
-    let l = awl.js.J.open(t, true) ?? awl.zig.never()
-    let i1 = l.item(t) ?? awl.zig.never()
-    assert awl.zig.eql(t[i1.a..i1.b], "\"a\"")
-    let i2 = l.item(t) ?? awl.zig.never()
-    assert awl.zig.eql(t[i2.a..i2.b], "{\"k\":[]}")
-    let i3 = l.item(t) ?? awl.zig.never()
-    assert awl.zig.eql(t[i3.a..i3.b], "3")
+    let l = awl.js.J.open(t, true) ?? awl.bytes.never()
+    let i1 = l.item(t) ?? awl.bytes.never()
+    assert awl.bytes.eql(t[i1.a..i1.b], "\"a\"")
+    let i2 = l.item(t) ?? awl.bytes.never()
+    assert awl.bytes.eql(t[i2.a..i2.b], "{\"k\":[]}")
+    let i3 = l.item(t) ?? awl.bytes.never()
+    assert awl.bytes.eql(t[i3.a..i3.b], "3")
     assert l.item(t).is_none()
 }

@@ -1,74 +1,27 @@
 /// awl.sandbox: the sandbox for the commands the model runs, and the same rules in-process for
-/// read / write / edit. Port of src/sandbox.zig.
-/// Types, constants, State and unit 1 are here. Six units, all `namespace awl.sandbox`:
-///   src/sandbox.blood        sandbox.zig:1-594      settings locks, the mount list       (+ types, State)
-///   src/sandbox_hide.blood   sandbox.zig:596-1254   AWL_SANDBOX_HIDE, findMounts, WSL
-///   src/sandbox_setup.blood  sandbox.zig:1256-1845  setup, guarded paths, git operations, describe, probe
-///   src/sandbox_argv.blood   sandbox.zig:1847-2560  Name, Args, bubblewrap's options, sockets, terminals
-///   src/sandbox_run.blood    sandbox.zig:2562-3264  ready / build / stop, the mount table, the watcher
-///   src/sandbox_exec.blood   sandbox.zig:3266-3757  seccomp, execIn / execOnce / git sandbox, environment,
-///                                                   the path rules; and the tests' helpers (3842, 4238)
+/// read / write / edit.
+/// Types, constants and State are here; the rest is in the part files, all `namespace awl.sandbox`:
+///   src/sandbox.blood        settings locks, the mount list
+///   src/sandbox_hide.blood   AWL_SANDBOX_HIDE, findMounts, WSL
+///   src/sandbox_setup.blood  setup, guarded paths, git operations, describe, probe
+///   src/sandbox_argv.blood   Name, Args, bubblewrap's options, sockets, terminals
+///   src/sandbox_run.blood    ready / build / stop, the mount table, the watcher
+///   src/sandbox_exec.blood   seccomp, execIn / execOnce / git sandbox, environment, the path rules
 /// The part files never touch `State`'s definition: a field is added HERE.
 ///
-/// Parameter style: `a: awl.app.App` where state is read (this module's, a.sys.envp,
-/// a.session.view_path, a.docker), `mut a` where it is written; pure text functions and the ones
-/// that only ask the kernel take neither. A function that takes the App and Zig's `a: *Args` has
-/// the Args as `a_` (`mut a_: Args`), directly after the App.
-///
-/// What changed from Zig, and why (binding for every unit):
-/// - Texts in State are owners (`Vec<u8>`); their `_b` buffers are gone. The LIMITS of those
-///   buffers that can be observed are constants below (`root_cap` ...) and are still checked where
-///   Zig checks them.
-/// - A list + its count is one `Vec`: `hide` (Zig: hide + hide_n; at most `hide_max` entries and
-///   `hide_bytes` bytes, counted by findHidden's `used`), `locks` (n_locks; `locks_max`,
-///   `locks_bytes` with `locks_used`), `mounts` (n_mounts; `mounts_max`, `mounts_bytes` with
-///   `mounts_used`, which `secrets_at` shares: keepPath), `wsl` (wsl_n; `wsl_max`, `wsl_bytes`),
-///   `ops_h` (ops_n; `ops_max`), `term_ids` (term_ids_n; `term_ids_max`). Zig's `x_n = 0` is
-///   `x.clear()`; `x[x_n] = v; x_n += 1` is `x.push(v)` after the cap test.
-///   `hide_ids` and `hide_links` stay fixed tables indexed like `hide` (an entry past
-///   `hide.len()` is stale, as in Zig).
-/// - `hide_mem` (mapped lazily for the 4 MB panic check) does not exist: `hide`, `hide_ids`,
-///   `hide_links` are State; its `problem` / `followed` / `git` buffers are locals of
-///   `problem_cap` / `followed_cap` / `git_cap` bytes (awl.buf.Fixed) whose text is returned owned.
-///   No `noinline`, no "mapped once" paths, no "could not map memory" refusals (hideBad's "has no
-///   room", dockerStart's "could not map memory for it") : those branches cannot happen.
-/// - A text that Zig returns as `?[]const u8` / `[]const u8` out of a static buffer or a literal
-///   (every "why" of this module) is `Option<Vec<u8>>` / `Vec<u8>`: an owner. Function statics
-///   that only stored such text are gone (`unusable.S.b`, `probe.S.err`, `build.S.err`,
-///   `root_z.S.b`, `linuxPath.S.b`); `build.S.a` and `dockerStart.S.mem` are locals;
-///   `settle.S.again` is `State.settle_again`.
-/// - A function that fills a caller's buffer and returns the filled slice takes `mut buf: [u8]`
-///   and returns the LENGTH (`resolve`, `normalize`, `absolute`, `fd_path`, `read_link`,
-///   `git_pointer`, `guarded_at`, `in_home`, `scratch`, `find_hidden`, `git_setting` ...). Where
-///   Zig returned a literal instead ("/nonexistent"), that text is copied into the buffer.
-///   Where Zig returned EITHER a literal OR the buffer's text and the literal can be longer than
-///   the buffer (`describe`, `why_hidden`), the buffer parameter is `cap: u64` (its length) and
-///   the result an owner.
-/// - `guardedMount`, `hostCache`, `termAt`, `mountOf` lose their scratch-buffer parameters and
-///   return owners; the Zig buffer sizes are named in each stub's comment and still limit the text.
-/// - `Settings.path`, `Seen.*`, `Mount.*` own their texts. `Walk.path` is `out[0..w.n]`.
-/// - `Typed` (a `{f}` formatter) is the function `typed(mut w, s)`: a print with `{f}` is split
-///   into its pieces.
-/// - `Args`: `v` is a `Vec<Vec<u8>>` (no NULs, no trailing null; `n` is `v.len()`); `ZStrings`
-///   keeps only its count of bytes and `overflow` (the 131072-byte limit is observable), and
-///   `z(s)` returns the copy. execve takes an `awl.sys.Args` built from `v` BEFORE the fork.
-/// - `terms` / `termIn` take `a: ?*Args`: here `mut a_: Args, masking: bool` (false = Zig's null;
-///   the caller passes an empty Args it throws away).
-/// - `shared: ?*Shared` (mmap MAP_SHARED, written by the forked watcher) is the address `shared`
+/// - Texts in State are owners (`Vec<u8>`). The observable limits on them are constants below
+///   (`root_cap` ...) and are still checked.
+/// - A list is one `Vec` with a cap on its entries (`hide_max`, `locks_max`, `mounts_max` ...) and,
+///   where it has one, on its bytes (`hide_bytes`, `locks_bytes`, `mounts_bytes` ...; `secrets_at`
+///   shares `mounts_used`). `hide_ids` and `hide_links` are fixed tables indexed like `hide`: an
+///   entry past `hide.len()` is stale.
+/// - A function that fills a caller's buffer takes `mut buf: [u8]` and returns the LENGTH.
+/// - `Args` keeps the 131072-byte limit of its texts observable; execve takes an `awl.sys.Args`
+///   built from it BEFORE the fork.
+/// - `shared` is the address of memory mapped MAP_SHARED and written by the forked watcher
 ///   (0: none); its fields are read and written with awl.os.L.mem_read / mem_write at the
-///   `shared_*` offsets below; `fg` and `blind_n` with `mem_load` / `mem_store` (Zig's atomics).
-/// - `sweepGuarded`'s five out-parameters are the result `Sweep` (indices into `guarded`).
-/// - `eachOp` / `opsIn` / `sweepOps` take the report as a closure that is handed the App; Zig's
-///   `null` (setup, record = true: no line is ever reported then) is a closure that does nothing.
-/// - `keyFilter(comptime cpu)` is `key_filter(x86_64: bool)`, built at run time from the literal
-///   syscall numbers (the test walks both tables); callers pass `awl.os.is_x86_64()`.
-/// - noreturn functions (`execIn`, `execOnce`, `execGit`, `watchKill`) are typed `()`
-///   (CONVENTIONS section 8); `watch_kill_as<T>` where Zig uses watchKill as a value.
-/// - `hostCaches` (the function) is `host_caches_`: `host_caches` is the constant table.
-/// - `absEnv(name)` is `abs_env(a.sys.envp, name)`: its result is a view of the environment, which
-///   may be held across `mut a` calls (lockAll does).
-/// - `keep_sockets` is a copy of AWL_SANDBOX_SOCKETS (Zig: a slice of the environment).
-/// - `links[i]` after a change is a new owner (Zig: page_allocator.dupe, leaked by design).
+///   `shared_*` offsets below; `fg` and `blind_n` with `mem_load` / `mem_store`.
+/// - `links[i]` after a change is a new owner.
 namespace awl.sandbox
 
 // ---- constants ----
@@ -76,7 +29,7 @@ namespace awl.sandbox
 /// A fixed path, never PATH.
 pub const bwrap: str = "/usr/bin/bwrap"
 
-/// Zig buffer sizes whose limit is observable.
+/// Buffer sizes whose limit is observable.
 pub const root_cap: u64 = 4096
 pub const sessions_cap: u64 = 400
 pub const hide_max: u64 = 32
@@ -126,7 +79,7 @@ pub const vars: [[u8]; 19] = ["RUSTUP_HOME", "CARGO_HOME/registry", "CARGO_HOME/
 
 /// Project paths that shape what runs outside the sandbox or what the next session is told:
 /// read-only to commands; write/edit need the user's approval every time. "/.git/..." is in
-/// `gitdir`, wherever that is. (sandbox.zig:1124-1132 has the whole story.)
+/// `gitdir`, wherever that is.
 pub const guarded: [[u8]; 19] = ["/.git", "/.git/config", "/.git/config.worktree", "/.git/hooks", "/.git/commondir", "/HEAD", "/AGENTS.md", "/GEMINI.md", "/.agents", "/mise.toml", "/.mise.toml", "/mise.local.toml", "/.mise.local.toml", "/.mise", "/.config/mise", "/.config/mise.toml", "/.config/mise.local.toml", "/SYSTEM.md", "/APPEND_SYSTEM.md"]
 pub const guarded_n: u64 = 19
 
@@ -143,8 +96,8 @@ pub const env_exact: [[u8]; 50] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "
 pub const env_prefix: [[u8]; 4] = ["LC_", "MISE_", "__MISE_", "ASDF_"]
 pub const env_deny: [[u8]; 8] = ["TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED", "COOKIE", "SESSION"]
 
-/// `Shared` (sandbox.zig:2900), the memory awl and its watcher both map:
-/// `struct { fg: bool, n: usize, at: [4000]u8, blind_n: usize, blind: [48]u8 }`.
+/// `Shared`, the memory awl and its watcher both map:
+/// fg (a bool), n (u64), at (4000 bytes), blind_n (u64), blind (48 bytes).
 pub const shared_fg: u64 = 0
 pub const shared_n: u64 = 8
 pub const shared_at: u64 = 16
@@ -164,7 +117,7 @@ pub enum Backend { bwrap, docker }
 @derive(Copy, Eq)
 pub enum Ended { no, restarted, replaced, terminal }
 
-/// mount()'s `how` (Zig: an anonymous `enum { ro, rw, named }`; mountList's `@EnumLiteral()`).
+/// mount()'s `how`.
 @derive(Copy, Eq)
 pub enum MountHow { ro, rw, named }
 
@@ -193,8 +146,7 @@ pub struct Settings {
 @derive(Copy)
 pub struct Walk { pub bad: bool, pub n: u64 }
 
-/// sweepGuarded's answer: indices into `guarded` (Zig: three arrays of names and their counts;
-/// the function's own result is `moved.len()`).
+/// sweepGuarded's answer: indices into `guarded` (the function's own result is `moved.len()`).
 pub struct Sweep {
     pub moved: Vec<u64>
     pub stuck: Vec<u64>
@@ -217,7 +169,7 @@ pub struct Name {
     pub n: u8 = 0
 }
 
-/// Zig: a small arena for NUL-terminated strings. Here only its fill and its overflow flag.
+/// Only the fill and the overflow flag of a list of NUL-terminated strings.
 @derive(Copy)
 pub struct ZStrings {
     pub n: u64 = 0
@@ -226,7 +178,6 @@ pub struct ZStrings {
 
 /// A command line being built (bubblewrap's, docker's).
 pub struct Args {
-    /// Zig: v[2048:null] + n.
     pub v: Vec<Vec<u8>>
     /// more mounts than fit: the sandbox must not start thinner than asked
     pub overflow: bool = false
@@ -234,10 +185,9 @@ pub struct Args {
     /// the ~/.gitconfig commands see (gitIdentity); 0: none
     pub git_fd: i32 = 0
 }
-/// Zig: `.{}`.
 pub fn Args.init() -> Args { Args { v: [] } }
 
-/// hostCache's answer (Zig: `[2][]const u8`): one of `host_caches` resolved, and where commands see it.
+/// hostCache's answer: one of `host_caches` resolved, and where commands see it.
 pub struct HostCache { pub real: Vec<u8>, pub at: Vec<u8> }
 
 /// A line of the sandbox's table of mounts: one of awl's mounts in a place commands write.
@@ -263,18 +213,16 @@ pub struct State {
     pub extra_rw: Vec<u8>
     /// AWL_NETWORK=off: commands never get the network, not even with approval
     pub no_net: bool = false
-    /// Zig: root_b[4096] + root.
     pub root: Vec<u8>
-    /// $HOME as the kernel sees it (see setup), or "". Zig: home_b[4096] + home.
+    /// $HOME as the kernel sees it (see setup), or "".
     pub home: Vec<u8>
     /// The home folder is empty to the model but for `mounts` and the project.
     pub closed: bool = false
-    /// awl's session files. Zig: sessions_b[400] + sessions.
+    /// awl's session files.
     pub sessions: Vec<u8>
     /// AWL_SANDBOX_SOCKETS: ':'-separated socket paths that the scans leave reachable.
     pub keep_sockets: Vec<u8>
     /// AWL_SANDBOX_HIDE: files and folders the user hides from the model, resolved (findHidden).
-    /// Zig: hide (hide_mem.paths) + hide_n + hide_b.
     pub hide: Vec<Vec<u8>>
     /// hideSum() when the session sandbox was built
     pub hide_sum: u64 = 0
@@ -285,16 +233,14 @@ pub struct State {
     /// A warning for the user when git tracks a hidden path, or would add it; "" when not.
     pub hide_git: Vec<u8>
     /// Where each of `secrets` really is (findMounts), and the two MCP configs (hideSecret).
-    /// Zig: secrets_at[secrets.len + 2] + extra_secret_b.
     pub secrets_at: [Vec<u8>; 19]
     /// awl's settings that commands could change: read-only to commands, write and edit, and
-    /// pinned (options). Folders and single files, resolved. Zig: locks[24] + n_locks + locks_b.
+    /// pinned (options). Folders and single files, resolved.
     pub locks: Vec<Vec<u8>>
     pub locks_used: u64 = 0
     /// lockSum() when the session sandbox was built
     pub lock_sum: u64 = 0
     /// Why they cannot be locked here: commands, write and edit do not run. "" when they can.
-    /// Zig: lock_why_b[9000] + lock_why.
     pub lock_why: Vec<u8>
     /// the settings path lockAll is on,
     pub lock_of: Vec<u8>
@@ -306,7 +252,6 @@ pub struct State {
     pub loose: [bool; 2] = [false, false]
     /// whose path lockAll was on
     pub lock_route: u64 = 2
-    /// Zig: mounts[128] + n_mounts + mounts_b[131072] + mounts_used.
     pub mounts: Vec<Mount>
     pub mounts_used: u64 = 0
     /// The project is awl's config folder: this run's, that of a run without XDG_CONFIG_HOME.
@@ -321,12 +266,10 @@ pub struct State {
     /// A guarded path is there that the running sandbox does not have read-only: ready() starts another.
     pub stale: bool = false
     /// Guarded paths that are symbolic links: what each says ("" when it is not a link).
-    /// Zig: links[guarded.len] + links_b[2048] (later values heap copies).
     pub links: [Vec<u8>; 19]
     /// The git folder that commands may write and the host's git trusts; "" for none.
-    /// Zig: gitdir_b[4096] + gitdir.
     pub gitdir: Vec<u8>
-    /// WSL only: the places that lead out to Windows. Zig: wsl[16] + wsl_n + wsl_b[1024].
+    /// WSL only: the places that lead out to Windows.
     pub wsl: Vec<Vec<u8>>
     /// `awl quota`: what commands could write matters, and none runs
     pub paths_only: bool = false
@@ -335,11 +278,11 @@ pub struct State {
     pub kids: u64 = 0
     /// Of sweepGuarded's `back`: a link that was replaced or removed, and awl cannot tell by whom.
     pub changed: [bool; 19] = [false; 19]
-    /// Unfinished git operations there when awl started. Zig: ops_h[4096] + ops_n.
+    /// Unfinished git operations there when awl started.
     pub ops_h: Vec<u64>
     /// then a folder that was there keeps what it holds
     pub ops_full: bool = false
-    /// Zig: op_text[262144]; sized by opRuns when there is an operation (awl.zig.bytes_at_least).
+    /// Sized by opRuns when there is an operation (awl.bytes.bytes_at_least).
     pub op_text: Vec<u8>
     /// the bwrap process (our child); Docker: the `docker run` client
     pub holder: i32 = 0
@@ -354,7 +297,7 @@ pub struct State {
     pub pinning: bool = false
     /// tmux's folders have an empty one over them.
     pub term_cover: [bool; 8] = [false; 8]
-    /// The sockets there when the session sandbox was built. Zig: term_ids[512] + term_ids_n.
+    /// The sockets there when the session sandbox was built.
     pub term_ids: Vec<u64>
     /// A place that cannot be watched (a link that leads nowhere): looked at every 50 ms.
     pub term_blind: bool = false
@@ -403,11 +346,10 @@ pub fn new_state() -> State {
     }
 }
 
-// ---- unit 1: sandbox.zig:1-594 (settings locks, the mount list) ----
+
 
 /// awl's own config folder `d`, where a mount or an open home shows it: made, so that it is hidden
 /// whole (a config made in it while awl runs stays hidden).
-// zig: sandbox.zig:105-112
 pub fn show_config(a: awl.app.App, d: [u8]) needs { awl.os.Os } {
     let mb: [u8; 4096] = [0; 4096]
     let n = resolve(d, mut mb)
@@ -421,26 +363,25 @@ pub fn show_config(a: awl.app.App, d: [u8]) needs { awl.os.Os } {
 /// Before the first command, and again before each start of a sandbox: every path to a settings file
 /// is walked as the kernel does. What commands could write on it is real folders and files, locked
 /// from here on, or it cannot be made certain: then why, and nothing of the model's runs.
-// zig: sandbox.zig:117-126. .None, or a three-line explanation (a.sandbox.lock_why, copied).
+// .None, or a three-line explanation (a.sandbox.lock_why, copied).
 pub fn lock_settings(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.sandbox.loose = [false, false]
     loop {
         let why = lock_all(mut a) ?? return .None
         let r = a.sandbox.lock_route
         if r == 2 || a.sandbox.loose[r] { return .Some(why) }
-        let xdg = if r == 0 { abs_env(a.sys.envp, "XDG_CONFIG_HOME") } else { awl.zig.b("") }
+        let xdg = if r == 0 { abs_env(a.sys.envp, "XDG_CONFIG_HOME") } else { awl.bytes.b("") }
         if !common(a, if xdg.len() > 0 { xdg } else { abs_env(a.sys.envp, "HOME") }) { return .Some(why) }
         a.sandbox.loose[r] = true
     }
 }
 
 /// This run's `trusted` is not to be used: commands could have written it.
-// zig: sandbox.zig:129-131
 pub fn trust_open(a: awl.app.App) -> bool {
     a.sandbox.enforce && (a.sandbox.loose[0] || a.sandbox.lock_why.len() > 0)
 }
 
-// zig: sandbox.zig:133-196, its `defer lock_of = ""`
+// Its `defer lock_of = ""`
 priv fn lock_all(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.sandbox.locks.clear()
     a.sandbox.locks_used = 0
@@ -450,7 +391,7 @@ priv fn lock_all(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.sandbox.lock_of = Vec.new()
     why
 }
-// zig: the rest of lockAll
+
 priv fn lock_each(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     a.sandbox.lock_var = Vec.new()
     let pb: [u8; 4200] = [0; 4200]
@@ -475,31 +416,31 @@ priv fn lock_each(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
         a.sandbox.lock_var = std.bytes.of_str("AWL_MCP")
         a.sandbox.lock_new = std.bytes.of_str(lock_make(0))
         let e = walk_settings(mut a, mcp, mut at, false) ?? return .Some(a.sandbox.lock_why.clone())
-        let d: Vec<u8> = (awl.zig.dirname(e.path) ?? awl.zig.b("/")).to_vec()
-        let ok = open(a, d) && !common(a, d) && !under(a.sandbox.root, d) && !under(a.sandbox.home, d) && !under(a.sandbox.sessions, d) && (!under(d, a.sandbox.root) || awl.zig.eql(a.sandbox.root, a.sandbox.home))
+        let d: Vec<u8> = (awl.bytes.dirname(e.path) ?? awl.bytes.b("/")).to_vec()
+        let ok = open(a, d) && !common(a, d) && !under(a.sandbox.root, d) && !under(a.sandbox.home, d) && !under(a.sandbox.sessions, d) && (!under(d, a.sandbox.root) || awl.bytes.eql(a.sandbox.root, a.sandbox.home))
         for m in a.sandbox.mounts { ok = ok && !(m.rw && under(m.real, d)) }
         if ok && !add_lock(mut a, d) { return .Some(a.sandbox.lock_why.clone()) }
     }
     for i in 0..8 {
         let sub: str = match i % 3 { 0 => "awl/mcp.json", 1 => "awl/accounts.json", _ => "awl/trusted" }
-        let p: Vec<u8> = if i < 3 {
+        let p: [u8] = if i < 3 {
             let n = awl.sys.config_path(a, mut pb, sub)
-            pb[0..n].to_vec()
+            pb[0..n]
         } else if i < 6 {
             let n = awl.sys.home_config(a, mut pb, sub)
-            pb[0..n].to_vec()
-        } else if i == 6 { mcp.clone() } else { accounts.clone() }
+            pb[0..n]
+        } else if i == 6 { mcp[0..] } else { accounts[0..] }
         a.sandbox.lock_route = std.num.min(i / 3, 2)
         let skip = if i < 6 { a.sandbox.loose[i / 3] } else if i == 6 { !use_mcp } else { common(a, p) }
         if skip { continue }
-        a.sandbox.lock_of = p.clone()
+        a.sandbox.lock_of = p.to_vec()
         a.sandbox.lock_var = std.bytes.of_str(if i < 6 { "" } else if i == 6 { "AWL_MCP" } else { "AWL_ACCOUNTS" })
         a.sandbox.lock_new = std.bytes.of_str(lock_make(i % 3))
         let e = walk_settings(mut a, p, mut at, false) ?? return .Some(a.sandbox.lock_why.clone())
         if e.kind == 0 {
             if !e.open { continue }
             // the project is awl's config folder: it stays writable, but for these, made first
-            if i < 6 && awl.zig.eql(awl.zig.dirname(e.path) ?? awl.zig.b(""), a.sandbox.root) {
+            if i < 6 && awl.bytes.eql(awl.bytes.dirname(e.path) ?? awl.bytes.b(""), a.sandbox.root) {
                 let fd = awl.sys.open(e.path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_EXCL | awl.os.O_NOFOLLOW | awl.os.O_CLOEXEC, 384) ?? -1
                 if fd >= 0 {
                     let first: str = match i % 3 { 0 => "{\"mcpServers\":{}}\n", 1 => "{}\n", _ => "" }
@@ -517,7 +458,8 @@ priv fn lock_each(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     }
     lock_prompts(mut a)
 }
-// zig: lockAll's `new`: what makes mcp.json, accounts.json, trusted, before its name
+
+/// What makes mcp.json, accounts.json, trusted, before its name.
 priv fn lock_make(i: u64) -> str {
     match i { 0 => "echo '{\"mcpServers\":{}}' >", 1 => "echo '{}' >", _ => "touch " }
 }
@@ -525,7 +467,6 @@ priv fn lock_make(i: u64) -> str {
 /// The user's prompt files: in a config folder locked whole, or each alone where a link leads. In a project
 /// that is awl's config folder they are `guarded` (in_config): none is made there, an empty one is a prompt.
 /// AGENTS.md and GEMINI.md refuse nothing: one behind a link that commands could replace stays as it is.
-// zig: sandbox.zig:201-222
 priv fn lock_prompts(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     let pb: [u8; 4200] = [0; 4200]
     let at: [u8; 4400] = [0; 4400]
@@ -550,35 +491,34 @@ priv fn lock_prompts(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } 
     .None
 }
 
-// zig: sandbox.zig:224-233. `at`: walk_settings' 4400 bytes. (`cannot(..) == null` is never so.)
+// `at`: walk_settings' 4400 bytes. (`cannot(..) == null` is never so.)
 priv fn lock_prompt(mut a: awl.app.App, p: [u8], mut at: [u8], must: bool) -> bool needs { awl.os.Os } {
     let e = walk_settings(mut a, p, mut at, false) ?? return false
     if e.kind == 0 { return !e.open || cannot(mut a, e.path, not_there).is_none() }
     if must && e.kind == awl.os.S_IFREG && second_name(a, e.path) { return cannot(mut a, e.path, two_names).is_none() }
     if !e.open { return true }
     // the project's own AGENTS.md: guarded, so that write and edit can ask
-    if !must && awl.zig.eql(awl.zig.dirname(e.path) ?? awl.zig.b(""), a.sandbox.root) && guarded_path(a, e.path) { return true }
+    if !must && awl.bytes.eql(awl.bytes.dirname(e.path) ?? awl.bytes.b(""), a.sandbox.root) && guarded_path(a, e.path) { return true }
     if e.kind != awl.os.S_IFREG && e.kind != awl.os.S_IFDIR { return cannot(mut a, e.path, "is no file").is_none() }
     add_lock(mut a, e.path)
 }
 
 /// lock_settings()'s last answer: what is in the way, why it matters, what to do, a line each.
-// zig: sandbox.zig:236-238
 pub fn unlockable(a: awl.app.App) -> Option<Vec<u8>> {
     if a.sandbox.lock_why.len() > 0 { return .Some(a.sandbox.lock_why.clone()) }
     .None
 }
 
-// zig: sandbox.zig:240-243. `abs_env(a.sys.envp, "HOME")`: a view of the environment (or "").
+// `abs_env(a.sys.envp, "HOME")`: a view of the environment (or "").
 priv fn abs_env(envp: [Vec<u8>], name: [u8]) -> [u8] {
-    let v = awl.sys.getenv_in(envp, name) ?? return awl.zig.b("")
-    if v.len() > 0 && v[0] == '/' { v } else { awl.zig.b("") }
+    let v = awl.sys.getenv_in(envp, name) ?? return awl.bytes.b("")
+    if v.len() > 0 && v[0] == '/' { v } else { awl.bytes.b("") }
 }
 
-// zig: sandbox.zig:245-255. Always .Some (a.sandbox.lock_why, copied): callers test `== null`.
+// Always .Some (a.sandbox.lock_why, copied): callers test `== null`.
 priv fn cannot(mut a: awl.app.App, p: [u8], what: [u8]) -> Option<Vec<u8>> needs { awl.os.Os } {
     let w = awl.buf.Fixed.init(lock_why_cap)
-    let does: str = if awl.zig.ends_with(a.sandbox.lock_of, "SYSTEM.md") { "instruct every later run" } else { "start programs outside the sandbox" }
+    let does: str = if awl.bytes.ends_with(a.sandbox.lock_of, "SYSTEM.md") { "instruct every later run" } else { "start programs outside the sandbox" }
     let _ = try w.print("{s} {s}.\nA command could use it to change awl's own settings, which {s}.\n", [.S(p), .S(what), .S(does)])
     let r = try way_out(a, mut w, p, what)
     a.sandbox.lock_why = if r.is_err() { std.bytes.of_str("A path to awl's own settings is too long to keep them from commands here.\nStart awl in another folder.") } else { w.buffered().to_vec() }
@@ -587,10 +527,10 @@ priv fn cannot(mut a: awl.app.App, p: [u8], what: [u8]) -> Option<Vec<u8>> needs
 
 /// What the user can type or do about it. Never where a link in the way leads: a command could have
 /// made that link, and awl would hand its target to the user as advice.
-// zig: sandbox.zig:259-283. `w`: cannot's Fixed of lock_why_cap bytes. `{f}` is typed().
+// `w`: cannot's Fixed of lock_why_cap bytes. `{f}` is typed().
 priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
     let cb: [u8; 4096] = [0; 4096]
-    if awl.zig.eql(what, not_there) && a.sandbox.lock_of.len() > 0 && a.sandbox.lock_new.len() == 0 {
+    if awl.bytes.eql(what, not_there) && a.sandbox.lock_of.len() > 0 && a.sandbox.lock_new.len() == 0 {
         w.write_all("Write your prompt to that file")?
         if kind_of(a.sandbox.lock_of) == awl.os.S_IFLNK {
             w.write_all(", or put the link to it aside: mv -n ")?
@@ -599,8 +539,8 @@ priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs
             typed(mut w, a.sandbox.lock_of)?
             w.write_all(".off")?
         }
-    } else if awl.zig.eql(what, not_there) && a.sandbox.lock_of.len() > 0 {
-        let dir = awl.zig.dirname(p) ?? awl.zig.b("/")
+    } else if awl.bytes.eql(what, not_there) && a.sandbox.lock_of.len() > 0 {
+        let dir = awl.bytes.dirname(p) ?? awl.bytes.b("/")
         if a.sandbox.lock_var.len() > 0 { w.print("Create the file {s} names: ", [.S(a.sandbox.lock_var)])? } else { w.print("Create the file {s} leads to: ", [.S(a.sandbox.lock_of)])? }
         if kind_of(dir) == 0 {
             w.write_all("mkdir -p ")?
@@ -610,7 +550,7 @@ priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs
         w.write_all(a.sandbox.lock_new)?
         typed(mut w, p)?
         if a.sandbox.lock_var.len() > 0 { w.print("   or: unset {s}", [.S(a.sandbox.lock_var)])? }
-    } else if awl.zig.eql(what, two_names) {
+    } else if awl.bytes.eql(what, two_names) {
         w.write_all("Check what is in it, then give it a file of its own: cp -p ")?
         typed(mut w, p)?
         w.write_all(" ")?
@@ -619,7 +559,7 @@ priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs
         typed(mut w, p)?
         w.write_all(".new ")?
         typed(mut w, p)?
-    } else if awl.zig.eql(what, two_mounts) {
+    } else if awl.bytes.eql(what, two_mounts) {
         w.write_all("Start awl there instead: cd ")?
         typed(mut w, p)?
         w.write_all(" && awl")?
@@ -627,9 +567,9 @@ priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs
         w.print("Set {s} to a path that does not pass there, or: unset {s}", [.S(a.sandbox.lock_var), .S(a.sandbox.lock_var)])?
     } else if !under(p, a.sandbox.root) && a.sandbox.lock_of.len() > 0 {
         w.print("Make {s} a real file or folder, or a link that does not pass there.", [.S(a.sandbox.lock_of)])?
-    } else if !awl.zig.eql(a.sandbox.root, a.sandbox.home) {
+    } else if !awl.bytes.eql(a.sandbox.root, a.sandbox.home) {
         w.print("Start awl in another project, not in {s}: cd ~/code/NAME && awl", [.S(a.sandbox.root)])?
-    } else if awl.os.L.getcwd(mut cb) != 0 && !awl.zig.eql(awl.os.cstr(cb), a.sandbox.root) {
+    } else if awl.os.L.getcwd(mut cb) != 0 && !awl.bytes.eql(awl.os.cstr(cb), a.sandbox.root) {
         w.print("Make this folder a project of its own (now it is part of {s}/.git): git init && awl", [.S(a.sandbox.root)])?
     } else {
         w.write_all("Start awl in your project's folder instead, for example: cd ~/code/NAME && awl")?
@@ -637,11 +577,11 @@ priv fn way_out(a: awl.app.App, mut w: awl.buf.Fixed, p: [u8], what: [u8]) needs
 }
 
 /// A path as a shell takes it.
-// zig: sandbox.zig:286-296 (Typed.format)
+// Typed.format
 priv fn typed(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
     let plain_ = true
     for c in s {
-        if !awl.zig.is_alphanumeric(c) && !awl.zig.contains_byte("/._-+,@%", c) {
+        if !awl.bytes.is_alphanumeric(c) && !awl.bytes.contains_byte("/._-+,@%", c) {
             plain_ = false
             break
         }
@@ -655,12 +595,11 @@ priv fn typed(mut w: awl.buf.Fixed, s: [u8]) fails { awl.err.Err } {
     w.write_byte('\'')?
 }
 
-// zig: sandbox.zig:298-315
 priv fn add_lock(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     if locked(a, p) { return true }
     // a writable folder that commands see elsewhere than where it is: the lock would cover one of the two
     for i in 0..a.sandbox.mounts.len() {
-        if a.sandbox.mounts[i].rw && under(p, a.sandbox.mounts[i].real) && !awl.zig.eql(a.sandbox.mounts[i].at, a.sandbox.mounts[i].real) {
+        if a.sandbox.mounts[i].rw && under(p, a.sandbox.mounts[i].real) && !awl.bytes.eql(a.sandbox.mounts[i].at, a.sandbox.mounts[i].real) {
             let at = a.sandbox.mounts[i].at.clone()
             return cannot(mut a, at, "is a link to a folder commands can write").is_none()
         }
@@ -674,43 +613,40 @@ priv fn add_lock(mut a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     true
 }
 
-// zig: sandbox.zig:317-320
 priv fn locked(a: awl.app.App, p: [u8]) -> bool {
     for l in a.sandbox.locks { if under(p, l) { return true } }
     false
 }
 
 /// `line` names a lock in the project (as git does, from its top).
-// zig: sandbox.zig:323-326
 pub fn names_lock(a: awl.app.App, line: [u8]) -> bool {
     let k = a.sandbox.root.len() + 1
-    for l in a.sandbox.locks { if under(l, a.sandbox.root) && l.len() > k && awl.zig.index_of(line, l[k..]).is_some() { return true } }
+    for l in a.sandbox.locks { if under(l, a.sandbox.root) && l.len() > k && awl.bytes.index_of(line, l[k..]).is_some() { return true } }
     false
 }
 
 /// Which files the locks are on: one the user saved by a rename since is another (ready).
-// zig: sandbox.zig:329-333. `std.mem.asBytes(&[2]u64)`: 16 bytes, little-endian.
+// Each as 16 bytes, little-endian.
 priv fn lock_sum(a: awl.app.App) -> u64 needs { awl.os.Os } {
-    let h = awl.zig.Wyhash.init(0)
+    let h = awl.bytes.Wyhash.init(0)
     let b: [u8; 16] = [0; 16]
     for p in a.sandbox.locks {
         let id = file_id(p) ?? [0u64, 0]
-        awl.zig.put_u64_le(mut b, 0, id[0])
-        awl.zig.put_u64_le(mut b, 8, id[1])
+        awl.bytes.put_u64_le(mut b, 0, id[0])
+        awl.bytes.put_u64_le(mut b, 8, id[1])
         h.update(b)
     }
     h.final_()
 }
 
 /// `v`, as a variable has it, is in /tmp or a cache, which commands write in every session and project.
-// zig: sandbox.zig:336-345
 priv fn common(a: awl.app.App, v: [u8]) -> bool needs { awl.os.Os } {
     if v.len() == 0 { return false }
     if under(v, "/tmp") { return true }
     let cb: [u8; 4200] = [0; 4200]
     let rb: [u8; 4096] = [0; 4096]
     let vb: [u8; 4096] = [0; 4096]
-    let n = resolve(awl.zig.dirname(v) ?? awl.zig.b("/"), mut vb)
+    let n = resolve(awl.bytes.dirname(v) ?? awl.bytes.b("/"), mut vb)
     let p = vb[0..n]
     if a.sandbox.home.len() > 0 {
         for c in caches {
@@ -723,14 +659,12 @@ priv fn common(a: awl.app.App, v: [u8]) -> bool needs { awl.os.Os } {
 }
 
 /// Commands could make, replace or remove what is in the folder `d` (resolved).
-// zig: sandbox.zig:348-350
 priv fn open(a: awl.app.App, d: [u8]) -> bool {
     (raw_writable(a, d) || under(d, a.sandbox.gitdir)) && !locked(a, d)
 }
 
 /// Something in the folder `d` could be made or replaced at all: not on a read-only file system, nor in
 /// another user's folder that is closed to this one.
-// zig: sandbox.zig:354-358
 priv fn changeable(d: [u8]) -> bool needs { awl.os.Os } {
     let zb: [u8; 4200] = [0; 4200]
     let _ = awl.sys.z(mut zb, d)
@@ -741,8 +675,7 @@ priv fn changeable(d: [u8]) -> bool needs { awl.os.Os } {
 /// Walk `p` (absolute) part by part. `make`: it is a folder of awl's, whose missing parts are made
 /// where commands could else make them. .None (cannot) for a link they could replace, and what else is
 /// not certain.
-// zig: sandbox.zig:369-432. `at`: 4400 bytes. `rest` is an owner and a place in it (Zig: two
-// buffers of 8300 bytes in turn; the limit is still checked).
+// `at`: 4400 bytes. `rest` is an owner and a place in it, still limited to 8300 bytes.
 priv fn walk_settings(mut a: awl.app.App, p: [u8], mut at: [u8], make: bool) -> Option<Settings> needs { awl.os.Os } {
     if p.len() == 0 { return .Some(Settings { path: Vec.new(), kind: 0, open: false }) }
     if p.len() >= 4096 { return unsure(mut a, p[0..200], "is too long") }
@@ -760,26 +693,26 @@ priv fn walk_settings(mut a: awl.app.App, p: [u8], mut at: [u8], make: bool) -> 
         // the project by another name (a bind mount): commands write here too
         if kind == awl.os.S_IFDIR && project.is_some() && !under(here, a.sandbox.root) && file_id(here) == project { return unsure(mut a, here, two_mounts) }
         if r == rest.len() { return .Some(Settings { path: move here, kind, open: could }) }
-        let end = awl.zig.index_of_scalar_pos(rest, r, '/') ?? rest.len()
+        let end = awl.bytes.index_of_scalar_pos(rest, r, '/') ?? rest.len()
         let name: Vec<u8> = rest[r..end].to_vec()
         r = end
-        if awl.zig.eql(name, ".") { continue }
+        if awl.bytes.eql(name, ".") { continue }
         let up = n
-        if awl.zig.eql(name, "..") {
+        if awl.bytes.eql(name, "..") {
             let fixed = !could || under(a.sandbox.root, here)
             for l in a.sandbox.locks { fixed = fixed || under(l, here) }
             if !fixed { return unsure(mut a, here, "is followed by \"..\" and in a folder commands can write") }
-            n = awl.zig.last_index_of_scalar(here, '/') ?? 0
-            could = n > 0 && open(a, awl.zig.dirname(at[0..n]) ?? awl.zig.b("/"))
+            n = awl.bytes.last_index_of_scalar(here, '/') ?? 0
+            could = n > 0 && open(a, awl.bytes.dirname(at[0..n]) ?? awl.bytes.b("/"))
             continue
         }
         could = open(a, here)
         if n + 1 + name.len() > 4096 { return unsure(mut a, here, "is too long") }
         at[n] = '/'
-        awl.zig.copy(mut at[n + 1..n + 1 + name.len()], name)
+        awl.bytes.copy(mut at[n + 1..n + 1 + name.len()], name)
         n += 1 + name.len()
         kind = kind_of(at[0..n])
-        if could && (kind == 0 || kind == awl.os.S_IFLNK) { could = changeable(if up == 0 { awl.zig.b("/") } else { at[0..up] }) }
+        if could && (kind == 0 || kind == awl.os.S_IFLNK) { could = changeable(if up == 0 { awl.bytes.b("/") } else { at[0..up] }) }
         if kind == 0 && could && make {
             let zb: [u8; 4200] = [0; 4200]
             let _ = awl.sys.z(mut zb, at[0..n])
@@ -793,16 +726,16 @@ priv fn walk_settings(mut a: awl.app.App, p: [u8], mut at: [u8], make: bool) -> 
             let k = read_link(at[0..n], mut next) ?? 0
             let left = rest.len() - r
             if k == 0 || hops > 40 || k + left > 8300 { return .Some(Settings { path: at[0..n].to_vec(), kind: 0, open: false }) } // leads nowhere, and stays so
-            rest = awl.zig.concat([next[0..k], rest[r..]])
+            rest = awl.bytes.concat([next[0..k], rest[r..]])
             r = 0
             n = if next[0] == '/' { 0 } else { up }
             kind = awl.os.S_IFDIR
-            could = n > 0 && open(a, awl.zig.dirname(at[0..n]) ?? awl.zig.b("/"))
-        } else if kind != awl.os.S_IFDIR && awl.zig.trim_left(rest[r..], "/").len() > 0 {
+            could = n > 0 && open(a, awl.bytes.dirname(at[0..n]) ?? awl.bytes.b("/"))
+        } else if kind != awl.os.S_IFDIR && awl.bytes.trim_left(rest[r..], "/").len() > 0 {
             // nothing further on; a command could make it so
             let left = rest.len() - r
-            if could && kind == 0 && n + left <= at.len() && awl.zig.index_of(rest[r..], "..").is_none() {
-                awl.zig.copy(mut at[n..n + left], rest[r..]) // (the file itself: what to make)
+            if could && kind == 0 && n + left <= at.len() && awl.bytes.index_of(rest[r..], "..").is_none() {
+                awl.bytes.copy(mut at[n..n + left], rest[r..]) // (the file itself: what to make)
                 n += left
             }
             if could { return unsure(mut a, at[0..n], if kind == 0 { not_there } else { "is no folder, in a folder commands can write" }) }
@@ -811,7 +744,7 @@ priv fn walk_settings(mut a: awl.app.App, p: [u8], mut at: [u8], make: bool) -> 
     }
 }
 
-// zig: sandbox.zig:434-437. Always .None.
+// Always .None.
 priv fn unsure(mut a: awl.app.App, p: [u8], what: [u8]) -> Option<Settings> needs { awl.os.Os } {
     let _ = cannot(mut a, p, what)
     .None
@@ -819,7 +752,6 @@ priv fn unsure(mut a: awl.app.App, p: [u8], what: [u8]) -> Option<Settings> need
 
 /// The file `p` has another name in a place commands can write (looked for only when it has a second
 /// name at all, by its number in each folder there).
-// zig: sandbox.zig:441-449
 priv fn second_name(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     let zb: [u8; 4200] = [0; 4200]
     let _ = awl.sys.z(mut zb, p)
@@ -831,7 +763,6 @@ priv fn second_name(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     false
 }
 
-// zig: sandbox.zig:451-482
 priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> bool needs { awl.os.Os } {
     if name.len() == 0 { return false }
     if depth > 100 { return true }
@@ -850,7 +781,7 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
             let rec = off
             let sub = awl.os.dirent_name(b, rec)
             off += awl.os.dirent_reclen(b, rec)
-            if awl.zig.eql(sub, ".") || awl.zig.eql(sub, "..") { continue }
+            if awl.bytes.eql(sub, ".") || awl.bytes.eql(sub, "..") { continue }
             if awl.os.dirent_type(b, rec) == awl.os.DT_DIR {
                 if named_in(fd, sub, id, but, depth + 1) { return true }
             } else if awl.os.dirent_ino(b, rec) == id[1] {
@@ -858,15 +789,14 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
                 let d = fd_path(fd, mut fb) ?? return true
                 if d + 1 + sub.len() > fb.len() { return true }
                 fb[d] = '/'
-                awl.zig.copy(mut fb[d + 1..d + 1 + sub.len()], sub)
+                awl.bytes.copy(mut fb[d + 1..d + 1 + sub.len()], sub)
                 let q = fb[0..d + 1 + sub.len()]
-                if !awl.zig.eql(q, but) && file_id(q) == .Some(id) { return true }
+                if !awl.bytes.eql(q, but) && file_id(q) == .Some(id) { return true }
             }
         }
     }
 }
 
-// zig: sandbox.zig:484-488
 priv fn owned_by(dir: i32, name: [u8]) -> bool needs { awl.os.Os } {
     let zb: [u8; 4200] = [0; 4200]
     let _ = awl.sys.z(mut zb, name)
@@ -876,17 +806,15 @@ priv fn owned_by(dir: i32, name: [u8]) -> bool needs { awl.os.Os } {
 
 /// `p`, in a place commands write, is locked, and no other session's either: not in a project (but the
 /// home), /tmp or a cache.
-// zig: sandbox.zig:492-496
 pub fn locked_here(a: awl.app.App, p: [u8]) -> bool needs { awl.os.Os } {
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(p, mut rb)
     let r = rb[0..n]
-    a.sandbox.lock_why.len() == 0 && locked(a, r) && !common(a, r) && (!under(r, a.sandbox.root) || awl.zig.eql(a.sandbox.root, a.sandbox.home))
+    a.sandbox.lock_why.len() == 0 && locked(a, r) && !common(a, r) && (!under(r, a.sandbox.root) || awl.bytes.eql(a.sandbox.root, a.sandbox.home))
 }
 
 /// AWL_MCP's `p` is a file, or nothing yet: not a folder, a device or a file of /proc or /sys,
 /// which a mask would break (`>/dev/null`, the project) or the sandbox could not mount over.
-// zig: sandbox.zig:500-505
 pub fn plain_file(p: [u8]) -> bool needs { awl.os.Os } {
     let rb: [u8; 4096] = [0; 4096]
     let n = resolve(p, mut rb)
@@ -898,29 +826,27 @@ pub fn plain_file(p: [u8]) -> bool needs { awl.os.Os } {
 /// awl's own config folder (`cd`, resolved) may be hidden whole: it is not and does not hold the
 /// project, the home, the session folder or a folder commands write, and is in no project other
 /// than the home. Nothing in the sandbox reads it (awl and its subagents read it outside).
-// zig: sandbox.zig:510-514
 priv fn whole_ok(a: awl.app.App, cd: [u8]) -> bool {
-    if cd.len() < 2 || under(a.sandbox.root, cd) || under(a.sandbox.home, cd) || under(a.sandbox.sessions, cd) || under(a.sandbox.extra_rw, cd) || (under(cd, a.sandbox.root) && !awl.zig.eql(a.sandbox.root, a.sandbox.home)) { return false }
+    if cd.len() < 2 || under(a.sandbox.root, cd) || under(a.sandbox.home, cd) || under(a.sandbox.sessions, cd) || under(a.sandbox.extra_rw, cd) || (under(cd, a.sandbox.root) && !awl.bytes.eql(a.sandbox.root, a.sandbox.home)) { return false }
     for m in a.sandbox.mounts { if m.rw && (under(m.real, cd) || under(m.at, cd)) { return false } }
     true
 }
 
 /// awl's config folder when it is hidden whole, from commands (options) and from read (hidden); "" when not.
-// zig: sandbox.zig:517-520
 priv fn whole_dir(a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
-    let cd = awl.zig.dirname(a.sandbox.secrets_at[secrets_n + 1]) ?? return Vec.new()
+    let cd = awl.bytes.dirname(a.sandbox.secrets_at[secrets_n + 1]) ?? return Vec.new()
     if kind_of(cd) == awl.os.S_IFDIR && whole_ok(a, cd) { cd.to_vec() } else { Vec.new() }
 }
 
 /// `p` holds secrets (the MCP config's tokens): hidden from commands and read, like `secrets`.
-// zig: sandbox.zig:523-525. `i`: 0 or 1 (Zig: u1).
+// `i`: 0 or 1.
 pub fn hide_secret(mut a: awl.app.App, i: u64, p: [u8]) needs { awl.os.Os } {
     let b: [u8; 4096] = [0; 4096]
     let n = resolve(p, mut b)
     a.sandbox.secrets_at[secrets_n + i] = b[0..n].to_vec()
 }
 
-// zig: sandbox.zig:554-559. The copy, counted against mounts_bytes; .None: no room.
+// The copy, counted against mounts_bytes; .None: no room.
 priv fn keep_path(mut a: awl.app.App, p: [u8]) -> Option<Vec<u8>> {
     if a.sandbox.mounts_used + p.len() > mounts_bytes { return .None }
     a.sandbox.mounts_used += p.len()
@@ -928,9 +854,8 @@ priv fn keep_path(mut a: awl.app.App, p: [u8]) -> Option<Vec<u8>> {
 }
 
 /// Add `path` to `mounts`. What does not fit the list stays hidden.
-// zig: sandbox.zig:562-587
 priv fn mount(mut a: awl.app.App, path: [u8], how: MountHow) needs { awl.os.Os } {
-    let p = awl.zig.trim_right(path, "/")
+    let p = awl.bytes.trim_right(path, "/")
     if p.len() == 0 || p[0] != '/' || a.sandbox.mounts.len() == mounts_max { return }
     // WSL: ~70 Windows folders on PATH, each a slow lookup on the drive, and hidden anyway
     if how == .ro && wsl_masked(a, p) { return }
@@ -963,8 +888,6 @@ priv fn mount(mut a: awl.app.App, path: [u8], how: MountHow) needs { awl.os.Os }
 }
 
 /// A list entry that is used nowhere, and why: said once, on stderr.
-// zig: sandbox.zig:590-594. (Zig says nothing under the test runner: builtin.is_test. Blood's
-// tests may write to stderr.)
 priv fn ignored(name: [u8], e: [u8], why: [u8]) needs { awl.os.Os } {
     let wb: [u8; 4400] = [0; 4400]
     let n = awl.buf.buf_print(mut wb, "awl: {s}: {s} {s}; ignored\n", [.S(name), .S(e), .S(why)]) ?? return

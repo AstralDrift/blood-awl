@@ -1,18 +1,10 @@
-/// awl.tui, unit 2 of 5: port of tui.zig:653-1209 (the turn driver, the paste filter, the
-/// approval key loop, the pump and the type-ahead keys). Types and State are in src/tui.blood
-/// (read its header). Tests: src/tui_turn_tests.blood.
-///
-/// Changed from Zig:
-/// - Zig's `defer`s that put state back run on every way out of a function: here the part under them
-///   is a function of its own (`run_turn`, `ask_loop`) and the caller puts the state back after it.
-/// - `ui.draft` and `ui.held` are copies (header of src/tui.blood): a backspace or Ctrl-U shows at the
-///   next tick, as in Zig, where the slice keeps its old length until then.
-/// - The question is built once and `awl.ui.ask` gets a copy of it each time the window changes.
+/// awl.tui: the turn driver, the paste filter, the approval key loop, the pump and the
+/// type-ahead keys. Types and State are in src/tui.blood (read its header).
+/// Tests: src/tui_turn_tests.blood.
 namespace awl.tui
 
 /// Run the agent with type-ahead on; then send whatever was queued, and leave any
-/// unsent draft in the editor (`a.tui.ed`; Zig: `ed: *Editor`).
-// zig: tui.zig:655-727
+/// unsent draft in the editor (`a.tui.ed`).
 priv fn run_agent(mut a: awl.app.App) needs { awl.os.Os } {
     a.tui.hist_on = true
     awl.agents.set(mut a, .running)
@@ -23,7 +15,7 @@ priv fn run_agent(mut a: awl.app.App) needs { awl.os.Os } {
     a.agent.steer = .TuiTakeQueued
     awl.ui.start_turn(mut a)
     run_turn(mut a)
-    // Zig's defers, the last one first
+    // cleanup, the last set up first
     a.sys.tick = .None
     a.sys.key_fd = -1
     a.sys.settle_at = 0
@@ -37,7 +29,6 @@ priv fn run_agent(mut a: awl.app.App) needs { awl.os.Os } {
     awl.ui.end_turn(mut a)
 }
 
-// zig: tui.zig:677-726
 priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
     let o: awl.agent.Outcome = .done
     let secs: f64 = 0.0
@@ -61,8 +52,8 @@ priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
     if a.tui.q_mem.len() > 0 && a.tui.draft_mem.len() > 0 { back.add("\n") }
     back.add(a.tui.draft_mem.items())
     let n = back.len()
-    awl.zig.bytes_at_least(mut a.tui.ed.text, n)
-    awl.zig.copy(mut a.tui.ed.text[0..n], back.items())
+    awl.bytes.bytes_at_least(mut a.tui.ed.text, n)
+    awl.bytes.copy(mut a.tui.ed.text[0..n], back.items())
     a.tui.ed.preset = n
     a.dash.busy = false
     if a.tui.dash_busy { // the agents view is up and reads ed.in_: its keys and paste state stay
@@ -85,9 +76,9 @@ priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
         }
     }
     a.tui.ed.pasting = a.tui.ta_paste && o != .cancelled // Ctrl-C makes the kernel drop the rest of a paste, end marker included
-    awl.zig.bytes_at_least(mut a.tui.ed.in_, in_cap)
+    awl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
     let rn = a.tui.replay_n
-    awl.zig.copy(mut a.tui.ed.in_[0..rn], a.tui.replay[0..rn])
+    awl.bytes.copy(mut a.tui.ed.in_[0..rn], a.tui.replay[0..rn])
     a.tui.ed.in_n = if a.tui.ed.pasting { 0 } else { rn } // keys from before the paste would be read as part of it
     a.tui.ed.in_i = 0
     if !a.tui.ed.pasting { a.tui.paste = Paste {} }
@@ -100,8 +91,7 @@ priv fn run_turn(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// One pasted byte in; the LENGTH of the text to add out (often 0): the text is `p.b[0..n]`.
-/// None when the paste ended. (Zig returns the slice.)
-// zig: tui.zig:738-759
+/// None when the paste ended.
 pub fn Paste.feed(mut p: Paste, c: u8) -> Option<u64> {
     let end = b"\x1b[201~"
     if c == end[p.m.to_u64()] {
@@ -127,17 +117,15 @@ pub fn Paste.feed(mut p: Paste, c: u8) -> Option<u64> {
     return .Some(n)
 }
 
-// zig: tui.zig:776-780
 priv fn replay_add(mut a: awl.app.App, s: [u8]) {
     let at = a.tui.replay_n
     let k = std.num.min(s.len(), replay_max - at)
-    awl.zig.copy(mut a.tui.replay[at..at + k], s[0..k])
+    awl.bytes.copy(mut a.tui.replay[at..at + k], s[0..k])
     a.tui.replay_n = at + k
 }
 
 /// A long turn finished while the terminal reported it was not focused: a desktop notification
 /// naming the task, and a bell for the terminal's urgency hint.
-// zig: tui.zig:784-790
 priv fn notify(mut a: awl.app.App, o: awl.agent.Outcome, secs: f64) needs { awl.os.Os } {
     out(mut a, "\x07")
     let tb: Vec<u8> = Vec.filled(awl.agents.title_head, 0)
@@ -148,15 +136,7 @@ priv fn notify(mut a: awl.app.App, o: awl.agent.Outcome, secs: f64) needs { awl.
     awl.agents.desktop(a, if o == .done { "awl finished" } else { "awl stopped" }, mb[0..n])
 }
 
-/// Zig maps the three 4 MiB input buffers lazily, outside .bss (and panics "mmap" when it
-/// cannot). Here they are growing buffers capped at input_cap: there is nothing to map. Called
-/// first thing in main.
-// zig: tui.zig:803-810
-pub fn big_buffers_lazy(mut a: awl.app.App) needs { awl.os.Os } {
-}
-
 /// The approval question's key loop. Hook target (.TuiAskUser).
-// zig: tui.zig:821-956
 pub fn ask_user(mut a: awl.app.App) -> awl.tools.Answer needs { awl.os.Os } {
     a.tui.asking = true
     // The agents view was up: take it down, so no key meant for it answers this. Keys are
@@ -182,14 +162,13 @@ pub fn ask_user(mut a: awl.app.App) -> awl.tools.Answer needs { awl.os.Os } {
     }
     set_title(mut a, "?")
     let r = ask_loop(mut a, q, pre, offers_all, quiet_until)
-    // Zig's defers, the last one first
+    // cleanup, the last set up first
     set_title(mut a, "⋯")
     awl.ui.answered(mut a)
     a.tui.asking = false
     r
 }
 
-// zig: tui.zig:852-955
 priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offers_all: bool, quiet0: u64) -> awl.tools.Answer needs { awl.os.Os } {
     let quiet_until = quiet0
     // One notification per question: at once when the terminal said it lost the focus, else after
@@ -271,8 +250,8 @@ priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offer
             continue
         }
         let now2: [u16; 2] = [awl.sys.term_rows(), awl.sys.term_cols()]
-        if now2 != size || !awl.ui.offers(a, awl.zig.to_lower(b[0])) { continue }
-        match awl.zig.to_lower(b[0]) {
+        if now2 != size || !awl.ui.offers(a, awl.bytes.to_lower(b[0])) { continue }
+        match awl.bytes.to_lower(b[0]) {
             's' => {
                 awl.ui.ask_whole(mut a)
                 has_size = false
@@ -296,14 +275,12 @@ priv fn ask_loop(mut a: awl.app.App, question: awl.ui.Question, pre: [u8], offer
     return .cancel
 }
 
-// zig: tui.zig:960-964
 priv fn key_waits(ms: i32) -> bool needs { awl.os.Os } {
     let p: [awl.os.PollFd; 1] = [awl.os.PollFd.in_(awl.sys.stdin)]
     awl.os.L.poll(mut p, ms) > 0
 }
 
 /// Read and drop what is waiting on stdin; true when there was something.
-// zig: tui.zig:967-977
 priv fn drop_keys(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     let got = false
     let b: [u8; 1024] = [0; 1024]
@@ -316,8 +293,7 @@ priv fn drop_keys(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     got
 }
 
-/// The queued text, once (owned; Zig: a slice of q_mem). Hook target (.TuiTakeQueued).
-// zig: tui.zig:979-990
+/// The queued text, once (owned). Hook target (.TuiTakeQueued).
 pub fn take_queued(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     if a.tui.q_count == 0 { return .None }
     let t = a.tui.q_mem.items().to_vec()
@@ -332,7 +308,6 @@ pub fn take_queued(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// Keys while a turn runs. Hook target (.TuiPump).
-// zig: tui.zig:992-1022
 pub fn pump(mut a: awl.app.App) needs { awl.os.Os } {
     poll_kids(mut a)
     if a.tui.dash_busy {
@@ -370,7 +345,6 @@ pub fn pump(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// Each byte goes to `key` with what follows it in `b` as `rest`.
-// zig: tui.zig:1024-1030
 priv fn feed_keys(mut a: awl.app.App, b: [u8]) needs { awl.os.Os } {
     for i in 0..b.len() {
         key(mut a, b[i], b[i + 1..])
@@ -381,12 +355,11 @@ priv fn feed_keys(mut a: awl.app.App, b: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: tui.zig:1041-1053
 priv fn open_busy_dash(mut a: awl.app.App, rest: [u8]) needs { awl.os.Os } {
     a.tui.want_dash = false
     if !a.tui.have_editor { return }
-    awl.zig.bytes_at_least(mut a.tui.ed.in_, in_cap)
-    awl.zig.copy(mut a.tui.ed.in_[0..rest.len()], rest) // what followed ← in the same read is for the view
+    awl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
+    awl.bytes.copy(mut a.tui.ed.in_[0..rest.len()], rest) // what followed ← in the same read is for the view
     a.tui.ed.in_n = rest.len()
     a.tui.ed.in_i = 0
     set_mode(mut a, false) // Ctrl-C closes the view, as at the prompt; it does not stop the turn
@@ -397,7 +370,6 @@ priv fn open_busy_dash(mut a: awl.app.App, rest: [u8]) needs { awl.os.Os } {
     a.tui.dash_busy = true
 }
 
-// zig: tui.zig:1055-1062
 priv fn busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
     loop {
         let k = dash_key(mut a, 0)
@@ -410,7 +382,6 @@ priv fn busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
     awl.dash.tick(mut a)
 }
 
-// zig: tui.zig:1064-1076
 priv fn close_busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
     awl.dash.close(mut a)
     a.dash.busy = false
@@ -428,15 +399,13 @@ priv fn close_busy_dash(mut a: awl.app.App) needs { awl.os.Os } {
 /// Enter or Tab with more input right behind it was not pressed: it came in a paste the terminal did
 /// not bracket (or after an end marker that was itself in the pasted text). It is a newline or a tab
 /// of the text; only the last one of the burst is a key.
-// zig: tui.zig:1082-1086
 priv fn in_burst(rest: [u8], ms: i32) -> bool needs { awl.os.Os } {
-    if rest.len() > 0 { return rest[0] != 27 || awl.zig.starts_with(rest, paste_end) }
+    if rest.len() > 0 { return rest[0] != 27 || awl.bytes.starts_with(rest, paste_end) }
     key_waits(ms)
 }
 
-/// One type-ahead byte. `rest`: what follows it in the same read (Zig: the global `ta_rest`;
-/// ask_user passes " " so that no Enter in a paste sends).
-// zig: tui.zig:1091-1165
+/// One type-ahead byte. `rest`: what follows it in the same read (ask_user passes " " so that
+/// no Enter in a paste sends).
 priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
     if a.tui.ta_paste {
         if a.tui.paste.feed(c) is .Some(n) {
@@ -461,17 +430,17 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
                 a.tui.esc = .none
                 let q = a.tui.ta_seq
                 let s = q[0..std.num.min(a.tui.seq_n, 16)]
-                if awl.zig.eql(s, "I") || awl.zig.eql(s, "O") {
+                if awl.bytes.eql(s, "I") || awl.bytes.eql(s, "O") {
                     awl.agents.set_focused(mut a, s[0] == 'I')
-                } else if awl.zig.eql(s, "200~") {
+                } else if awl.bytes.eql(s, "200~") {
                     a.tui.ta_paste = true
-                } else if awl.zig.eql(s, "201~") {
+                } else if awl.bytes.eql(s, "201~") {
                     a.tui.ta_paste = false
-                } else if awl.zig.eql(s, "Z") {
+                } else if awl.bytes.eql(s, "Z") {
                     cycle_mode(mut a) // Shift-Tab: the next tool call follows it
                 } else if scroll_key(mut a, s) || s[0] == '<' {
                     // scrolled (or a mouse click): not for the editor
-                } else if awl.zig.eql(s, "D") && a.tui.draft_mem.len() == 0 && !a.tui.asking && a.tui.have_editor {
+                } else if awl.bytes.eql(s, "D") && a.tui.draft_mem.len() == 0 && !a.tui.asking && a.tui.have_editor {
                     a.tui.want_dash = true // ← as at an empty prompt
                 } else {
                     replay_add(mut a, "\x1b[")
@@ -525,14 +494,12 @@ priv fn key(mut a: awl.app.App, c: u8, rest: [u8]) needs { awl.os.Os } {
     }
 }
 
-// zig: tui.zig:1167-1172
 priv fn add_draft(mut a: awl.app.App, s: [u8]) {
     a.tui.draft_mem.add(s) // cut at input_cap
     a.ui.draft_changed = true
 }
 
-/// The command held during the turn, echoed and put in the history (owned; Zig: `cmd_out`).
-// zig: tui.zig:1179-1187
+/// The command held during the turn, echoed and put in the history (owned).
 priv fn held_command(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
     let t = std.mem.replace(mut a.tui.cmd, Vec.new())
     awl.ui.user_echo(mut a, t)
@@ -541,11 +508,10 @@ priv fn held_command(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
     t
 }
 
-// zig: tui.zig:1189-1209
 priv fn queue_draft(mut a: awl.app.App) {
-    let t = awl.zig.trim(a.tui.draft_mem.items(), " \t\n").to_vec()
+    let t = awl.bytes.trim(a.tui.draft_mem.items(), " \t\n").to_vec()
     if t.len() == 0 { return }
-    if (t[0] == '/' || t[0] == '!') && t.len() <= cmd_max && awl.zig.index_of_scalar(t, '\n').is_none() {
+    if (t[0] == '/' || t[0] == '!') && t.len() <= cmd_max && awl.bytes.index_of_scalar(t, '\n').is_none() {
         a.ui.held = t.clone()
         a.tui.cmd = move t
         a.tui.draft_mem.truncate(0)

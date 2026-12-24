@@ -1,27 +1,21 @@
-/// awl.tools, unit 4: the working directory, guarded paths, network and MCP approval, fetch,
-/// the sandbox's state, bad arguments and argument aliases (zig: tools.zig:1375-2018). Types,
-/// State and what differs from Zig in the whole module: the header of src/tools.blood.
+/// awl.tools: the working directory, guarded paths, network and MCP approval, fetch, the sandbox's
+/// state, bad arguments and argument aliases. Types and State: the header of src/tools.blood.
 ///
-/// What differs here, and why:
-/// - `out: ?*Buf` is `mut out, have_out: bool`; a caller with none passes a scratch buffer.
-/// - Zig's `defer`s are plain statements after the call they surround (`fetch` around `fetch_all`,
-///   `fetch_hop` around `fetch_reply`, `ask_once`): the same order on every way out.
-/// - fetch's loop body is `fetch_hop` + `fetch_reply`, which return a `Hop`; the two 2048-byte URL
-///   buffers are one owner, with the same limit and message.
+/// - An optional output buffer is `mut out, have_out: bool`; a caller with none passes a scratch
+///   buffer.
+/// - fetch's loop body is `fetch_hop` + `fetch_reply`, which return a `Hop`.
 /// - awl.sandbox.sweep_guarded returns indices of its table, so "is it one that changed" is a look
-///   at `a.sandbox.changed[i]` (Zig compared names; they are all different).
+///   at `a.sandbox.changed[i]`.
 /// - `aliased` returns an owner, `Keys.next` a span of the text it is given.
 namespace awl.tools
 
-/// getcwd, or "." (Zig: a static buffer).
-// zig: tools.zig:1380-1386
+/// getcwd, or ".".
 priv fn workdir() -> Vec<u8> needs { awl.os.Os } {
     let b: [u8; 4096] = [0; 4096]
     if awl.os.L.getcwd(mut b) != 0 { awl.os.cstr(b).to_vec() } else { std.bytes.of_str(".") }
 }
 
-/// `path` as the kernel would find it: absolute, links followed (Zig: resolve(absolute(path,
-/// workdir(), &ab), &nb), written out in outside and guarded).
+/// `path` as the kernel would find it: absolute, links followed.
 priv fn real_path(path: [u8]) -> Vec<u8> needs { awl.os.Os } {
     let ab: [u8; 4096] = [0; 4096]
     let nb: [u8; 4096] = [0; 4096]
@@ -32,7 +26,6 @@ priv fn real_path(path: [u8]) -> Vec<u8> needs { awl.os.Os } {
 }
 
 /// write/edit outside what the sandbox allows: refuse, and say what is writable.
-// zig: tools.zig:1389-1403
 priv fn outside(mut a: awl.app.App, path: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     let abs = real_path(path)
     if awl.sandbox.user_hidden(a, abs) {
@@ -47,7 +40,6 @@ priv fn outside(mut a: awl.app.App, path: [u8], mut out: awl.buf.Buf) -> bool ne
 }
 
 /// Print into `out` and, with a newline, into `a.tools.notes`.
-// zig: tools.zig:1406-1410
 pub fn tell(mut a: awl.app.App, mut out: awl.buf.Buf, fmt: [u8], args: [awl.buf.Arg]) {
     out.print(fmt, args)
     a.tools.notes.print(fmt, args)
@@ -55,7 +47,6 @@ pub fn tell(mut a: awl.app.App, mut out: awl.buf.Buf, fmt: [u8], args: [awl.buf.
 }
 
 /// After every tool call: a guarded path a command created is moved aside. true: one was there.
-// zig: tools.zig:1414-1445
 pub fn sweep_guarded(mut a: awl.app.App, mut out: awl.buf.Buf, have_out: bool, git: bool) -> bool needs { awl.os.Os } {
     if awl.sandbox.watch_unsaid(mut a) { // a process an earlier command left could still write then
         let none = awl.buf.Buf.init(0)
@@ -91,15 +82,14 @@ pub fn sweep_guarded(mut a: awl.app.App, mut out: awl.buf.Buf, have_out: bool, g
 }
 
 /// Did the command fail on a guarded path?
-// zig: tools.zig:1449-1460
 priv fn blocked_guarded(a: awl.app.App, text: [u8]) -> bool {
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(text) is .Some(sp) {
         let line = text[sp.a..sp.b]
-        if awl.zig.index_of(line, "Device or resource busy") is .None && awl.zig.index_of(line, "Read-only file system") is .None { continue }
+        if awl.bytes.index_of(line, "Device or resource busy") is .None && awl.bytes.index_of(line, "Read-only file system") is .None { continue }
         for g in awl.sandbox.guarded {
-            if awl.zig.eql(g, "/.git") || awl.zig.eql(g, "/HEAD") { continue } // too broad: .git/index, .git/HEAD are writable
-            if awl.zig.index_of(line, g[1..]) is .Some(_) { return true }
+            if awl.bytes.eql(g, "/.git") || awl.bytes.eql(g, "/HEAD") { continue } // too broad: .git/index, .git/HEAD are writable
+            if awl.bytes.index_of(line, g[1..]) is .Some(_) { return true }
         }
         if awl.sandbox.names_lock(a, line) { return true }
     }
@@ -107,15 +97,13 @@ priv fn blocked_guarded(a: awl.app.App, text: [u8]) -> bool {
 }
 
 /// One plain git invocation: safe to quote back as a command to run outside the sandbox.
-// zig: tools.zig:1464-1469
 priv fn simple_git(cmd: [u8]) -> bool {
-    if !awl.zig.starts_with(cmd, "git ") || cmd.len() > 300 || awl.zig.index_of_any(cmd, ";&|$`><") is .Some(_) { return false }
+    if !awl.bytes.starts_with(cmd, "git ") || cmd.len() > 300 || awl.bytes.index_of_any(cmd, ";&|$`><") is .Some(_) { return false }
     for c in cmd { if c < 0x20 || c == 0x7f { return false } } // awl.ui.note prints it raw
-    let sub = awl.zig.trim_left(cmd[4..], " ")
+    let sub = awl.bytes.trim_left(cmd[4..], " ")
     sub.len() > 0 && sub[0] != '-'
 }
 
-// zig: tools.zig:1473-1483
 priv fn guarded_hint(mut a: awl.app.App, mut out: awl.buf.Buf, cmd: [u8]) needs { awl.os.Os } {
     let head: [u8] = "\n[git could not change a guarded path (AGENTS.md, skills, git config or hooks, awl's settings): the sandbox keeps them read-only. Do not recreate those files with write or edit; git has their exact bytes. Ask the user to run "
     let tail: [u8] = " git may have stopped halfway: run git status afterwards.]"
@@ -128,8 +116,7 @@ priv fn guarded_hint(mut a: awl.app.App, mut out: awl.buf.Buf, cmd: [u8]) needs 
     }
 }
 
-/// One question that is y/n only, never "all" (Zig: what guarded, networkApproved and mcpApproved
-/// do around askFor, with a `defer` that ends it; nothing reads the two fields in between).
+/// One question that is y/n only, never "all".
 priv fn ask_once(mut a: awl.app.App, f: awl.hooks.Ask, why: [u8], reason: [u8], what: [u8], name: [u8], text: [u8]) -> Answer needs { awl.os.Os } {
     a.tools.ask_why = why.to_vec()
     a.tools.ask_reason = reason.to_vec()
@@ -142,7 +129,6 @@ priv fn ask_once(mut a: awl.app.App, f: awl.hooks.Ask, why: [u8], reason: [u8], 
 
 /// write/edit to the project's .git, AGENTS.md or .agents: the user says yes every time.
 /// true: refused, and `out` says why.
-// zig: tools.zig:1490-1523
 priv fn guarded(mut a: awl.app.App, name: [u8], path: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let abs = real_path(path)
     if !awl.sandbox.guarded_path(a, abs) { return false }
@@ -171,7 +157,6 @@ priv fn guarded(mut a: awl.app.App, name: [u8], path: [u8], mut out: awl.buf.Buf
 }
 
 /// A command that wants the network: the user approves this one call, in every mode but full.
-// zig: tools.zig:1535-1564
 priv fn network_approved(mut a: awl.app.App, name: [u8], cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     if a.tools.mode == .full {
         a.tools.verdict.by = .mode
@@ -198,7 +183,6 @@ priv fn network_approved(mut a: awl.app.App, name: [u8], cmd: [u8], mut out: awl
 }
 
 /// An MCP server's tool: each call is asked about, in every mode but Full access.
-// zig: tools.zig:1570-1600
 priv fn mcp_approved(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     if a.tools.mode == .full {
         a.tools.verdict.by = .mode
@@ -210,7 +194,7 @@ priv fn mcp_approved(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.bu
         refuse(mut a, .no_terminal)
         return false
     }
-    let text = awl.zig.concat([name, " ", args])
+    let text = awl.bytes.concat([name, " ", args])
     match ask_once(mut a, f, "An MCP server's tool: it runs outside the sandbox (this call only).", "run an MCP tool", "mcp", name, text) {
         .yes | .always => { return true },
         .no => {
@@ -227,7 +211,6 @@ priv fn mcp_approved(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.bu
 
 /// fetch: GET `url0`, following up to 5 redirects; the body is saved under /tmp and shown as
 /// read shows that file.
-// zig: tools.zig:1606-1676
 priv fn fetch(mut a: awl.app.App, url0: [u8], mut out: awl.buf.Buf, any_site: bool) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let keep_idle = a.http.idle_ms
     a.http.idle_ms = 30000 // a stalled site ends the call, not the session
@@ -236,10 +219,10 @@ priv fn fetch(mut a: awl.app.App, url0: [u8], mut out: awl.buf.Buf, any_site: bo
     r?
 }
 
-/// How one request of a fetch ended (Zig: the returns, the `continue` and the `break` of its loop).
+/// How one request of a fetch ended.
 priv enum Hop { failed, next(Vec<u8>), done }
 
-/// Zig: fetch after its first three lines, whose `defer` is in `fetch`.
+/// fetch after its first three lines.
 priv fn fetch_all(mut a: awl.app.App, url0: [u8], mut out: awl.buf.Buf, any_site: bool) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let url: Vec<u8> = url0.to_vec()
     let raw = awl.buf.Buf.init(64 << 20)
@@ -273,15 +256,15 @@ priv fn fetch_all(mut a: awl.app.App, url0: [u8], mut out: awl.buf.Buf, any_site
     status < 400
 }
 
-/// One pass of Zig's loop in fetch.
+/// One hop of fetch.
 priv fn fetch_hop(mut a: awl.app.App, url0: [u8], url: [u8], hops: u64, any_site: bool, mut out: awl.buf.Buf, mut raw: awl.buf.Buf, mut status: u16, mut html: bool) -> Hop needs { awl.os.Os } fails { awl.err.Err } {
-    let u_s = url[0..awl.zig.index_of_scalar(url, '#') ?? url.len()]
-    let scheme_n = awl.zig.index_of(u_s, "://") ?? {
+    let u_s = url[0..awl.bytes.index_of_scalar(url, '#') ?? url.len()]
+    let scheme_n = awl.bytes.index_of(u_s, "://") ?? {
         let _ = fetch_err(mut out, url, "not an http:// or https:// URL")
         return .failed
     }
     let host_at = scheme_n + 3
-    let slash = awl.zig.index_of_scalar_pos(u_s, host_at, '/') ?? u_s.len()
+    let slash = awl.bytes.index_of_scalar_pos(u_s, host_at, '/') ?? u_s.len()
     let u = awl.http.parse_url(mut a, u_s[0..slash]) ?? {
         let _ = fetch_err(mut out, url, "not an http:// or https:// URL")
         return .failed
@@ -310,7 +293,7 @@ priv fn fetch_hop(mut a: awl.app.App, url0: [u8], url: [u8], hops: u64, any_site
     r?
 }
 
-/// The rest of that pass, while `resp` is open (Zig: `defer resp.deinit()`).
+/// The rest of that hop, while `resp` is open.
 priv fn fetch_reply(mut a: awl.app.App, mut resp: awl.http.Response, u: awl.http.Url, url0: [u8], url: [u8], hops: u64, any_site: bool, mut out: awl.buf.Buf, mut raw: awl.buf.Buf, mut status: u16, mut html: bool) -> Hop needs { awl.os.Os } fails { awl.err.Err } {
     let sent = try awl.http.send(mut a, resp.fd, u, "GET", "", .None, [], false)
     if sent is .Err(x) { return fetch_broken(x, mut out, url, "the request failed")? }
@@ -323,7 +306,7 @@ priv fn fetch_reply(mut a: awl.app.App, mut resp: awl.http.Response, u: awl.http
             return .failed
         }
         let dest = redirect_to(url, resp.location)
-        if dest.len() > 2048 { // Zig: its buffer for the next URL
+        if dest.len() > 2048 {
             let _ = fetch_err(mut out, url, "redirect URL too long")
             return .failed
         }
@@ -348,7 +331,6 @@ priv fn fetch_reply(mut a: awl.app.App, mut resp: awl.http.Response, u: awl.http
     return .done
 }
 
-/// Zig: `if (e == error.Cancel) error.Cancel else fetchErr(out, url, why)`.
 priv fn fetch_broken(x: awl.err.Err, mut out: awl.buf.Buf, url: [u8], why: [u8]) -> Hop fails { awl.err.Err } {
     if x.e == .Cancel { fail x }
     let _ = fetch_err(mut out, url, why)
@@ -358,36 +340,32 @@ priv fn fetch_broken(x: awl.err.Err, mut out: awl.buf.Buf, url: [u8], why: [u8])
 /// Where the Location `loc` of a reply to `url` leads. Absolute only by its scheme (a query such as
 /// /login?next=https://x stays relative); "//host/path" keeps the scheme and goes to that host.
 priv fn redirect_to(url: [u8], loc: [u8]) -> Vec<u8> {
-    let u_s = url[0..awl.zig.index_of_scalar(url, '#') ?? url.len()]
-    let host_at = (awl.zig.index_of(u_s, "://") ?? awl.zig.never()) + 3
-    let slash = awl.zig.index_of_scalar_pos(u_s, host_at, '/') ?? u_s.len()
-    if awl.zig.starts_with_ignore_case(loc, "http://") || awl.zig.starts_with_ignore_case(loc, "https://") { return loc.to_vec() }
-    if awl.zig.starts_with(loc, "//") { return awl.zig.concat([u_s[0..host_at - 3], ":", loc]) }
-    if awl.zig.starts_with(loc, "/") { return awl.zig.concat([u_s[0..slash], loc]) }
-    let dir = if slash < u_s.len() { awl.zig.last_index_of_scalar(u_s, '/') ?? awl.zig.never() } else { slash }
-    awl.zig.concat([u_s[0..dir], "/", loc])
+    let u_s = url[0..awl.bytes.index_of_scalar(url, '#') ?? url.len()]
+    let host_at = (awl.bytes.index_of(u_s, "://") ?? awl.bytes.never()) + 3
+    let slash = awl.bytes.index_of_scalar_pos(u_s, host_at, '/') ?? u_s.len()
+    if awl.bytes.starts_with_ignore_case(loc, "http://") || awl.bytes.starts_with_ignore_case(loc, "https://") { return loc.to_vec() }
+    if awl.bytes.starts_with(loc, "//") { return awl.bytes.concat([u_s[0..host_at - 3], ":", loc]) }
+    if awl.bytes.starts_with(loc, "/") { return awl.bytes.concat([u_s[0..slash], loc]) }
+    let dir = if slash < u_s.len() { awl.bytes.last_index_of_scalar(u_s, '/') ?? awl.bytes.never() } else { slash }
+    awl.bytes.concat([u_s[0..dir], "/", loc])
 }
 
 /// "scheme://host[:port]" of an absolute URL (a sub-slice of `url`), or empty.
-// zig: tools.zig:1679-1682
 priv fn origin(url: [u8]) -> [u8] {
-    let hb = (awl.zig.index_of(url, "://") ?? return url[0..0]) + 3
-    url[0..awl.zig.index_of_any_pos(url, hb, "/?#") ?? url.len()]
+    let hb = (awl.bytes.index_of(url, "://") ?? return url[0..0]) + 3
+    url[0..awl.bytes.index_of_any_pos(url, hb, "/?#") ?? url.len()]
 }
 
 /// May fetch follow a redirect from what was asked for (`first`) to `next`?
-// zig: tools.zig:1686-1690
 priv fn redirect_ok(first: [u8], next: [u8], any_site: bool) -> bool {
     if any_site { return true }
     let o = origin(first)
-    o.len() > 0 && awl.zig.eql_ignore_case(o, origin(next))
+    o.len() > 0 && awl.bytes.eql_ignore_case(o, origin(next))
 }
 
 /// awl.tls's `detail` (an owner: it goes into a `mut a` call).
-// zig: tools.zig:1692-1694
 priv fn tls_detail(a: awl.app.App) -> Vec<u8> { a.tls.detail.clone() }
 
-// zig: tools.zig:1696-1699
 priv fn fetch_err(mut out: awl.buf.Buf, url: [u8], why: [u8]) -> bool {
     out.print("not fetched: {s}: {s}", [.S(url), .S(why)])
     false
@@ -395,7 +373,6 @@ priv fn fetch_err(mut out: awl.buf.Buf, url: [u8], why: [u8]) -> bool {
 
 /// HTML as plain text: tags dropped, script, style and comments dropped, whitespace collapsed
 /// outside <pre>, the common entities decoded.
-// zig: tools.zig:1703-1755
 priv fn html_text(s: [u8], mut out: awl.buf.Buf) {
     let i: u64 = 0
     let pre: u64 = 0
@@ -403,32 +380,32 @@ priv fn html_text(s: [u8], mut out: awl.buf.Buf) {
     while i < s.len() {
         let c = s[i]
         if c == '<' {
-            if awl.zig.starts_with(s[i..], "<!--") {
-                i = if awl.zig.index_of_pos(s, i + 4, "-->") is .Some(e) { e + 3 } else { s.len() }
+            if awl.bytes.starts_with(s[i..], "<!--") {
+                i = if awl.bytes.index_of_pos(s, i + 4, "-->") is .Some(e) { e + 3 } else { s.len() }
                 continue
             }
-            let end = awl.zig.index_of_scalar_pos(s, i, '>') ?? s.len()
+            let end = awl.bytes.index_of_scalar_pos(s, i, '>') ?? s.len()
             let tag = s[i + 1..end]
             i = std.num.min(end + 1, s.len())
             let close = tag.len() > 0 && tag[0] == '/'
             let from: u64 = if close { 1 } else { 0 }
             let k = from
-            while k < tag.len() && awl.zig.is_alphanumeric(tag[k]) { k += 1 }
+            while k < tag.len() && awl.bytes.is_alphanumeric(tag[k]) { k += 1 }
             let name = tag[from..k]
-            if !close && (awl.zig.eql_ignore_case(name, "script") || awl.zig.eql_ignore_case(name, "style")) {
-                i = awl.zig.index_of_ignore_case_pos(s, i, awl.zig.concat(["</", name])) ?? s.len()
+            if !close && (awl.bytes.eql_ignore_case(name, "script") || awl.bytes.eql_ignore_case(name, "style")) {
+                i = awl.bytes.index_of_ignore_case_pos(s, i, awl.bytes.concat(["</", name])) ?? s.len()
                 continue
             }
-            if awl.zig.eql_ignore_case(name, "pre") { pre = if close { pre.saturating_sub(1) } else { pre + 1 } }
+            if awl.bytes.eql_ignore_case(name, "pre") { pre = if close { pre.saturating_sub(1) } else { pre + 1 } }
             let block = false
-            for b in HTML_BLOCKS { block = block || awl.zig.eql_ignore_case(name, b) }
+            for b in HTML_BLOCKS { block = block || awl.bytes.eql_ignore_case(name, b) }
             if block {
                 if out.len() > 0 && out.items()[out.len() - 1] != '\n' { out.byte('\n') }
                 space = false
-            } else if awl.zig.eql_ignore_case(name, "td") || awl.zig.eql_ignore_case(name, "th") { space = true }
+            } else if awl.bytes.eql_ignore_case(name, "td") || awl.bytes.eql_ignore_case(name, "th") { space = true }
             continue
         }
-        if pre == 0 && awl.zig.is_whitespace(c) {
+        if pre == 0 && awl.bytes.is_whitespace(c) {
             space = true
             i += 1
             continue
@@ -450,28 +427,25 @@ priv fn html_text(s: [u8], mut out: awl.buf.Buf) {
     if out.len() > 0 && out.items()[out.len() - 1] != '\n' { out.byte('\n') }
 }
 
-/// The tags that end a line (Zig: `blocks` in htmlText).
+/// The tags that end a line.
 const HTML_BLOCKS: [[u8]; 29] = ["p", "div", "br", "li", "tr", "pre", "table", "ul", "ol", "dl", "dt", "dd", "blockquote", "hr", "title", "section", "article", "header", "footer", "nav", "main", "form", "h1", "h2", "h3", "h4", "h5", "h6", "caption"]
 
 /// The character an entity at the start of `s` stands for, and the entity's length.
-// zig: tools.zig:1758-1766
 priv fn entity(s: [u8]) -> Option<Entity> {
-    let semi = awl.zig.index_of_scalar(s[0..std.num.min(s.len(), 12)], ';') ?? return .None
+    let semi = awl.bytes.index_of_scalar(s[0..std.num.min(s.len(), 12)], ';') ?? return .None
     let n = s[1..semi]
-    if awl.zig.eql(n, "amp") { return .Some(Entity { cp: 0x26, len: semi + 1 }) }
-    if awl.zig.eql(n, "lt") { return .Some(Entity { cp: 0x3c, len: semi + 1 }) }
-    if awl.zig.eql(n, "gt") { return .Some(Entity { cp: 0x3e, len: semi + 1 }) }
-    if awl.zig.eql(n, "quot") { return .Some(Entity { cp: 0x22, len: semi + 1 }) }
-    if awl.zig.eql(n, "apos") { return .Some(Entity { cp: 0x27, len: semi + 1 }) }
-    if awl.zig.eql(n, "nbsp") { return .Some(Entity { cp: 0x20, len: semi + 1 }) }
+    if awl.bytes.eql(n, "amp") { return .Some(Entity { cp: 0x26, len: semi + 1 }) }
+    if awl.bytes.eql(n, "lt") { return .Some(Entity { cp: 0x3c, len: semi + 1 }) }
+    if awl.bytes.eql(n, "gt") { return .Some(Entity { cp: 0x3e, len: semi + 1 }) }
+    if awl.bytes.eql(n, "quot") { return .Some(Entity { cp: 0x22, len: semi + 1 }) }
+    if awl.bytes.eql(n, "apos") { return .Some(Entity { cp: 0x27, len: semi + 1 }) }
+    if awl.bytes.eql(n, "nbsp") { return .Some(Entity { cp: 0x20, len: semi + 1 }) }
     if n.len() < 2 || n[0] != '#' { return .None }
-    // Zig: std.fmt.parseInt(u21, ..)
-    let v = (if n[1] == 'x' || n[1] == 'X' { awl.zig.parse_uint(n[2..], 16, 0x1fffff) ?? return .None } else { awl.zig.parse_uint(n[1..], 10, 0x1fffff) ?? return .None }).to_u32()
+    let v = (if n[1] == 'x' || n[1] == 'X' { awl.bytes.parse_uint(n[2..], 16, 0x1fffff) ?? return .None } else { awl.bytes.parse_uint(n[1..], 10, 0x1fffff) ?? return .None }).to_u32()
     return .Some(Entity { cp: if awl.utf8.valid_codepoint(v) { v } else { 0xfffd }, len: semi + 1 })
 }
 
 /// A command or job killed: say so when it was the sandbox's watcher.
-// zig: tools.zig:1779-1795
 priv fn hide_stopped(mut a: awl.app.App, mut out: awl.buf.Buf, have_out: bool) needs { awl.os.Os } {
     let note = false
     let why = awl.sandbox.watch_stopped(mut a, mut note)
@@ -490,12 +464,10 @@ priv fn hide_stopped(mut a: awl.app.App, mut out: awl.buf.Buf, have_out: bool) n
     if note { awl.ui.note(mut a, "AWL_SANDBOX_HIDE: a hidden path changed: awl stopped the sandbox (the running command and background jobs); a command running then could have read the new contents", []) }
 }
 
-// zig: tools.zig:1797-1799
 priv fn terminal_note(mut a: awl.app.App) needs { awl.os.Os } {
     awl.ui.note(mut a, "Herdr or tmux made a new control socket where commands could reach it: awl stopped the sandbox (the running command and background jobs), and the next one hides it", [])
 }
 
-// zig: tools.zig:1802-1806
 priv fn replaced_note(mut a: awl.app.App) needs { awl.os.Os } {
     let b: [u8; 4096] = [0; 4096]
     let at = awl.sandbox.lost_at(a)
@@ -504,10 +476,9 @@ priv fn replaced_note(mut a: awl.app.App) needs { awl.os.Os } {
 }
 
 /// awl's settings cannot be kept from commands. Always false.
-// zig: tools.zig:1813-1820
 priv fn not_locked(mut a: awl.app.App, mut out: awl.buf.Buf, what: [u8], why: [u8]) -> bool needs { awl.os.Os } {
-    out.print("not {s}: {s} awl cannot keep its own settings from commands here. Only the user can solve this: tell them awl shows how on their screen, and do not work around it.", [.S(what), .S(why[0..awl.zig.index_of_scalar(why, '\n') ?? why.len()])])
-    let h = awl.zig.wyhash(0, why)
+    out.print("not {s}: {s} awl cannot keep its own settings from commands here. Only the user can solve this: tell them awl shows how on their screen, and do not work around it.", [.S(what), .S(why[0..awl.bytes.index_of_scalar(why, '\n') ?? why.len()])])
+    let h = awl.bytes.wyhash(0, why)
     if h != a.tools.told_lock { awl.ui.note_as(mut a, false, "the model's commands, write and edit do not run here: {s}", [.S(why)]) }
     a.tools.told_lock = h
     refuse(mut a, .sandbox)
@@ -515,7 +486,6 @@ priv fn not_locked(mut a: awl.app.App, mut out: awl.buf.Buf, what: [u8], why: [u
 }
 
 /// The model's commands need the session sandbox (or AWL_SANDBOX=off). false: `out` says why.
-// zig: tools.zig:1823-1856
 priv fn sandbox_ready(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
     if a.sandbox.missing {
         out.add(if a.sandbox.backend == .docker { "not run: awl runs the model's commands in a Docker sandbox (AWL_SANDBOX=docker) and the docker CLI is missing. Tell the user: install Docker, or restart awl with AWL_SANDBOX=off to run commands unsandboxed." } else { "not run: awl runs the model's commands in a bubblewrap sandbox and /usr/bin/bwrap is missing. Tell the user: install bubblewrap, or restart awl with AWL_SANDBOX=off to run commands unsandboxed." })
@@ -552,7 +522,6 @@ priv fn sandbox_ready(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { 
 }
 
 /// Say what is wrong so the model can fix the call in one step. Returns a clone of `r`.
-// zig: tools.zig:1858-1925
 priv fn bad_args(mut a: awl.app.App, mut out: awl.buf.Buf, name: [u8], args: [u8], mut r: Result) -> Result needs { awl.os.Os } {
     r.ok = false
     if r.summary.len() == 0 { awl.ui.tool(mut a, name, "") }
@@ -561,16 +530,16 @@ priv fn bad_args(mut a: awl.app.App, mut out: awl.buf.Buf, name: [u8], args: [u8
         out.print("invalid arguments for {s}: not valid JSON (was the call cut off?)", [.S(name)])
         return r.clone()
     }
-    let need: Vec<str> = if awl.zig.eql(name, "write") { ["path", "content"] } else if awl.zig.eql(name, "edit") || awl.zig.eql(name, "read") { ["path"] } else if awl.zig.eql(name, "bash") { ["command"] } else if awl.zig.eql(name, "todo") { ["items"] } else { [] }
-    let m: Vec<u8> = [] // Zig: 96 bytes; the longest list has 60
+    let need: Vec<str> = if awl.bytes.eql(name, "write") { ["path", "content"] } else if awl.bytes.eql(name, "edit") || awl.bytes.eql(name, "read") { ["path"] } else if awl.bytes.eql(name, "bash") { ["command"] } else if awl.bytes.eql(name, "todo") { ["items"] } else { [] }
+    let m: Vec<u8> = [] // the longest list has 60
     for k in need {
-        if awl.zig.index_of(args, awl.zig.concat(["\"", k, "\""])) is .Some(_) { continue }
-        if m.len() > 0 { awl.zig.append(mut m, ", ") }
-        awl.zig.append(mut m, k)
+        if awl.bytes.index_of(args, awl.bytes.concat(["\"", k, "\""])) is .Some(_) { continue }
+        if m.len() > 0 { awl.bytes.append(mut m, ", ") }
+        awl.bytes.append(mut m, k)
     }
-    if awl.zig.eql(name, "edit") && !has(args, "\"edits\"") && (!has(args, "\"old_string\"") || !has(args, "\"new_string\"")) {
-        if m.len() > 0 { awl.zig.append(mut m, ", ") }
-        awl.zig.append(mut m, "old_string + new_string (or edits)")
+    if awl.bytes.eql(name, "edit") && !has(args, "\"edits\"") && (!has(args, "\"old_string\"") || !has(args, "\"new_string\"")) {
+        if m.len() > 0 { awl.bytes.append(mut m, ", ") }
+        awl.bytes.append(mut m, "old_string + new_string (or edits)")
     }
     if m.len() > 0 { out.print("invalid arguments for {s}: missing {s}", [.S(name), .S(m)]) } else { out.print("invalid arguments for {s}: a field has the wrong type", [.S(name)]) }
     // what the tool takes, from its schema, and what the call sent that it does not
@@ -580,10 +549,10 @@ priv fn bad_args(mut a: awl.app.App, mut out: awl.buf.Buf, name: [u8], args: [u8
     let found = false
     let lists: [str; 5] = [schema_core, schema_todo, schema_agent, schema_agy, schema_advisor_a]
     for li in 0..lists.len() {
-        let sc0 = awl.zig.b(lists[li])
-        let i = awl.zig.index_of(sc0, nb[0..qn]) ?? continue
-        let sc = if li == 4 { awl.zig.b(schema_advisor_b) } else { sc0[i..] } // advisor's is in two parts
-        let p = awl.zig.index_of(sc, "\"properties\":") ?? break
+        let sc0 = awl.bytes.b(lists[li])
+        let i = awl.bytes.index_of(sc0, nb[0..qn]) ?? continue
+        let sc = if li == 4 { awl.bytes.b(schema_advisor_b) } else { sc0[i..] } // advisor's is in two parts
+        let p = awl.bytes.index_of(sc, "\"properties\":") ?? break
         found = true
         let props = sc[p + 13..]
         let k = Keys {}
@@ -592,23 +561,23 @@ priv fn bad_args(mut a: awl.app.App, mut out: awl.buf.Buf, name: [u8], args: [u8
             names.push(props[key.a..key.b].to_vec())
         }
         let rq = props[k.i..]
-        let req = rq[0..awl.zig.index_of_scalar(rq, ']') ?? 0]
+        let req = rq[0..awl.bytes.index_of_scalar(rq, ']') ?? 0]
         out.print(". {s} takes ", [.S(name)])
         for j in 0..names.len() {
-            let need_it = has(req, awl.zig.concat(["\"", names[j], "\""]))
+            let need_it = has(req, awl.bytes.concat(["\"", names[j], "\""]))
             out.print("{s}{s}{s}", [.S(if j > 0 { ", " } else { "" }), .S(names[j]), .S(if need_it { " (required)" } else { "" })])
         }
         break
     }
     if !found { return r.clone() }
-    let open = awl.zig.index_of_scalar(args, '{') ?? return r.clone()
+    let open = awl.bytes.index_of_scalar(args, '{') ?? return r.clone()
     let obj = args[open..]
     let k = Keys {}
     let other: u64 = 0
     while k.next(obj) is .Some(sp) {
         let key = obj[sp.a..sp.b]
         let known = false
-        for x in names { if awl.zig.eql(x, key) { known = true } }
+        for x in names { if awl.bytes.eql(x, key) { known = true } }
         if !known {
             out.print("{s}{s}", [.S(if other == 0 { "; this call also had " } else { ", " }), .S(key)])
             other += 1
@@ -617,12 +586,10 @@ priv fn bad_args(mut a: awl.app.App, mut out: awl.buf.Buf, name: [u8], args: [u8
     r.clone()
 }
 
-/// Zig: the function inside badArgs.
-priv fn has(s: [u8], k: [u8]) -> bool { awl.zig.index_of(s, k) is .Some(_) }
+priv fn has(s: [u8], k: [u8]) -> bool { awl.bytes.index_of(s, k) is .Some(_) }
 
 /// The next key of the JSON object that `s` starts with, as a span of `s`.
-// zig: tools.zig:1932-1952
-pub fn Keys.next(mut k: Keys, s: [u8]) -> Option<awl.zig.Span> {
+pub fn Keys.next(mut k: Keys, s: [u8]) -> Option<awl.bytes.Span> {
     while k.i < s.len() && k.depth > 0 {
         let c = s[k.i]
         k.i += 1
@@ -632,25 +599,23 @@ pub fn Keys.next(mut k: Keys, s: [u8]) -> Option<awl.zig.Span> {
             let en = std.num.min(k.i, s.len())
             k.i += 1
             let j = k.i
-            while j < s.len() && awl.zig.is_whitespace(s[j]) { j += 1 }
-            if k.depth == 1 && j < s.len() && s[j] == ':' { return .Some(awl.zig.Span { a: st, b: en }) }
+            while j < s.len() && awl.bytes.is_whitespace(s[j]) { j += 1 }
+            if k.depth == 1 && j < s.len() && s[j] == ':' { return .Some(awl.bytes.Span { a: st, b: en }) }
         }
     }
     return .None
 }
 
 /// awl's name for another harness's argument name (`arg_aliases`).
-// zig: tools.zig:1966-1969. Its index in `arg_aliases` (a view of a const table cannot be returned).
+// Its index in `arg_aliases` (a view of a const table cannot be returned).
 priv fn awl_name(key: [u8]) -> Option<u64> {
     for i in 0..arg_aliases.len() {
-        if awl.zig.eql(arg_aliases[i][0], key) { return .Some(i) }
+        if awl.bytes.eql(arg_aliases[i][0], key) { return .Some(i) }
     }
     return .None
 }
 
-/// `args` with other harnesses' argument names replaced by awl's own (an owner; Zig returns
-/// `args` itself when nothing changes).
-// zig: tools.zig:1971-2018
+/// `args` with other harnesses' argument names replaced by awl's own (an owner).
 pub fn aliased(args: [u8]) -> Vec<u8> {
     let keys: Vec<ArgKey> = []
     let stack: [u64; 64] = [0; 64] // the object each open { or [ is (u64.MAX: an array)
@@ -670,7 +635,7 @@ pub fn aliased(args: [u8]) -> Vec<u8> {
             while i < args.len() && args[i] != '"' { i += if args[i] == '\\' { 2 } else { 1 } }
             if i >= args.len() { return args.to_vec() }
             let j = i + 1
-            while j < args.len() && awl.zig.is_whitespace(args[j]) { j += 1 }
+            while j < args.len() && awl.bytes.is_whitespace(args[j]) { j += 1 }
             if depth > 0 && stack[depth - 1] != std.u64.MAX && j < args.len() && args[j] == ':' {
                 keys.push(ArgKey { st, en: i, obj: stack[depth - 1] })
             }
@@ -685,8 +650,8 @@ pub fn aliased(args: [u8]) -> Vec<u8> {
         for m in 0..keys.len() {
             let o = keys[m]
             if o.obj != keys[n].obj { continue }
-            if awl.zig.eql(args[o.st..o.en], to) { taken = true }
-            if m < n && o.to is .Some(oi) && awl.zig.eql(arg_aliases[oi][1], to) { taken = true }
+            if awl.bytes.eql(args[o.st..o.en], to) { taken = true }
+            if m < n && o.to is .Some(oi) && awl.bytes.eql(arg_aliases[oi][1], to) { taken = true }
             if taken { break }
         }
         if taken { continue }
@@ -698,16 +663,16 @@ pub fn aliased(args: [u8]) -> Vec<u8> {
     let pos: u64 = 0
     for k in keys {
         if k.to is .Some(ai) {
-            awl.zig.append(mut o, args[pos..k.st])
-            awl.zig.append(mut o, arg_aliases[ai][1])
+            awl.bytes.append(mut o, args[pos..k.st])
+            awl.bytes.append(mut o, arg_aliases[ai][1])
             pos = k.en
         }
     }
-    awl.zig.append(mut o, args[pos..])
+    awl.bytes.append(mut o, args[pos..])
     o
 }
 
-/// Zig: `Key` in aliased. `to`: the entry of `arg_aliases` that renames it, once it is to be renamed.
+/// `to`: the entry of `arg_aliases` that renames it, once it is to be renamed.
 @derive(Copy)
 priv struct ArgKey {
     pub st: u64

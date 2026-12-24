@@ -1,5 +1,5 @@
-/// Tests of src/mcp_run.blood: the seven of src/mcp.zig this unit owns, in its order.
-/// Servers that die, flood, hang and page their tools, and /mcp's text: src/mcp_diff_tests.blood.
+/// Tests of src/mcp_run.blood. Servers that die, flood, hang and page their tools, and /mcp's text:
+/// src/mcp_golden_tests.blood.
 namespace awl.mcp
 
 /// A server of the tests: its name and fds, pushed; its index.
@@ -23,13 +23,12 @@ priv fn send_err(mut a: awl.app.App, si: u64, msg: [u8], deadline: u64) -> awl.e
     if r is .Err(x) { x.e } else { .Sys }
 }
 
-// zig: mcp.zig:1388-1404
 test "send: a message cut off (its pipe full past the deadline) stops the server" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let p = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
         let si = fake(mut a, "full", p.w, -1, .ready)
-        let big = awl.zigref.rep("x", 256 << 10)
+        let big = awl.golden.rep("x", 256 << 10)
         assert send_err(mut a, si, big, awl.sys.now_ns() + 50 * awl.sys.ns_per_ms) == .Timeout
         assert a.mcp.servers[si].state == .failed && has(a.mcp.servers[si].why, "cut off")
         // nothing written at all (still full): not cut off, the server stays as it was
@@ -41,22 +40,20 @@ test "send: a message cut off (its pipe full past the deadline) stops the server
     }
 }
 
-// zig: mcp.zig:1406-1416
 test "a server that quotes a key as it refuses to start: the key is withheld, also one the cut goes through" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         a.redact.on = true
-        let key = awl.zig.concat(["sk-", "proj-", awl.zigref.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) // in pieces: no credential shape in the repository
-        let both: Vec<Vec<u8>> = [awl.zig.concat(["bad key ", key, " (401)"]), awl.zig.concat([awl.zigref.rep("x", 180), " ", key])]
+        let key = awl.bytes.concat(["sk-", "proj-", awl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) // in pieces: no credential shape in the repository
+        let both: Vec<Vec<u8>> = [awl.bytes.concat(["bad key ", key, " (401)"]), awl.bytes.concat([awl.golden.rep("x", 180), " ", key])]
         for said in both {
             let si = fake(mut a, "k", -1, -1, .starting)
             start_failed2(mut a, si, "refused initialize", .Some(said[0..]))
-            assert awl.zig.starts_with(a.mcp.servers[si].why, "refused initialize: ") && !has(a.mcp.servers[si].why, key[0..12])
+            assert awl.bytes.starts_with(a.mcp.servers[si].why, "refused initialize: ") && !has(a.mcp.servers[si].why, key[0..12])
         }
     }
 }
 
-// zig: mcp.zig:1457-1489
 test "framing: one message a line, in pieces; a ping answered, notifications and other ids passed over" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -67,12 +64,12 @@ test "framing: one message a line, in pieces; a ping answered, notifications and
         awl.sys.write_all(from.w, "ult\":{\"tools\":[{\"name\":\"a\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-1,\"message\":\"no\"}}\n")?
         let deadline = awl.sys.now_ns() + 2 * awl.sys.ns_per_s
         let m = answer(mut a, si, 2, deadline)?
-        assert m.has_result && awl.zig.eql(m.result, "{\"tools\":[{\"name\":\"a\"}]}")
+        assert m.has_result && awl.bytes.eql(m.result, "{\"tools\":[{\"name\":\"a\"}]}")
         let rb: [u8; 1024] = [0; 1024]
         let n = awl.sys.read(to.r, mut rb)?
-        assert awl.zig.eql(rb[0..n], "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"awl does not offer this\"}}\n")
+        assert awl.bytes.eql(rb[0..n], "{\"jsonrpc\":\"2.0\",\"id\":\"p-1\",\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"awl does not offer this\"}}\n")
         let e = answer(mut a, si, 3, deadline)?
-        assert e.has_err && awl.zig.eql(e.err, "no")
+        assert e.has_err && awl.bytes.eql(e.err, "no")
         // nothing more: the deadline ends the wait; a closed pipe is Closed
         assert err_of(mut a, si, 4, awl.sys.now_ns() + 50 * awl.sys.ns_per_ms) == .Timeout
         a.mcp.servers[si].id = 4
@@ -81,26 +78,25 @@ test "framing: one message a line, in pieces; a ping answered, notifications and
         assert (match r { .Ok(_) => false, .Err(x) => x.e == .Closed })
         assert a.mcp.servers[si].id == 5
         let sent = awl.sys.read(to.r, mut rb)?
-        assert awl.zig.eql(rb[0..sent], "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}\n")
+        assert awl.bytes.eql(rb[0..sent], "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{}}\n")
         awl.sys.close(to.r)
         awl.sys.close(to.w)
         awl.sys.close(from.r)
     }
 }
 
-// zig: mcp.zig:1491-1530
 test "tools: <server>__<tool> names, the schema cap, and the request entries" {
     let a = awl.app.App.new()
     let _ = fake(mut a, "gh", -1, -1, .off)
     let _ = fake(mut a, "big", -1, -1, .off)
     let nb: [u8; 200] = [0; 200]
     let n = exposed(mut nb, "gh", "search.code/v2")
-    assert awl.zig.eql(nb[0..n], "gh__search_code_v2")
-    assert exposed(mut nb, "gh", awl.zigref.rep("x", 100)) == 64
+    assert awl.bytes.eql(nb[0..n], "gh__search_code_v2")
+    assert exposed(mut nb, "gh", awl.golden.rep("x", 100)) == 64
     add_tool(mut a, 0, "search.code", "Find \"code\"\n", "{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}")
     add_tool(mut a, 0, "search/code", "same name once exposed", "{}")
     add_tool(mut a, 0, "plain", "", "[1]") // not an object: an empty schema instead
-    let big = awl.zig.concat(["{\"type\":\"object\",\"description\":\"", awl.zigref.rep("y", 9000), "\"}"])
+    let big = awl.bytes.concat(["{\"type\":\"object\",\"description\":\"", awl.golden.rep("y", 9000), "\"}"])
     for _ in 0..5 { add_tool(mut a, 1, "t", "", big) }
     assert a.mcp.servers[0].n_tools == 2
     assert has(a.mcp.notes.items(), "a second tool named gh__search_code left out")
@@ -126,36 +122,34 @@ test "tools: <server>__<tool> names, the schema cap, and the request entries" {
     assert a.mcp.servers[1].left == 2
 }
 
-// zig: mcp.zig:1532-1556
 test "render: text, a resource, links and other kinds named, isError, the size cap" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let o = awl.buf.Buf.init(1 << 20)
         assert render(mut a, "s__t", "{\"content\":[{\"type\":\"text\",\"text\":\"one\"},{\"type\":\"resource\",\"resource\":{\"uri\":\"file:///a\",\"text\":\"two\"}},{\"type\":\"resource_link\",\"uri\":\"https://x\"},{\"type\":\"audio\",\"data\":\"AA==\"},{\"type\":\"image\",\"data\":\"!!\",\"mimeType\":\"image/png\"}]}", mut o)
-        assert awl.zig.eql(o.items(), "one\ntwo\n[link https://x]\n[audio content, not shown]\n[image, not shown: not base64]")
+        assert awl.bytes.eql(o.items(), "one\ntwo\n[link https://x]\n[audio content, not shown]\n[image, not shown: not base64]")
         o.reset()
         assert !render(mut a, "s__t", "{\"content\":[{\"type\":\"text\",\"text\":\"bad input\"}],\"isError\":true}", mut o)
-        assert awl.zig.eql(o.items(), "bad input")
+        assert awl.bytes.eql(o.items(), "bad input")
         o.reset()
         assert render(mut a, "s__t", "{\"content\":[],\"structuredContent\":{\"n\":1}}", mut o)
-        assert awl.zig.eql(o.items(), "{\"n\":1}")
+        assert awl.bytes.eql(o.items(), "{\"n\":1}")
         o.reset()
         assert render(mut a, "s__t", "{}", mut o)
-        assert awl.zig.eql(o.items(), "(no output)")
+        assert awl.bytes.eql(o.items(), "(no output)")
         o.reset()
-        let long = awl.zig.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.zigref.rep("z ", result_cap / 2 + 5), "\"}]}"])
+        let long = awl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.golden.rep("z ", result_cap / 2 + 5), "\"}]}"])
         assert render(mut a, "s__t", long, mut o)
-        assert awl.zig.ends_with(o.items(), "z \n[… 10 bytes of the result left out …]")
+        assert awl.bytes.ends_with(o.items(), "z \n[… 10 bytes of the result left out …]")
         o.reset() // a key cut in two by the cap goes with the cut
-        let key = awl.zig.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"])
-        let cut = awl.zig.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.zigref.rep(" ", result_cap - 6), key, " end\"}]}"])
+        let key = awl.bytes.concat(["gh", "p_", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"])
+        let cut = awl.bytes.concat(["{\"content\":[{\"type\":\"text\",\"text\":\"", awl.golden.rep(" ", result_cap - 6), key, " end\"}]}"])
         assert render(mut a, "s__t", cut, mut o)
-        assert awl.zig.ends_with(o.items(), " \n[… 44 bytes of the result left out …]")
+        assert awl.bytes.ends_with(o.items(), " \n[… 44 bytes of the result left out …]")
     }
 }
 
-/// A script as the text of a JSON string (Zig: at compile time).
-// zig: mcp.zig:1606-1615
+/// A script as the text of a JSON string.
 priv fn json_esc(s: [u8]) -> Vec<u8> {
     let r: Vec<u8> = []
     for c in s {
@@ -174,23 +168,22 @@ priv fn no_sigpipe() needs { awl.os.Os } {
 priv fn app_at(st: [u8]) -> awl.app.App {
     let a = awl.app.App.new()
     awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
-    a.sys.envp.push(awl.zig.concat(["XDG_STATE_HOME=", st]))
-    a.sys.envp.push(awl.zig.concat(["XDG_RUNTIME_DIR=", st]))
+    a.sys.envp.push(awl.bytes.concat(["XDG_STATE_HOME=", st]))
+    a.sys.envp.push(awl.bytes.concat(["XDG_RUNTIME_DIR=", st]))
     a
 }
 
 /// One config entry: server `name` runs `script` in sh.
 priv fn entry(name: [u8], script: [u8]) -> Vec<u8> {
-    awl.zig.concat(["\"", name, "\":{\"command\":\"sh\",\"args\":[\"-c\",\"", json_esc(script), "\"]}"])
+    awl.bytes.concat(["\"", name, "\":{\"command\":\"sh\",\"args\":[\"-c\",\"", json_esc(script), "\"]}"])
 }
-priv fn conf(entries: [u8]) -> Vec<u8> { awl.zig.concat(["{\"mcpServers\":{", entries, "}}"]) }
+priv fn conf(entries: [u8]) -> Vec<u8> { awl.bytes.concat(["{\"mcpServers\":{", entries, "}}"]) }
 
 /// The script every live server starts with: initialize, then a tools/list of `tools`.
 priv fn hello_sh(tools: [u8]) -> Vec<u8> {
-    awl.zig.concat([r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read l; read l; echo '{"jsonrpc":"2.0","id":2,"result":{"tools":["#, tools, "]}}'\n"])
+    awl.bytes.concat([r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{}}'; read l; read l; echo '{"jsonrpc":"2.0","id":2,"result":{"tools":["#, tools, "]}}'\n"])
 }
 
-// zig: mcp.zig:1558-1604
 test "a real server: start, list, call, a crash reported; stop leaves no process" {
     provide { awl.os.Os } {
         no_sigpipe()
@@ -211,16 +204,16 @@ echo bye >&2; exit 3"#
         assert tool(a, "t__echo") == .Some(0)
         let o = awl.buf.Buf.init(1 << 20)
         assert call(mut a, 0, "{\n\"x\":1}", mut o)?
-        assert awl.zig.eql(o.items(), "got it")
+        assert awl.bytes.eql(o.items(), "got it")
         o.reset()
         assert !call(mut a, 0, "{}", mut o)?
-        assert has(o.items(), awl.zig.concat(["exited during a call (exit 3); its stderr: ", st, "/awl/sessions/mcp-t.log"]))
+        assert has(o.items(), awl.bytes.concat(["exited during a call (exit 3); its stderr: ", st, "/awl/sessions/mcp-t.log"]))
         assert a.mcp.servers[0].state == .failed && a.mcp.servers[0].pid == 0
         o.reset()
         assert !call(mut a, 0, "{}", mut o)?
-        assert awl.zig.starts_with(o.items(), "not run: MCP server t is not running: exited during a call")
-        assert awl.zig.eql(awl.testing.read_file(a.mcp.servers[0].log), awl.buf.format("--- awl {d} started t ---\nbye\n", [.I(awl.os.L.getpid().to_i64())]))
-        let tmp = awl.zig.concat([st, "/awl/sessions", tmp_sub_of(a.mcp)])
+        assert awl.bytes.starts_with(o.items(), "not run: MCP server t is not running: exited during a call")
+        assert awl.bytes.eql(awl.testing.read_file(a.mcp.servers[0].log), awl.buf.format("--- awl {d} started t ---\nbye\n", [.I(awl.os.L.getpid().to_i64())]))
+        let tmp = awl.bytes.concat([st, "/awl/sessions", tmp_sub_of(a.mcp)])
         assert awl.sys.exists(tmp)
         stop(mut a)
         assert !awl.sys.exists(tmp)
@@ -228,15 +221,14 @@ echo bye >&2; exit 3"#
     }
 }
 
-// zig: mcp.zig:1617-1625
-test "unbase64: what std.base64 decodes, and a bad byte refused" {
+test "unbase64: what is decoded, and a bad byte refused" {
     let b: [u8; 64] = [0; 64]
     let xs: Vec<Vec<u8>> = [[], b"f".to_vec(), b"fo".to_vec(), b"foo".to_vec(), b"foob".to_vec(), b"fooba".to_vec(), b"foobar".to_vec(), b"\x89PNG\r\n\x1a\n\x00\xff".to_vec()]
     for x in xs {
         let e: Vec<u8> = []
-        awl.zig.base64_encode(mut e, x)
+        awl.bytes.base64_encode(mut e, x)
         let n = unbase64(mut b, e) ?? 99
-        assert awl.zig.eql(b[0..n], x)
+        assert awl.bytes.eql(b[0..n], x)
     }
     assert unbase64(mut b, "!!").is_none() && unbase64(mut b, "Zm9v\nYmFy") == .Some(6)
 }

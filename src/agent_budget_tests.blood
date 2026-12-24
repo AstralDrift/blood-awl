@@ -1,15 +1,12 @@
-/// Tests of src/agent_budget.blood: the Zig tests of agent.zig:1061-1064 and 1747-1926, and the
-/// clock-side functions they leave out.
+/// Tests of src/agent_budget.blood, the clock-side functions among them.
 namespace awl.agent
 
-// zig: agent.zig:1061-1064
 test "AWL_PRICE: three plain decimals, nothing else" {
     assert parse_price("0.5, 0,2") == .Some([0.5, 0.0, 2.0])
     for s in ["", "1", "1,2", "1,2,3,4", "1,-2,3", "nan,1,1", "1,,3", "$1,2,3"] { assert parse_price(s).is_none() }
-    assert parse_price(awl.zig.concat([awl.zigref.rep("9", 400), ",1,1"])).is_none()
+    assert parse_price(awl.bytes.concat([awl.golden.rep("9", 400), ",1,1"])).is_none()
 }
 
-// zig: agent.zig:1747-1783
 test "budget line: time and context, short" {
     let a = awl.app.App.new()
     let s = awl.sys.ns_per_s
@@ -17,20 +14,20 @@ test "budget line: time and context, short" {
     a.agent.ctx_tokens = 48210
     a.agent.ctx_limit = 180224
     budget(a.agent, mut o, 192 * s)
-    assert awl.zig.eql(o.items(), "\n[time 3m12s, context 48k of 180k]")
+    assert awl.bytes.eql(o.items(), "\n[time 3m12s, context 48k of 180k]")
     o.reset()
     a.agent.ctx_tokens = 1100
     a.agent.ctx_limit = 1500
     budget(a.agent, mut o, 7 * s + 5)
-    assert awl.zig.eql(o.items(), "\n[time 7s, context 1100 of 1500]")
+    assert awl.bytes.eql(o.items(), "\n[time 7s, context 1100 of 1500]")
     o.reset()
     a.agent.ctx_limit = 0
     budget(a.agent, mut o, 3725 * s)
-    assert awl.zig.eql(o.items(), "\n[time 1h02m]")
+    assert awl.bytes.eql(o.items(), "\n[time 1h02m]")
     o.reset()
     o.add("1→hello\n")
     budget(a.agent, mut o, 0)
-    assert awl.zig.eql(o.items(), "1→hello\n[time 0s]")
+    assert awl.bytes.eql(o.items(), "1→hello\n[time 0s]")
     // AWL_DEADLINE: the limit beside the time, whole minutes or hours shown short
     a.agent.end_at = 1
     a.agent.ctx_limit = 180224
@@ -40,7 +37,7 @@ test "budget line: time and context, short" {
         o.reset()
         a.agent.dl_total = totals[i]
         budget(a.agent, mut o, 192 * s)
-        assert awl.zig.eql(o.items(), awl.buf.format("\n[time 3m12s of {s}, context 1100 of 180k]", [.S(wants[i])]))
+        assert awl.bytes.eql(o.items(), awl.buf.format("\n[time 3m12s of {s}, context 1100 of 180k]", [.S(wants[i])]))
     }
 }
 
@@ -51,10 +48,9 @@ priv fn metered(mut a: awl.app.App, run_budget: u64, full: bool, price: Option<[
     a.agent.meter_full = full
     a.agent.price = price
     budget(a.agent, mut o, 192 * awl.sys.ns_per_s)
-    assert awl.zig.eql(o.items(), awl.buf.format("\n[time 3m12s, context 48k of 180k{s}]", [.S(want)]))
+    assert awl.bytes.eql(o.items(), awl.buf.format("\n[time 3m12s, context 48k of 180k{s}]", [.S(want)]))
 }
 
-// zig: agent.zig:1785-1818
 test "budget line: the run's tokens with AWL_BUDGET_TOKENS or AWL_METER=full, its cost with AWL_PRICE" {
     let a = awl.app.App.new()
     a.agent.ctx_tokens = 48210
@@ -71,7 +67,6 @@ test "budget line: the run's tokens with AWL_BUDGET_TOKENS or AWL_METER=full, it
     metered(mut a, 3000000, false, .None, ", tokens ~1.2M of 3M")
 }
 
-// zig: agent.zig:1820-1892
 test "token budget: caps leave the final report's request, a result is cut to fit, one wrap-up note" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -99,11 +94,11 @@ test "token budget: caps leave the final report's request, a result is cut to fi
         assert prompt_est(a.agent, 30000) == 15001
 
         let o = awl.buf.Buf.init(1 << 20)
-        o.add(awl.zigref.rep("\"", 40000))
+        o.add(awl.golden.rep("\"", 40000))
         cut_result(a, mut o, 1)
-        assert awl.zig.ends_with(o.items(), "\"\n[awl: the rest of this result is left out: the run's token budget (AWL_BUDGET_TOKENS) has room only for the final report.]")
+        assert awl.bytes.ends_with(o.items(), "\"\n[awl: the rest of this result is left out: the run's token budget (AWL_BUDGET_TOKENS) has room only for the final report.]")
         // what is left of it (escaped: two bytes each) and the report's note fit beside 1024 tokens of report
-        let kept = awl.zig.count(o.items(), "\"")
+        let kept = awl.bytes.count(o.items(), "\"")
         assert prompt_est(a.agent, report_bytes(a) + kept * 2 + 400) + report_out <= budget_left(a.agent) + 2 && kept > 10000
         // wherever the cut lands, also just after a line: no blank line before the note
         for n in 0..4 {
@@ -111,7 +106,7 @@ test "token budget: caps leave the final report's request, a result is cut to fi
             for _ in 0..n { o.byte('x') }
             for _ in 0..60000 { o.add("ab\n") }
             cut_result(a, mut o, 1)
-            let at = awl.zig.index_of(o.items(), "\n[awl: the rest") ?? 0
+            let at = awl.bytes.index_of(o.items(), "\n[awl: the rest") ?? 0
             assert at > 0 && o.items()[at - 1] != '\n'
         }
         a.agent.seen_tokens = 0
@@ -121,19 +116,18 @@ test "token budget: caps leave the final report's request, a result is cut to fi
         o.add("ok")
         cut_result(a, mut o, 1)
         wrap_budget(mut a, mut o) // plenty left
-        assert awl.zig.eql(o.items(), "ok")
+        assert awl.bytes.eql(o.items(), "ok")
         a.agent.run_budget = 1000000
         a.agent.token_use = Usage { input: 810000 }
         wrap_budget(mut a, mut o)
-        assert awl.zig.starts_with(o.items(), "ok\n[awl: 190k tokens, room for about ")
-        assert awl.zig.ends_with(o.items(), " more replies at this context size, are left before this run's token budget stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]")
+        assert awl.bytes.starts_with(o.items(), "ok\n[awl: 190k tokens, room for about ")
+        assert awl.bytes.ends_with(o.items(), " more replies at this context size, are left before this run's token budget stops its tools. Stop checking and polishing: finish the essential work, leave the deliverable in place, then end with your final report.]")
         let n = o.len()
         wrap_budget(mut a, mut o) // once
         assert o.len() == n
     }
 }
 
-// zig: agent.zig:1894-1926
 test "deadline: the stop point leaves a tenth for the report, at most 60 s; the note at the wrap percent" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -201,7 +195,7 @@ test "token budget: a subagent's share, one reply left, changed files count in t
         a.agent.token_use = Usage { input: 90000 }
         let o = awl.buf.Buf.init(4096)
         wrap_budget(mut a, mut o)
-        assert awl.zig.starts_with(o.items(), "\n[awl: 10k tokens, room for about 1 more reply at this context size, are left before this run's token budget stops")
+        assert awl.bytes.starts_with(o.items(), "\n[awl: 10k tokens, room for about 1 more reply at this context size, are left before this run's token budget stops")
     }
 }
 
@@ -211,15 +205,15 @@ test "short counts: thousands, millions rounded down, times" {
     let wants = ["0", "9999", "10k", "999k", "1M", "1.2M", "3M", "18446744073709.5M"]
     for i in 0..8 {
         let n = short(ns[i], mut b)
-        assert awl.zig.eql(b[0..n], wants[i])
+        assert awl.bytes.eql(b[0..n], wants[i])
     }
     let secs: [u64; 6] = [59, 60, 3599, 3600, 3660, 36000]
     let plain = ["59s", "1m00s", "59m59s", "1h00m", "1h01m", "10h00m"]
     let whole = ["59s", "1m", "59m59s", "1h", "1h01m", "10h"]
     for i in 0..6 {
         let n = dur(mut b, secs[i], false)
-        assert awl.zig.eql(b[0..n], plain[i])
+        assert awl.bytes.eql(b[0..n], plain[i])
         n = dur(mut b, secs[i], true)
-        assert awl.zig.eql(b[0..n], whole[i])
+        assert awl.bytes.eql(b[0..n], whole[i])
     }
 }

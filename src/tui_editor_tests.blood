@@ -1,32 +1,31 @@
-/// Tests of awl.tui, unit 5 (src/tui_editor.blood). The Zig file has none for this part. Keys, drawn
-/// rows, pickers, rewind and $EDITOR are compared with the Zig code in src/tui_editor_diff_tests.blood;
-/// here: the Editor's own methods, and what depends on time, on a folder's order or on a program
-/// that may be missing.
+/// Tests of awl.tui (src/tui_editor.blood): the Editor's own methods, and what depends on
+/// time, on a folder's order or on a program that may be missing. Keys, drawn rows, pickers, rewind
+/// and $EDITOR: src/tui_editor_golden_tests.blood.
 namespace awl.tui
 
 test "Editor: insert, cut, delete, the characters and lines around the cursor" {
     let ed = Editor.init()
     ed.insert("ab漢\ncd")
-    assert ed.len == 8 && ed.cur == 8 && awl.zig.eql(ed.typed(), "ab漢\ncd") && ed.text.len() <= 4096
+    assert ed.len == 8 && ed.cur == 8 && awl.bytes.eql(ed.typed(), "ab漢\ncd") && ed.text.len() <= 4096
     assert ed.prev(5) == 2 && ed.prev(0) == 0 && ed.next(2) == 5 && ed.next(8) == 8 && ed.next(99) == 8
     assert ed.line_start() == 6 && ed.line_end() == 8
     ed.cur = 2
     assert ed.line_start() == 0 && ed.line_end() == 5
     ed.delete()
-    assert awl.zig.eql(ed.typed(), "ab\ncd") && ed.cur == 2
+    assert awl.bytes.eql(ed.typed(), "ab\ncd") && ed.cur == 2
     ed.insert("")
     ed.insert("X")
-    assert awl.zig.eql(ed.typed(), "abX\ncd") && ed.cur == 3
+    assert awl.bytes.eql(ed.typed(), "abX\ncd") && ed.cur == 3
     ed.cut(1, 4)
-    assert awl.zig.eql(ed.typed(), "acd") && ed.cur == 1
+    assert awl.bytes.eql(ed.typed(), "acd") && ed.cur == 1
     ed.set_text("new")
     ed.delete()
-    assert awl.zig.eql(ed.typed(), "new") && ed.cur == 3
+    assert awl.bytes.eql(ed.typed(), "new") && ed.cur == 3
 }
 
 test "Editor.insert: what passes input_cap is counted, not kept" {
     let ed = Editor.init()
-    ed.set_text(awl.zigref.rep("x", input_cap - 2))
+    ed.set_text(awl.golden.rep("x", input_cap - 2))
     ed.insert("abc")
     assert ed.len == input_cap - 2 && ed.dropped == 3
     ed.insert("ab")
@@ -41,12 +40,12 @@ test "Editor.history: older, newer, past the newest; a buffer that does not end 
     assert ed.len == 0 && ed.hpos == .None
     ed.hist.add("one\0two\0")
     ed.history(-1)
-    assert awl.zig.eql(ed.typed(), "two") && ed.hpos == .Some(4) && ed.cur == 3
+    assert awl.bytes.eql(ed.typed(), "two") && ed.hpos == .Some(4) && ed.cur == 3
     ed.history(-1)
     ed.history(-1)
-    assert awl.zig.eql(ed.typed(), "one") && ed.hpos == .Some(0)
+    assert awl.bytes.eql(ed.typed(), "one") && ed.hpos == .Some(0)
     ed.history(1)
-    assert awl.zig.eql(ed.typed(), "two")
+    assert awl.bytes.eql(ed.typed(), "two")
     ed.history(1)
     assert ed.len == 0 && ed.hpos == .None
     ed.hist.add("cut")
@@ -61,11 +60,11 @@ test "Editor.search_older: the query is kept, each match is older; an entry equa
     let ed = Editor.init()
     ed.hist.add("make test\0ls\0make\0")
     ed.set_text(" make ")
-    assert ed.search_older() && awl.zig.eql(ed.typed(), "make")
-    assert ed.search_older() && awl.zig.eql(ed.typed(), "make test") && ed.search_pos == 0
+    assert ed.search_older() && awl.bytes.eql(ed.typed(), "make")
+    assert ed.search_older() && awl.bytes.eql(ed.typed(), "make test") && ed.search_pos == 0
     assert !ed.search_older()
     let long = Editor.init()
-    long.set_text(awl.zigref.rep("q", 300))
+    long.set_text(awl.golden.rep("q", 300))
     assert !long.search_older() && long.search_n == .Some(256)
 }
 
@@ -91,8 +90,8 @@ priv fn listed(dir: [u8], most: u64) -> Vec<u8> needs { awl.os.Os } {
             if name[0] != '.' {
                 total += 1
                 if n < most {
-                    awl.zig.append(mut o, name)
-                    awl.zig.append(mut o, if awl.os.dirent_type(b, off) == awl.os.DT_DIR { "/  " } else { "  " })
+                    awl.bytes.append(mut o, name)
+                    awl.bytes.append(mut o, if awl.os.dirent_type(b, off) == awl.os.DT_DIR { "/  " } else { "  " })
                     n += 1
                 }
             }
@@ -100,7 +99,7 @@ priv fn listed(dir: [u8], most: u64) -> Vec<u8> needs { awl.os.Os } {
         }
     }
     awl.sys.close(fd)
-    if total > n { awl.zig.append(mut o, awl.buf.format("… {d} more", [.U(total - n)])) }
+    if total > n { awl.bytes.append(mut o, awl.buf.format("… {d} more", [.U(total - n)])) }
     o
 }
 /// All white space gone: the note is wrapped to the window.
@@ -117,15 +116,15 @@ priv fn t_listing(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     a.tools.have_fd = false
     a.ui.capture_on = true
     a.ui.capture = awl.buf.Buf.init(1 << 16)
-    let word = awl.zig.concat(["@", dir, "/"])
+    let word = awl.bytes.concat(["@", dir, "/"])
     a.tui.ed.insert(word)
     ed_complete(mut a)
-    let ok = awl.zig.eql(a.tui.ed.typed(), word) && awl.zig.index_of(squeezed(a.ui.capture.items()), squeezed(listed(dir, 40))) != .None
+    let ok = awl.bytes.eql(a.tui.ed.typed(), word) && awl.bytes.index_of(squeezed(a.ui.capture.items()), squeezed(listed(dir, 40))) != .None
     a.tui.ed.insert("59")
     ed_complete(mut a)
-    a.tui.ed.insert(awl.zig.concat(["@", dir, "/4d"]))
+    a.tui.ed.insert(awl.bytes.concat(["@", dir, "/4d"]))
     ed_complete(mut a)
-    ok && awl.zig.eql(a.tui.ed.typed(), awl.zig.concat([word, "59file @", dir, "/4dir/"]))
+    ok && awl.bytes.eql(a.tui.ed.typed(), awl.bytes.concat([word, "59file @", dir, "/4dir/"]))
 }
 test "Tab after @part: several names are listed in the folder's order, 40 of them; one is completed" {
     provide { awl.os.Os } { assert in_child(t_listing) == 0 }
@@ -143,7 +142,7 @@ priv fn t_picker(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     let _ = try awl.sys.write_all(w, "\r")
     a.tui.ed.insert("look at @calc")
     ed_complete(mut a)
-    awl.zig.eql(a.tui.ed.typed(), "look at @src/calc.py ")
+    awl.bytes.eql(a.tui.ed.typed(), "look at @src/calc.py ")
 }
 test "Tab after @part that is no name here: the project's files, the shortest match first" {
     provide { awl.os.Os } {
@@ -160,10 +159,10 @@ priv fn t_woken(mut a: awl.app.App) -> bool needs { awl.os.Os } {
         awl.os.L.exit_now(3)
     }
     let j = awl.tools.Job { pid: pid, id: 7 }
-    awl.zig.put_at(mut a.tools.jobs, 0, j, awl.tools.Job {})
+    awl.bytes.put_at(mut a.tools.jobs, 0, j, awl.tools.Job {})
     if !ed_wakeable(a) { return false }
     let r = ed_read(mut a) ?? return false
-    if r.len() != 0 || awl.zig.index_of(a.tui.wake_note.items(), "[background job 7 (") != .Some(0) || awl.zig.index_of(a.tui.wake_note.items(), "exited with code 3") == .None { return false }
+    if r.len() != 0 || awl.bytes.index_of(a.tui.wake_note.items(), "[background job 7 (") != .Some(0) || awl.bytes.index_of(a.tui.wake_note.items(), "exited with code 3") == .None { return false }
     // with a draft the wait does not wake; the end of the input is the end
     a.tui.wake_note.reset()
     a.tui.ed.insert("draft")
@@ -208,7 +207,7 @@ priv fn t_dashboard(mut a: awl.app.App) -> bool needs { awl.os.Os } {
     defer awl.testing.remove_tree(dir)
     let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "awl")), 0o700)
     let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(dir, "awl/sessions")), 0o700)
-    a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", dir]), awl.zig.concat(["HOME=", dir])]
+    a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", dir]), awl.bytes.concat(["HOME=", dir])]
     a.session.start_cwd = dir.clone()
     a.agent.cfg.model = std.bytes.of_str("m")
     awl.session.set_meta(mut a, "m", dir)
@@ -225,10 +224,10 @@ priv fn t_dashboard(mut a: awl.app.App) -> bool needs { awl.os.Os } {
         let _ = try awl.sys.write_all(w, "\x1b[B\r")
         ed_dashboard(mut a)
         if a.tui.modal || a.tui.ed.row != 0 || a.tui.watch_until <= awl.sys.now_ns() { return false }
-        if awl.zig.eql(a.session.path, older) { return awl.zig.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.zig.eql(older, newer) }
+        if awl.bytes.eql(a.session.path, older) { return awl.bytes.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.bytes.eql(older, newer) }
         let _ = try awl.sys.write_all(w, "\x1b[A\r")
         ed_dashboard(mut a)
-        if awl.zig.eql(a.session.path, older) { return awl.zig.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.zig.eql(older, newer) }
+        if awl.bytes.eql(a.session.path, older) { return awl.bytes.index_of(awl.agent.message(a.agent, 0), "the older one") != .None && !awl.bytes.eql(older, newer) }
     }
     false
 }

@@ -1,22 +1,18 @@
-/// awl.tools, unit 9: spawn (run a command, keep the head and tail of its output), the tail
-/// ring, shape (zig: tools.zig:3553-3887). Types, State and what differs from Zig: the header of
-/// src/tools.blood.
+/// awl.tools: spawn (run a command, keep the head and tail of its output), the tail
+/// ring, shape. Types and State: src/tools.blood.
 ///
-/// - `spawn` is the state around a run (sub_now, the sandbox's foreground word: Zig's `defer`s),
-///   `spawn_run` its body. The wait loop runs hooks (tick, keys, events), so it holds no view into `a`.
+/// - `spawn` is the state around a run (sub_now, the sandbox's foreground word), `spawn_run` its
+///   body. The wait loop runs hooks (tick, keys, events), so it holds no view into `a`.
 /// - What the child execs (argv, envp, the working directory) is made before the fork.
-/// - `shape` takes the ring out of the State, `shape_tail` works on it; Zig's `tail` is a
-///   (from, to) pair there.
+/// - `shape` takes the ring out of the State, `shape_tail` works on it.
 namespace awl.tools
 
-/// One byte into `a.tools.tail_ring` (Zig: the global ring).
-// zig: tools.zig:3556-3560
+/// One byte into `a.tools.tail_ring`.
 priv fn ring_put(mut a: awl.app.App, byte: u8, mut tn: u64, mut dropped: u64, cap: u64) {
     if tn >= cap { dropped += 1 }
     a.tools.tail_ring[tn % cap] = byte
     tn += 1
 }
-/// Zig: `for (tail_line[0..pend_n]) |x| ringPut(x, &tn, &dropped, tail_cap)`.
 priv fn ring_line(mut a: awl.app.App, n: u64, mut tn: u64, mut dropped: u64, cap: u64) {
     for i in 0..n {
         let x = a.tools.tail_line[i]
@@ -28,9 +24,8 @@ priv fn ring_line(mut a: awl.app.App, n: u64, mut tn: u64, mut dropped: u64, cap
 /// last part of its output into `out`. Timeout or Ctrl-C kills the whole group (`.Cancel`).
 /// `model`: the model's command (sandboxed); else the user's own. `sub`: a subagent start_sub
 /// forked, whose answer is only read and waited for.
-// zig: tools.zig:3567-3838
 priv fn spawn(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut out: awl.buf.Buf, kind: Kind, model: bool, sub: Option<Sub>) -> bool needs { awl.os.Os } fails { awl.err.Err } {
-    // Zig's `defer`s that write state: sub_now, foreground and running.on are put back here, on every return.
+    // sub_now, foreground and running.on are put back here, on every return.
     a.tools.spawn_t0 = awl.sys.now_ns()
     let who = SubWait {}
     if sub is .Some(x) {
@@ -94,8 +89,8 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     if pp.w >= 0 { awl.sys.close(pp.w) }
     defer { if pp.r >= 0 { awl.sys.close(pp.r) } }
 
-    awl.zig.bytes_at_least(mut a.tools.tail_ring, out_cap / 2)
-    awl.zig.bytes_at_least(mut a.tools.tail_line, tail_line_cap)
+    awl.bytes.bytes_at_least(mut a.tools.tail_ring, out_cap / 2)
+    awl.bytes.bytes_at_least(mut a.tools.tail_line, tail_line_cap)
     let head_cap: u64 = if kind == .bash { 8 * 1024 } else if kind == .agy { out.cap - out.len() } else { out_cap / 2 }
     let tail_cap: u64 = if kind == .bash { 12 * 1024 } else { out_cap / 2 }
     let base = out.len()
@@ -187,14 +182,14 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
         if n == 0 { break }
         awl.agents.beat(mut a)
         total += n
-        nl += awl.zig.count(chunk[0..n], "\n")
+        nl += awl.bytes.count(chunk[0..n], "\n")
         if log_fd >= 0 && log_total < log_cap { // a runaway command must not fill a RAM-backed /tmp
             let _ = try awl.sys.write_all(log_fd, chunk[0..n])
             log_total += n
             if log_total >= log_cap { let _ = try awl.sys.write_all(log_fd, log_capped) }
         }
         if kind == .bash && a.sys.tick != .None { a.tools.running.feed(a.redact.on, chunk[0..n], now) }
-        let at: u64 = 0 // Zig's `c` is chunk[at..n]
+        let at: u64 = 0
         if kind == .bash { // progress frames (text\r) collapse to the last as they come, so they do not fill the head
             while at < n && !in_tail && out.len() - base < head_cap {
                 let c = chunk[at]
@@ -245,7 +240,7 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
             at += 1
         }
     }
-    a.tools.running.on = false // (Zig: a defer; nothing below looks at it)
+    a.tools.running.on = false
     ring_line(mut a, pend_n, mut tn, mut dropped, tail_cap) // a last line with no \n
     // Still running at the timeout: keep it as a background job (output so far now, the rest in the log) instead of
     // killing it and losing the work; a full job table or a command run without a log file is killed as before.
@@ -338,20 +333,17 @@ priv fn spawn_run(mut a: awl.app.App, argv: awl.sys.Args, timeout_ms: u64, mut o
     }
     code == 0
 }
-/// Zig: tail_line.len.
 priv const tail_line_cap: u64 = 12 * 1024
 
 /// The last bytes of `tn` that went through ring_put, oldest first: `a.tools.tail_ring[0..n]`;
 /// returns `n`.
-// zig: tools.zig:3841-3845
 priv fn kept_tail(mut a: awl.app.App, tn: u64, cap: u64) -> u64 {
     let n = std.num.min(tn, cap)
-    if tn > cap { awl.zig.rotate(mut a.tools.tail_ring[0..n], tn % cap) }
+    if tn > cap { awl.bytes.rotate(mut a.tools.tail_ring[0..n], tn % cap) }
     n
 }
 
 /// bash: put the tail after the head in `out`, as the model sees it.
-// zig: tools.zig:3850-3887
 priv fn shape(mut a: awl.app.App, mut out: awl.buf.Buf, base: u64, tn: u64, tail_cap: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
     let to = kept_tail(mut a, tn, tail_cap)
     let on = a.redact.on
@@ -359,7 +351,7 @@ priv fn shape(mut a: awl.app.App, mut out: awl.buf.Buf, base: u64, tn: u64, tail
     shape_tail(on, mut ring, to, mut out, base, dropped, total, nl, log_path)
     a.tools.tail_ring = move ring
 }
-/// shape with the tail in `ring[0..to0]`; Zig's `tail` is `ring[from..to]`.
+/// shape with the tail in `ring[0..to0]`.
 priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, base: u64, dropped: u64, total: u64, nl: u64, log_path: [u8]) {
     let from: u64 = 0
     let to = to0
@@ -372,7 +364,7 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     let keep: u64 = 0
     {
         let head = out.items()[base..]
-        if awl.zig.last_index_of_scalar(head, '\n') is .Some(i) {
+        if awl.bytes.last_index_of_scalar(head, '\n') is .Some(i) {
             keep = i + 1
         } else { // inside one long line:
             let k = utf8_floor(head)
@@ -380,10 +372,10 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
         }
     }
     out.set_len(base + keep)
-    let head_nl = awl.zig.count(out.items()[base..], "\n")
+    let head_nl = awl.bytes.count(out.items()[base..], "\n")
     collapse_from(mut out, base)
     let mid_line = true
-    if awl.zig.index_of_scalar(ring[0..to], '\n') is .Some(i) {
+    if awl.bytes.index_of_scalar(ring[0..to], '\n') is .Some(i) {
         if i + 1 < to {
             from = i + 1
             mid_line = false
@@ -396,12 +388,12 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     to = from + collapse_cr(mut ring[from..to])
     let lines = nl + (if ends_nl { 0 } else { 1 })
     if on {
-        if awl.redact.find(ring[from..to], awl.zig.concat(["PRIVATE ", "KEY-----"])) is .Some(e) { // the rest of a private key whose start was cut
+        if awl.redact.find(ring[from..to], awl.bytes.concat(["PRIVATE ", "KEY-----"])) is .Some(e) { // the rest of a private key whose start was cut
             let b = awl.redact.find(ring[from..to], "-----BEGIN ") ?? (to - from)
-            if b > e { from = if awl.zig.index_of_scalar_pos(ring[from..to], e, '\n') is .Some(x) { from + x + 1 } else { to } }
+            if b > e { from = if awl.bytes.index_of_scalar_pos(ring[from..to], e, '\n') is .Some(x) { from + x + 1 } else { to } }
         }
     }
-    let shown = (awl.zig.count(ring[from..to], "\n") + (if to > from && !ends_nl { 1 } else { 0 })).saturating_sub(if mid_line { 1 } else { 0 })
+    let shown = (awl.bytes.count(ring[from..to], "\n") + (if to > from && !ends_nl { 1 } else { 0 })).saturating_sub(if mid_line { 1 } else { 0 })
     let x = head_nl + 1
     let y = std.num.max(x, lines.saturating_sub(shown))
     if x == y { out.print("\n[… part of line {d} of {d} omitted", [.U(x), .U(lines)]) } else { out.print("\n[… lines {d}-{d} of {d} omitted", [.U(x), .U(y), .U(lines)]) }
@@ -413,7 +405,6 @@ priv fn shape_tail(on: bool, mut ring: [u8], to0: u64, mut out: awl.buf.Buf, bas
     out.print(". Read them with sed -n '{d},{d}p' {s}, or search it with grep -n PATTERN {s}; they were not searched, so look there before you conclude something is missing …]\n", [.U(x), .U(y), .S(log_path), .S(log_path)])
     out.add(ring[from..to])
 }
-/// Zig: `out.len = base + collapseCr(out.items()[base..])`.
 priv fn collapse_from(mut out: awl.buf.Buf, base: u64) {
     let all = out.items_mut()
     let k = collapse_cr(mut all[base..])

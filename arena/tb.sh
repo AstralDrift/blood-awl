@@ -111,13 +111,13 @@ HBASE=http://127.0.0.1:$PORT/run/$RUN # as seen from the host
 export OPENAI_API_KEY=local
 ARGS=(-p "${TB_TASKS:-$TB/tb2/terminal-bench}" -o "$TB/jobs" --job-name "$RUN-$(date +%m%d-%H%M%S)" -n "${TB_N:-1}" -y
   --extra-docker-compose "$OVERLAY")
-Z=$(cd "$REPO" && mise where zig) && export PATH="$Z:$PATH"
+Z=$(cd "$HERE" && mise where zig) && export PATH="$Z:$PATH"
 case $AGENT in
 awl|awl-lean)
   # awl-lean: awl built from another checkout (AWL_LEAN_SRC, e.g. a pull request's worktree), for an A/B in one night
   SRC=$REPO; [ "$AGENT" = awl-lean ] && SRC=${AWL_LEAN_SRC:?tb: awl-lean needs AWL_LEAN_SRC, the checkout to build}
   BIN=$TB/awl-$(git -C "$SRC" rev-parse --short HEAD) # frozen copy for this job
-  (cd "$SRC" && zig build -Doptimize=ReleaseSmall) && cp "$SRC/zig-out/bin/awl" "$BIN" || exit 2
+  (cd "$SRC" && ./dev build) && cp "$SRC/blood-out/awl" "$BIN" || exit 2
   export AWL_BIN=$BIN AWL_TB_URL=$CBASE AWL_TB_MODEL=$MODEL PYTHONPATH=$REPO AWL_MAX_TOKENS=${TB_MAX_OUT:-65536}
   ARGS+=(-a arena.harbor.awl_agent:Awl) ;;
 terminus-2)

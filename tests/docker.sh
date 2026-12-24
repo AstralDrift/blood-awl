@@ -5,11 +5,11 @@
 # group) and the image (default ubuntu:24.04, never pulled by awl).
 # Usage: tests/docker.sh [path/to/awl]
 set -u
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 IMAGE=${AWL_TEST_IMAGE:-ubuntu:24.04}
-mkdir -p "$HERE/../.zig-cache"
-W=$(mktemp -d -p "$(realpath "$HERE/../.zig-cache")")
+mkdir -p "$HERE/../blood-out/tmp"
+W=$(mktemp -d -p "$(realpath "$HERE/../blood-out/tmp")")
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
 unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_RSS AWL_AGENTS AWL_MODE AWL_SANDBOX_NET AWL_SANDBOX_WRITE AWL_NETWORK AWL_SANDBOX_HIDE
 unset AWL_SANDBOX_IMAGE AWL_SANDBOX_MEMORY AWL_SANDBOX_CPUS AWL_SANDBOX_PIDS AWL_SANDBOX_FILE_SIZE AWL_SANDBOX_TMP

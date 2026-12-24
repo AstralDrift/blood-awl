@@ -2,7 +2,7 @@ namespace awl.look
 
 /// The test's `S.keys`: `s` as input, what `take` leaves of it.
 priv fn keys(mut a: awl.app.App, mut o: [u8], s: [u8]) -> Vec<u8> {
-    awl.zig.copy(mut o[0..s.len()], s)
+    awl.bytes.copy(mut o[0..s.len()], s)
     let n = take(mut a.look, mut o, s.len())
     o[0..n].to_vec()
 }
@@ -58,12 +58,12 @@ test "16 colours without an answer, none under NO_COLOR" {
     for ti in TINTS {
         for r in ROLES {
             let s = on(a, r, ti, Style {})
-            assert awl.zig.index_of(s, ";3") is .None && awl.zig.index_of(s, "48;") is .None
+            assert awl.bytes.index_of(s, ";3") is .None && awl.bytes.index_of(s, "48;") is .None
         }
     }
 }
 
-// ---- not in look.zig: the port against the Zig code ---------------------------------------------
+// ---- themes and pinned outputs ----------------------------------------------------------------
 
 test "theme: accent sets blue, a hue's name sets it, blue by its own name and unknown names do not" {
     let a = awl.app.App.new()
@@ -95,7 +95,7 @@ test "question: asked of a 24-bit terminal only; the text of both questions" {
     let q = question(mut a)
     assert q == "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\\x1b[c"
     assert a.look.waiting && a.look.asked && a.look.truecolor
-    assert depth(a) == .sixteen && !tinted(a, .add)
+    assert depth(a.look) == .sixteen && !tinted(a, .add)
     assert cursor_question(mut a) == "\x1b[6n"
     awl.sys.set_envp(mut a, ["COLORTERM=24bit"])
     let _ = question(mut a)
@@ -105,7 +105,7 @@ test "question: asked of a 24-bit terminal only; the text of both questions" {
 test "24-bit: one sequence, pinned" {
     let a = awl.app.App.new()
     pretend(mut a, .Some([26, 27, 38]), [169, 177, 214])
-    assert depth(a) == .full && dark(a) && tinted(a, .add) && !tinted(a, .none)
+    assert depth(a.look) == .full && dark(a.look) && tinted(a, .add) && !tinted(a, .none)
     assert on(a, .text, .none, Style {}).eq(b"\x1b[0m")
     assert on(a, .bad, .del, Style { under: true }).eq(b"\x1b[0;4;38;2;226;105;114;48;2;51;35;45m")
     assert chip(a, .ok).eq(b"\x1b[0;1;38;2;26;27;38;48;2;120;180;90m")
@@ -117,16 +117,16 @@ test "24-bit: one sequence, pinned" {
 priv fn all(mut w: Vec<u8>, a: awl.app.App) {
     for ti in TINTS {
         for r in ROLES {
-            awl.zig.append(mut w, on(a, r, ti, Style {}))
-            awl.zig.append(mut w, on(a, r, ti, Style { bold: true, italic: true }))
-            awl.zig.append(mut w, on(a, r, ti, Style { under: true }))
+            awl.bytes.append(mut w, on(a, r, ti, Style {}))
+            awl.bytes.append(mut w, on(a, r, ti, Style { bold: true, italic: true }))
+            awl.bytes.append(mut w, on(a, r, ti, Style { under: true }))
             w.push('\n')
         }
     }
-    for r in ROLES { awl.zig.append(mut w, chip(a, r)) }
+    for r in ROLES { awl.bytes.append(mut w, chip(a, r)) }
     w.push('\n')
-    w.push(if dark(a) { '1' } else { '0' })
-    w.push(match depth(a) {
+    w.push(if dark(a.look) { '1' } else { '0' })
+    w.push(match depth(a.look) {
         .mono => '0',
         .sixteen => '1',
         .full => '2',
@@ -140,12 +140,12 @@ priv const FRAGS: [str; 40] = [
 ]
 priv const NAMES: [str; 8] = ["red", "green", "yellow", "blue", "magenta", "cyan", "accent", "pink"]
 
-/// What scripts/zigref-look.zig (the same steps around look.zig) writes: every sequence of
-/// 4 known and 36 made-up themes, of 16 colours and of none; then 3000 rounds of made-up terminal
-/// input through `take`, with what is left of it and the colours learnt after each.
+/// Every sequence of 4 known and 36 made-up themes, of 16 colours and of none; then 3000 rounds
+/// of made-up terminal input through `take`, with what is left of it and the colours learnt after
+/// each. Pinned ("golden"): a change to it must be explained by an intended change of behaviour.
 pub fn diff_out() -> Vec<u8> {
     let w: Vec<u8> = []
-    let g = awl.zigref.Lcg { x: 43 }
+    let g = awl.golden.Lcg { x: 43 }
     let a = awl.app.App.new()
     let fixed: [[[u8; 3]; 2]; 4] = [[[26, 27, 38], [169, 177, 214]], [[239, 241, 245], [76, 79, 105]], [[0, 0, 0], [255, 255, 255]], [[253, 246, 227], [101, 123, 131]]]
     for p in fixed {
@@ -175,38 +175,44 @@ pub fn diff_out() -> Vec<u8> {
     all(mut w, a)
     a.look.mono = false
     awl.sys.set_envp(mut a, ["COLORTERM=truecolor", "TERM=xterm"])
-    awl.zig.append(mut w, question(mut a))
+    awl.bytes.append(mut w, question(mut a))
     let b: [u8; 256] = [0; 256]
     for _ in 0..3000 {
         let what = g.rnd() % 16
-        if what < 4 { awl.zig.append(mut w, cursor_question(mut a)) }
-        if what == 5 { awl.zig.append(mut w, question(mut a)) }
+        if what < 4 { awl.bytes.append(mut w, cursor_question(mut a)) }
+        if what == 5 { awl.bytes.append(mut w, question(mut a)) }
         let n: u64 = 0
         let count = 1 + g.rnd() % 6
         for _ in 0..count {
             let f: [u8] = FRAGS[g.rnd() % FRAGS.len()]
             if n + f.len() > 150 { break }
-            awl.zig.copy(mut b[n..n + f.len()], f)
+            awl.bytes.copy(mut b[n..n + f.len()], f)
             n += f.len()
         }
         n = take(mut a.look, mut b, n)
-        awl.zig.append(mut w, b[0..n])
+        awl.bytes.append(mut w, b[0..n])
         let row: i64 = if a.look.cursor_row is .Some(r) { r.to_i64() } else { -1 }
-        awl.zig.append(mut w, awl.buf.format("|{d}|{d}|", [.U(if a.look.waiting { 1 } else { 0 }), .I(row)]))
-        awl.zig.append(mut w, on(a, .bad, .del, Style {}))
-        awl.zig.append(mut w, on(a, .ok, .add, Style {}))
-        awl.zig.append(mut w, on(a, .you, .ask, Style {}))
-        awl.zig.append(mut w, on(a, .keyword, .user, Style {}))
-        awl.zig.append(mut w, on(a, .code, .cap, Style {}))
-        awl.zig.append(mut w, on(a, .live, .none, Style {}))
+        awl.bytes.append(mut w, awl.buf.format("|{d}|{d}|", [.U(if a.look.waiting { 1 } else { 0 }), .I(row)]))
+        awl.bytes.append(mut w, on(a, .bad, .del, Style {}))
+        awl.bytes.append(mut w, on(a, .ok, .add, Style {}))
+        awl.bytes.append(mut w, on(a, .you, .ask, Style {}))
+        awl.bytes.append(mut w, on(a, .keyword, .user, Style {}))
+        awl.bytes.append(mut w, on(a, .code, .cap, Style {}))
+        awl.bytes.append(mut w, on(a, .live, .none, Style {}))
         w.push('\n')
     }
     w
 }
 
 
-test "differential: the sequences of 40 themes and 3000 rounds of terminal answers are what look.zig writes" {
+test "golden: the sequences of 40 themes and 3000 rounds of terminal answers" {
     let w = diff_out()
     assert w.len() == 1194705
-    assert awl.zigref.fnv1a(w) == 17326479229604772430
+    assert awl.golden.fnv1a(w) == 17326479229604772430
+}
+
+pub fn pretend(mut a: awl.app.App, b: Option<[u8; 3]>, f: [u8; 3]) {
+    a.look.truecolor = b is .Some(_)
+    a.look.bg = b
+    a.look.fg = f
 }

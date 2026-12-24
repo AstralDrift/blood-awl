@@ -1,4 +1,4 @@
-/// Tests of awl.sandbox's unit 1 (src/sandbox.blood).
+/// Tests of src/sandbox.blood.
 namespace awl.sandbox
 
 test "sandbox: State's tables keep what is written" {
@@ -18,13 +18,13 @@ test "sandbox: the walk to a settings file: what commands could change on it is 
     provide { awl.os.Os } {
         let d = var_dir() // (not in /tmp: all of it is commands' there)
         defer awl.testing.remove_tree(d)
-        for x in ["/p", "/p/in", "/own", "/own/real"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x])), 493) == 0 }
-        for x in ["/own/real/f", "/p/in/f", "/own/two", "/own/three"] { awl.testing.write_file(awl.zig.concat([d, x]), "") }
+        for x in ["/p", "/p/in", "/own", "/own/real"] { assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x])), 493) == 0 }
+        for x in ["/own/real/f", "/p/in/f", "/own/two", "/own/three"] { awl.testing.write_file(awl.bytes.concat([d, x]), "") }
         for x in [["/own/two", "/p/in/two"], ["/own/three", "/own/real/three"]] {
-            assert awl.os.L.linkat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[0]])), awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[1]])), 0) == 0
+            assert awl.os.L.linkat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x[0]])), awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x[1]])), 0) == 0
         }
         for x in [["real", "/own/l"], ["../p/in", "/own/into"], ["../p/none", "/own/dangling"], ["../own/real", "/p/out"], ["loop", "/own/loop"]] {
-            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([d, x[1]]))) == 0
+            assert awl.os.L.symlinkat(awl.sys.zs(x[0]), awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([d, x[1]]))) == 0
         }
         let a = awl.app.App.new()
         a.sandbox.enforce = true
@@ -37,7 +37,7 @@ test "sandbox: the walk to a settings file: what commands could change on it is 
             let r = walk_settings(mut a, awl.testing.join(d, paths[i]), mut at, false)
             if r is .Some(e) {
                 assert opens[i] == if e.open { "yes" } else { "no" }
-                assert awl.zig.eql(e.path, awl.testing.join(d, leads[i]))
+                assert awl.bytes.eql(e.path, awl.testing.join(d, leads[i]))
             } else {
                 assert opens[i] == "refused" && a.sandbox.lock_why.len() > 0
             }
@@ -49,7 +49,7 @@ test "sandbox: the walk to a settings file: what commands could change on it is 
 /// A fresh folder outside /tmp, its name always 25 bytes long.
 priv fn var_dir() -> Vec<u8> needs { awl.os.Os } {
     let rnd: [u8; 4] = [0; 4]
-    let _ = awl.os.L.getrandom(mut rnd, 0)
+    awl.sys.random(mut rnd)
     let d = awl.buf.format("/var/tmp/awl-sbx-{x:0>8}", [.U(std.bytes.load_u32_le(rnd, 0).to_u64())])
     assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(d), 448) == 0
     d
@@ -82,12 +82,12 @@ test "sandbox: awl's config folder is made where a mount shows it; lock_sum is o
         assert awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(awl.testing.join(cd, "t2")), awl.os.AT_FDCWD, awl.sys.zs(f)) == 0
         assert lock_sum(a) != sum
         // one of a folder takes the place of those in it
-        assert add_lock(mut a, cd) && a.sandbox.locks.len() == 1 && awl.zig.eql(a.sandbox.locks[0], cd) && add_lock(mut a, f) && a.sandbox.locks.len() == 1
+        assert add_lock(mut a, cd) && a.sandbox.locks.len() == 1 && awl.bytes.eql(a.sandbox.locks[0], cd) && add_lock(mut a, f) && a.sandbox.locks.len() == 1
         // 24 at most
         a.sandbox.lock_of = b"/x/SYSTEM.md".to_vec()
         for i in 0..23u64 { assert add_lock(mut a, awl.buf.format("/lock/{d}", [.U(i)])) }
         assert !add_lock(mut a, "/lock/24") && a.sandbox.locks.len() == 24
-        assert awl.zig.starts_with(a.sandbox.lock_why, "/lock/24 does not fit awl's list.\nA command could use it to change awl's own settings, which instruct every later run.\nMake /x/SYSTEM.md a real file or folder")
+        assert awl.bytes.starts_with(a.sandbox.lock_why, "/lock/24 does not fit awl's list.\nA command could use it to change awl's own settings, which instruct every later run.\nMake /x/SYSTEM.md a real file or folder")
     }
 }
 
@@ -95,7 +95,7 @@ test "sandbox: a path as a shell takes it" {
     for x in [["/a/b._-+,@%9", "/a/b._-+,@%9"], ["", ""], ["/a b", "'/a b'"], ["it's", "'it'\\''s'"], ["é", "'é'"], ["$$x", "'$$x'"]] {
         let w = awl.buf.Fixed.init(64)
         typed(mut w, x[0])?
-        assert awl.zig.eql(w.buffered(), x[1])
+        assert awl.bytes.eql(w.buffered(), x[1])
     }
     let w = awl.buf.Fixed.init(2)
     let r = try typed(mut w, "abc")

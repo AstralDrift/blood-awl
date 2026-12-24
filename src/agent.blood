@@ -1,74 +1,19 @@
-/// awl.agent (Zig: src/agent.zig, 3706 lines). The loop: user -> model -> tools -> model ...
-/// until a reply has no tool calls. The conversation is kept as pre-serialized JSON, so a request is
-/// three writes to the socket (head, messages, tail) with no rebuild.
+/// awl.agent: the loop: user -> model -> tools -> model ... until a reply has no tool calls. The
+/// conversation is kept as pre-serialized JSON, so a request is three writes to the socket (head,
+/// messages, tail) with no rebuild.
 ///
-/// Types, constants and `State` are final and live in THIS file. Seven units, all
-/// `namespace awl.agent`, each with its own tests file:
-///
-///   src/agent.blood          agent.zig:1-46, 107-659     types, State, the prompt files, init, set_model,
-///                                                        the start record, git head, AGENTS.md, failure,
-///                                                        last_exchange, resume_
-///   src/agent_usage.blood    agent.zig:47-106, 2506-2730 Usage's counters, /usage: fmt_tokens, the report, the panel
-///   src/agent_conv.blood     agent.zig:661-971, 3213-3322, 3428-3586
-///                                                        the conversation buffer: add, clear, elide, user, rewind,
-///                                                        add_user; reasoning windows; push_assistant, withhold,
-///                                                        ToolEv, push_seen, push_result
-///   src/agent_budget.blood   agent.zig:973-1152, 1690-1926 the deadline, the token budget, the budget line
-///   src/agent_run.blood      agent.zig:1154-1688, 1928-2034 run, run_steps, Thens, final_report, repeats, text_call
-///   src/agent_request.blood  agent.zig:2037-2504, 2732-2765 the cap, image errors, stream_retrying, the request
-///                                                        record, count_usage, too_long
-///   src/agent_compact.blood  agent.zig:2767-3211         serialize, Said, progress, defuse, compact
+/// Types, constants and `State` live in THIS file, with the prompt files, init, the model, the start
+/// record, git head, AGENTS.md and resume. The rest of `namespace awl.agent` is in src/agent_usage,
+/// agent_conv, agent_budget, agent_run, agent_request and agent_compact.
 ///
 /// PARAMETER STYLE. Functions that write several modules' state, wait, print or record take
 /// `mut a: awl.app.App`. Helpers that touch ONLY this module's state take `s: State` / `mut s: State`
-/// and are called `est_bytes(a.agent, n)`, `count_images(mut a.agent, json)` (CONVENTIONS 4.4): the
-/// readers other modules call with their own buffers do so too (`message`, `last_text`,
-/// `user_messages`, `last_exchange`, `prompt_report`, `usage_report`, `usage_panel`), so that
-/// `awl.agent.usage_report(a.agent, mut a.tui.some_buf)` compiles. Pure helpers take neither.
+/// and are called `est_bytes(a.agent, n)`, `count_images(mut a.agent, json)`. Pure helpers take neither.
 ///
-/// What differs from the Zig file, and why (decided by the skeleton; do not change a signature
-/// without landing every caller with it):
-///
-/// - Every Zig `out: *Buf` / `o: *Buf` is `mut o: awl.buf.Buf` after the state parameter. The loop's
-///   own buffers (`a.agent.out`, `a.agent.res_plan`, `a.agent.pending_note`, `head`, `msgs`, `turn`)
-///   live in State: a caller takes one out around a `mut a` call and puts it back (CONVENTIONS 4.6).
-///   Because `head`, `msgs` and `turn` are out while a request streams, `message`, `user_messages`,
-///   `system_bytes`, `last_exchange` and `last_text` must answer empty instead of indexing past the
-///   buffer (CONVENTIONS 5.5), each with a test.
-/// - `offs`, `recs`, `starts`, `hist_req`, `hist_turn` are Vecs that start empty: written with
-///   `awl.zig.put_at` (or `push`), read after an `i < v.len()` test (CONVENTIONS section 4).
-///   `new_offs` (elide's and strip_images' scratch) is a State field as in Zig; a local Vec does as well.
-/// - `cfg` is an owner (`awl.llm.Cfg`): `cfg.model` is a `Vec<u8>`, so `model_b` is gone (set_model
-///   still cuts the name at `model_max` = 256 bytes).
-/// - `effort: ?[]const u8` is `has_effort` + `effort`. `mode_note`, `req_purpose` are owners
-///   (empty = ""). `profile` is an owner where EMPTY stands for Zig's "none" (new_state may not
-///   allocate): read it with `profile_name(a.agent)`.
-/// - The prompt files: `PromptFile` owns `path` and `text`; `base_b`, `more_b`, `prompt_paths`,
-///   `prompt_why` are gone. `have_prompt_base == false` is Zig's initial `prompt_base = .{ .text =
-///   base_prompt }` (read the text with `prompt_base_text(a.agent)`). `load_prompt` returns the
-///   reason as an owner; `read_prompt` returns the reason through `mut why: Vec<u8>` and takes no
-///   buffer; `user_prompt` returns an owner and loses `i` (which buffer of prompt_paths).
-/// - `failure`'s static buffer is gone: it returns an owner. `text_call_name` is gone:
-///   `awl.llm.TextCall` owns its name.
-/// - `Thens.scratch` (the FixedBufferAllocator's memory) and the allocator parameters of
-///   `serialize` and `progress` are gone. `Thens.args_buf` is `a.agent.thens_args_buf`; `Thens.args`
-///   are spans into it. `Thens.keep` takes `ran` (`a.summary.ran`) as a value.
-/// - `repeats` (a namespace struct) is `repeats_note` and the State fields `repeats_*`.
-/// - A function that fills `b: []u8` and returns the filled slice returns the length (`short`,
-///   `dur`, `tokens`, `fmt_tokens`, `usage_short`, `os_name`, `read_git`, `user_messages`).
-///   `git_head` returns the two lengths (`GitHead`), the texts are `branch_b[0..g.branch]`,
-///   `commit_b[0..g.commit]`. `call_id` returns an owner and takes no buffer.
-/// - `c: *const llm.Call` is `a.agent.turn.calls[i]`: `push_result(mut a, step, i, text, ev)` has no
-///   `c` (at every Zig call site `c` is `&turn.calls[i]`), `call_id(c, step, i)` takes the element
-///   by borrow.
-/// - `withhold_at(o, own: ?*usize)` is `withhold_at(mut a, mut o, mut own, has_own)`.
-/// - `push(m: *Buf, v)` takes the message's bytes (`m: [u8]`). A `session.Msg` holds VIEWS: one
-///   built from `a.agent.turn` cannot cross `push(mut a, ..)`; push_assistant takes `turn` out
-///   (CONVENTIONS 4.6) or copies the texts first.
-/// - `llm.Error` / `anyerror` parameters are `awl.err.E`.
-/// - `@tagName` is `Outcome.tag_name`, `CtxMode.tag_name`.
-/// - A Zig `bufPrint` into a stack buffer is `fits(cap, ..)`: the same text, or .None over the same length.
-/// - `loadPrompt` is `pub noinline fn` in Zig and missing from SIGNATURES.md: it is `load_prompt`.
+/// The loop's own buffers live in State: a caller takes one out around a `mut a` call and puts it
+/// back. Because `head`, `msgs` and `turn` are out while a request streams, `message`,
+/// `user_messages`, `system_bytes`, `last_exchange` and `last_text` must answer empty instead of
+/// indexing past the buffer.
 namespace awl.agent
 
 /// AWL_MAX_STEPS: model calls per prompt. The default is a guard against a run that never ends, not a budget.
@@ -78,9 +23,7 @@ priv const max_turns: u64 = 64
 /// Start offset of each message in `msgs` (at its leading comma), for elision: at most this many.
 priv const max_index: u64 = 16384
 priv const prompt_max: u64 = 16384
-/// Zig: model_b.len.
 priv const model_max: u64 = 256
-/// Zig: starts.len.
 priv const starts_max: u64 = 512
 /// How long the end of a reply waits for background work: a background agent always ends, so up to
 /// 10 min for one; a bash job may be a server that never exits, so 30 s for those alone.
@@ -96,12 +39,10 @@ priv const min_reply: u64 = 1024
 priv const max_wait_ms: u64 = 600000
 priv const low_water: u64 = 12 << 20
 priv const said_max: u64 = 16 << 10
-/// Zig: repeats.n_slots.
 priv const repeats_n_slots: u64 = 64
-/// Zig: Said.ends.len.
 priv const said_ends_max: u64 = 64
 
-// The texts below are generated from agent.zig (the skeleton test pins each one's length and hash).
+// The texts below are pinned: a test holds each one's length and hash.
 priv const base_prompt: str = "You are awl, a coding agent in a terminal. You complete tasks in the working directory by calling tools. Be concise: keep your reasoning short and act. For transformations and optimizations, test a boundary case and compare the output that must be preserved directly with the original in the same command."
 priv const tool_prefix: str = "{\"role\":\"tool\",\"tool_call_id\":"
 priv const image_gone: str = "[image elided to save context; read its file again to see it]"
@@ -133,7 +74,6 @@ priv const reset_note: str = "[Context reset: the context window filled up, so t
 /// Tokens this awl process has used, over every model request (steps, compaction summaries, final
 /// reports, retries that streamed something). The server's usage counts when it sends them; a reply
 /// without one counts at bytes / 4, and its tokens go into `estimated` too.
-// zig: agent.zig:50-72
 @derive(Copy, Eq)
 pub struct Usage {
     pub input: u64 = 0
@@ -143,8 +83,7 @@ pub struct Usage {
     /// of input + output
     pub estimated: u64 = 0
 }
-/// What was used after `before`, a snapshot of the same totals. The counts are a server's: they wrap, as
-/// in Zig's release build.
+/// What was used after `before`, a snapshot of the same totals. The counts are a server's: they wrap on purpose.
 pub fn Usage.since(u: Usage, before: Usage) -> Usage {
     Usage { input: u.input.wrapping_sub(before.input), output: u.output.wrapping_sub(before.output), cached: u.cached.wrapping_sub(before.cached), requests: u.requests.wrapping_sub(before.requests), estimated: u.estimated.wrapping_sub(before.estimated) }
 }
@@ -159,14 +98,12 @@ pub fn Usage.add(mut u: Usage, r: Usage) {
 }
 
 /// /usage history: one request (for the chart).
-// zig: agent.zig:87
 @derive(Copy, Eq)
 pub struct Req {
     pub input: u32 = 0
     pub cached: u32 = 0
 }
-/// /usage history: one turn, a prompt you sent (for the table). Zig's field `use` is `use_`.
-// zig: agent.zig:91
+/// /usage history: one turn, a prompt you sent (for the table).
 @derive(Copy)
 pub struct TurnUse {
     pub label_b: [u8; 48] = [0; 48]
@@ -175,8 +112,7 @@ pub struct TurnUse {
 }
 pub fn TurnUse.init() -> TurnUse { TurnUse { use_: Usage {} } }
 
-/// A prompt file in use: its path ("" for none) and its text. Both owned (Zig: slices).
-// zig: agent.zig:124
+/// A prompt file in use: its path ("" for none) and its text. Both owned.
 pub struct PromptFile {
     pub path: Vec<u8>
     pub text: Vec<u8>
@@ -184,7 +120,7 @@ pub struct PromptFile {
 pub fn PromptFile.init() -> PromptFile { PromptFile { path: [], text: [] } }
 
 /// What `git_head` found: the lengths of the branch and the commit it wrote into its two buffers.
-// zig: agent.zig:393 (the anonymous result struct)
+// The anonymous result struct
 @derive(Copy, Eq)
 pub struct GitHead {
     pub branch: u64 = 0
@@ -192,30 +128,25 @@ pub struct GitHead {
 }
 
 /// Where each turn of this run started: its first message and its /undo group (for rewind).
-// zig: agent.zig:858
 @derive(Copy, Eq)
 pub struct Start {
     pub msg: u64 = 0
     pub turn: u32 = 0
 }
 
-// zig: agent.zig:973
 @derive(Copy, Eq)
 pub enum Outcome { done, cancelled, failed, max_steps, deadline, budget }
 pub fn Outcome.tag_name(o: Outcome) -> str {
     match o { .done => "done", .cancelled => "cancelled", .failed => "failed", .max_steps => "max_steps", .deadline => "deadline", .budget => "budget" }
 }
 
-// zig: agent.zig:2102
 @derive(Copy, Eq)
 pub enum ImageError { none, image, no_vision }
 
-// zig: agent.zig:2175
 @derive(Copy, Eq)
 pub enum Strip { all, newest, oldest, count }
 
 /// What drop_images did in one request's retries.
-// zig: agent.zig:2212
 @derive(Copy, Eq)
 pub struct ImgTry {
     pub failed: bool = false
@@ -224,25 +155,23 @@ pub struct ImgTry {
 }
 
 /// What happens when the context fills up (AWL_CTX_MODE).
-// zig: agent.zig:2850
 @derive(Copy, Eq)
 pub enum CtxMode { compact, fresh }
 pub fn CtxMode.tag_name(m: CtxMode) -> str { match m { .compact => "compact", .fresh => "fresh" } }
 
 /// The user's messages, newest first: the newest whole, the earlier ones in `left` bytes together.
-// zig: agent.zig:2873-2899 (methods: src/agent_compact.blood)
+// Methods: src/agent_compact.blood
 pub struct Said {
     pub b: awl.buf.Buf
     pub ends: [u64; 64] = [0; 64]
     pub n: u64 = 0
     pub left: u64 = 0
 }
-/// Zig: `Said{ .left = left }`.
 pub fn Said.init(left: u64) -> Said { Said { b: awl.buf.Buf.init(1 << 28), left } }
 
 /// How one tool call went, for its `tool` record: when it started, how long it took (the wait for
 /// an approval included), how it ended and who decided that.
-// zig: agent.zig:3516-3560 (methods: src/agent_conv.blood)
+// Methods: src/agent_conv.blood
 @derive(Copy)
 pub struct ToolEv {
     pub t: i64
@@ -256,31 +185,29 @@ pub struct ToolEv {
     /// an AWL_PLAN step of the call before it: its number, from 1
     pub then: Option<u64> = .None
 }
-/// Zig: `ToolEv{ .t = t }`.
 pub fn ToolEv.init(t: i64) -> ToolEv { ToolEv { t } }
 
 /// AWL_PLAN: the steps of a bash call's `then` that ran. A local of run_steps.
-// zig: agent.zig:1533-1544 (methods: src/agent_run.blood)
+// Methods: src/agent_run.blood
 pub struct Thens {
     pub n: u64 = 0
     /// Every step ran, and each header shows its command whole: the call's then can leave the history.
     pub whole: bool = false
-    /// Zig: [plan.max_steps]ToolEv, valid for i < n. Here: pushed, so `evs.len() == n`.
+    /// Pushed, so `evs.len() == n`.
     pub evs: Vec<ToolEv>
     pub ran: Vec<awl.summary.Ran>
     /// each step's output in the result text
     pub at: Vec<[u64; 2]>
     /// each step's arguments: a span of `a.agent.thens_args_buf`
-    pub args: Vec<awl.zig.Span>
+    pub args: Vec<awl.bytes.Span>
 }
-/// Zig: `Thens{}`.
 pub fn Thens.init() -> Thens { Thens { evs: [], ran: [], at: [], args: [] } }
 
 // ---- state ----
 
 pub struct State {
     pub cfg: awl.llm.Cfg
-    /// --effort: reasoning_effort, before AWL_REASONING. Zig: `effort: ?[]const u8`.
+    /// --effort: reasoning_effort, before AWL_REASONING.
     pub has_effort: bool = false
     pub effort: Vec<u8>
     /// Tokens over the whole run, as the server counted them (--output-format json's "usage").
@@ -299,24 +226,24 @@ pub struct State {
     /// from the server; 0 = unknown
     pub ctx_limit: u64 = 0
     pub token_use: Usage
-    /// Zig: [max_reqs]Req, a ring written at n_reqs % max_reqs (awl.zig.put_at).
+    /// A ring of max_reqs written at n_reqs % max_reqs (awl.bytes.put_at).
     pub hist_req: Vec<Req>
     /// every request counted; the last min(n_reqs, max_reqs) are in hist_req
     pub n_reqs: u64 = 0
-    /// Zig: [max_turns]TurnUse, a ring written at n_turns % max_turns (awl.zig.put_at).
+    /// A ring of max_turns written at n_turns % max_turns (awl.bytes.put_at).
     pub hist_turn: Vec<TurnUse>
     pub n_turns: u64 = 0
     pub n_msgs: u64 = 0
     /// A session was resumed (-c, -r): the welcome is then no fresh start, however few messages it holds.
     pub resumed: bool = false
-    /// Zig: [max_index]usize. Start offset of each message in `msgs` (at its leading comma).
+    /// Start offset of each message in `msgs` (at its leading comma).
     pub offs: Vec<u64>
-    /// Zig: [max_index]session.Rec. Where each message is in the session file and its view.
+    /// Where each message is in the session file and its view.
     pub recs: Vec<awl.session.Rec>
-    /// The per-model profile in use (AWL_PROFILE): its match, "file", "off"; EMPTY is Zig's "none"
+    /// The per-model profile in use (AWL_PROFILE): its match, "file", "off"; EMPTY is "none"
     /// (profile_name).
     pub profile: Vec<u8>
-    /// false: the built-in base_prompt is the base (Zig's initial prompt_base); prompt_base is unused then.
+    /// false: the built-in base_prompt is the base; prompt_base is unused then.
     pub have_prompt_base: bool = false
     pub prompt_base: PromptFile
     pub prompt_more: PromptFile
@@ -327,7 +254,7 @@ pub struct State {
     /// Images in the conversation: their data URLs' bytes, and how many.
     pub img_bytes: u64 = 0
     pub img_n: u64 = 0
-    /// elide()'s and strip_images' offsets, kept only if they go ahead. Zig: [max_index]usize.
+    /// elide()'s and strip_images' offsets, kept only if they go ahead.
     pub new_offs: Vec<u64>
     /// Said to the model with the next user message (e.g. what /undo restored).
     pub pending_note: awl.buf.Buf
@@ -335,7 +262,7 @@ pub struct State {
     pub mode_note: Vec<u8>
     /// Wait for background jobs and agents when the model's reply ends (-p, --bg, --sub).
     pub wait_jobs: bool = false
-    /// Zig: [512]Start + n_starts; pushed up to starts_max, valid for i < n_starts.
+    /// Pushed up to starts_max, valid for i < n_starts.
     pub starts: Vec<Start>
     pub n_starts: u64 = 0
     /// AWL_DEADLINE (--deadline): seconds each run may take (0: none), or `deadline_at`, an end in Unix seconds.
@@ -369,9 +296,8 @@ pub struct State {
     /// The last run, for the summary line and notifications.
     pub run_secs: f64 = 0.0
     pub mcp_added: bool = false
-    /// Zig: Thens.args_buf (virtual; reset per call).
+    /// The arguments of the `then` steps; reset per call.
     pub thens_args_buf: awl.buf.Buf
-    /// Zig: repeats.call_h / out_h / count / next.
     pub repeats_call_h: [u64; 64] = [0; 64]
     pub repeats_out_h: [u64; 64] = [0; 64]
     pub repeats_count: [u8; 64] = [0; 64]
@@ -415,7 +341,6 @@ pub fn new_state() -> State {
         msgs: awl.buf.Buf.init(1 << 30)
         turn: awl.llm.Turn.init()
         out: awl.buf.Buf.init(awl.tools.out_cap + 4096)
-        // Zig: (tools.out_cap + 4096 + plan.header_max + 512) * (plan.max_steps + 1) + 8192
         res_plan: awl.buf.Buf.init((awl.tools.out_cap + 4096 + awl.plan.header_max + 512) * (awl.plan.max_steps + 1) + 8192)
         token_use: Usage {}
         hist_req: []
@@ -439,27 +364,26 @@ pub fn new_state() -> State {
     }
 }
 
-/// Zig: `agent.profile` ("none" until init or a profile sets it).
+/// The profile in use: "none" until init or a profile sets it.
 pub fn profile_name(s: State) -> [u8] {
-    if s.profile.len() == 0 { return awl.zig.b("none") }
+    if s.profile.len() == 0 { return awl.bytes.b("none") }
     s.profile
 }
 
-/// Zig: `prompt_base.text` (the built-in prompt until load_prompt reads a SYSTEM file). An owner: a
+/// The base prompt's text (the built-in prompt until load_prompt reads a SYSTEM file). An owner: a
 /// `const` text cannot be returned as a view (BorrowedReturn).
 pub fn prompt_base_text(s: State) -> Vec<u8> {
     if s.have_prompt_base { return s.prompt_base.text.clone() }
     std.bytes.of_str(base_prompt)
 }
 
-// ---- unit 1: the prompt files, init, the model, the start record, git, AGENTS.md ----
+// ---- the prompt files, init, the model, the start record, git, AGENTS.md ----
 
 /// The text of the last reply (a subagent's answer when its run is done): empty when that reply had
 /// none, not the text of an earlier reply, as ui.reply keeps. Empty while `turn` is taken out.
-// zig: agent.zig:39-41
-pub fn last_text(s: State) -> [u8] { awl.zig.trim(s.turn.content.items(), " \t\r\n") }
+pub fn last_text(s: State) -> [u8] { awl.bytes.trim(s.turn.content.items(), " \t\r\n") }
 
-/// `f` printed into a Zig buffer of `cap` bytes; .None when it does not fit (bufPrint's NoSpaceLeft).
+/// `f` formatted; .None when it is over `cap` bytes.
 priv fn fits(cap: u64, f: [u8], args: [awl.buf.Arg]) -> Option<Vec<u8>> {
     let t = awl.buf.format(f, args)
     if t.len() > cap { return .None }
@@ -475,7 +399,6 @@ priv fn setting(a: awl.app.App, name: [u8]) -> Option<Vec<u8>> {
 /// Read the prompt files. The result is why awl must stop (.None: go on): a SYSTEM file that is
 /// named, or there, but cannot be used must not become a run on another prompt. An empty one is a
 /// prompt: no base prompt is sent. A file to add is left out with a note instead.
-// zig: agent.zig:138-150
 pub fn load_prompt(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     let why: Vec<u8> = []
     let sv = setting(a, "AWL_SYSTEM")
@@ -488,7 +411,7 @@ pub fn load_prompt(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     }
     let pv = setting(a, "AWL_PROFILE")
     let pro_set = pv.is_some()
-    if pv is .Some(v) { if v.len() == 0 || awl.zig.eql(v, "auto") || awl.zig.eql(v, "off") { return .None } }
+    if pv is .Some(v) { if v.len() == 0 || awl.bytes.eql(v, "auto") || awl.bytes.eql(v, "off") { return .None } }
     let pp: Vec<u8> = pv ?? user_prompt(mut a, "APPEND_SYSTEM.md")
     if pp.len() > 0 {
         let r = read_prompt(if pro_set { "AWL_PROFILE: " } else { "" }, pp, mut why)
@@ -501,7 +424,7 @@ pub fn load_prompt(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
 }
 
 /// The file at `path`, whole; .None, and `why` (after `label`), when it cannot be read or is over prompt_max.
-// zig: agent.zig:153-161  (prompt_why: 4300 bytes)
+// prompt_why: 4300 bytes
 priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptFile> needs { awl.os.Os } {
     let b: Vec<u8> = Vec.filled(prompt_max + 1, 0) // one more, to see a file that is over
     let n = awl.sys.read_file(path, mut b) ?? {
@@ -515,7 +438,6 @@ priv fn read_prompt(label: [u8], path: [u8], mut why: Vec<u8>) -> Option<PromptF
 
 /// The user's own prompt file `name` in awl's config folder, "" when there is none or it is not used:
 /// one the model's commands could have written is not the user's word (docs/safety.md).
-// zig: agent.zig:165-172
 priv fn user_prompt(mut a: awl.app.App, name: [u8]) -> Vec<u8> needs { awl.os.Os } {
     let pb: [u8; 4200] = [0; 4200]
     let n = awl.sys.config_path(a, mut pb, awl.buf.format("awl/{s}", [.S(name)]))
@@ -527,7 +449,6 @@ priv fn user_prompt(mut a: awl.app.App, name: [u8]) -> Vec<u8> needs { awl.os.Os
 }
 
 /// /context: the prompt in use, by name.
-// zig: agent.zig:175-179
 pub fn prompt_report(s: State, mut o: awl.buf.Buf) {
     o.add("\nsystem prompt: ")
     if s.prompt_base.path.len() == 0 { o.add("built-in") } else { o.print("{s} ({d} bytes)", [.S(s.prompt_base.path), .U(s.prompt_base.text.len())]) }
@@ -539,7 +460,6 @@ priv fn head_print(mut head: awl.buf.Buf, f: [u8], args: [awl.buf.Arg]) {
     if fits(4608, f, args) is .Some(t) { awl.buf.escape(mut head, t) }
 }
 
-// zig: agent.zig:181-267
 pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     a.agent.head.add("{\"model\":")
     awl.buf.str_(mut a.agent.head, a.agent.cfg.model)
@@ -547,23 +467,23 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     // Reasoning level. Default medium, as pi sends: Local AI's Qwen defaults to xhigh,
     // which wrote about twice the tokens per turn for the same work. AWL_REASONING=off
     // sends nothing; a server that rejects the field gets the request again without it.
-    a.redact.on = !awl.zig.eql(setting(a, "AWL_REDACT") ?? Vec.new(), "off")
+    a.redact.on = !awl.bytes.eql(setting(a, "AWL_REDACT") ?? Vec.new(), "off")
     let mode = setting(a, "AWL_CTX_MODE") ?? b"fresh".to_vec()
-    a.agent.ctx_mode = if awl.zig.eql(mode, "compact") { .compact } else { .fresh }
+    a.agent.ctx_mode = if awl.bytes.eql(mode, "compact") { .compact } else { .fresh }
     a.session.view_on = a.agent.ctx_mode != .compact // compact never points the model at the session
     // No elision by default: only the reset frees context, so the server's cached prefix lasts until then
     // (arena 2026-12-16: same passes, -69% uncached prefill, -41% model time). AWL_ELIDE=on trims old outputs.
     // AWL_RESET_AT (main reads it): the reset point in percent of the window, 50 to 95.
-    a.agent.elide_on = awl.zig.eql(setting(a, "AWL_ELIDE") ?? Vec.new(), "on")
+    a.agent.elide_on = awl.bytes.eql(setting(a, "AWL_ELIDE") ?? Vec.new(), "on")
     // AWL_VISION=0 (or off): read attaches no images, and says so, for a model that cannot see them
     let vis = setting(a, "AWL_VISION") ?? Vec.new()
-    a.agent.vision_env = !(awl.zig.eql(vis, "0") || awl.zig.eql(vis, "off"))
+    a.agent.vision_env = !(awl.bytes.eql(vis, "0") || awl.bytes.eql(vis, "off"))
     let listed = a.agent.listed_vision
     listed_vision(mut a, listed)
     let re: Vec<u8> = if a.agent.has_effort { a.agent.effort.clone() } else { setting(a, "AWL_REASONING") ?? b"medium".to_vec() }
-    if awl.zig.index_of_any(re, "\"\\") != .None { // a JSON string as written: effort_at() finds its end
+    if awl.bytes.index_of_any(re, "\"\\") != .None { // a JSON string as written: effort_at() finds its end
         awl.ui.note(mut a, "effort {s} not sent: it has a quote or backslash", [.S(re)])
-    } else if re.len() > 0 && !awl.zig.eql(re, "off") {
+    } else if re.len() > 0 && !awl.bytes.eql(re, "off") {
         a.agent.head.add(",\"reasoning_effort\":")
         awl.buf.str_(mut a.agent.head, re)
     }
@@ -572,14 +492,14 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     // model card suggests up to 65536 for agent loops. The cap is only a backstop against a
     // runaway reasoning loop (a Qwen reply once ran 69K tokens and ate a task's time limit).
     let u32_max = std.u32.MAX.to_u64()
-    a.agent.cap_max = (awl.zig.parse_uint(setting(a, "AWL_MAX_TOKENS") ?? b"65536".to_vec(), 10, u32_max) ?? 65536).to_u32()
+    a.agent.cap_max = (awl.bytes.parse_uint(setting(a, "AWL_MAX_TOKENS") ?? b"65536".to_vec(), 10, u32_max) ?? 65536).to_u32()
     if a.agent.cap_max == 0 && a.agent.budget_tokens > 0 { a.agent.cap_max = 65536 } // a token budget holds only when each reply has a cap
     let cap = a.agent.cap_max.to_u64()
     if cap > 0 { a.agent.head.print(",\"max_tokens\":{d: >10}", [.U(cap)]) } // fixed width: set_cap() rewrites it in place
     // AWL_THINK_BUDGET=N: SGLang's per-request thinking cap (server started with --enable-strict-thinking forces
     // </think> after N reasoning tokens). Off by default: other servers may not accept custom_params.
     if setting(a, "AWL_THINK_BUDGET") is .Some(v) {
-        let r = try awl.zig.parse_uint(v, 10, u32_max)
+        let r = try awl.bytes.parse_uint(v, 10, u32_max)
         if r is .Ok(n) { a.agent.head.print(",\"custom_params\":{{\"thinking_budget\":{d}}}", [.U(n)]) }
     }
     // AWL_PROFILE: auto (the built-in table in awl.prompts, by model id), off, or a file whose text is
@@ -588,9 +508,9 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     let suffix: Vec<u8> = []
     let table = awl.prompts.profiles()
     let picked: Option<u64> = .None
-    if awl.zig.eql(pv, "off") {
+    if awl.bytes.eql(pv, "off") {
         a.agent.profile = b"off".to_vec()
-    } else if awl.zig.eql(pv, "auto") || pv.len() == 0 {
+    } else if awl.bytes.eql(pv, "auto") || pv.len() == 0 {
         picked = awl.prompts.pick(table, a.agent.cfg.model)
         if picked is .Some(k) {
             suffix = table[k].suffix.clone()
@@ -608,12 +528,12 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     awl.buf.escape(mut head, prompt_base_text(a.agent))
     let more = a.agent.prompt_more.text.clone()
     for i in 0..2 {
-        let sfx = awl.zig.trim(if i == 0 { suffix } else { more }, " \n\r\t")
+        let sfx = awl.bytes.trim(if i == 0 { suffix } else { more }, " \n\r\t")
         if sfx.len() == 0 { continue }
         awl.buf.escape(mut head, "\n")
         awl.buf.escape(mut head, sfx)
     }
-    let day = awl.zig.epoch_ymd(awl.sys.wall_sec().to_u64())
+    let day = awl.bytes.epoch_ymd(awl.sys.wall_sec().to_u64())
     head_print(mut head, "\nWorking directory: {s}\nModel: {s}\nDate: {d}-{d:0>2}-{d:0>2}", [.S(cwd), .S(a.agent.cfg.model), .U(day.year), .U(day.month), .U(day.day)])
     let ob: [u8; 4096] = [0; 4096]
     let nb: [u8; 160] = [0; 160]
@@ -628,14 +548,14 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
     }
     // AWL_ADVISOR: one line, only then, so the request without an advisor is unchanged. The tool's
     // description alone did not get a local Qwen to ask (0 of 1 unprompted runs on a security task).
-    if awl.tools.advisor_on(a) { awl.buf.escape(mut head, awl.zig.concat(["\n", awl.tools.advisor_hint])) }
+    if awl.tools.advisor_on(a) { awl.buf.escape(mut head, awl.bytes.concat(["\n", awl.tools.advisor_hint])) }
     a.agent.head = move head
     add_agents_md(mut a, cwd)
     let user_dir: Vec<u8> = if setting(a, "HOME") is .Some(h) { fits(1024, "{s}/.agents/skills", [.S(h)]) ?? Vec.new() } else { Vec.new() }
     let proj_dir: Vec<u8> = fits(1024, "{s}/.agents/skills", [.S(project_root(cwd))]) ?? Vec.new()
     // A repository's own skills only when its folder is trusted (main decides): they are
     // text a stranger wrote, put in front of the model.
-    let home_only = awl.zig.eql(user_dir, proj_dir) || !a.skills.project_trusted
+    let home_only = awl.bytes.eql(user_dir, proj_dir) || !a.skills.project_trusted
     if !awl.build_options.no_skills { // an arena A/B variant (scripts/build-blood.sh --no-skills)
         let h2 = std.mem.replace(mut a.agent.head, awl.buf.Buf.init(0))
         if home_only { let _ = awl.skills.add(mut a, mut h2, [user_dir]) } else { let _ = awl.skills.add(mut a, mut h2, [proj_dir, user_dir]) }
@@ -647,27 +567,25 @@ pub fn init(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
 /// The OS as /etc/os-release names it (PRETTY_NAME, else NAME), so the model reaches for the right package
 /// manager and paths wherever awl runs, into `dst`; its length. `fb`: the file's bytes. .None when there is
 /// no such file.
-// zig: agent.zig:271-284
 priv fn os_name(mut fb: [u8], mut dst: [u8]) -> Option<u64> needs { awl.os.Os } {
     let k = awl.sys.read_file("/etc/os-release", mut fb) ?? return .None
     let t = fb[0..k]
     let have = false
     let name: Vec<u8> = []
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(t) is .Some(r) {
         let l = t[r.a..r.b]
-        let v = if awl.zig.starts_with(l, "PRETTY_NAME=") { l[12..] } else if !have && awl.zig.starts_with(l, "NAME=") { l[5..] } else { continue }
-        name = awl.zig.trim(v, "\"' \r").to_vec()
+        let v = if awl.bytes.starts_with(l, "PRETTY_NAME=") { l[12..] } else if !have && awl.bytes.starts_with(l, "NAME=") { l[5..] } else { continue }
+        name = awl.bytes.trim(v, "\"' \r").to_vec()
         have = true
         if l[0] == 'P' { break }
     }
     if !have || name.len() == 0 || name.len() > dst.len() { return .None }
-    awl.zig.copy(mut dst[0..name.len()], name)
+    awl.bytes.copy(mut dst[0..name.len()], name)
     return .Some(name.len())
 }
 
 /// Switch models for the next request (the conversation is kept).
-// zig: agent.zig:301-342
 pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
     // The system prompt's "Model:" fact names the old model: find it before cfg.model changes.
     let from = awl.buf.Buf.init(1 << 16) // a start-up model name has no length cap
@@ -678,7 +596,7 @@ pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
     let from_name = a.agent.cfg.model[0..from_n].to_vec()
     let k = std.num.min(name.len(), model_max)
     let model = name[0..k].to_vec()
-    let changed = !awl.zig.eql(a.agent.cfg.model, model)
+    let changed = !awl.bytes.eql(a.agent.cfg.model, model)
     a.agent.cfg.model = model.clone()
     listed_vision(mut a, .None) // another model may see: try again (AWL_VISION=0 still holds)
     a.agent.no_think_effort = false // another model's template may take the pair
@@ -688,7 +606,7 @@ pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
         if a.agent.switch_drop { drop_switch_reasoning(mut a.agent) }
     }
     let cwd = a.session.start_cwd.clone()
-    let rest = awl.zig.index_of(a.agent.head.items(), ",\"stream\":") ?? {
+    let rest = awl.bytes.index_of(a.agent.head.items(), ",\"stream\":") ?? {
         awl.session.set_meta(mut a, model, cwd)
         return
     }
@@ -696,7 +614,7 @@ pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
     a.agent.head.reset()
     a.agent.head.add("{\"model\":")
     awl.buf.str_(mut a.agent.head, model)
-    if awl.zig.index_of(tail, from.items()) is .Some(i) {
+    if awl.bytes.index_of(tail, from.items()) is .Some(i) {
         a.agent.head.add(tail[0..i])
         awl.buf.escape(mut a.agent.head, "\nModel: ")
         awl.buf.escape(mut a.agent.head, model)
@@ -708,7 +626,6 @@ pub fn set_model(mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
 
 /// Session `model` record: `from`, `to`, and `step` (model replies so far), so `awl log` and
 /// mining can split a run at the switch. A test that opened no session writes nothing.
-// zig: agent.zig:346-354
 priv fn switch_record(mut a: awl.app.App, from: [u8], to: [u8]) needs { awl.os.Os } {
     if !awl.session.event(mut a, "model", awl.sys.wall_ms()) { return }
     a.session.rec.add(",\"from\":")
@@ -724,7 +641,6 @@ priv fn switch_record(mut a: awl.app.App, from: [u8], to: [u8]) needs { awl.os.O
 /// where the project stood (git branch and commit). Written when a session file is created,
 /// resumed or rewound (`how`), so each process that wrote to the file is named in it.
 /// Hook target (awl.hooks.SessionStart.AgentSessionStart).
-// zig: agent.zig:360-389
 pub fn session_start(mut a: awl.app.App, how: [u8]) needs { awl.os.Os } {
     if !awl.session.event(mut a, "start", awl.sys.wall_ms()) { return }
     let commit = std.bytes.of_str(awl.build_options.commit)
@@ -765,41 +681,40 @@ priv fn named_dir(cap: u64, base: [u8], d: [u8]) -> Option<Vec<u8>> {
 /// The branch and commit (first 7 digits) checked out in the repository at `root`, read from its
 /// git directory (no git process), into `branch_b` and `commit_b`. A detached HEAD has branch "".
 /// .None outside a repository.
-// zig: agent.zig:393-447
 pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<GitHead> needs { awl.os.Os } {
     let fb: [u8; 512] = [0; 512]
     // the git directory: <root>/.git, or what a worktree's or submodule's .git file names
     let gd: Vec<u8> = fits(4200, "{s}/.git", [.S(root)]) ?? return .None
     let g = try read_git(gd, mut fb)
     if g is .Ok(k) {
-        if !awl.zig.starts_with(fb[0..k], "gitdir: ") { return .None }
-        gd = named_dir(4200, root, awl.zig.trim(fb[8..k], " \r\n")) ?? return .None
+        if !awl.bytes.starts_with(fb[0..k], "gitdir: ") { return .None }
+        gd = named_dir(4200, root, awl.bytes.trim(fb[8..k], " \r\n")) ?? return .None
     }
     let hn = read_git(fits(4300, "{s}/HEAD", [.S(gd)]) ?? return .None, mut fb) ?? return .None
-    let head_t = awl.zig.trim(fb[0..hn], " \r\n").to_vec()
+    let head_t = awl.bytes.trim(fb[0..hn], " \r\n").to_vec()
     let pre: [u8] = "ref: "
-    if !awl.zig.starts_with(head_t, pre) { // detached: HEAD is the commit
+    if !awl.bytes.starts_with(head_t, pre) { // detached: HEAD is the commit
         let n = std.num.min(std.num.min(head_t.len(), 7), commit_b.len())
-        awl.zig.copy(mut commit_b[0..n], head_t[0..n])
+        awl.bytes.copy(mut commit_b[0..n], head_t[0..n])
         return .Some(GitHead { branch: 0, commit: n })
     }
     let ref_ = head_t[pre.len()..pre.len() + std.num.min(head_t.len() - pre.len(), 256)].to_vec()
     let heads: [u8] = "refs/heads/"
-    let name = if awl.zig.starts_with(ref_, heads) { ref_[heads.len()..] } else { ref_[0..] }
+    let name = if awl.bytes.starts_with(ref_, heads) { ref_[heads.len()..] } else { ref_[0..] }
     let bn = std.num.min(name.len(), branch_b.len())
-    awl.zig.copy(mut branch_b[0..bn], name[0..bn])
+    awl.bytes.copy(mut branch_b[0..bn], name[0..bn])
     // refs live in the common directory (a worktree's git dir names it), loose or packed
     let common: Vec<u8> = gd.clone()
     let c = try read_git(fits(4300, "{s}/commondir", [.S(gd)]) ?? return .None, mut fb)
-    if c is .Ok(k) { common = named_dir(4300, gd, awl.zig.trim(fb[0..k], " \r\n")) ?? gd.clone() }
+    if c is .Ok(k) { common = named_dir(4300, gd, awl.bytes.trim(fb[0..k], " \r\n")) ?? gd.clone() }
     let n: u64 = 0
     for i in 0..2 {
         let p = fits(4300, "{s}/{s}", [.S(if i == 0 { gd } else { common }), .S(ref_)]) ?? continue
         let t = try read_git(p, mut fb)
         if t is .Ok(k) {
-            let sha = awl.zig.trim(fb[0..k], " \r\n")
+            let sha = awl.bytes.trim(fb[0..k], " \r\n")
             n = std.num.min(std.num.min(sha.len(), 7), commit_b.len())
-            awl.zig.copy(mut commit_b[0..n], sha[0..n])
+            awl.bytes.copy(mut commit_b[0..n], sha[0..n])
             break
         }
     }
@@ -807,12 +722,12 @@ pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<Gi
         let refs: Vec<u8> = Vec.filled(8 << 20, 0)
         let k = read_git(fits(4300, "{s}/packed-refs", [.S(common)]) ?? Vec.new(), mut refs) ?? 0
         let t = refs[0..k]
-        let it = awl.zig.split_scalar('\n')
+        let it = awl.bytes.split_scalar('\n')
         while it.next(t) is .Some(r) {
             let l = t[r.a..r.b]
-            if l.len() > 41 && awl.zig.eql(l[41..], ref_) {
+            if l.len() > 41 && awl.bytes.eql(l[41..], ref_) {
                 n = std.num.min(7, commit_b.len())
-                awl.zig.copy(mut commit_b[0..n], l[0..n])
+                awl.bytes.copy(mut commit_b[0..n], l[0..n])
                 break
             }
         }
@@ -822,7 +737,6 @@ pub fn git_head(root: [u8], mut branch_b: [u8], mut commit_b: [u8]) -> Option<Gi
 
 /// awl.sys.read_file for a file under .git, which a project's commands can replace: a named pipe there
 /// reads as empty instead of blocking the open forever. The length.
-// zig: agent.zig:451-461
 priv fn read_git(p: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
     let f = awl.sys.open(p, awl.os.O_CLOEXEC | awl.os.O_NONBLOCK, 0)?
     defer awl.sys.close(f)
@@ -835,20 +749,16 @@ priv fn read_git(p: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.
     n
 }
 
-// zig: agent.zig:516-518
 pub fn compact_now(mut a: awl.app.App) -> bool needs { awl.os.Os } { compact(mut a, true) }
 
-/// Zig: head.len (0 while `head` is taken out).
-// zig: agent.zig:520-522
 pub fn system_bytes(a: awl.app.App) -> u64 { a.agent.head.len() }
 
 /// The git root containing `cwd`, or `cwd` itself outside a repository.
-// zig: agent.zig:525-534
 pub fn project_root(cwd: [u8]) -> [u8] needs { awl.os.Os } {
     let n = cwd.len()
     loop {
         if awl.sys.exists(fits(4200, "{s}/.git", [.S(cwd[0..n])]) ?? { return cwd }) { return cwd[0..n] }
-        let i = awl.zig.last_index_of_scalar(cwd[0..n], '/') ?? { return cwd }
+        let i = awl.bytes.last_index_of_scalar(cwd[0..n], '/') ?? { return cwd }
         if i == 0 { return cwd }
         n = i
     }
@@ -860,9 +770,8 @@ pub fn project_root(cwd: [u8]) -> [u8] needs { awl.os.Os } {
 /// one gives its GEMINI.md (Gemini CLI's and agy's name) instead. Nothing
 /// above the repository: a parent folder's rules belong to other projects or tools.
 /// AWL_AGENTS=off loads none. At most 24 KB in total.
-// zig: agent.zig:544-571
 priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
-    if awl.zig.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return }
+    if awl.bytes.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return }
     let used: u64 = 0
     let cb: [u8; 4200] = [0; 4200]
     let cn = awl.sys.config_path(a, mut cb, "awl")
@@ -877,7 +786,7 @@ priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
         while ends.len() < 64 {
             ends.push(d)
             if d <= root_len { break }
-            let i = awl.zig.last_index_of_scalar(cwd[0..d], '/') ?? break
+            let i = awl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
             d = if i == 0 { 1 } else { i }
         }
         let k = ends.len()
@@ -892,9 +801,8 @@ priv fn add_agents_md(mut a: awl.app.App, cwd: [u8]) needs { awl.os.Os } {
 /// How many project AGENTS.md (or GEMINI.md) files add_agents_md would load: one for each folder
 /// from `root` (project_root) down to `cwd` that has one, a hidden one (AWL_SANDBOX_HIDE) not
 /// counted. main asks about them as it does about the project's skills.
-// zig: agent.zig:576-596
 pub fn project_agents_files(a: awl.app.App, root: [u8], cwd: [u8]) -> u64 needs { awl.os.Os } {
-    if awl.zig.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return 0 } // none loads: nothing to ask about
+    if awl.bytes.eql(setting(a, "AWL_AGENTS") ?? Vec.new(), "off") { return 0 } // none loads: nothing to ask about
     let n: u64 = 0
     let d = cwd.len()
     let k: u64 = 0
@@ -908,14 +816,13 @@ pub fn project_agents_files(a: awl.app.App, root: [u8], cwd: [u8]) -> u64 needs 
             }
         }
         if d <= root.len() { break }
-        let i = awl.zig.last_index_of_scalar(cwd[0..d], '/') ?? break
+        let i = awl.bytes.last_index_of_scalar(cwd[0..d], '/') ?? break
         d = if i == 0 { 1 } else { i }
         k += 1
     }
     n
 }
 
-// zig: agent.zig:598-619
 priv fn add_agents_file(mut a: awl.app.App, dir: [u8], mut used: u64) needs { awl.os.Os } {
     let fb: Vec<u8> = Vec.filled(32768, 0)
     let sep = if dir.len() > 0 && dir[dir.len() - 1] == '/' { "" } else { "/" }
@@ -944,8 +851,7 @@ priv fn add_agents_file(mut a: awl.app.App, dir: [u8], mut used: u64) needs { aw
     awl.buf.escape(mut a.agent.head, t)
 }
 
-/// What a failed request says on the retry line (Zig: `e: anyerror`, a static buffer of 320 bytes).
-// zig: agent.zig:621-632
+/// What a failed request says on the retry line.
 priv fn failure(a: awl.app.App, e: awl.err.E) -> Vec<u8> {
     match e {
         .Status | .Server => awl.fit.row(awl.llm.said(a), 100),
@@ -957,7 +863,6 @@ priv fn failure(a: awl.app.App, e: awl.err.E) -> Vec<u8> {
 }
 
 /// `on`: a.redact.on.
-// zig: agent.zig:634-638
 priv fn decode(on: bool, mut b: awl.buf.Buf, json: [u8]) {
     b.truncate(0)
     let k = b.extend(json.len())
@@ -967,14 +872,13 @@ priv fn decode(on: bool, mut b: awl.buf.Buf, json: [u8]) {
 }
 
 /// The last prompt and reply, decoded. `on`: a.redact.on.
-// zig: agent.zig:640-649
 pub fn last_exchange(s: State, on: bool, mut prompt: awl.buf.Buf, mut reply: awl.buf.Buf) {
     let said: [u8] = "{\"role\":\"assistant\",\"content\":\""
     let i = std.num.min(s.n_msgs, max_index)
     while i > 0 {
         i -= 1
         let m = message(s, i)
-        if reply.len() == 0 && awl.zig.starts_with(m, said) { decode(on, mut reply, m[said.len()..]) }
+        if reply.len() == 0 && awl.bytes.starts_with(m, said) { decode(on, mut reply, m[said.len()..]) }
         if awl.agents.prompt_body(m) is .Some(p) {
             decode(on, mut prompt, p)
             return
@@ -982,7 +886,6 @@ pub fn last_exchange(s: State, on: bool, mut prompt: awl.buf.Buf, mut reply: awl
     }
 }
 
-// zig: agent.zig:651-659
 pub fn resume_(mut a: awl.app.App, path: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } {
     let n = awl.session.load(mut a, path, add)?
     if a.session.cut { awl.ui.note(mut a, "the session file is over 1 GB: only its first 1 GB was read", []) }

@@ -22,7 +22,7 @@
 # It writes only files it planted (awl-wsl-probe-* names) and removes them. The result block at
 # the end is safe to paste: Windows user names are replaced by <user>.
 set -u
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 redact() { sed -E 's#(/mnt/[a-z]/Users/)[^/ :]+#\1<user>#g; s#/home/[^/ :]+#/home/<user>#g'; }
@@ -34,8 +34,8 @@ fi
 case $rel in *-Microsoft) kind=1 ;; *) kind=2 ;; esac
 [ -x "$AWL" ] || { echo "wsl.sh: no awl binary at $AWL"; exit 1; }
 
-mkdir -p "$HERE/../.zig-cache"
-W=$(mktemp -d -p "$(realpath "$HERE/../.zig-cache")")
+mkdir -p "$HERE/../blood-out/tmp"
+W=$(mktemp -d -p "$(realpath "$HERE/../blood-out/tmp")")
 N=$$
 planted=()   # files and folders this script created outside $W, removed on exit (deepest first)
 cleanup() {

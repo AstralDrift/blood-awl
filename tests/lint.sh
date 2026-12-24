@@ -1,11 +1,10 @@
 #!/bin/sh
-# Lint gate: zig fmt, project rules, Zig version pins, arena/LOG.md promises,
-# then the shell, Python and workflow linters.
-# Usage: tests/lint.sh [path/to/zig]   (zig build lint passes the running zig)
+# Lint gate: blood check and lint, project rules, arena/LOG.md promises, then the shell, Python and
+# workflow linters. A mistake someone corrects twice becomes a rule here, not a sentence in AGENTS.md.
+# Usage: tests/lint.sh   (./dev lint)
 # Lint tools come from mise.toml. A missing one is skipped locally and fails under CI=true.
 set -eu
 cd "$(dirname "$0")/.."
-ZIG=${1:-zig}
 rc=0
 fail() { echo "LINT FAIL: $*"; rc=1; }
 ok() { echo "ok  $*"; }
@@ -26,33 +25,31 @@ have() {
   return 1
 }
 
-if "$ZIG" fmt --check src build.zig build.zig.zon; then ok "zig fmt"; else fail "zig fmt: run \`zig fmt src build.zig\`"; fi
+# The compiler's own rules. Its warnings fail (dead code, a dropped error, a test that asserts nothing);
+# its advice is advice.
+PATH="$PATH:$HOME/.blood/bin"
+db=
+[ -z "${BLOOD_DB:-}" ] || db="--db $BLOOD_DB"
+scripts/build.sh --gen
+# shellcheck disable=SC2086
+if blood $db check; then ok "blood check"; else fail "blood check"; fi
+# shellcheck disable=SC2086
+if out=$(blood $db lint 2>&1 || true) && ! echo "$out" | grep -E 'warning lint\[|^error|rejected'; then ok "blood lint: no warning"
+else fail "blood lint has warnings"; fi
 
-# `return f() == {}` reads as "return after f" but returns true; in tui.command true
-# means quit (it made /resume quit awl). Write the call, then `return false`.
-if grep -n '== {}' src/*.zig; then fail "'== {}' in src (see tests/lint.sh)"; else ok "no '== {}'"; fi
+# awl was written in Zig before (up to commit b41f3d0). Nothing here is explained by code nobody can open:
+# agents copy such comments. A user's Zig project and arena/tasks are another matter.
+z=0
+if git ls-files | grep -v '^arena/tasks/' | grep -E '(^|/)build\.zig|\.(zig|zon)$'; then fail "Zig sources are back"; z=1; fi
+if grep -nE '//.*([a-z_]+\.zig:[0-9]|\bZig('"'"'s)? (has|does|code|program|release|wraps|std)|^[^:]*// *[Zz]ig:)' src/*.blood; then
+  fail "a comment in src explains the code by the old Zig program: say what this code does"; z=1
+fi
+[ $z = 1 ] || ok "no trace of the Zig program"
 
-# A file's tests run only if main.zig's test block imports it (agent.zig's never ran).
-t=0
-for f in src/*.zig; do
-  n=$(basename "$f")
-  if grep -q '^test "' "$f" && ! grep -q "_ = @import(\"$n\");" src/main.zig; then
-    fail "$n has tests but main.zig's test block does not import it"
-    t=1
-  fi
-done
-[ $t = 1 ] || ok "every file with tests is in the test build"
-
-# The Zig version is written in four places; Dependabot updates none of them.
-want=$(sed -n 's/^zig = "\(.*\)"$/\1/p' mise.toml)
-v=0
-for got in \
-  "$(sed -n 's/^ *\.minimum_zig_version = "\(.*\)",$/\1/p' build.zig.zon)" \
-  "$(sed -n 's/^version=\(.*\)$/\1/p' scripts/release.sh)" \
-  "$(sed -n 's/.*zig-\$arch-linux-\([0-9.]*\)\/zig.*/\1/p' .github/workflows/release.yml)"; do
-  [ "$got" = "$want" ] || { fail "Zig version: mise.toml says $want, found '$got' (build.zig.zon, scripts/release.sh, release.yml)"; v=1; }
-done
-[ $v = 1 ] || ok "Zig $want everywhere"
+# One way to get random bytes: awl.sys.random, which ends awl when there are none. A call whose result was
+# dropped made a TLS key of zeros.
+if grep -n 'getrandom(' src/*.blood | grep -v '^src/\(sys\|os\|os_tests\)\.blood:\|^src/xtls_'; then fail "getrandom outside src/sys.blood: call awl.sys.random"
+else ok "random bytes come from awl.sys.random only"; fi
 
 # One way to start the fake model server: serve in tests/lib.sh. Each script had its own copy,
 # and a log named by $RANDOM (two servers sharing one log) was fixed in one copy at a time.
@@ -66,10 +63,10 @@ if grep -n 're\.sub(.*\\\[time ' tests/*.sh tests/*.py | grep -v '^tests/budget\
   fail "strip the budget line with budget.strip (PYTHONPATH=\$HERE, tests/budget.py), not a local regex"
 else ok "the budget line is stripped only by tests/budget.py"; fi
 
-# Std lib only, no libc: no package dependency and nothing linked in.
-if grep -nE '^\s*\.dependencies\b' build.zig.zon || grep -nE 'link_libc = true|linkLibC|linkSystemLibrary|linkFramework|linkLibrary|addCSourceFile|addObjectFile' build.zig; then
-  fail "a dependency or libc (awl is std lib only, static, no libc)"
-else ok "std lib only, no libc"; fi
+# No package dependency: what awl is made of is in this repository and in Blood's std.
+if grep -nE '^[[:space:]]*deps:' package.blood; then
+  fail "a package dependency (copy what is needed into src, as scripts/xtls-vendor.sh does)"
+else ok "no package dependency"; fi
 
 # Never in the repository: gateway keys, sessions, raw arena transcripts (.gitignore names them
 # and keeps them out of `git add .`; this catches `git add -f`), or anything shaped like a live
@@ -126,11 +123,11 @@ then ok "every sandbox promise in tests/claims.txt has its check"; else fail "sa
 cbase=$(git rev-parse --verify -q origin/main || git rev-parse --verify -q main || true)
 [ -z "$cbase" ] || cbase=$(git merge-base "$cbase" HEAD 2>/dev/null || true)
 
-# No new comment and no new `catch {}` in src/: agents copy both (tests/newcode.py).
+# No more comments and no more dropped errors in src/ than before: agents copy both (tests/newcode.py).
 if [ -z "$cbase" ] && [ "${CI:-}" = true ]; then fail "no commit shared with main: tests/newcode.py has nothing to compare with"
-elif [ -z "$cbase" ]; then echo "skip new comments (no commit shared with main)"
-elif out=$(python3 tests/newcode.py "$cbase" 2>&1); then ok "no new comment, no new ignored error: $out"
-else echo "$out"; fail "new comments or ignored errors in src (tests/newcode.py)"; fi
+elif [ -z "$cbase" ]; then echo "skip comments and dropped errors (no commit shared with main)"
+elif out=$(python3 tests/newcode.py "$cbase" 2>&1); then ok "comments and dropped errors do not grow: $out"
+else echo "$out"; fail "more comments or dropped errors in src (tests/newcode.py)"; fi
 
 if [ ! -s docs/safety.md ]; then
   fail "no docs/safety.md (tests/lint.sh compares it with tests/claims.txt)"
@@ -181,20 +178,19 @@ if [ "${CI:-}" != true ] && ! cmp -s tests/push_check.sh "$(git rev-parse --git-
 fi
 
 # Every AWL_* setting the code reads is documented twice: a row in docs/settings.md's table and a
-# mention in `awl -h` (main.zig's usage text). Five drifted before this check existed.
+# mention in `awl -h` (main.blood's usage text). Five drifted before this check existed.
 # AWL_RSS is the budget probe's own switch (tests/peak.sh), not a setting.
 d=0
-# Read through sys.getenv, or through main.zig's num() (AWL_TIMEOUT and AWL_CTX are read only that
-# way and had no row).
-read_vars=$(grep -ohE '(getenv|num)\("AWL_[A-Z_]*"' src/*.zig | sed 's/.*("//; s/"$//' | sort -u)
-# The usage text alone: all of main.zig also holds the line that reads the setting, which made
-# this half pass for every setting main.zig reads, whatever `awl -h` said.
-usage=$(sed -n '/^const usage =$/,/^;$/p' src/main.zig)
-[ -n "$usage" ] || { fail "no 'const usage =' block in src/main.zig (tests/lint.sh reads \`awl -h\` from it)"; d=1; }
+# A setting is any "AWL_NAME" string of the program, whichever helper reads it.
+read_vars=$(find src -name '*.blood' ! -name '*_tests.blood' -exec grep -ohE '"AWL_[A-Z_]*[A-Z]"' {} + | tr -d '"' | sort -u)
+# The usage text alone: all of main.blood also holds the lines that read the settings, which would
+# make this half pass for them, whatever `awl -h` said.
+usage=$(sed -n '/^pub const usage: str = /,/^"#$/p' src/main.blood)
+[ -n "$usage" ] || { fail "no 'pub const usage' text in src/main.blood (tests/lint.sh reads \`awl -h\` from it)"; d=1; }
 for v in $read_vars; do
   [ "$v" = AWL_RSS ] && continue
   grep -q "^| \`$v\` |" docs/settings.md || { fail "$v is read by src/ but has no row in docs/settings.md"; d=1; }
-  echo "$usage" | grep -qw "$v" || { fail "$v is read by src/ but \`awl -h\` (main.zig usage) does not mention it"; d=1; }
+  echo "$usage" | grep -qw "$v" || { fail "$v is read by src/ but \`awl -h\` (main.blood usage) does not mention it"; d=1; }
 done
 # And the other way: a row for a setting nothing reads is a setting that was removed or misspelled.
 for v in $(sed -n 's/^| `\(AWL_[A-Z_]*\)` |.*/\1/p' docs/settings.md); do
@@ -219,55 +215,44 @@ if have actionlint; then
   if actionlint; then ok actionlint; else fail actionlint; fi
 fi
 
-# The slash commands are written twice in tui.zig: the `commands` table (/help, the Tab picker, the
-# did-you-mean note) and the if-chain in command() that runs them. A command in one and not the
-# other is listed and does nothing, or works and is never shown. An alias is in a row's "(also /x, /y)".
+# The slash commands are written twice: the `commands` table in tui.blood (/help, the Tab picker, the
+# did-you-mean note) and the if-chain of command() in tui_cmd.blood that runs them. A command in one and not
+# the other is listed and does nothing, or works and is never shown. An alias is in a row's "(also /x, /y)".
 if python3 - <<'PY'
 import re, sys
-t = open("src/tui.zig", encoding="utf-8").read()
-table = re.search(r"^const commands = \[_\]Cmd\{\n(.*?)^\};", t, re.S | re.M)
-chain = re.search(r"^fn command\(text: \[\]const u8\) \?bool \{\n(.*?)^\}", t, re.S | re.M)
+table = re.search(r"^pub const commands: \[.*?\] = \[\n(.*?)^\]", open("src/tui.blood", encoding="utf-8").read(), re.S | re.M)
+chain = re.search(r"^priv fn command\(.*?\{\n(.*?)^\}", open("src/tui_cmd.blood", encoding="utf-8").read(), re.S | re.M)
 if not table or not chain:
-    print("  tui.zig: no `const commands = [_]Cmd{` table or no `fn command(text: []const u8) ?bool`")
+    print("  no `pub const commands` table in tui.blood or no `priv fn command(` in tui_cmd.blood")
     sys.exit(1)
-listed = set(re.findall(r'\.name = "(/[a-z]+)', table.group(1))) | {a for g in re.findall(r"also (/[a-z]+(?:, /[a-z]+)*)", table.group(1)) for a in g.split(", ")}
-run = set(re.findall(r'(?:eq|startsWith)\(u8, text, "(/[a-z]+)', chain.group(1)))
+listed = set(re.findall(r'^ *\["(/[a-z]+)', table.group(1), re.M)) | {a for g in re.findall(r"also (/[a-z]+(?:, /[a-z]+)*)", table.group(1)) for a in g.split(", ")}
+run = set(re.findall(r'(?:eql|starts_with|is_cmd)\(text, "(/[a-z]+)', chain.group(1)))
 bad = ["  %s is in the commands table but command() does not run it" % c for c in sorted(listed - run)]
 bad += ["  %s is run by command() but is not in the commands table" % c for c in sorted(run - listed)]
 if bad or not listed:
     print("\n".join(bad))
 sys.exit(1 if bad or not listed else 0)
 PY
-then ok "every slash command is both listed and run"; else fail "slash commands: the table and command() in tui.zig disagree (see above)"; fi
-
-# A unit test with no expectation passes whatever the code does.
-if python3 - <<'PY'
-import glob, re, sys
-bad = []
-for f in sorted(glob.glob("src/*.zig")):
-    for m in re.finditer(r'^test "([^"]*)" \{\n(.*?)^\}', open(f, encoding="utf-8").read(), re.S | re.M):
-        if "expect" not in m.group(2):
-            bad.append('  %s: test "%s" has no expect' % (f, m.group(1)))
-print("\n".join(bad), end="\n" if bad else "")
-sys.exit(1 if bad else 0)
-PY
-then ok "every unit test expects something"; else fail "a unit test that cannot fail (see above)"; fi
+then ok "every slash command is both listed and run"; else fail "slash commands: the table and command() disagree (see above)"; fi
 
 # The files a mistake in costs most: the sandbox, credential redaction, auth and TLS. A branch that
-# changes one also changes its proof: the suite that probes it, or a test or expectation in the
-# file itself. (A reviewer reads these diffs first; this puts a check beside each.)
+# changes one also changes its proof: its unit tests, or the suite that probes it. (A reviewer reads
+# these diffs first; this puts a check beside each.) A change of comments alone needs none.
 if [ -z "$cbase" ]; then
   echo "skip high-risk files vs tests (no main ref)"
 else
   h=0
-  for pair in "src/sandbox.zig:tests/sandbox.sh tests/nosandbox.sh tests/claims.txt" "src/redact.zig:tests/e2e.sh" "src/auth.zig:tests/e2e.sh" "src/tls.zig:tests/e2e.sh"; do
-    f=${pair%%:*}
-    git diff --quiet "$cbase" -- "$f" && continue
-    # shellcheck disable=SC2086 # one path per word
-    git diff --quiet "$cbase" -- ${pair#*:} || continue
-    git diff "$cbase" -- "$f" | grep -qE '^\+(test "|.*\bexpect)' && continue
-    fail "$f changed over main with no test: add one to the file, or a check to ${pair#*:}"
-    h=1
+  for pair in "sandbox:tests/sandbox.sh tests/nosandbox.sh tests/claims.txt" "redact:tests/e2e.sh" "auth:tests/e2e.sh" "tls:tests/e2e.sh"; do
+    m=${pair%%:*}
+    for f in src/"$m".blood src/"$m"_*.blood; do
+      case $f in *_tests.blood) continue ;; esac
+      [ -e "$f" ] || continue
+      git diff "$cbase" -- "$f" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---)|^[-+][[:space:]]*(//.*)?$' | grep -q . || continue
+      # shellcheck disable=SC2086 # one path per word
+      git diff --quiet "$cbase" -- "src/$m*_tests.blood" ${pair#*:} || continue
+      fail "$f changed over main with no test: change src/${m}*_tests.blood or ${pair#*:}"
+      h=1
+    done
   done
   [ $h = 1 ] || ok "high-risk files (sandbox, redact, auth, tls) change only with a test"
 fi
@@ -277,7 +262,7 @@ fi
 if [ -n "${AWL_LINT_TEST:-}" ]; then
   echo "skip lint self-test (AWL_LINT_TEST=$AWL_LINT_TEST)"
 elif [ "${CI:-}" = true ] || [ -z "$cbase" ] || ! git diff --quiet "$cbase" -- tests/lint.sh tests/lint_test.sh; then
-  if bash tests/lint_test.sh "$ZIG" >/dev/null 2>&1; then ok "every lint rule fires on its mistake"; else fail "tests/lint_test.sh (run it to see which rule no longer fires)"; fi
+  if bash tests/lint_test.sh >/dev/null 2>&1; then ok "every lint rule fires on its mistake"; else fail "tests/lint_test.sh (run it to see which rule no longer fires)"; fi
 else
   echo "skip lint self-test (tests/lint.sh unchanged over main; CI runs it)"
 fi

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Milliseconds per turn of `awl -p` over N turns that each run one sandboxed bash command,
 # against the instant fake server. Prints one number.
-#   tests/turns.sh [AWL] [N] [COMMAND]       defaults: zig-out/bin/awl 300 true
+#   tests/turns.sh [AWL] [N] [COMMAND]       defaults: blood-out/awl 300 true
 # A/B: alternate two binaries, both orders, several pairs; the machine is shared.
 set -eu
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 N=${2:-300}
 CMD=${3:-true}
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -1,16 +1,9 @@
-/// Tests of awl.undo, unit 1 (src/undo.blood), and the fixture ALL undo tests share.
-/// src/undo_plan_tests.blood (unit 2) and src/undo_diff_tests.blood use the same fixture: same
+/// Tests of awl.undo (src/undo.blood), and the fixture ALL undo tests share.
+/// src/undo_plan_tests.blood and src/undo_golden_tests.blood use the same fixture: same
 /// namespace.
-///
-/// Changed from Zig: `Fix` owns its texts (`d`, `pre`; no `b`); `Fix.init` returns false where
-/// Zig returns error.SkipZigTest (git is not installed: `if !f.init(mut a, "x")? { return }`);
-/// `Fix.path` returns an owner; `Fix.read` fills `buf` and returns the length, `Fix.holds` is
-/// Zig's `expectEqualStrings(want, try f.read(name, &rb))`. The test doubles have the shapes of
-/// the closure parameters (`write`, `had_read`). Every test has an App of its own, so what Zig's
-/// tests reset or save and restore (`log`, `sandbox.root`, `sys.envp`) is new each time.
 namespace awl.undo
 
-// zig: undo.zig:1198-1203. The `write` of the tests: the parts, one after the other, into `path`.
+// The `write` of the tests: the parts, one after the other, into `path`.
 priv fn fake_write(mut a: awl.app.App, path: [u8], parts: [[u8]], mut why: awl.buf.Buf) -> bool needs { awl.os.Os } {
     let fd = awl.sys.open(path, awl.os.O_WRONLY | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 420) ?? return false
     defer awl.sys.close(fd)
@@ -28,10 +21,10 @@ pub struct Fix {
     /// Run in it first, then AWL_SANDBOX_HIDE read.
     pub pre: Vec<u8>
 }
-/// Zig: `Fix{}`; set `f.pre` after it for `Fix{ .pre = .. }`.
+/// Set `f.pre` after it where a test needs one.
 pub fn Fix.new() -> Fix { Fix { d: Vec.new(), pre: Vec.new() } }
 
-// zig: undo.zig:1283-1305. False: git is not installed (skip the test).
+// False: git is not installed (skip the test).
 pub fn Fix.init(mut f: Fix, mut a: awl.app.App, name: [u8]) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     f.d = test_dir(name)
     sh_test(awl.buf.format("rm -rf {s} {s}.state; mkdir -p {s}", [.S(f.d), .S(f.d), .S(f.d)]))
@@ -59,21 +52,19 @@ pub fn Fix.init(mut f: Fix, mut a: awl.app.App, name: [u8]) -> bool needs { awl.
 }
 // The folder of a test: /tmp/awl-undo-<pid>-<name>.
 priv fn test_dir(name: [u8]) -> Vec<u8> needs { awl.os.Os } { awl.buf.format("/tmp/awl-undo-{d}-{s}", [.I(awl.os.L.getpid().to_i64()), .S(name)]) }
-// zig: undo.zig:1306-1309
 pub fn Fix.sh(f: Fix, cmd: [u8]) needs { awl.os.Os } { sh_test(awl.buf.format("cd {s} && {s}", [.S(f.d), .S(cmd)])) }
-// zig: undo.zig:1310-1313. Fills `buf`; the length.
+// Fills `buf`; the length.
 pub fn Fix.read(f: Fix, name: [u8], mut buf: [u8]) -> u64 needs { awl.os.Os } fails { awl.err.Err } { awl.sys.read_file(f.path(name), mut buf)? }
 pub fn Fix.holds(f: Fix, name: [u8], want: [u8]) -> bool needs { awl.os.Os } fails { awl.err.Err } { file_is(f.path(name), want)? }
 priv fn file_is(path: [u8], want: [u8]) -> bool needs { awl.os.Os } fails { awl.err.Err } {
     let rb: [u8; 64] = [0; 64]
     let n = awl.sys.read_file(path, mut rb)?
-    awl.zig.eql(rb[0..n], want)
+    awl.bytes.eql(rb[0..n], want)
 }
-// zig: undo.zig:1314-1317
 pub fn Fix.has(f: Fix, name: [u8]) -> bool needs { awl.os.Os } { awl.sys.exists(f.path(name)) }
-// zig: undo.zig:1318-1320. `<d>/<name>`, an owner.
+// `<d>/<name>`, an owner.
 pub fn Fix.path(f: Fix, name: [u8]) -> Vec<u8> { awl.buf.format("{s}/{s}", [.S(f.d), .S(name)]) }
-// zig: undo.zig:1321-1326. (The lock's descriptor closed too: the App of the test goes.)
+// The lock's descriptor closed too: the App of the test goes.
 pub fn Fix.deinit(f: Fix, mut a: awl.app.App) needs { awl.os.Os } {
     a.undo.shell = .unknown
     a.undo.race_hook = .None
@@ -81,7 +72,7 @@ pub fn Fix.deinit(f: Fix, mut a: awl.app.App) needs { awl.os.Os } {
     a.undo.lock_fd = -1
     f.sh(awl.buf.format("chmod -R u+rwx . ; rm -rf {s} {s}.state", [.S(f.d), .S(f.d)]))
 }
-// zig: undo.zig:1328-1334. One turn: `cmd` as the turn's command, then /undo; its output.
+// One turn: `cmd` as the turn's command, then /undo; its output.
 pub fn Fix.turn_undo(f: Fix, mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
     new_turn(mut a)
     shell_before(mut a)
@@ -90,12 +81,9 @@ pub fn Fix.turn_undo(f: Fix, mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf
     undo(mut a, fake_write, mut out)
 }
 
-// zig: undo.zig:1915-1917
 priv fn never_read(a: awl.app.App, p: [u8]) -> bool { false }
-// zig: undo.zig:1918-1920
-priv fn read_a(a: awl.app.App, p: [u8]) -> bool { awl.zig.eql(p, "a.txt") || awl.zig.eql(p, "src/a.py") }
+priv fn read_a(a: awl.app.App, p: [u8]) -> bool { awl.bytes.eql(p, "a.txt") || awl.bytes.eql(p, "src/a.py") }
 
-// zig: undo.zig:1922-1930
 priv fn note_after(f: Fix, mut a: awl.app.App, cmd: [u8], had: (awl.app.App, [u8]) -> bool, mut out: awl.buf.Buf) needs { awl.os.Os } {
     let before: [u8; 40] = [0; 40]
     note_snap(mut a)
@@ -164,7 +152,7 @@ test "1: git never runs in a nested repository, even with a gitlink left in the 
         // one there anyway (a list cut short, a session killed between add and the cleanup): git fails, runs nothing
         let hb: [u8; 64] = [0; 64]
         let hn = f.read("sub/.git/refs/heads/master", mut hb)?
-        let info = awl.buf.format("160000,{s},sub", [.S(awl.zig.trim_right(hb[0..hn], "\n"))])
+        let info = awl.buf.format("160000,{s},sub", [.S(awl.bytes.trim_right(hb[0..hn], "\n"))])
         let none = awl.buf.Buf.init(0)
         let until = awl.sys.now_ns() + awl.sys.ns_per_s
         assert run_git(mut a, ["update-index", "--add", "--cacheinfo", info], .None, mut none, false, until) == .Some(0)
@@ -238,8 +226,8 @@ test "a snapshot over its time limit stops tracking for this session only" {
         a.undo.first_snap = false
         let tb: [u8; 40] = [0; 40]
         assert !tree(mut a, mut tb) && a.undo.shell == .off
-        assert awl.zig.index_of(a.undo.shell_why, "too long") != .None
-        a.undo.git = saved.clone()
+        assert awl.bytes.index_of(a.undo.shell_why, "too long") != .None
+        a.undo.git = move saved
         setup(mut a, awl.buf.format("{s}.state", [.S(f.d)])) // the next session
         assert a.undo.shell == .on
     }
@@ -259,7 +247,7 @@ test "a first snapshot over its time limit, before any command ran, skips the fo
         a.undo.first_snap = true
         let tb: [u8; 40] = [0; 40]
         assert !tree(mut a, mut tb) && a.undo.shell == .off
-        a.undo.git = saved.clone()
+        a.undo.git = move saved
         let state = awl.buf.format("{s}.state", [.S(f.d)])
         setup(mut a, state) // the next session
         assert a.undo.shell == .off
@@ -293,43 +281,42 @@ test "probe: an error on the way other than gone (here: no descriptor left) is u
     }
 }
 
-// ---- not in Zig: what its tests do not reach ----
 
 test "shell_init: no state folder, the home folder, awl's own state; then git's environment" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         shell_init(mut a)
-        assert a.undo.shell == .off && awl.zig.eql(a.undo.shell_why, "no HOME or XDG_STATE_HOME")
+        assert a.undo.shell == .off && awl.bytes.eql(a.undo.shell_why, "no HOME or XDG_STATE_HOME")
         let cwd = a.undo.work.clone()
         assert cwd.len() > 1 && cwd[0] == '/'
-        a.sys.envp = [awl.zig.concat(["HOME=", cwd, "/"])]
+        a.sys.envp = [awl.bytes.concat(["HOME=", cwd, "/"])]
         shell_init(mut a)
-        assert awl.zig.eql(a.undo.shell_why, "the working directory is your home folder")
-        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", cwd])]
+        assert awl.bytes.eql(a.undo.shell_why, "the working directory is your home folder")
+        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", cwd])]
         shell_before(mut a) // off already: nothing runs
         a.undo.shell = .unknown
         shell_before(mut a)
-        assert a.undo.shell == .off && awl.zig.eql(a.undo.shell_why, "the working directory holds awl's own state folder")
+        assert a.undo.shell == .off && awl.bytes.eql(a.undo.shell_why, "the working directory holds awl's own state folder")
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
-        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", d]), awl.zig.concat(["XDG_CONFIG_HOME=", d, "/config"])]
+        a.sys.envp = [awl.bytes.concat(["XDG_STATE_HOME=", d]), awl.bytes.concat(["XDG_CONFIG_HOME=", d, "/config"])]
         sh_test(awl.buf.format("mkdir -p {s}/config/git; echo 'mine*' >{s}/config/git/ignore", [.S(d), .S(d)]))
         shell_init(mut a)
         defer awl.sys.close(a.undo.lock_fd)
         assert a.undo.shell == .on
-        let sh = awl.buf.format("{s}/awl/sessions/undo/{x:0>16}", [.S(d), .U(awl.zig.wyhash(0, cwd))])
-        assert awl.zig.eql(a.undo.shadow, sh)
+        let sh = awl.buf.format("{s}/awl/sessions/undo/{x:0>16}", [.S(d), .U(awl.bytes.wyhash(0, cwd))])
+        assert awl.bytes.eql(a.undo.shadow, sh)
         let own_ = awl.buf.format("{s}/s-{d}-", [.S(sh), .I(awl.os.L.getpid().to_i64())])
-        assert file_is(awl.zig.concat([own_, "exclude"]), "mine*\n")?
+        assert file_is(awl.bytes.concat([own_, "exclude"]), "mine*\n")?
         let env = a.undo.env
         assert env.n == 11
-        assert awl.zig.eql(env.get(0), awl.zig.concat(["GIT_DIR=", sh]))
-        assert awl.zig.eql(env.get(1), awl.zig.concat(["GIT_WORK_TREE=", cwd]))
-        assert awl.zig.eql(env.get(2), awl.zig.concat(["GIT_INDEX_FILE=", own_, "exclu"])) // as Zig has it: see setup
-        assert awl.zig.eql(env.get(3), awl.zig.concat(["GIT_EXEC_PATH=", sh, "/empty"]))
-        assert awl.zig.eql(env.get(4), awl.zig.concat(["PATH=", sh, "/empty"]))
-        assert awl.zig.eql(env.get(5), awl.zig.concat(["GIT_CONFIG_VALUE_0=", own_, "exclude"]))
-        assert awl.zig.eql(env.get(6), "GIT_CONFIG_NOSYSTEM=1") && awl.zig.eql(env.get(10), "LC_ALL=C")
+        assert awl.bytes.eql(env.get(0), awl.bytes.concat(["GIT_DIR=", sh]))
+        assert awl.bytes.eql(env.get(1), awl.bytes.concat(["GIT_WORK_TREE=", cwd]))
+        assert awl.bytes.eql(env.get(2), awl.bytes.concat(["GIT_INDEX_FILE=", own_, "exclu"])) // see setup
+        assert awl.bytes.eql(env.get(3), awl.bytes.concat(["GIT_EXEC_PATH=", sh, "/empty"]))
+        assert awl.bytes.eql(env.get(4), awl.bytes.concat(["PATH=", sh, "/empty"]))
+        assert awl.bytes.eql(env.get(5), awl.bytes.concat(["GIT_CONFIG_VALUE_0=", own_, "exclude"]))
+        assert awl.bytes.eql(env.get(6), "GIT_CONFIG_NOSYSTEM=1") && awl.bytes.eql(env.get(10), "LC_ALL=C")
     }
 }
 
@@ -340,36 +327,36 @@ test "prune: other sessions' files, old refs and unused repositories go; a repos
         if !f.init(mut a, "prune")? { return }
         defer f.deinit(mut a)
         let sh = a.undo.shadow.clone()
-        let up = awl.zig.dirname(sh) ?? awl.zig.never()
+        let up = awl.bytes.dirname(sh) ?? awl.bytes.never()
         let now = awl.sys.wall_sec()
         sh_test(awl.buf.format("cd {s}; mkdir -p refs/undo; touch s-1-index s-{d}-mine; for r in 100-1-1-now {d}-1-1-now junk; do git --git-dir=. hash-object -w --stdin </dev/null >refs/undo/$$r; done", [.S(sh), .I(awl.os.L.getpid().to_i64()), .I(now)]))
         sh_test(awl.buf.format("cd {s}; mkdir 000000000000000a 000000000000000b 000000000000000c 000000000000000d short; for r in *a *b *c short; do touch $$r/lock $$r/index; done; touch -d '40 days ago' *a/index *b/index short/index; touch -d '20 days ago' *c/index; touch -d '40 days ago' *d", [.S(up)]))
-        let held = awl.sys.open(awl.zig.concat([up, "/000000000000000b/lock"]), awl.os.O_CLOEXEC, 0)?
+        let held = awl.sys.open(awl.bytes.concat([up, "/000000000000000b/lock"]), awl.os.O_CLOEXEC, 0)?
         assert awl.os.L.flock(held, LOCK_SH | LOCK_NB) == 0
         let state = awl.buf.format("{s}.state", [.S(f.d)])
 
         // another session on this repository: nothing of it is pruned
-        let other = awl.sys.open(awl.zig.concat([sh, "/lock"]), awl.os.O_CLOEXEC, 0)?
+        let other = awl.sys.open(awl.bytes.concat([sh, "/lock"]), awl.os.O_CLOEXEC, 0)?
         assert awl.os.L.flock(other, LOCK_SH | LOCK_NB) == 0
         awl.sys.close(a.undo.lock_fd)
         setup(mut a, state)
-        assert a.undo.shell == .on && awl.sys.exists(awl.zig.concat([sh, "/s-1-index"]))
-        assert !awl.sys.exists(awl.zig.concat([up, "/000000000000000a"])) // unused for over 30 days
-        assert awl.sys.exists(awl.zig.concat([up, "/000000000000000b"])) // in use
-        assert awl.sys.exists(awl.zig.concat([up, "/000000000000000c"])) // used 20 days ago
-        assert awl.sys.exists(awl.zig.concat([up, "/000000000000000d"])) // no lock: not one of ours
-        assert awl.sys.exists(awl.zig.concat([up, "/short"]))
+        assert a.undo.shell == .on && awl.sys.exists(awl.bytes.concat([sh, "/s-1-index"]))
+        assert !awl.sys.exists(awl.bytes.concat([up, "/000000000000000a"])) // unused for over 30 days
+        assert awl.sys.exists(awl.bytes.concat([up, "/000000000000000b"])) // in use
+        assert awl.sys.exists(awl.bytes.concat([up, "/000000000000000c"])) // used 20 days ago
+        assert awl.sys.exists(awl.bytes.concat([up, "/000000000000000d"])) // no lock: not one of ours
+        assert awl.sys.exists(awl.bytes.concat([up, "/short"]))
         awl.sys.close(other)
         awl.sys.close(held)
 
         awl.sys.close(a.undo.lock_fd)
         setup(mut a, state)
         assert a.undo.shell == .on
-        assert !awl.sys.exists(awl.zig.concat([sh, "/s-1-index"]))
+        assert !awl.sys.exists(awl.bytes.concat([sh, "/s-1-index"]))
         assert awl.sys.exists(awl.buf.format("{s}/s-{d}-mine", [.S(sh), .I(awl.os.L.getpid().to_i64())]))
-        assert !awl.sys.exists(awl.zig.concat([sh, "/refs/undo/100-1-1-now"]))
-        assert awl.sys.exists(awl.buf.format("{s}/refs/undo/{d}-1-1-now", [.S(sh), .I(now)])) && awl.sys.exists(awl.zig.concat([sh, "/refs/undo/junk"]))
-        assert !awl.sys.exists(awl.zig.concat([up, "/000000000000000b"]))
+        assert !awl.sys.exists(awl.bytes.concat([sh, "/refs/undo/100-1-1-now"]))
+        assert awl.sys.exists(awl.buf.format("{s}/refs/undo/{d}-1-1-now", [.S(sh), .I(now)])) && awl.sys.exists(awl.bytes.concat([sh, "/refs/undo/junk"]))
+        assert !awl.sys.exists(awl.bytes.concat([up, "/000000000000000b"]))
     }
 }
 
@@ -387,13 +374,13 @@ test "snapshot: a record's bytes; what cannot be saved leaves none" {
         assert b.len() == 11 + n + 2
         assert b[0] == 2 && b[1] == 1 && b[2] == 0 && b[3] == 0 && b[4] == 1 && b[5] == n.to_u8() && b[6] == 0 && b[7] == 2 && b[8] == 0
         let r = at(b, 0)
-        assert r.turn == 258 && r.existed && !r.shell && awl.zig.eql(r.path, awl.testing.join(d, "f")) && awl.zig.eql(r.bytes, "ab") && r.end == b.len()
+        assert r.turn == 258 && r.existed && !r.shell && awl.bytes.eql(r.path, awl.testing.join(d, "f")) && awl.bytes.eql(r.bytes, "ab") && r.end == b.len()
         let full = b.len()
         assert snapshot(mut a, awl.testing.join(d, "link")) && a.undo.log.len() == full // f again
         assert !snapshot(mut a, awl.testing.join(d, "big")) && a.undo.log.len() == full
         assert !snapshot(mut a, awl.testing.join(d, "dir")) && a.undo.log.len() == full
         assert !snapshot(mut a, awl.testing.join(d, "f/x")) && a.undo.log.len() == full // ENOTDIR is not "not found"
-        assert !snapshot(mut a, awl.zigref.rep("x", 65536)) && a.undo.log.len() == full
+        assert !snapshot(mut a, awl.golden.rep("x", 65536)) && a.undo.log.len() == full
         assert snapshot(mut a, awl.testing.join(d, "none"))
         let none = at(a.undo.log.items(), full)
         assert !none.existed && !none.shell && none.bytes.len() == 0 && none.end == a.undo.log.len()
@@ -416,7 +403,7 @@ test "run_git: the exit code, stdin from a file, a list cut short is a failure" 
         let p = f.path("in")
         let v: [u8] = p[0..]
         assert run_git(mut a, ["hash-object", "--stdin"], .Some(v), mut out, true, until) == .Some(0)
-        assert awl.zig.eql(out.items(), "c1b0730e0133447badcfd47fd144e254807b06e1\n") // printf x | git hash-object --stdin
+        assert awl.bytes.eql(out.items(), "c1b0730e0133447badcfd47fd144e254807b06e1\n") // printf x | git hash-object --stdin
         let gone: [u8] = "/nonexistent/in"
         assert run_git(mut a, ["hash-object", "--stdin"], .Some(gone), mut out, true, until) == .Some(127)
         out.reset()
@@ -445,7 +432,7 @@ test "a State: every flag as it starts, git_name, current, copy_last" {
         new_turn(mut a)
         assert current(a) == 1
         a.undo.work = b"/usr".to_vec()
-        assert awl.zig.eql(git_name(a, "/usr//lib/../nothere"), "nothere") && awl.zig.eql(git_name(a, "/etc/nothere"), "/etc/nothere") && awl.zig.eql(git_name(a, "x/y"), "x/y") && awl.zig.eql(git_name(a, "."), "/usr")
+        assert awl.bytes.eql(git_name(a, "/usr//lib/../nothere"), "nothere") && awl.bytes.eql(git_name(a, "/etc/nothere"), "/etc/nothere") && awl.bytes.eql(git_name(a, "x/y"), "x/y") && awl.bytes.eql(git_name(a, "."), "/usr")
         let tb: [u8; 40] = [0; 40]
         assert !copy_last(a, mut tb)
         a.undo.last_tree[39] = 'f'

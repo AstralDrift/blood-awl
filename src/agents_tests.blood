@@ -1,13 +1,13 @@
-/// Tests of awl.agents (Zig: the tests of src/agents.zig).
+/// Tests of awl.agents.
 namespace awl.agents
 
 test "notification text: one line, cut on a character boundary with an ellipsis" {
     let b: [u8; 12] = [0; 12]
-    assert awl.zig.eql(b[0..one_line("a\nb", mut b)], "a b")
-    assert awl.zig.eql(b[0..one_line("abcdefghijklmnop", mut b)], "abcdefgh…")
-    assert awl.zig.eql(b[0..one_line("abcdefg\u{e9}xyz", mut b)], "abcdefg…") // é would straddle the cut
-    assert awl.zig.eql(cut_utf8("ab\u{20ac}", 4), "ab") // € is 3 bytes: none of it
-    assert awl.zig.eql(cut_utf8("ab\u{20ac}c", 5), "ab\u{20ac}")
+    assert awl.bytes.eql(b[0..one_line("a\nb", mut b)], "a b")
+    assert awl.bytes.eql(b[0..one_line("abcdefghijklmnop", mut b)], "abcdefgh…")
+    assert awl.bytes.eql(b[0..one_line("abcdefg\u{e9}xyz", mut b)], "abcdefg…") // é would straddle the cut
+    assert awl.bytes.eql(cut_utf8("ab\u{20ac}", 4), "ab") // € is 3 bytes: none of it
+    assert awl.bytes.eql(cut_utf8("ab\u{20ac}c", 5), "ab\u{20ac}")
 }
 
 test "a session's title: the first prompt, found behind the start and prompt records" {
@@ -15,7 +15,7 @@ test "a session's title: the first prompt, found behind the start and prompt rec
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
         let p = awl.testing.join(d, "awl-title.jsonl")
-        awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"0.1.0\",\"model\":\"qwen3.6-35b-a3b\",\"cwd\":\"/home/someone/Work/a-project\"}\n",
+        awl.testing.write_file(p, awl.bytes.concat(["{\"awl\":\"0.1.0\",\"model\":\"qwen3.6-35b-a3b\",\"cwd\":\"/home/someone/Work/a-project\"}\n",
             "{\"awl\":\"start\",\"t\":\"2026-12-12T16:14:35.815Z\",\"how\":\"new\",\"version\":\"0.1.0\",\"commit\":\"dfe3092\",\"pid\":2108035,\"ui\":\"bg\",\"endpoint\":\"http://127.0.0.1:12434\",\"model\":\"qwen3.6-35b-a3b\",\"mode\":\"auto\",\"sandbox\":\"on\",\"network\":\"ask\",\"context\":\"fresh\",\"window\":262144,\"system_bytes\":3754,\"git_branch\":\"main\",\"git_commit\":\"16c56bf\"}\n",
             "{\"awl\":\"prompt\",\"t\":\"2026-12-12T16:14:35.815Z\",\"by\":\"user\"}\n",
             "{\"role\":\"user\",\"content\":\"port the parser\\nthen run the tests\"}\n"]))
@@ -23,40 +23,40 @@ test "a session's title: the first prompt, found behind the start and prompt rec
         assert tb.len() == title_head
         let out: [u8; 120] = [0; 120]
         let r = title_of(false, p, mut out, mut tb)
-        assert awl.zig.eql(out[r.a..r.b], "port the parser then run the tests")
+        assert awl.bytes.eql(out[r.a..r.b], "port the parser then run the tests")
         // a name goes first, its credentials withheld, cut to fit
-        assert put_sidecar(p, ".title", awl.zig.concat([" my ", a_key(), " one\n"]))
+        assert put_sidecar(p, ".title", awl.bytes.concat([" my ", a_key(), " one\n"]))
         r = title_of(true, p, mut out, mut tb)
-        assert awl.zig.eql(out[r.a..r.b], "my [REDACTED] one")
+        assert awl.bytes.eql(out[r.a..r.b], "my [REDACTED] one")
         assert title_of(true, awl.testing.join(d, "none.jsonl"), mut out, mut tb).len() == 0
     }
 }
 
 test "unquote and fields" {
     let b: [u8; 64] = [0; 64]
-    assert awl.zig.eql(b[0..unquote("a\\\"b\\nc \\u00e9\" tail", mut b)], "a\"b\nc é")
+    assert awl.bytes.eql(b[0..unquote("a\\\"b\\nc \\u00e9\" tail", mut b)], "a\"b\nc é")
     let j = "{\"pid\":42,\"state\":\"waiting\",\"ask\":\"network: curl \\\"x\\\"\"}"
     assert num(j, "pid") == 42
-    assert awl.zig.eql(b[0..field(j, "state", mut b)], "waiting")
-    assert awl.zig.eql(b[0..field(j, "ask", mut b)], "network: curl \"x\"")
+    assert awl.bytes.eql(b[0..field(j, "state", mut b)], "waiting")
+    assert awl.bytes.eql(b[0..field(j, "ask", mut b)], "network: curl \"x\"")
     assert num(j, "nope") == 0
-    assert awl.zig.eql(b[0..field("{\"command\": \"sleep 3\"}", "command", mut b)], "sleep 3") // models put spaces in
+    assert awl.bytes.eql(b[0..field("{\"command\": \"sleep 3\"}", "command", mut b)], "sleep 3") // models put spaces in
 }
 
 /// A made-up OpenAI key, in pieces.
-priv fn a_key() -> Vec<u8> { awl.zig.concat(["sk-", "proj-", awl.zigref.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) }
+priv fn a_key() -> Vec<u8> { awl.bytes.concat(["sk-", "proj-", awl.golden.rep("A1b2C3d4E5f6G7h8J9k0", 2)]) }
 
 test "a title withholds a key, whole or cut by the title's end" {
     let key = a_key()
     let head = "{\"role\":\"user\",\"content\":\""
     let out: [u8; 160] = [0; 160]
-    let r = first_prompt(true, awl.zig.concat([head, "why does ", key, "\\nfail\"}\n"]), mut out)
-    assert awl.zig.eql(out[r.a..r.b], "why does [REDACTED] fail")
+    let r = first_prompt(true, awl.bytes.concat([head, "why does ", key, "\\nfail\"}\n"]), mut out)
+    assert awl.bytes.eql(out[r.a..r.b], "why does [REDACTED] fail")
     let small: [u8; 20] = [0; 20]
-    r = first_prompt(true, awl.zig.concat([head, "why does ", key, " fail\"}\n"]), mut small)
-    assert awl.zig.eql(small[r.a..r.b], "why does [REDACTED]")
-    r = first_prompt(true, awl.zig.concat([head, "a\\nb\"}\n"]), mut out)
-    assert awl.zig.eql(out[r.a..r.b], "a b")
+    r = first_prompt(true, awl.bytes.concat([head, "why does ", key, " fail\"}\n"]), mut small)
+    assert awl.bytes.eql(small[r.a..r.b], "why does [REDACTED]")
+    r = first_prompt(true, awl.bytes.concat([head, "a\\nb\"}\n"]), mut out)
+    assert awl.bytes.eql(out[r.a..r.b], "a b")
 }
 
 test "finalOf: a key in a run's error is withheld, also where the shown part ends" {
@@ -64,21 +64,21 @@ test "finalOf: a key in a run's error is withheld, also where the shown part end
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
         let p = awl.testing.join(d, "awl-finalkey.jsonl")
-        for pad in [awl.zigref.rep("", 0), awl.zigref.rep("x ", 140)] {
-            awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"HTTP 400: ", pad, a_key(), "\"}\n"]))
+        for pad in [awl.golden.rep("", 0), awl.golden.rep("x ", 140)] {
+            awl.testing.write_file(p, awl.bytes.concat(["{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"failed\",\"ms\":5,\"error\":\"HTTP 400: ", pad, a_key(), "\"}\n"]))
             let got = final_of(true, p, true)
-            assert awl.zig.starts_with(got.why(), "HTTP 400: ")
-            assert awl.zig.index_of(got.why(), "sk-") == .None
-            assert got.why().len() <= final_why_max && got.ms == 5
+            assert awl.bytes.starts_with(got.why, "HTTP 400: ")
+            assert awl.bytes.index_of(got.why, "sk-") == .None
+            assert got.why.len() <= final_why_max && got.ms == 5
         }
     }
 }
 
 priv fn check_final(p: [u8], tail: [u8], st: RunState, why: [u8]) needs { awl.os.Os } {
-    awl.testing.write_file(p, awl.zig.concat(["{\"awl\":\"start\"}\n{\"role\":\"user\",\"content\":\"go\"}\n", tail]))
+    awl.testing.write_file(p, awl.bytes.concat(["{\"awl\":\"start\"}\n{\"role\":\"user\",\"content\":\"go\"}\n", tail]))
     let got = final_of(false, p, true)
     assert got.state == st
-    assert awl.zig.eql(got.why(), why)
+    assert awl.bytes.eql(got.why, why)
     if tail.len() == 0 { assert final_of(false, p, false).state == .idle }
 }
 
@@ -96,8 +96,8 @@ test "finalOf: a run's end record is its state; none is a killed one" {
         check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"cancelled\",\"ms\":1799990}\n", .timed_out, "") // its parent's 30 minutes
         check_final(p, "", .failed, "")
         // only the last 12 KB are read: enough behind a long session, none of a last line that is longer
-        check_final(p, awl.zig.concat([awl.zigref.rep("{\"role\":\"tool\"}\n", 2000), "{\"awl\":\"end\",\"outcome\":\"done\",\"ms\":7}\n\n"]), .done, "")
-        check_final(p, awl.zig.concat(["{\"awl\":\"end\",\"outcome\":\"done\",\"error\":\"", awl.zigref.rep("x", 12288), "\"}\n"]), .failed, "")
+        check_final(p, awl.bytes.concat([awl.golden.rep("{\"role\":\"tool\"}\n", 2000), "{\"awl\":\"end\",\"outcome\":\"done\",\"ms\":7}\n\n"]), .done, "")
+        check_final(p, awl.bytes.concat(["{\"awl\":\"end\",\"outcome\":\"done\",\"error\":\"", awl.golden.rep("x", 12288), "\"}\n"]), .failed, "")
         check_final(p, "{\"awl\":\"end\",\"t\":\"x\",\"outcome\":\"done\",\"ms\":5}\n{\"awl\":\"prompt\"}\n", .failed, "") // a follow-up run, killed
     }
 }
@@ -119,7 +119,7 @@ test "inbox: a message sent while the agent takes its inbox is not lost" {
         // sender first, agent after, and two messages before one take
         assert send_inbox(jsonl, "one")
         assert send_inbox(jsonl, "two")
-        assert awl.zig.eql(taken(mut a), "one\n\ntwo")
+        assert awl.bytes.eql(taken(mut a), "one\n\ntwo")
         assert bg_steer(mut a) == .None
         assert !awl.sys.exists(inbox)
     }
@@ -142,8 +142,8 @@ test "inbox: what a take left behind is read first, and a held lock is waited fo
         awl.sys.write_all(o, "old\n\n")?
         awl.sys.close(o)
         assert send_inbox(jsonl, "new")
-        assert awl.zig.eql(taken(mut a), "old")
-        assert awl.zig.eql(taken(mut a), "new")
+        assert awl.bytes.eql(taken(mut a), "old")
+        assert awl.bytes.eql(taken(mut a), "new")
         assert bg_steer(mut a) == .None
         // a stopped process holds the lock: the sender says it could not send and the agent goes on
         // with its step, both within a second; the message is taken once the lock is let go
@@ -155,7 +155,7 @@ test "inbox: what a take left behind is read first, and a held lock is waited fo
         assert bg_steer(mut a) == .None
         assert awl.sys.now_ns() - t0 < awl.sys.ns_per_s
         awl.sys.close(h)
-        assert awl.zig.eql(taken(mut a), "held")
+        assert awl.bytes.eql(taken(mut a), "held")
         assert bg_steer(mut a) == .None
         assert !awl.sys.exists(inbox) && !awl.sys.exists(taking)
     }
@@ -163,9 +163,9 @@ test "inbox: what a take left behind is read first, and a held lock is waited fo
 
 test "userText: the content string, or the text part of a message with images" {
     let b: [u8; 64] = [0; 64]
-    assert awl.zig.eql(b[0..user_text("{\"role\":\"user\",\"content\":\"hi there\"}", mut b)], "hi there")
-    assert awl.zig.eql(b[0..user_text("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[image 1] what is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}", mut b)], "[image 1] what is this?")
-    assert awl.zig.eql(b[0..user_text("{\"role\":\"assistant\",\"content\":\"no\"}", mut b)], "")
+    assert awl.bytes.eql(b[0..user_text("{\"role\":\"user\",\"content\":\"hi there\"}", mut b)], "hi there")
+    assert awl.bytes.eql(b[0..user_text("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[image 1] what is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}]}", mut b)], "[image 1] what is this?")
+    assert awl.bytes.eql(b[0..user_text("{\"role\":\"assistant\",\"content\":\"no\"}", mut b)], "")
 }
 
 /// The entries of a child's environment, one per line.
@@ -173,7 +173,7 @@ priv fn env_text(e: Option<awl.sys.Args>) -> Vec<u8> {
     let x = e ?? return b"none".to_vec()
     let o: Vec<u8> = []
     for i in 0..x.n {
-        awl.zig.append(mut o, x.get(i))
+        awl.bytes.append(mut o, x.get(i))
         o.push('\n')
     }
     o
@@ -184,11 +184,11 @@ test "childEnv: a background agent runs agy on the /agy model one, over AWL_AGY_
         let a = awl.app.App.new()
         awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=gemini-4-neon-medium", "HOME=/h"])
         assert awl.agy.set_model(mut a, .None)
-        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "AWL_AGY_MODEL=gemini-4-neon-medium\nHOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\n")
+        assert awl.bytes.eql(env_text(child_env(a, "m", "auto", false)), "AWL_AGY_MODEL=gemini-4-neon-medium\nHOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\n")
         assert awl.agy.set_model(mut a, .Some("gemini-4-flash"))
-        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=gemini-4-flash\n")
+        assert awl.bytes.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=gemini-4-flash\n")
         assert awl.agy.set_model(mut a, .Some(""))
-        assert awl.zig.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=\n")
+        assert awl.bytes.eql(env_text(child_env(a, "m", "auto", false)), "HOME=/h\nAWL_MODEL=m\nAWL_MODE=auto\nAWL_AGY_MODEL=\n")
     }
 }
 
@@ -197,14 +197,14 @@ test "childEnvAt: an advisor on another server gets its own key, never this awl'
         let a = awl.app.App.new()
         awl.sys.set_envp(mut a, ["AWL_URL=http://small:1", "AWL_KEY=parent-key", "AWL_KEY_CMD=echo p", "AWL_AUTH=google", "AWL_CTX=32768", "HOME=/h", "AWL_REASONING=high"])
         let env = child_env_at(a, "big", "plan", true, .Some(Server { url: .Some(b"https://big.example/v1".to_vec()), key_cmd: .Some(b"echo a".to_vec()) }))
-        assert awl.zig.eql(env_text(env), "HOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_URL=https://big.example/v1\nAWL_NETWORK=off\nAWL_KEY_CMD=echo a\n")
+        assert awl.bytes.eql(env_text(env), "HOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_URL=https://big.example/v1\nAWL_NETWORK=off\nAWL_KEY_CMD=echo a\n")
         // the same server: its key stays, an advisor key replaces it
         let env2 = child_env_at(a, "big", "plan", true, .Some(Server { key: .Some(b"adv".to_vec()) }))
-        assert awl.zig.eql(env_text(env2), "AWL_URL=http://small:1\nAWL_KEY_CMD=echo p\nAWL_AUTH=google\nAWL_CTX=32768\nHOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_NETWORK=off\nAWL_KEY=adv\n")
+        assert awl.bytes.eql(env_text(env2), "AWL_URL=http://small:1\nAWL_KEY_CMD=echo p\nAWL_AUTH=google\nAWL_CTX=32768\nHOME=/h\nAWL_REASONING=high\nAWL_MODEL=big\nAWL_MODE=plan\nAWL_NETWORK=off\nAWL_KEY=adv\n")
     }
 }
 
-/// Zig's StatusDir.open: a session with one prompt in a folder of its own; `awl.session.close` and
+/// A session with one prompt in a folder of its own; `awl.session.close` and
 /// `remove_tree` are its close.
 priv fn status_dir(mut a: awl.app.App) -> Vec<u8> needs { awl.os.Os } {
     let d = awl.testing.tmp_dir()
@@ -290,7 +290,7 @@ test "a subagent's session: listed with its parent's name, live only while it ru
         awl.session.append(mut a, "{\"role\":\"user\",\"content\":\"the parent asks\"}\n")
         let parent = a.session.path.clone()
         let child = awl.session.new_child(mut a, parent) ?? awl.sys.unreachable_()
-        let live = awl.zig.concat([child[0..child.len() - 6], ".live"])
+        let live = awl.bytes.concat([child[0..child.len() - 6], ".live"])
         let f = awl.sys.open(child, awl.os.O_WRONLY | awl.os.O_APPEND, 0)?
         awl.sys.write_all(f, "{\"role\":\"user\",\"content\":\"look around\"}\n")?
         awl.sys.close(f)
@@ -298,9 +298,9 @@ test "a subagent's session: listed with its parent's name, live only while it ru
         assert got.len() == 2
         let kid: u64 = 9
         for i in 0..got.len() {
-            if awl.zig.eql(got[i].title(), "look around") { kid = i }
+            if awl.bytes.eql(got[i].title(), "look around") { kid = i }
         }
-        assert awl.zig.eql(got[kid].parent(), awl.zig.basename(parent))
+        assert awl.bytes.eql(got[kid].parent, awl.bytes.basename(parent))
         // its status file while it runs: kind sub, its lock held
         let l = awl.sys.open(live, awl.os.O_RDWR | awl.os.O_CREAT, 384)?
         assert awl.os.L.flock(l, LOCK_EX) == 0
@@ -313,19 +313,19 @@ test "a subagent's session: listed with its parent's name, live only while it ru
     }
 }
 
-// ---- beyond the Zig tests ----
+// ---- further tests ----
 
 test "sidecar: beside the session; what does not fit is nothing" {
     let b: [u8; 12] = [0; 12]
-    assert awl.zig.eql(b[0..sidecar("/s/a.jsonl", ".live", mut b)], "/s/a.live")
-    assert awl.zig.eql(b[0..sidecar("/s/a", ".live", mut b)], "/s/a.live")
+    assert awl.bytes.eql(b[0..sidecar("/s/a.jsonl", ".live", mut b)], "/s/a.live")
+    assert awl.bytes.eql(b[0..sidecar("/s/a", ".live", mut b)], "/s/a.live")
     assert sidecar("/s/abcdef.jsonl", ".live", mut b) == 0
 }
 
 test "first_prompt: a leading note is skipped; other lines and no prompt" {
     let out: [u8; 40] = [0; 40]
     let r = first_prompt(false, "{\"awl\":\"0.1\"}\n{\"role\":\"user\",\"content\":\"[note]\\n\\n  go\\ton \"}\nx", mut out)
-    assert r.a == 2 && awl.zig.eql(out[r.a..r.b], "go on")
+    assert r.a == 2 && awl.bytes.eql(out[r.a..r.b], "go on")
     assert first_prompt(false, "{\"awl\":\"0.1\"}\n", mut out).len() == 0
 }
 
@@ -352,18 +352,18 @@ test "an owner that was killed: its file stays, no reader says it runs, the next
         awl.sys.close(p.r)
         let info = Info.init()
         assert read_live(a.session.path, mut info)
-        assert info.alive && info.pid == pid && info.active() && shown_state(info) == .running
-        assert awl.zig.eql(info.doing(), "bash sleep 99")
+        assert info.alive && info.pid == pid && shown_state(info) == .running
+        assert awl.bytes.eql(info.doing, "bash sleep 99")
         begin(mut a) // held by a live one: not ours
         assert a.agents.live_fd == -1
         let _ = awl.os.L.kill(pid, awl.os.SIGKILL)
         let _ = awl.sys.wait_pid(pid)
         assert read_live(a.session.path, mut info)
-        assert !info.alive && info.pid == pid && !info.active() && shown_state(info) == .failed
+        assert !info.alive && info.pid == pid && shown_state(info) == .failed
         begin(mut a)
         assert a.agents.live_fd >= 0
         assert read_live(a.session.path, mut info)
-        assert info.alive && info.pid == awl.os.L.getpid() && info.kind == .sub && info.doing().len() == 0
+        assert info.alive && info.pid == awl.os.L.getpid() && info.kind == .sub && info.doing.len() == 0
         end(mut a)
         assert !read_live(a.session.path, mut info)
         awl.session.close(mut a)
@@ -378,7 +378,7 @@ priv fn asked(mut a: awl.app.App, answer: [u8]) -> awl.tools.Answer needs { awl.
         let q = awl.buf.Buf.init(4096)
         for _ in 0..2000 {
             read_question(jsonl, mut q)
-            if awl.zig.eql(q.items(), "network: bash curl \"x\"") { break }
+            if awl.bytes.eql(q.items(), "network: bash curl \"x\"") { break }
             awl.sys.sleep_ns(awl.sys.ns_per_ms)
         }
         let ok = q.len() > 0 && put_sidecar(jsonl, ".answer", answer)
@@ -448,13 +448,13 @@ test "spawn: its command line, and what does not fit starts nothing" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let x = spawn_argv(a, "do it", .None) ?? awl.sys.unreachable_()
-        assert awl.zig.eql(x.blob, "awl\0--bg\0-p\0do it\0")
+        assert awl.bytes.eql(x.blob, "awl\0--bg\0-p\0do it\0")
         a.skills.project_trusted = true
         x = spawn_argv(a, "", .Some("/s/a.jsonl")) ?? awl.sys.unreachable_()
-        assert awl.zig.eql(x.blob, "awl\0--bg\0-p\0\0-r\0/s/a.jsonl\0--trust\0")
-        assert spawn_argv(a, "p", .Some(awl.zigref.rep("r", 599))) is .Some(_)
-        assert !spawn(a, "p", .Some(awl.zigref.rep("r", 600)), "m", "auto")
-        assert !spawn(a, "p", .None, awl.zigref.rep("m", 300), "auto")
+        assert awl.bytes.eql(x.blob, "awl\0--bg\0-p\0\0-r\0/s/a.jsonl\0--trust\0")
+        assert spawn_argv(a, "p", .Some(awl.golden.rep("r", 599))) is .Some(_)
+        assert !spawn(a, "p", .Some(awl.golden.rep("r", 600)), "m", "auto")
+        assert !spawn(a, "p", .None, awl.golden.rep("m", 300), "auto")
     }
 }
 
@@ -522,17 +522,17 @@ test "beat, elapsed, quiet, run_start, set_focused" {
 test "poll: past 256 agents it starts over; no folder is nothing to tell" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        let none = poll(mut a, .Some(4)) { mut x, p, i => x.hooks.count += 1 }
+        let none = poll(mut a, .Some(4)) { mut x, _, _ => x.hooks.count += 1 }
         assert none.events.len() == 0 && a.agents.baselined
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
         a.sys.envp = [awl.buf.format("XDG_STATE_HOME={s}", [.S(d)])]
-        let s = awl.zig.concat([d, "/awl/sessions"])
+        let s = awl.bytes.concat([d, "/awl/sessions"])
         awl.session.mkdirs(s)
         for i in 0..260u64 {
             awl.testing.write_file(awl.buf.format("{s}/{d}.live", [.S(s), .U(i)]), "{\"kind\":\"bg\",\"state\":\"done\"}")
         }
-        let r = poll(mut a, .Some(4)) { mut x, p, i => x.hooks.count += 1 }
+        let r = poll(mut a, .Some(4)) { mut x, _, _ => x.hooks.count += 1 }
         assert r.events.len() == 4 && a.hooks.count == 260
         assert a.agents.seen_n == 4 && a.agents.seen_names.len() == 256 && a.agents.seen_state.len() == 256
         assert a.agents.seen_state[3] == .done && a.agents.seen_names[3].len() > 0

@@ -1,5 +1,4 @@
-/// Tests of awl.sandbox's unit 2 (src/sandbox_hide.blood): the Zig tests of the home folder, WSL
-/// and AWL_SANDBOX_HIDE, then what those do not reach.
+/// Tests of src/sandbox_hide.blood: the home folder, WSL, AWL_SANDBOX_HIDE.
 namespace awl.sandbox
 
 test "sandbox: the home folder is an allowlist" {
@@ -11,8 +10,8 @@ test "sandbox: the home folder is an allowlist" {
         for p in ["/home/u", "/home/u/x", "/home/u/proj2/x", "/home/u/.tool/auth.json", "/home/u/.cargo/credentials.toml", "/home/u/.local/share/uv/credentials/x", "/home/u/.docker/bin/x", "/home/u/lib/x", "/home/u/g/src/x", "/home/u/.aws/credentials", "/home/u/notes2"] { assert hidden(a, p) }
         assert writable(a, "/home/u/.cargo/registry/x")
         for p in ["/home/u/.tool/bin/x", "/home/u/.rustup/x", "/home/u/notes/x", "/home/u/g/pkg/x"] { assert !writable(a, p) }
-        assert awl.zig.ends_with(why_hidden(a, "/home/u/proj2/x", 300), "AWL_SANDBOX_HOME=/home/u/proj2/x")
-        assert awl.zig.index_of(why_hidden(a, "/home/u/.ssh/x", 300), "AWL_SANDBOX_HOME").is_none()
+        assert awl.bytes.ends_with(why_hidden(a, "/home/u/proj2/x", 300), "AWL_SANDBOX_HOME=/home/u/proj2/x")
+        assert awl.bytes.index_of(why_hidden(a, "/home/u/.ssh/x", 300), "AWL_SANDBOX_HOME").is_none()
         assert why_hidden(a, "/home/u/proj2/x", 100).eq(b"is hidden: it is in the home folder")
         test_home(mut a, "/tmp/h", "/data/proj", []) // a scratch home, which commands write anyway
         assert !hidden(a, "/tmp/h/x") && hidden(a, "/tmp/h/.netrc")
@@ -40,8 +39,8 @@ test "sandbox: WSL masks hide Windows from read and from PATH" {
         // an entry that does not fit in 8192 bytes is dropped, a later one that fits is not
         let long: Vec<u8> = b"PATH=/".to_vec()
         for _ in 0..8181 { long.push('x') }
-        let wide: Vec<Vec<u8>> = [awl.zig.concat([long, ":/bin:/b"])]
-        assert envp(a, wide, 8).get(0).len() == 8190 && awl.zig.ends_with(envp(a, wide, 8).get(0), "x:/b")
+        let wide: Vec<Vec<u8>> = [awl.bytes.concat([long, ":/bin:/b"])]
+        assert envp(a, wide, 8).get(0).len() == 8190 && awl.bytes.ends_with(envp(a, wide, 8).get(0), "x:/b")
     }
 }
 
@@ -65,41 +64,41 @@ test "sandbox: AWL_SANDBOX_HIDE: relative to the project, nested entries once; ~
         a.sandbox.root = root.clone()
         a.sandbox.sessions = b"/nonexistent-awl/state/sessions".to_vec()
         defer awl.testing.remove_tree(root)
-        for d in ["", "/a", "/a/b", "/a/b/inner", "/c", "/e", "/x", "/x/y"] { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([root, d])), 493) }
+        for d in ["", "/a", "/a/b", "/a/b/inner", "/c", "/e", "/x", "/x/y"] { let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([root, d])), 493) }
         for i in 0..33u64 { awl.testing.write_file(awl.buf.format("{s}/f{d}", [.S(root), .U(i)]), "") }
         a.sys.envp = [awl.buf.format("AWL_SANDBOX_HIDE=a/b:{s}/c::a/b/inner:d/../e:x/y:x", [.S(root)])]
         assert find_hidden(mut a, mut wb).is_none()
         assert a.sandbox.hide.len() == 4 && hidden_paths(a.sandbox).len() == 4
         let want = ["/a/b", "/c", "/e", "/x"]
-        for i in 0..4u64 { assert awl.zig.eql(a.sandbox.hide[i], awl.zig.concat([root, want[i]])) }
+        for i in 0..4u64 { assert awl.bytes.eql(a.sandbox.hide[i], awl.bytes.concat([root, want[i]])) }
         // the tools refuse them with or without the sandbox
         for e in [false, true] {
             a.sandbox.enforce = e
-            for p in ["/a/b", "/a/b/k", "/x/y", "/d/../e"] { assert hidden(a, awl.zig.concat([root, p])) }
+            for p in ["/a/b", "/a/b/k", "/x/y", "/d/../e"] { assert hidden(a, awl.bytes.concat([root, p])) }
             for p in ["/a/bc", "/a", "/d"] {
-                let q = awl.zig.concat([root, p])
+                let q = awl.bytes.concat([root, p])
                 assert !hidden(a, q) && !user_hidden(a, q)
             }
-            let cz = awl.zig.concat([root, "/c/z"])
+            let cz = awl.bytes.concat([root, "/c/z"])
             assert user_hidden(a, cz)
-            assert awl.zig.index_of(why_hidden(a, cz, 300), "AWL_SANDBOX_HIDE").is_some()
+            assert awl.bytes.index_of(why_hidden(a, cz, 300), "AWL_SANDBOX_HIDE").is_some()
         }
         a.sandbox.enforce = false
         // the same file under another name, by its number
-        let moved = awl.zig.concat([root, "/moved"])
-        assert awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(awl.zig.concat([root, "/c"])), awl.os.AT_FDCWD, awl.sys.zs(moved)) == 0
+        let moved = awl.bytes.concat([root, "/moved"])
+        assert awl.os.L.renameat(awl.os.AT_FDCWD, awl.sys.zs(awl.bytes.concat([root, "/c"])), awl.os.AT_FDCWD, awl.sys.zs(moved)) == 0
         assert a.sandbox.hide_ids[1] == (file_id(moved) ?? [0u64, 0])
-        assert user_hidden(a, awl.zig.concat([moved, "/k"]))
+        assert user_hidden(a, awl.bytes.concat([moved, "/k"]))
         // never part of the list: awl does not start (and nothing stays hidden half-way)
         let many: Vec<u8> = b"AWL_SANDBOX_HIDE=".to_vec()
-        for i in 0..33u64 { awl.zig.append(mut many, awl.buf.format("f{d}:", [.U(i)])) }
+        for i in 0..33u64 { awl.bytes.append(mut many, awl.buf.format("f{d}:", [.U(i)])) }
         let entries: Vec<Vec<u8>> = [b"AWL_SANDBOX_HIDE=a:~/x".to_vec(), b"AWL_SANDBOX_HIDE=a:/tmp".to_vec(), b"AWL_SANDBOX_HIDE=..".to_vec(), b"AWL_SANDBOX_HIDE=/nonexistent-awl/elsewhere/f".to_vec(), b"AWL_SANDBOX_HIDE=a:missing".to_vec(), many.clone()]
         let whys = ["~/x starts with ~", "/tmp holds the project", ".. holds the project", "/nonexistent-awl/elsewhere/f is outside the project", "missing is not there: create it first", "f32 does not fit"]
         for i in 0..6u64 {
             a.sys.envp = [entries[i].clone()]
             let n = find_hidden(mut a, mut wb) ?? 0
             assert n > 0
-            assert awl.zig.index_of(wb[0..n], whys[i]).is_some() && awl.zig.ends_with(wb[0..n], "awl does not start with part of the list")
+            assert awl.bytes.index_of(wb[0..n], whys[i]).is_some() && awl.bytes.ends_with(wb[0..n], "awl does not start with part of the list")
             assert a.sandbox.hide.len() == 0
         }
     }
@@ -116,7 +115,7 @@ test "sandbox: the Windows drives in /proc/mounts: drvfs, 9p with aname=drvfs; W
         find_wsl(mut a)
         let b: [u8; 128] = [0; 128]
         let n = awl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
-        if awl.zig.index_of(b[0..n], "icrosoft").is_none() && !awl.sys.exists("/run/WSL") && !awl.sys.exists("/mnt/wslg") { assert a.sandbox.wsl.len() == 0 }
+        if awl.bytes.index_of(b[0..n], "icrosoft").is_none() && !awl.sys.exists("/run/WSL") && !awl.sys.exists("/mnt/wslg") { assert a.sandbox.wsl.len() == 0 }
     }
 }
 
@@ -143,12 +142,12 @@ test "sandbox: hide_start ends awl with 2 and says why; hide_notes says the link
         assert unlinked == 0 && hide_sum(a) != sum
         let (code2, said2) = stderr_of(mut a, 1)
         assert code2 == 0
-        assert awl.zig.eql(said2, awl.buf.format("awl: AWL_SANDBOX_HIDE: links followed (where they lead is hidden too): l leads to real\nawl: AWL_SANDBOX_HIDE: {s}/real is hidden but no longer there. No command runs until it is back, or awl starts again\n", [.S(d)]))
+        assert awl.bytes.eql(said2, awl.buf.format("awl: AWL_SANDBOX_HIDE: links followed (where they lead is hidden too): l leads to real\nawl: AWL_SANDBOX_HIDE: {s}/real is hidden but no longer there. No command runs until it is back, or awl starts again\n", [.S(d)]))
     }
 }
 /// The exit code of hide_start (0) or hide_notes (1) in a child, and what it wrote on stderr.
 priv fn stderr_of(mut a: awl.app.App, what: u64) -> (i32, Vec<u8>) needs { awl.os.Os } {
-    let p = awl.sys.pipe(awl.os.O_CLOEXEC) ?? awl.zig.never()
+    let p = awl.sys.pipe(awl.os.O_CLOEXEC) ?? awl.bytes.never()
     let pid = awl.os.L.fork()
     if pid == 0 {
         let _ = awl.os.L.dup2(p.w, 2)
@@ -161,7 +160,7 @@ priv fn stderr_of(mut a: awl.app.App, what: u64) -> (i32, Vec<u8>) needs { awl.o
     loop {
         let n = awl.sys.read(p.r, mut b) ?? 0
         if n == 0 { break }
-        awl.zig.append(mut out, b[0..n])
+        awl.bytes.append(mut out, b[0..n])
     }
     awl.sys.close(p.r)
     (awl.os.WEXITSTATUS(awl.sys.wait_pid(pid)), out)

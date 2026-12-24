@@ -49,7 +49,7 @@ preflight() {
   for r in $TASKS; do
     [ -d "$HERE/results/tb/tb2/terminal-bench/$r" ] || { echo "preflight: no such task: $r"; bad=1; }
   done
-  (cd "$HERE/.." && Z=$(mise where zig) && PATH="$Z:$PATH" zig build -Doptimize=ReleaseSmall) ||
+  (cd "$HERE/.." && ./dev build) ||
     { echo "preflight: awl does not build"; bad=1; }
   return $bad
 }

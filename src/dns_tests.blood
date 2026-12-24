@@ -1,27 +1,27 @@
-/// Tests of awl.dns: the one of src/dns.zig, a differential against the Zig code
-/// (scripts/zigref-net.zig), and `query` / `resolve` against a name server and the files here.
+/// Tests of awl.dns, and of `query` / `resolve` against a name server and the files here. The
+/// checksums asserted are pinned ("golden") outputs: a change to one must be explained by an
+/// intended change of behaviour.
 namespace awl.dns
 
-// zig: dns.zig:112-138
 test "dns: query layout and answer parsing with a compressed name and a CNAME first" {
     let pkt: [u8; 512] = [0; 512]
     let n = build_query(mut pkt, [0xab, 0xcd], "api.example.com") ?? 0
     assert n == 12 + 1 + 3 + 1 + 7 + 1 + 3 + 1 + 4
-    assert awl.zig.eql(pkt[0..16], [0xab, 0xcd, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', 'p', 'i'])
+    assert awl.bytes.eql(pkt[0..16], [0xab, 0xcd, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', 'p', 'i'])
     // reply: same question, then CNAME (compressed name, 5-byte rdata) and an A record
     let r: [u8; 128] = [0; 128]
-    awl.zig.copy(mut r[0..n], pkt[0..n])
+    awl.bytes.copy(mut r[0..n], pkt[0..n])
     r[2] = 0x81
     r[3] = 0x80
     r[7] = 2
     let i = n
-    awl.zig.copy(mut r[i..i + 12], [0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 5]) // CNAME: name ptr, type 5, class, ttl, rdlen 5
+    awl.bytes.copy(mut r[i..i + 12], [0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 5]) // CNAME: name ptr, type 5, class, ttl, rdlen 5
     i += 12
-    awl.zig.copy(mut r[i..i + 5], [1, 'x', 0xc0, 16, 0])
+    awl.bytes.copy(mut r[i..i + 5], [1, 'x', 0xc0, 16, 0])
     i += 5
-    awl.zig.copy(mut r[i..i + 14], [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 1])
+    awl.bytes.copy(mut r[i..i + 14], [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 1])
     i += 14
-    awl.zig.copy(mut r[i..i + 2], [2, 3])
+    awl.bytes.copy(mut r[i..i + 2], [2, 3])
     i += 2
     assert parse_answer(r[0..i], [0xab, 0xcd]) == .Some([10, 1, 2, 3])
     assert parse_answer(r[0..i], [0xab, 0xce]) == .None // wrong id
@@ -32,25 +32,25 @@ test "dns: query layout and answer parsing with a compressed name and a CNAME fi
     assert parse_ip("1.2.3") == .None && (parse_ip("1.2.3.4") ?? [0; 4])[3] == 4
 }
 
-// ---- beyond the Zig tests ------------------------------------------------------------------------
+// ---- name servers and files ----------------------------------------------------------------------
 
-/// An address as the Zig side prints it: "a.b.c.d\n", or "-\n" for none.
+/// An address as the golden text has it: "a.b.c.d\n", or "-\n" for none.
 priv fn show_ip(mut w: Vec<u8>, ip: Option<[u8; 4]>) {
     if ip is .Some(x) {
-        awl.zig.append(mut w, awl.buf.format("{d}.{d}.{d}.{d}\n", [.U(x[0].to_u64()), .U(x[1].to_u64()), .U(x[2].to_u64()), .U(x[3].to_u64())]))
-    } else { awl.zig.append(mut w, "-\n") }
+        awl.bytes.append(mut w, awl.buf.format("{d}.{d}.{d}.{d}\n", [.U(x[0].to_u64()), .U(x[1].to_u64()), .U(x[2].to_u64()), .U(x[3].to_u64())]))
+    } else { awl.bytes.append(mut w, "-\n") }
 }
 
-/// `n` pieces of `frags`, back to back, as zigref-net.zig's `glue` draws them.
-priv fn glue(mut g: awl.zigref.Lcg, n: u64, frags: [[u8]]) -> Vec<u8> {
+/// `n` pieces of `frags`, back to back.
+priv fn glue(mut g: awl.golden.Lcg, n: u64, frags: [[u8]]) -> Vec<u8> {
     let o: Vec<u8> = []
-    for _ in 0..n { awl.zig.append(mut o, frags[g.rnd() % frags.len()]) }
+    for _ in 0..n { awl.bytes.append(mut o, frags[g.rnd() % frags.len()]) }
     o
 }
 
 priv fn diff_out() -> Vec<u8> {
     let w: Vec<u8> = []
-    let g = awl.zigref.Lcg { x: 11 }
+    let g = awl.golden.Lcg { x: 11 }
     for _ in 0..4000 {
         let n = 1 + g.rnd() % 9
         show_ip(mut w, parse_ip(glue(mut g, n, ["1", "0", "255", "256", "+7", "1_0", "_", ".", ".", ".", ".", ".", "a", " ", "-1", "007"])))
@@ -60,21 +60,21 @@ priv fn diff_out() -> Vec<u8> {
         let t = glue(mut g, n, ["10.0.0.1", "10.0.0.2 ", "\t10.2.3.4\t", "::1 ", "Host", "HOST", " host", " other", "#", "\n", "\n", "\r\n", " ", ".x"])
         show_ip(mut w, from_hosts(t, "hosT"))
     }
-    let l63 = awl.zigref.rep("x", 63)
+    let l63 = awl.golden.rep("x", 63)
     for _ in 0..3000 {
         let n = g.rnd() % 12
         let name = glue(mut g, n, ["api", "example", "com", ".", ".", ".", ".", "a.b.", l63, "-"])
         let pkt: [u8; 512] = [0; 512]
-        if build_query(mut pkt, [g.rb(), g.rb()], name) is .Some(k) { awl.zig.append(mut w, pkt[0..k]) } else { awl.zig.append(mut w, "-") }
-        awl.zig.append(mut w, "\n")
+        if build_query(mut pkt, [g.rb(), g.rb()], name) is .Some(k) { awl.bytes.append(mut w, pkt[0..k]) } else { awl.bytes.append(mut w, "-") }
+        awl.bytes.append(mut w, "\n")
     }
     // replies: a header, a question, records; then up to three bytes changed and sometimes a cut
     for _ in 0..20000 {
         let r: Vec<u8> = [1, 2, 0x81, 0x80, 0, 1, 0, 0]
         r[7] = (g.rnd() % 4).to_u8()
-        awl.zig.append(mut r, [0, 0, 0, 0, 1, 'a', 2, 'b', 'c', 0, 0, 1, 0, 1])
+        awl.bytes.append(mut r, [0, 0, 0, 0, 1, 'a', 2, 'b', 'c', 0, 0, 1, 0, 1])
         let n = g.rnd() % 4
-        awl.zig.append(mut r, glue(mut g, n, [
+        awl.bytes.append(mut r, glue(mut g, n, [
             b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x0a\x01\x02\x03",
             b"\xc0\x0c\x00\x05\x00\x01\x00\x00\x00\x3c\x00\x05\x01x\xc0\x10\x00",
             b"\x01q\x00\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x7f\x00\x00\x01",
@@ -92,10 +92,10 @@ priv fn diff_out() -> Vec<u8> {
     w
 }
 
-test "differential: addresses, hosts files, queries and replies read as the Zig code reads them" {
+test "golden: addresses, hosts files, queries and replies read" {
     let w = diff_out()
     assert w.len() == 112822
-    assert awl.zigref.fnv1a(w) == 5428025118287484155
+    assert awl.golden.fnv1a(w) == 5428025118287484155
 }
 
 test "dns: a query goes to port 53 of the name server and its answer comes back" {
@@ -119,7 +119,7 @@ test "dns: a query goes to port 53 of the name server and its answer comes back"
             r[2] = 0x81
             r[3] = 0x80
             r[7] = 1
-            awl.zig.append(mut r, b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x0a\x09\x08\x07")
+            awl.bytes.append(mut r, b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x0a\x09\x08\x07")
             let to = awl.os.SockAddrIn.v4([from[4], from[5], from[6], from[7]], std.bytes.load_u16_be(from, 2))
             let _ = awl.os.L.sendto_in(srv, r, 0, to, awl.os.SOCKADDR_IN_LEN)
             awl.os.L.exit_now(0)
@@ -134,7 +134,7 @@ test "dns: a query goes to port 53 of the name server and its answer comes back"
 test "dns: resolve reads /etc/hosts, and refuses an empty and an overlong name" {
     provide { awl.os.Os } {
         assert resolve("") == .None
-        assert resolve(awl.zigref.rep("a", 254)) == .None
+        assert resolve(awl.golden.rep("a", 254)) == .None
         let fb: Vec<u8> = Vec.filled(64 * 1024, 0)
         let n = awl.sys.read_file("/etc/hosts", mut fb) ?? 0
         if from_hosts(fb[0..n], "localhost") is .Some(ip) { assert resolve("LocalHost") == .Some(ip) }

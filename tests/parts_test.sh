@@ -70,16 +70,17 @@ def ci():
     suite, test = job.get("suite", ""), job.get("test", "")
     if "        part: [%s]\n" % ", ".join(PARTS) not in suite:
         bad.append("ci.yml: the suite job does not run every part (%s)" % ", ".join(PARTS))
-    if not all(x in test for x in ("    needs: suite\n", "    if: always()", '[ "${{ needs.suite.result }}" = success ]')):
-        bad.append("ci.yml: `test` does not fail when a part failed, was cancelled or never ran")
-    # every test file of the tree and every build step that checks is a command of a job, or of lint
-    wanted = ["zig build test", "zig build check", "zig build sandbox", "tests/embed.sh", "tests/docker.sh", "tests/nosandbox.sh"]
-    wanted += [os.path.relpath(f, root) for f in glob.glob(root + "/arena/test_*") + glob.glob(root + "/tests/*_test.sh")]
-    ran = "\n".join(line for j in ("suite", "sandbox", "ubuntu") for line in job.get(j, "").split("\n") if not re.match(r"\s*(#|- name:)", line))
-    ran += "\n" + re.sub(r"(?m)^ *#.*", "", read("tests/lint.sh")) if "        run: zig build lint\n" in job.get("lint", "") else ""
-    for w in wanted + ["bash tests/e2e.sh zig-out/bin/awl ${{ matrix.part }}\n"]:
+    needs = re.findall(r"[a-z]+", re.search(r"^    needs: \[(.*)\]$", test, re.M).group(1)) if "    needs: [" in test else []
+    if set(needs) != set(job) - {"test"} or "    if: always()" not in test or '[ "$RESULTS" = "%s" ]' % " ".join(["success"] * len(needs)) not in test:
+        bad.append("ci.yml: `test` does not fail when a job failed, was cancelled or never ran")
+    # every test file of the tree and every command that checks is a command of a job, or of lint
+    wanted = ["./dev arch test", "./dev arch check", "./dev arch sandbox", "tests/embed.sh", "tests/docker.sh", "tests/arena.sh"]
+    wanted += [os.path.relpath(f, root) for f in glob.glob(root + "/tests/*_test.sh")]
+    ran = "\n".join(line for j in ("unit", "suite", "sandbox") for line in job.get(j, "").split("\n") if not re.match(r"\s*(#|- name:)", line))
+    ran += "\n" + re.sub(r"(?m)^ *#.*", "", read("tests/lint.sh")) if "        run: ./dev arch lint\n" in job.get("lint", "") else ""
+    for w in wanted + ["./dev arch e2e ${{ matrix.part }}\n"]:
         if w not in ran:
-            bad.append("ci.yml: no job of a pull request runs " + w.strip())
+            bad.append("ci.yml: no job runs " + w.strip())
     for line in re.findall(r".*(?:continue-on-error|\|\| *true).*", text):
         bad.append("ci.yml: a failure is let through: " + line.strip())
     for cond in re.findall(r"^ +(?:- )?if: (.*?)(?: +#.*)?$", suite, re.M):
@@ -93,8 +94,7 @@ def release():
     rel = read(".github/workflows/release.yml")
     step = rel[rel.index("name: CI passed on the tagged commit"):]
     gate = re.sub(r"^ {10}", "", re.search(r"run: \|\n((?: {10}.*\n)+)", step).group(1), flags=re.M)
-    want = ["lint"] + ["%s (%s)" % (j, o) for o in ("ubuntu-24.04", "ubuntu-24.04-arm") for j in ("test", "sandbox")]
-    want += ["suite (%s, %s)" % (o, p) for o in ("ubuntu-24.04", "ubuntu-24.04-arm") for p in PARTS]
+    want = ["lint", "unit", "sandbox", "release", "test"] + ["suite (%s)" % p for p in PARTS]
     def passes(jobs):
         env = dict(os.environ, JOBS="\n".join(jobs), GITHUB_REPOSITORY="o/r", SHA="0", GITHUB_REF_NAME="v0")
         return subprocess.run(["bash", "-ec", 'gh() { printf "%s\\n" "$JOBS"; }\n' + gate], env=env, capture_output=True).returncode == 0
@@ -135,15 +135,17 @@ rejects "a TUI section that takes an argument" tests/tui.py 's/^copy_on_select()
 rejects "a part no job runs" .github/workflows/ci.yml 's/part: \[core, tui1, tui2\]/part: [core, tui1]/' "does not run every part"
 rejects "a TUI function nothing calls" tests/tui.py 's/^copy_on_select()$//' "nothing calls copy_on_select()"
 ci=.github/workflows/ci.yml
-rejects "no job for the embedder contract" $ci '/^  suite:/,/^  test:/{/embed\.sh/d}' "runs tests/embed.sh"
-rejects "no budgets" $ci 's/zig build check/true/' "runs zig build check"
-rejects "an arena test no job runs" $ci '/run: .*test_stats/d' "runs arena/test_stats.py"
-rejects "no lint" $ci 's/^        run: zig build lint/& --help/' "runs tests/lint_test.sh"
-rejects "a step in a part that does not exist" $ci "s/if: matrix.part == 'core'$/if: matrix.part == 'cor'/" "that no part runs"
-rejects "continue-on-error on a step" $ci 's/^        run: zig build lint/        continue-on-error: true\n&/' "a failure is let through"
-rejects "a sandbox suite that may fail" $ci 's/^        run: zig build sandbox/& || true/' "a failure is let through"
-rejects "a test job that is skipped when a part fails" .github/workflows/ci.yml '/^    if: always()/d' "does not fail when a part failed"
-rejects "a release that does not wait for a part" .github/workflows/release.yml 's/ "suite (ubuntu-24.04-arm, tui2)"//' "passes without 'suite (ubuntu-24.04-arm, tui2)'"
+rejects "no job for the embedder contract" $ci '/embed\.sh/d' "runs tests/embed.sh"
+rejects "no unit tests" $ci 's/arch test$/arch lint/' "runs ./dev arch test"
+rejects "no budgets" $ci 's/dev arch check/true/' "runs ./dev arch check"
+rejects "no arena tests" $ci '/run: .*arena\.sh/d' "runs tests/arena.sh"
+rejects "no lint" $ci 's/^        run: .*arch lint/& --help/' "runs tests/lint_test.sh"
+rejects "a step in a part that does not exist" $ci "s/if: matrix.part == 'core' .*/if: matrix.part == 'cor'/" "that no part runs"
+rejects "continue-on-error on a step" $ci 's/^        run: .*arch lint/        continue-on-error: true\n&/' "a failure is let through"
+rejects "a sandbox suite that may fail" $ci 's/^        run: .*arch sandbox/& || true/' "a failure is let through"
+rejects "a test job that is skipped when a job fails" $ci '/^    if: always()/d' "does not fail when a job failed"
+rejects "a job that nothing waits for" $ci 's/needs: \[lint, unit, /needs: [lint, /' "does not fail when a job failed"
+rejects "a release that does not wait for a part" .github/workflows/release.yml 's/ "suite (tui2)"//' "passes without 'suite (tui2)'"
 
 # a run that ends before its last line fails, whatever its exit status: here with nothing between
 ends() { # ends NAME TEXT COMMAND...: the command fails and says TEXT

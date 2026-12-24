@@ -1,35 +1,34 @@
-/// Tests of awl.undo, unit 2 (src/undo_plan.blood): undo.zig:1251-1998 but for the tests that are
-/// in src/undo_tests.blood, which also holds the fixture `Fix` and the test doubles.
-/// Differential tests against Zig: src/undo_diff_tests.blood.
+/// Tests of awl.undo's src/undo_plan.blood; more are in src/undo_tests.blood, which also holds
+/// the fixture `Fix` and the test doubles. Pinned outputs: src/undo_golden_tests.blood.
 namespace awl.undo
 
-// `git` answering in 5 or 10 s, as the Zig tests give it.
+// `git` answering in 5 or 10 s.
 priv fn git_out(mut a: awl.app.App, args: [[u8]], mut out: awl.buf.Buf, secs: u64) -> Option<u8> needs { awl.os.Os } {
     run_git(mut a, args, .None, mut out, true, awl.sys.now_ns() + secs * awl.sys.ns_per_s)
 }
-priv fn said(out: awl.buf.Buf, what: [u8]) -> bool { awl.zig.index_of(out.items(), what) != .None }
+priv fn said(out: awl.buf.Buf, what: [u8]) -> bool { awl.bytes.index_of(out.items(), what) != .None }
 
 test "diff-tree and cat-file output, covered, excludeLine and plainPath" {
-    let z = awl.zigref.rep("0", 40)
-    let d = awl.zig.concat([":100644 100755 ", awl.zigref.rep("a", 40), " ", awl.zigref.rep("b", 40), " M\x00a.txt\x00:000000 100644 ", z, " ", awl.zigref.rep("c", 40), " A\x00sub/new\x00"])
+    let z = awl.golden.rep("0", 40)
+    let d = awl.bytes.concat([":100644 100755 ", awl.golden.rep("a", 40), " ", awl.golden.rep("b", 40), " M\x00a.txt\x00:000000 100644 ", z, " ", awl.golden.rep("c", 40), " A\x00sub/new\x00"])
     let pos: u64 = 0
-    let e1 = next_raw(d, mut pos) ?? awl.zig.never()
-    assert awl.zig.eql(e1.mode, "100644")
-    assert awl.zig.eql(e1.sha, awl.zigref.rep("a", 40))
-    assert awl.zig.eql(e1.path, "a.txt")
-    let e2 = next_raw(d, mut pos) ?? awl.zig.never()
-    assert awl.zig.eql(e2.path, "sub/new")
-    assert awl.zig.eql(e2.sha, z)
+    let e1 = next_raw(d, mut pos) ?? awl.bytes.never()
+    assert awl.bytes.eql(e1.mode, "100644")
+    assert awl.bytes.eql(e1.sha, awl.golden.rep("a", 40))
+    assert awl.bytes.eql(e1.path, "a.txt")
+    let e2 = next_raw(d, mut pos) ?? awl.bytes.never()
+    assert awl.bytes.eql(e2.path, "sub/new")
+    assert awl.bytes.eql(e2.sha, z)
     assert next_raw(d, mut pos).is_none()
     let bp: u64 = 0
     let b: [u8] = "aa blob 3\nx\ny\nbb blob 0\n\n"
-    assert awl.zig.eql(next_blob(b, mut bp) ?? awl.zig.never(), "x\ny")
-    assert awl.zig.eql(next_blob(b, mut bp) ?? awl.zig.never(), "")
+    assert awl.bytes.eql(next_blob(b, mut bp) ?? awl.bytes.never(), "x\ny")
+    assert awl.bytes.eql(next_blob(b, mut bp) ?? awl.bytes.never(), "")
     assert next_blob(b, mut bp).is_none()
     assert covered("ign/\x00.env\x00", "ign/a/b") && covered("ign/\x00.env\x00", ".env") && !covered("ign/\x00.env\x00", "ignx") && !covered("ign/\x00", "ign")
     let ex = awl.buf.Buf.init(4096)
     assert exclude_line(mut ex, "a b/*[x]?\\") && !exclude_line(mut ex, "a\nb")
-    assert awl.zig.eql(ex.items(), "/a\\ b/\\*\\[x]\\?\\\\\n")
+    assert awl.bytes.eql(ex.items(), "/a\\ b/\\*\\[x]\\?\\\\\n")
     assert plain_path("a/b.txt")
     assert !plain_path(".git/index") && !plain_path("sub/.git/HEAD") && !plain_path("a/../b") && !plain_path("a//b")
 }
@@ -51,7 +50,7 @@ test "a turn's commands: undo restores an edited and a deleted file, removes a c
         assert a.undo.shell == .on && newest(a) == a.undo.turn
         let out = awl.buf.Buf.init(4096)
         assert undo(mut a, fake_write, mut out) == 6
-        assert awl.zig.count(out.items(), "both.txt") == 1
+        assert awl.bytes.count(out.items(), "both.txt") == 1
         assert f.holds("edit.txt", "one\n")?
         assert f.holds("del.txt", "keep me\n")?
         assert f.holds("both.txt", "first\n")?
@@ -60,7 +59,7 @@ test "a turn's commands: undo restores an edited and a deleted file, removes a c
         assert st.mode.to_u32() & 64 != 0 // 0o100
         let lb: [u8; 64] = [0; 64]
         let n = awl.os.L.readlinkat(awl.os.AT_FDCWD, awl.sys.zs(f.path("link")), mut lb)
-        assert awl.zig.eql(lb[0..n.to_u64()], "edit.txt")
+        assert awl.bytes.eql(lb[0..n.to_u64()], "edit.txt")
         assert !f.has("n") // its folder too
         assert undo(mut a, fake_write, mut out) == 0
         // a turn whose commands changed nothing leaves nothing to undo
@@ -140,7 +139,7 @@ test "5: a folder swapped for a link while undo works does not move a removal ou
         a.undo.race_hook = .SwapForLink
         let out = awl.buf.Buf.init(4096)
         let _ = undo(mut a, fake_write, mut out)
-        assert a.undo.race_hook == .None // it ran (not in the Zig test: the swap clears the hook)
+        assert a.undo.race_hook == .None // it ran (the swap clears the hook)
         assert awl.sys.exists(awl.buf.format("{s}.out/new.txt", [.S(f.d)]))
         assert !f.has("n.old/new.txt") // removed where it was
     }
@@ -183,7 +182,7 @@ test "7: when git fails nothing changes and the turn stays; a killed git leaves 
         a.undo.git = b"/nonexistent/git".to_vec()
         let out = awl.buf.Buf.init(4096)
         assert undo(mut a, fake_write, mut out) == 0
-        a.undo.git = saved.clone()
+        a.undo.git = move saved
         assert f.holds("a.txt", "two\n")?
         assert f.has("b.txt")
         assert said(out, "nothing was changed")
@@ -319,30 +318,28 @@ test "X1: a file in a folder made unreadable between turns is left out, not writ
     }
 }
 
-// PENDING: needs a user other than root
-// (root reads a file of mode 000, so nothing is unreadable: the Zig test fails there too. Its
-// steps as root are pinned against Zig in src/undo_diff_tests.blood, scenario x4.)
-// test "X4: a file a command made unreadable is left alone and named" {
-//     provide { awl.os.Os } {
-//         let a = awl.app.App.new()
-//         let f = Fix.new()
-//         if !f.init(mut a, "x4")? { return }
-//         defer f.deinit(mut a)
-//         f.sh("echo v1 >a; echo v1 >b")
-//         let out = awl.buf.Buf.init(8192)
-//         new_turn(mut a)
-//         shell_before(mut a)
-//         f.sh("chmod 000 a; echo v2 >b; chmod 000 b")
-//         shell_after(mut a)
-//         f.sh("chmod 644 a; echo user-after-turn >a")
-//         let _ = undo(mut a, fake_write, mut out)
-//         assert f.holds("a", "user-after-turn\n")?
-//         assert said(out, "left alone (unreadable during the session, not tracked): a\n")
-//         // b: made unreadable after its first tree, so its write is the command's (left alone too)
-//         f.sh("chmod 644 b")
-//         assert f.holds("b", "v2\n")?
-//     }
-// }
+test "X4: a file a command made unreadable is left alone and named" {
+    provide { awl.os.Os } {
+        if awl.os.L.getuid() == 0 { return } // root reads a file of mode 000: nothing is unreadable
+        let a = awl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "x4")? { return }
+        defer f.deinit(mut a)
+        f.sh("echo v1 >a; echo v1 >b")
+        let out = awl.buf.Buf.init(8192)
+        new_turn(mut a)
+        shell_before(mut a)
+        f.sh("chmod 000 a; echo v2 >b; chmod 000 b")
+        shell_after(mut a)
+        f.sh("chmod 644 a; echo user-after-turn >a")
+        let _ = undo(mut a, fake_write, mut out)
+        assert f.holds("a", "user-after-turn\n")?
+        assert said(out, "left alone (unreadable during the session, not tracked): a\n")
+        // b: made unreadable after its first tree, so its write is the command's (left alone too)
+        f.sh("chmod 644 b")
+        assert f.holds("b", "v2\n")?
+    }
+}
 
 test "X6: a blob missing from the shadow repository: nothing changes" {
     provide { awl.os.Os } {
@@ -381,21 +378,21 @@ test "refs/undo keeps what undo overwrote, as it was at undo time, and what it w
         let _ = undo(mut a, fake_write, mut out)
         let o = awl.buf.Buf.init(1048576)
         assert git_out(mut a, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/undo/"], mut o, 5) == .Some(0)
-        let lines = awl.zig.split_scalar('\n')
+        let lines = awl.bytes.split_scalar('\n')
         let now: Vec<u8> = Vec.new()
         let before: Vec<u8> = Vec.new()
         while lines.next(o.items()) is .Some(sp) {
             let l = o.items()[sp.a..sp.b]
             if l.len() <= 41 { continue }
-            if awl.zig.ends_with(l[0..l.len() - 41], "-now") { now = l[l.len() - 40..].to_vec() }
-            if awl.zig.ends_with(l[0..l.len() - 41], "-b0") { before = l[l.len() - 40..].to_vec() }
+            if awl.bytes.ends_with(l[0..l.len() - 41], "-now") { now = l[l.len() - 40..].to_vec() }
+            if awl.bytes.ends_with(l[0..l.len() - 41], "-b0") { before = l[l.len() - 40..].to_vec() }
         }
         let o2 = awl.buf.Buf.init(4096)
-        assert git_out(mut a, ["cat-file", "-p", awl.zig.concat([before, ":k"])], mut o2, 5) == .Some(0)
-        assert awl.zig.eql(o2.items(), "v1\n")
+        assert git_out(mut a, ["cat-file", "-p", awl.bytes.concat([before, ":k"])], mut o2, 5) == .Some(0)
+        assert awl.bytes.eql(o2.items(), "v1\n")
         o.reset()
-        assert git_out(mut a, ["cat-file", "-p", awl.zig.concat([now, ":k"])], mut o, 5) == .Some(0)
-        assert awl.zig.eql(o.items(), "edited-after-command\n")
+        assert git_out(mut a, ["cat-file", "-p", awl.bytes.concat([now, ":k"])], mut o, 5) == .Some(0)
+        assert awl.bytes.eql(o.items(), "edited-after-command\n")
     }
 }
 
@@ -456,33 +453,33 @@ test "AWL_CHANGES: create, modify, delete, rename, a file the model read, and ov
         let out = awl.buf.Buf.init(8192)
 
         note_after(f, mut a, "printf 'n\\n' >new.txt", never_read, mut out)
-        assert awl.zig.eql(out.items(), "\n[changed while it ran: +new.txt]")
+        assert awl.bytes.eql(out.items(), "\n[changed while it ran: +new.txt]")
 
         out.reset()
         note_after(f, mut a, "printf 'two\\n' >a.txt", read_a, mut out)
-        assert awl.zig.eql(out.items(), "\n[changed while it ran: ~a.txt (you read it)]")
+        assert awl.bytes.eql(out.items(), "\n[changed while it ran: ~a.txt (you read it)]")
 
         out.reset()
         note_after(f, mut a, "rm old.log", never_read, mut out)
-        assert awl.zig.eql(out.items(), "\n[changed while it ran: -old.log]")
+        assert awl.bytes.eql(out.items(), "\n[changed while it ran: -old.log]")
 
         out.reset()
         note_after(f, mut a, "mv from.txt to.txt", never_read, mut out)
-        assert awl.zig.eql(out.items(), "\n[changed while it ran: from.txt -> to.txt]")
+        assert awl.bytes.eql(out.items(), "\n[changed while it ran: from.txt -> to.txt]")
 
         out.reset()
         note_after(f, mut a, "printf 'y\\n' >src/a.py", read_a, mut out)
-        assert awl.zig.eql(out.items(), "\n[changed while it ran: ~src/a.py (you read it)]")
+        assert awl.bytes.eql(out.items(), "\n[changed while it ran: ~src/a.py (you read it)]")
 
         out.reset()
         note_after(f, mut a, "true", never_read, mut out)
-        assert awl.zig.eql(out.items(), "")
+        assert awl.bytes.eql(out.items(), "")
 
         out.reset()
         note_after(f, mut a, r#"i=1; while [ $i -le 25 ]; do echo $i >f$i.txt; i=$((i+1)); done"#, never_read, mut out)
-        assert awl.zig.starts_with(out.items(), "\n[changed while it ran: +f1.txt, +f10.txt, +f11.txt")
+        assert awl.bytes.starts_with(out.items(), "\n[changed while it ran: +f1.txt, +f10.txt, +f11.txt")
         assert said(out, ", and 5 more]")
-        assert awl.zig.count(out.items(), "+f") == 20
+        assert awl.bytes.count(out.items(), "+f") == 20
     }
 }
 
@@ -504,11 +501,11 @@ test "AWL_SANDBOX_HIDE: undo leaves hidden paths out of its snapshots and never 
         assert !said(out, "secret") && !said(out, "keys")
         let o = awl.buf.Buf.init(4096)
         assert git_out(mut a, ["ls-files"], mut o, 10) == .Some(0)
-        assert awl.zig.eql(o.items(), "x.txt\n")
+        assert awl.bytes.eql(o.items(), "x.txt\n")
     }
 }
 
-// Not in Zig: the same with the list of hidden paths set by hand, which needs no find_hidden.
+// The same with the list of hidden paths set by hand, which needs no find_hidden.
 test "hidden paths are in no snapshot: what a command does to them is not undone" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
@@ -518,7 +515,7 @@ test "hidden paths are in no snapshot: what a command does to them is not undone
         f.sh("echo s1 >secret.txt; mkdir keys; echo k1 >keys/a; echo x1 >x.txt")
         a.sandbox.hide.push(f.path("secret.txt"))
         a.sandbox.hide.push(f.path("keys"))
-        a.sandbox.hide.push(awl.zig.concat([f.d, "x.txt"])) // beside the folder, not in it
+        a.sandbox.hide.push(awl.bytes.concat([f.d, "x.txt"])) // beside the folder, not in it
         awl.sys.close(a.undo.lock_fd)
         setup(mut a, awl.buf.format("{s}.state", [.S(f.d)]))
         assert a.undo.shell == .on
@@ -530,7 +527,7 @@ test "hidden paths are in no snapshot: what a command does to them is not undone
         assert !said(out, "secret") && !said(out, "keys")
         let o = awl.buf.Buf.init(4096)
         assert git_out(mut a, ["ls-files"], mut o, 10) == .Some(0)
-        assert awl.zig.eql(o.items(), "x.txt\n")
+        assert awl.bytes.eql(o.items(), "x.txt\n")
     }
 }
 
@@ -545,7 +542,7 @@ test "a changed file in a guarded folder is left alone" {
         a.sandbox.root = a.undo.work.clone()
         let out = awl.buf.Buf.init(4096)
         assert f.turn_undo(mut a, "echo bad >.agents/x; echo 1 >b", mut out) == 1
-        assert awl.zig.eql(out.items(), "left alone (guarded): .agents/x\nrestored b\n")
+        assert awl.bytes.eql(out.items(), "left alone (guarded): .agents/x\nrestored b\n")
         assert f.holds(".agents/x", "bad\n")?
     }
 }

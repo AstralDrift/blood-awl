@@ -8,7 +8,7 @@
 # - Each harness works in a throwaway clone at /tmp/awl-dogfood/NAME-<harness> with no git remote,
 #   so nothing can be pushed. Changes stay uncommitted there for review.
 # - Every request is logged (tokens, cost) under arena/results/dogfood/NAME/<harness>/.
-# - The prompt should say what to change and which checks to run (zig build test / e2e / check).
+# - The prompt should say what to change and which checks to run (./dev test / e2e / check).
 set -eu
 NAME=$1
 PROMPT_FILE=$(readlink -f "$2")
@@ -31,9 +31,7 @@ KEY=$HOME/.local/state/awl-arena/openrouter.key
 MODEL=${DOGFOOD_MODEL:-deepseek/deepseek-v4.1-flash}
 PROVIDER=${DOGFOOD_PROVIDER:-coreweave,inference-net}
 BASE_SHA=$(git -C "$REPO" rev-parse "$BASE")
-# zig from the main repo's mise pin (a clone's mise.toml is untrusted at a new path)
-Z=$(cd "$REPO" && mise where zig) && export PATH="$Z:$PATH"
-(cd "$REPO" && zig build >/dev/null) # the awl doing the work = current main
+(cd "$REPO" && ./dev build >/dev/null) # the awl doing the work = current main
 
 run() { # harness
   local h=$1 wd=/tmp/awl-dogfood/$NAME-$1 out=$HERE/results/dogfood/$NAME/$1
@@ -62,9 +60,9 @@ run() { # harness
       [ -n "$last" ] && [ $((now - last)) -gt 300 ] && why="STALLED: no request for 300 s"
       if [ -n "$why" ]; then
         echo "dogfood: $h $why, stopping it" | tee -a "$out/summary.txt" >&2
-        pkill -INT -f "^$REPO/zig-out/bin/awl --trust -p|^pi --provider omarchy-local" || true
+        pkill -INT -f "^$REPO/blood-out/awl --trust -p|^pi --provider omarchy-local" || true
         sleep 5
-        pkill -KILL -f "^$REPO/zig-out/bin/awl --trust -p|^pi --provider omarchy-local" || true
+        pkill -KILL -f "^$REPO/blood-out/awl --trust -p|^pi --provider omarchy-local" || true
         break
       fi
       sleep 5
@@ -75,7 +73,7 @@ run() { # harness
   set +e
   if [ "$h" = awl ]; then
     (cd "$wd" && XDG_STATE_HOME=$out/state AWL_URL=$url AWL_KEY=dogfood AWL_MODEL=$MODEL \
-      timeout 1800 "$REPO/zig-out/bin/awl" --trust -p "$(cat "$PROMPT_FILE")" >"$out/answer.md" 2>"$out/log.txt" </dev/null)
+      timeout 1800 "$REPO/blood-out/awl" --trust -p "$(cat "$PROMPT_FILE")" >"$out/answer.md" 2>"$out/log.txt" </dev/null)
   else
     ARENA_CTX=262144 timeout 1800 "$HERE/adapters/$h.sh" "$wd" "$PROMPT_FILE" "$url" "$MODEL" >"$out/answer.md" 2>"$out/log.txt" </dev/null
   fi

@@ -89,7 +89,7 @@ def check_openrouter_model(model):
 
 
 def version(h):
-    awl = [os.path.join(REPO, "zig-out/bin/awl"), "--version"]
+    awl = [os.path.join(REPO, "blood-out/awl"), "--version"]
     cmd = awl if h.startswith("awl") else [h, "--version"]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
@@ -127,10 +127,10 @@ def tree_rss(root):
 
 
 def tool_env():
-    """PATH with the repo's mise zig first, so tasks build outside the repo."""
+    """PATH with the zig that arena/mise.toml pins first, so tasks build outside the repo."""
     env = dict(os.environ)
     try:
-        z = subprocess.run(["mise", "where", "zig"], cwd=REPO, capture_output=True, text=True, timeout=20).stdout.strip()
+        z = subprocess.run(["mise", "where", "zig"], cwd=ROOT, capture_output=True, text=True, timeout=20).stdout.strip()
         if z:
             env["PATH"] = z + os.pathsep + env["PATH"]
     except (OSError, subprocess.TimeoutExpired):
@@ -322,8 +322,7 @@ def main():
         sys.exit(__doc__)
     tier = sys.argv[1]
     if tier == "t0":
-        zig = ["mise", "exec", "--", "zig", "build"]
-        rc = subprocess.run(zig + ["check", "e2e", "--summary", "none"], cwd=REPO).returncode
+        rc = subprocess.run("./dev check && ./dev e2e", shell=True, cwd=REPO).returncode
         sys.exit(rc)
     # Default: awl vs pi, the closest rival (cheapest comparison). --h all for a full baseline per new tier.
     harnesses = arg("--h", "awl pi").split()

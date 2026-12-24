@@ -1,26 +1,18 @@
-/// awl.ui, unit 2: the reasoning. Gist (whole sentences for `peek`), the views, `reasoning`,
-/// `print_thought`, the thought rows of the live region (zig 396-850), and `end_thinking`
-/// (zig 1512-1532). Types and State are in src/ui.blood; tests go to src/ui_think_tests.blood.
-///
-/// Differences from Zig:
-/// - `Gist.char`: a sentence of 240 bytes with no place to cut (UTF-8 continuation bytes alone) stays
-///   as it is and what follows is left out until it ends; Zig stores past the end of the array there.
-/// - `thoughts` is copied out before it is printed, piece by piece (CONVENTIONS 4.1).
+/// awl.ui: the reasoning. Gist (whole sentences for `peek`), the views, `reasoning`,
+/// `print_thought`, the thought rows of the live region, and `end_thinking`.
+/// Types and State are in src/ui.blood; tests go to src/ui_think_tests.blood.
 namespace awl.ui
 
-// zig: ui.zig:416-420
 pub fn Gist.start(mut g: Gist) {
     g.part.n = 0
     g.next.n = 0
     g.said_n = 0
 }
 
-// zig: ui.zig:422-424
 pub fn Gist.feed(mut g: Gist, s: [u8]) {
     for c in s { g.char(c) }
 }
 
-// zig: ui.zig:426-451
 pub fn Gist.char(mut g: Gist, c0: u8) {
     if c0 == '\n' {
         g.end(g.part.n)
@@ -54,28 +46,27 @@ pub fn Gist.char(mut g: Gist, c0: u8) {
     g.part.n += 1
     if c == 0x82 || c == 0x81 || c == 0x9F {
         let s = g.part.b[0..g.part.n]
-        if awl.zig.ends_with(s, "。") || awl.zig.ends_with(s, "！") || awl.zig.ends_with(s, "？") { g.end(g.part.n) }
+        if awl.bytes.ends_with(s, "。") || awl.bytes.ends_with(s, "！") || awl.bytes.ends_with(s, "？") { g.end(g.part.n) }
     }
 }
 
-// zig: ui.zig:453-477
 /// The first `k` bytes of the part are whole: next in turn, over one that was still waiting.
 pub fn Gist.end(mut g: Gist, k: u64) {
     let p = g.part // a copy: the sentence before the shift below
-    let t = awl.zig.trim(p.b[0..k], " ")
-    while t.len() > 0 && (t[0] == '#' || t[0] == '>' || t[0] == ' ' || awl.zig.starts_with(t, "- ") || awl.zig.starts_with(t, "* ")) { t = t[1..] }
+    let t = awl.bytes.trim(p.b[0..k], " ")
+    while t.len() > 0 && (t[0] == '#' || t[0] == '>' || t[0] == ' ' || awl.bytes.starts_with(t, "- ") || awl.bytes.starts_with(t, "* ")) { t = t[1..] }
     let n: u64 = 0
     let words: u64 = 0
     let b: [u8; 240] = [0; 240]
     let i: u64 = 0
     while i < t.len() {
-        if awl.zig.starts_with(t[i..], "**") {
+        if awl.bytes.starts_with(t[i..], "**") {
             i += 2
             continue
         }
         b[n] = t[i]
         n += 1
-        if awl.zig.is_alphanumeric(t[i]) || t[i] >= 0x80 { words += 1 }
+        if awl.bytes.is_alphanumeric(t[i]) || t[i] >= 0x80 { words += 1 }
         i += 1
     }
     if words > 2 { // not a lone bracket or a list number
@@ -86,35 +77,33 @@ pub fn Gist.end(mut g: Gist, k: u64) {
     g.part.n = p.n - k
 }
 
-// zig: ui.zig:479-482   (an owner: the caller hands it to a `mut a` call)
+// An owner: the caller hands it to a `mut a` call
 pub fn Gist.newest(g: Gist) -> Vec<u8> {
     let l = if g.next.n > 0 { g.next } else if g.said_n > 0 { g.shown(g.said_n - 1) } else { g.part }
     l.b[0..l.n].to_vec()
 }
 
-/// Zig: `g.said[i % g.said.len]`; a slot never written is an empty line.
+/// A slot never written is an empty line.
 pub fn Gist.shown(g: Gist, i: u64) -> GistLine {
     let k = i % gist_said_cap
     if k < g.said.len() { g.said[k] } else { GistLine {} }
 }
 
-// zig: ui.zig:484-492
 /// Show the waiting sentence if the last one has had its time. True: the rows changed.
 pub fn Gist.step(mut g: Gist, now: u64) -> bool {
     if g.next.n == 0 || (g.said_n > 0 && now.saturating_sub(g.at) < gist_step_ns) { return false }
     let l = g.next
-    awl.zig.put_at(mut g.said, g.said_n % gist_said_cap, l, GistLine {})
+    awl.bytes.put_at(mut g.said, g.said_n % gist_said_cap, l, GistLine {})
     g.said_n += 1
     g.next.n = 0
     g.at = now
     true
 }
 
-// zig: ui.zig:496-506
 /// `s` ends a sentence if a space follows: ". ! ?" (a quote or bracket may close after it), but not
 /// "e.g." or "1.".
 priv fn sentence_end(s0: [u8]) -> bool {
-    let s = awl.zig.trim_right(s0, "\"')*`")
+    let s = awl.bytes.trim_right(s0, "\"')*`")
     if s.len() < 16 { return false }
     match s[s.len() - 1] {
         '!' | '?' => true,
@@ -123,12 +112,10 @@ priv fn sentence_end(s0: [u8]) -> bool {
     }
 }
 
-// zig: ui.zig:518-520
 pub fn view_name(v: View) -> str {
     if v == .behind { "behind the scenes" } else { View.tag_name(v) }
 }
 
-// zig: ui.zig:522-529
 /// Each view has its own thinking view; AWL_THINK_VIEW and /think set another until the view changes.
 pub fn view_think(a: awl.app.App, v: View) -> ThinkView {
     match v {
@@ -138,7 +125,6 @@ pub fn view_think(a: awl.app.App, v: View) -> ThinkView {
     }
 }
 
-// zig: ui.zig:531-535
 pub fn set_view(mut a: awl.app.App, v: View) needs { awl.os.Os } {
     a.ui.view = v
     let t = view_think(a, v)
@@ -146,10 +132,8 @@ pub fn set_view(mut a: awl.app.App, v: View) needs { awl.os.Os } {
     a.ui.draft_changed = true
 }
 
-// zig: ui.zig:537-539
 priv fn in_full(a: awl.app.App) -> bool { a.ui.view == .detailed || a.ui.view == .behind }
 
-// zig: ui.zig:541-553   (`sel_hint = bufPrint(&sel_b, ..)` is `a.ui.sel_hint = awl.buf.format(..)`)
 /// Ctrl-O: compact -> normal -> detailed -> behind the scenes.
 pub fn cycle_view(mut a: awl.app.App) needs { awl.os.Os } {
     let next: View = match a.ui.view {
@@ -164,7 +148,6 @@ pub fn cycle_view(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.sel_until = awl.sys.now_ns() + 3 * awl.sys.ns_per_s
 }
 
-// zig: ui.zig:567-577
 /// A new turn: forget the last one's thoughts.
 pub fn new_turn(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.thoughts.reset()
@@ -177,10 +160,9 @@ pub fn new_turn(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.over = false
 }
 
-// zig: ui.zig:581-607
 pub fn reasoning(mut a: awl.app.App, s0: [u8]) needs { awl.os.Os } {
     if a.ui.oneshot { return }
-    let s = if a.ui.thought_open { s0 } else { awl.zig.trim_left(s0, " \t\r\n") }
+    let s = if a.ui.thought_open { s0 } else { awl.bytes.trim_left(s0, " \t\r\n") }
     if s.len() == 0 { return }
     if !a.ui.thought_open {
         a.ui.thought_open = true
@@ -206,7 +188,7 @@ pub fn reasoning(mut a: awl.app.App, s0: [u8]) needs { awl.os.Os } {
     paint(mut a)
 }
 
-// zig: ui.zig:609-647   (`s` must not be a view of `a`: set_think copies `thoughts[thought_shown..]` out)
+// `s` must not be a view of `a`: set_think copies `thoughts[thought_shown..]` out
 /// `full`: reasoning goes into the scrollback, dim, as it streams.
 /// Control bytes, DEL and C1 controls (even one split across two chunks) are left out; a tab is a space.
 priv fn print_thought(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
@@ -247,12 +229,10 @@ priv fn print_thought(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     paint(mut a)
 }
 
-// zig: ui.zig:662-664
 priv fn thought_style(a: awl.app.App) -> Vec<u8> {
     if a.ui.color { awl.look.on(a, .quiet, .none, awl.look.Style { italic: true }) } else { Vec.new() }
 }
 
-// zig: ui.zig:666-680
 /// Close the reply line in progress (markdown held back included) so what follows starts on its own.
 priv fn break_line(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.tline {
@@ -269,7 +249,6 @@ priv fn break_line(mut a: awl.app.App) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// zig: ui.zig:682-697
 /// Going to `full` mid-thought prints what came so far; leaving it ends the line so the live rows start on their own.
 pub fn set_think(mut a: awl.app.App, v: ThinkView) needs { awl.os.Os } {
     if v == a.ui.think_view { return }
@@ -288,7 +267,6 @@ pub fn set_think(mut a: awl.app.App, v: ThinkView) needs { awl.os.Os } {
     }
 }
 
-// zig: ui.zig:699-725
 /// /think last: every thought of the last turn in full, in order.
 pub fn show_thoughts(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.thoughts.len() == 0 {
@@ -306,8 +284,8 @@ pub fn show_thoughts(mut a: awl.app.App) needs { awl.os.Os } {
         let no = awl.buf.format("{d} of {d}", [.U(i + 1), .U(n)])
         let ms: Option<u64> = if i < whole { .Some(a.ui.thought_ends[i].ms) } else { .None }
         print_row(mut a, awl.ledger.Row { verb: "thought", text: no, text_role: .quiet, ms })
-        let text: Vec<u8> = awl.zig.trim_right(a.ui.thoughts.items()[at..end], " \t\r\n").to_vec()
-        let it = awl.zig.split_scalar('\n')
+        let text: Vec<u8> = awl.bytes.trim_right(a.ui.thoughts.items()[at..end], " \t\r\n").to_vec()
+        let it = awl.bytes.split_scalar('\n')
         while it.next(text) is .Some(r) {
             if r.b > r.a {
                 prose(mut a, "     ")
@@ -324,14 +302,13 @@ pub fn show_thoughts(mut a: awl.app.App) needs { awl.os.Os } {
     note(mut a, "end of the thoughts", [])
 }
 
-// zig: ui.zig:727-731
 /// Rows for the reasoning in `peek`: AWL_THINK_ROWS, or a sixth of the window (3 to 8).
 priv fn think_room(a: awl.app.App) -> u64 needs { awl.os.Os } {
     let h = awl.sys.term_rows().to_u64()
     std.num.min(a.ui.think_rows ?? std.num.clamp(h / 6, 3, 8), h.saturating_sub(8))
 }
 
-// zig: ui.zig:733-762   (`b` is the caller's buffer, never one of `a.ui`; writes `a.ui.gist`)
+// `b` is the caller's buffer, never one of `a.ui`; writes `a.ui.gist`
 priv fn thought_rows(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
     let room = if a.ui.think_view == .peek { think_room(a) } else { 0 }
     if !a.ui.thinking || room == 0 || w < 24 { return }
@@ -360,31 +337,31 @@ priv fn thought_rows(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl
             let k = if cut_ { clip_cells(t, ww - 1) } else { row_end(t, ww) }
             b.print("{s}{s}{s}{s}{s}\n", [.S(if top { "" } else { "            " }), .S(thought_style(a)), .S(t[0..k]), .S(if cut_ { "…" } else { "" }), .S(reset(a))])
             top = false
-            t = awl.zig.trim_left(t[k..], " ")
+            t = awl.bytes.trim_left(t[k..], " ")
             row += 1
         }
     }
     if top { b.print("{s}\n", [.S(reset(a))]) }
 }
 
-// zig: ui.zig:764-780   (awl.tools: `a.tools.running`, a Preview whose `text` returns a length)
+// awl.tools: `a.tools.running`, a Preview whose `text` returns a length
 priv fn preview_rows(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
     let now = awl.sys.now_ns()
     let h = awl.sys.term_rows().to_u64()
     let room = std.num.min(if in_full(a) { std.num.clamp(h / 4, 4, 16) } else { 3 }, h.saturating_sub(8))
     if a.ui.view == .compact || !a.tools.running.on || a.tools.running.last == 0 || room == 0 || w < 12 || now - a.ui.live_t0 < awl.sys.ns_per_s { return }
     let n = a.tools.running.text(a.redact.on, now)
-    let t = awl.zig.trim_right(a.tools.running.b[0..n], "\n")
+    let t = awl.bytes.trim_right(a.tools.running.b[0..n], "\n")
     let at = t.len() // where the last `room` lines start
     let k: u64 = 0
     while k < room && at > 0 {
         let to = at.saturating_sub(if k > 0 { 1 } else { 0 })
-        at = if awl.zig.last_index_of_scalar(t[0..to], '\n') is .Some(i) { i + 1 } else { 0 }
+        at = if awl.bytes.last_index_of_scalar(t[0..to], '\n') is .Some(i) { i + 1 } else { 0 }
         k += 1
     }
     if t.len() == 0 { return }
     let tail = t[at..]
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(tail) is .Some(r) {
         let l = tail[r.a..r.b]
         let long = cells_of(l) > w - awl.ledger.quote
@@ -393,11 +370,9 @@ priv fn preview_rows(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl
     }
 }
 
-// zig: ui.zig:782-787
 /// The bytes of `s` for one row of `w` columns, broken after a word when it has one.
 pub fn row_end(s: [u8], w: u64) -> u64 { awl.width.row_end(s, w) }
 
-// zig: ui.zig:1512-1532
 priv fn end_thinking(mut a: awl.app.App) needs { awl.os.Os } {
     if a.ui.thought_open {
         a.ui.thought_open = false

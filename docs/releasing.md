@@ -20,49 +20,23 @@ tag.
 
 ## Rebuilding a release
 
-Releases (tags `vX.Y.Z`) attach `awl-linux-x86_64`, `awl-linux-aarch64` and `SHA256SUMS`
-(`sha256sum` format). These names and that format stay as they are. The bytes depend only on the
-source and the Zig version, so you can rebuild a release and compare:
+Releases (tags `vX.Y.Z`) attach `awl-linux-x86_64` and `SHA256SUMS` (`sha256sum` format). The bytes depend on the
+source, the Blood version `package.blood` pins, and the clang and musl of the Arch Linux packages of the day named in
+`tests/arch.sh` (`RELEASE_DATE`). With docker you can build the same ones and compare:
 
-    git checkout v0.6.0
-    scripts/release.sh    # fetches Zig 0.16.0 from ziglang.org, checks its sha256, runs `zig build release`
-    cat zig-out/release/SHA256SUMS
+    git checkout vX.Y.Z
+    tests/arch.sh --release ./dev release
+    cat blood-out/release/SHA256SUMS
 
-`zig build release` builds both binaries with Zig 0.16.0, ReleaseSmall, `-Dcpu=baseline`, static
-with no libc. That gives the same bytes as `zig build -Dtarget=<arch>-linux -Dcpu=baseline` and as
-a cross build from any host. A plain `zig build` targets your own CPU, so its bytes differ.
-`awl --version` prints the version and commit (`awl X.Y.Z (COMMIT)`); without git the build has
-`(unknown)` in place of the commit, so build from a git checkout of the tag to match. The Release
-workflow builds on x86_64 and arm64 runners and publishes only if all four builds are identical.
+The folder, the user and the machine do not matter. `awl --version` prints the version and commit
+(`awl X.Y.Z (COMMIT)`); without git the build has `(unknown)` in place of the commit, so build from a git checkout
+of the tag.
 
-Each binary also has `awl-linux-<arch>.debug` beside it: the same link before
-`scripts/strip.zig` cut it to its loaded bytes, with the symbol table, DWARF and `.debug_frame`.
-The binary has no symbols and no unwind tables, so gdb unwinds a core from it only with this
-file: `gdb awl-linux-x86_64.debug core` (names, lines and arguments). It holds build
-paths, so its bytes differ between machines and it is not in `SHA256SUMS`; the attestation
-covers it. Both files carry the same GNU build-id, the SHA-256 of the binary with the id
-zeroed, so it is the same on every machine: `readelf -n` prints it, and gdb warns that the core
-may not match when the `.debug` is from another build. In the Release workflow's build job,
-`tests/check.sh` checks on each runner, before upload, that the binary is the `.debug` file's
-first bytes and that its build-id is that hash.
-
-## Checks
-
-| Command | What it checks | Where it runs |
-|---|---|---|
-| `zig build lint` | `zig fmt`, the `== {}` and test-import rules, the Zig version matches in its four places, no arena/LOG.md promise older than two weeks, shellcheck, ruff (pyflakes), actionlint | CI `lint` job; locally, `mise install` gives the pinned tools |
-| `zig build test` | unit tests in Debug (overflow, bounds and `unreachable` checks on) | CI on x86_64 and aarch64 |
-| `zig build check` | static binary, startup under 3 ms, peak RSS under 8 MB; a release binary with no unwind tables, and with its `.debug` file from the same link and a build-id from its bytes; reports size and idle RSS (size is not a gate) | CI, numbers in each run's summary; the Release workflow, on the binaries it publishes |
-| `zig build e2e`, `zig build sandbox` | end-to-end, TUI, embedder contract, sandbox escapes, sandbox off or unable to start, against `tests/fake_sse.py`. A check that cannot run fails under `CI=true` instead of skipping. | CI on Ubuntu 24.04 (x86_64, aarch64) for the host build; the same suites on the release binary on `main`, nightly, and by hand. Nightly also 26.04. Needs Linux and bubblewrap. WSL and macOS are not in CI. |
-| CI `platforms` job | the sandbox suite as root; commands refused on a stock Ubuntu 24.04, in an unprivileged container, and without bubblewrap | CI, nightly and by hand; `arch` runs the sandbox suite on Arch Linux |
-
-Every push to `main` also uploads `awl-<commit>` (both binaries and `SHA256SUMS`) as a
-workflow artifact, kept 14 days. A nightly scheduled run adds the slow and network-heavy jobs
-(Ubuntu 26.04, every release build, containers, Arch) and catches runner image changes.
+Every push to `main` also uploads that binary as a workflow artifact, `awl-<commit>`, kept 14 days.
 
 ## Cutting a release
 
-1. In a PR, set `.version` in `build.zig.zon` to the new version (semver; before 1.0 a
+1. In a PR, set `version` in `package.blood` to the new version (semver; before 1.0 a
    minor bump may break things). Merge it once CI is green.
 2. Wait for CI on that `main` commit to finish green (`gh run list -b main -L 1`).
 3. Tag that commit and push the tag:
@@ -71,12 +45,10 @@ workflow artifact, kept 14 days. A nightly scheduled run adds the slow and netwo
        git tag -a vX.Y.Z -m "awl vX.Y.Z"
        git push origin vX.Y.Z
 
-4. The Release workflow checks the tag against `build.zig.zon`, checks the commit is on
-   `main` and that `lint`, both `test` and `sandbox` jobs and each part of the suite passed on it, builds both binaries on two
-   runners, runs the unit tests (a Debug build of the same source) and, against the native
-   release binary on each, the end-to-end, embedder-contract and sandbox suites
-   (`tests/e2e.sh`, `embed.sh`, `sandbox.sh`, `nosandbox.sh`), and publishes only if all four builds are byte-identical
-   and the attestation it just made for both binaries verifies.
+4. The Release workflow checks the tag against `package.blood`, checks the commit is on
+   `main` and that every CI job passed on it, builds the binary on two runners, runs the unit tests and,
+   against that binary, the budgets, end-to-end, embedder-contract and sandbox suites, and publishes only if both
+   builds are byte-identical and the attestation it just made verifies.
    Release notes are the tag's section of `CHANGELOG.md` (write it in the version PR), the
    checksums, and GitHub's generated list of merged PRs.
 
@@ -91,17 +63,18 @@ move a published tag.
 To check reproducibility without publishing, run the Release workflow by hand
 (workflow_dispatch) on a branch. Run by hand on a tag, it publishes.
 
-## Changing the Zig version
+## Changing the Blood version
 
-Update all four: `mise.toml`, `build.zig.zon` (`minimum_zig_version`), `scripts/release.sh`
-(`version=` and the four sha256 lines from https://ziglang.org/download/index.json) and the
-path in `release.yml`. `zig build lint` fails until they agree.
+1. `blood toolchain install X.Y.Z`, and set `toolchain` in `package.blood` and the version in
+   [development.md](development.md). CI, the hook and the release read `package.blood`.
+2. Copy its TLS package: `scripts/xtls-vendor.sh PATH/TO/blood` from a checkout of tag `vX.Y.Z`. The script stops when
+   a patch no longer fits.
+3. `./dev verify --all`. Read the release's `UPGRADE.md` for what no longer compiles.
 
 ## Repository settings
 
 These live on GitHub, not in the repo:
 
-- Ruleset for `main`: require a pull request, require the `lint`, `test (ubuntu-24.04)` and
-  `test (ubuntu-24.04-arm)` checks, block force-pushes and deletion. The two `sandbox` jobs are not
-  required for a merge, so look at them before one; the Release workflow's gate does require them.
+- Ruleset for `main`: require a pull request and the `test` check, which waits for every other job; block force-pushes
+  and deletion.
 - Ruleset for tags `v*`: block deletion and updates, so a published tag cannot move.

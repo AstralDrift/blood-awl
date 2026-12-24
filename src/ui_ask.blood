@@ -1,8 +1,7 @@
-/// awl.ui, unit 6: questions (approval prompts): a command spelled out and wrapped (`ask_rows`),
-/// the question's lifecycle (`ask`, `ask_keys`, `answered` ...) and its rows (`ask_make`,
-/// `key_rows`, `ask_block`), the user's echo, and the one-line printers `raw`, `note`, `note_as`,
-/// `warn` (zig 3054-3457) and `err` (zig 2934-2947). Types and State are in src/ui.blood; tests are
-/// in src/ui_ask_tests.blood.
+/// awl.ui: questions (approval prompts): a command spelled out and wrapped (`ask_rows`), the
+/// question's lifecycle (`ask`, `ask_keys`, `answered` ...) and its rows (`ask_make`, `key_rows`,
+/// `ask_block`), the user's echo, and the one-line printers `raw`, `note`, `note_as`, `warn` and
+/// `err`. Types and State are in src/ui.blood; tests are in src/ui_ask_tests.blood.
 ///
 /// The row builders (`ask_row`, `ask_words`, `key_group`, `key_rows`, `key_row_count`,
 /// `ask_block`) only READ the App (colours, `spaces_fill`, `a.screen.on`, `a.ui.ask_rows`) and
@@ -10,7 +9,6 @@
 /// out, builds it, and puts it back.
 namespace awl.ui
 
-// zig: ui.zig:2934-2947
 pub fn err(mut a: awl.app.App, fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
     awl.summary.note_error(mut a, fmt, args)
     begin(mut a)
@@ -28,25 +26,23 @@ pub fn err(mut a: awl.app.App, fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os
     if zoned(a) { frame(mut a) }
 }
 
-// zig: ui.zig:3054-3062
 /// A command or question spelled out and wrapped into `out`; returns its rows.
 pub fn ask_rows(mut out: awl.buf.Buf, s: [u8], w: u64) -> u64 {
     let spelled = awl.buf.Buf.init(s.len() * 16 + 64)
     spell(mut spelled, s)
     let n: u64 = 0
     let all = spelled.items()
-    let it = awl.zig.split_scalar('\n')
+    let it = awl.bytes.split_scalar('\n')
     while it.next(all) is .Some(r) { n += wrap_command(mut out, all[r.a..r.b], std.num.max(w, 10) - 3) }
     n
 }
 
-// zig: ui.zig:3064-3091
 priv fn spell(mut b: awl.buf.Buf, s: [u8]) {
     let i: u64 = 0
     while i < s.len() {
         let c = s[i]
         if c == ' ' || c == '\t' {
-            let end = awl.zig.index_of_none_pos(s, i, " \t") ?? s.len()
+            let end = awl.bytes.index_of_none_pos(s, i, " \t") ?? s.len()
             if end - i > 40 {
                 b.print("[{d} spaces]", [.U(end - i)])
             } else {
@@ -56,7 +52,7 @@ priv fn spell(mut b: awl.buf.Buf, s: [u8]) {
         } else if c == '\n' {
             let end = i + 1
             let blank: u64 = 0
-            while awl.zig.index_of_none_pos(s, end, " \t") is .Some(e) {
+            while awl.bytes.index_of_none_pos(s, end, " \t") is .Some(e) {
                 if s[e] != '\n' { break }
                 end = e + 1
                 blank += 1
@@ -76,7 +72,6 @@ priv fn spell(mut b: awl.buf.Buf, s: [u8]) {
     }
 }
 
-// zig: ui.zig:3095-3127
 priv fn wrap_command(mut out: awl.buf.Buf, line: [u8], room: u64) -> u64 {
     let long = cells_at_most(line) > room
     let from: u64 = 0
@@ -111,7 +106,6 @@ priv fn wrap_command(mut out: awl.buf.Buf, line: [u8], room: u64) -> u64 {
     n + 1
 }
 
-// zig: ui.zig:3129-3138
 priv fn cells_at_most(s: [u8]) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
@@ -123,19 +117,18 @@ priv fn cells_at_most(s: [u8]) -> u64 {
     n
 }
 
-// zig: ui.zig:3140-3148
 priv fn starts_command(line: [u8], i: u64) -> bool {
     let c = line[i]
-    let before = awl.zig.trim_right(line[0..i], " ")
+    let before = awl.bytes.trim_right(line[0..i], " ")
     let last: u8 = if before.len() > 0 { before[before.len() - 1] } else { 0 }
-    if last == ';' && c != ';' && c != ' ' && !awl.zig.ends_with(before, "\\;") { return true }
-    if last == '&' && before.len() > 1 && !awl.zig.contains_byte("&<>|", before[before.len() - 2]) && !awl.zig.contains_byte("&> ", c) { return true }
+    if last == ';' && c != ';' && c != ' ' && !awl.bytes.ends_with(before, "\\;") { return true }
+    if last == '&' && before.len() > 1 && !awl.bytes.contains_byte("&<>|", before[before.len() - 2]) && !awl.bytes.contains_byte("&> ", c) { return true }
     if c == '&' { return i + 1 < line.len() && line[i + 1] == '&' && line[i - 1] != '&' }
     c == '|' && line[i - 1] != '|' && line[i - 1] != '>'
 }
 
-// zig: ui.zig:3169-3187   (Zig works on `next_ask` through a pointer: here it is out of `a.ui`
-// around ask_make and back before anything is printed, since a frame may read it)
+// `next_ask` is out of `a.ui` around ask_make and back before anything is printed, since a frame
+// may read it.
 pub fn ask(mut a: awl.app.App, move q: Question) needs { awl.os.Os } {
     begin(mut a)
     a.ui.next_ask = move q
@@ -158,7 +151,6 @@ pub fn ask(mut a: awl.app.App, move q: Question) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// zig: ui.zig:3189-3194
 pub fn ask_keys(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.question = a.ui.next_ask.clone()
     a.ui.have_question = true
@@ -170,23 +162,19 @@ pub fn ask_keys(mut a: awl.app.App) needs { awl.os.Os } {
     if zoned(a) { frame_now(mut a) }
 }
 
-// zig: ui.zig:3195-3198
 pub fn ask_hint(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     if a.ui.have_question { a.ui.question.hint = s.to_vec() }
     flush(mut a)
 }
 
-// zig: ui.zig:3199-3203
 pub fn ask_whole(mut a: awl.app.App) {
     if !a.ui.have_question { return }
     a.ui.question.whole = true
     a.ui.question.printed = false
 }
 
-// zig: ui.zig:3204-3206
 pub fn asking(a: awl.app.App) -> bool { a.ui.have_question }
 
-// zig: ui.zig:3207-3215
 pub fn offers(a: awl.app.App, key: u8) -> bool {
     if !a.ui.have_question { return false }
     let form = a.ui.question.form
@@ -198,7 +186,6 @@ pub fn offers(a: awl.app.App, key: u8) -> bool {
     }
 }
 
-// zig: ui.zig:3216-3223
 pub fn answered(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.have_question = false
     a.ui.question = Question.init("")
@@ -209,10 +196,8 @@ pub fn answered(mut a: awl.app.App) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// zig: ui.zig:3225-3227
 priv fn spaces_fill(a: awl.app.App) -> bool { a.screen.on || a.ui.capture_on }
 
-// zig: ui.zig:3228-3232
 priv fn tint_rest(a: awl.app.App, mut b: awl.buf.Buf, n: u64) {
     if n == 0 { return }
     if !spaces_fill(a) {
@@ -222,7 +207,6 @@ priv fn tint_rest(a: awl.app.App, mut b: awl.buf.Buf, n: u64) {
     for _i in 0..n { b.byte(' ') }
 }
 
-// zig: ui.zig:3234-3239
 priv fn ask_row(a: awl.app.App, mut b: awl.buf.Buf, s: [u8], role: awl.look.Role, tint: awl.look.Tint, w: u64) {
     b.print("{s}▌{s}", [.S(awl.look.on(a, .you, tint, awl.look.Style {})), .S(awl.look.on(a, role, tint, awl.look.Style { bold: tint == .ask_head }))])
     b.add(s)
@@ -230,7 +214,7 @@ priv fn ask_row(a: awl.app.App, mut b: awl.buf.Buf, s: [u8], role: awl.look.Role
     b.print("{s}\n", [.S(reset(a))])
 }
 
-// zig: ui.zig:3241-3310   (`q` is the caller's Question, never `a.ui.question` / `a.ui.next_ask` in place;
+// (`q` is the caller's Question, never `a.ui.question` / `a.ui.next_ask` in place;
 // writes a.ui.ask_rows, a.ui.change.facts, a.ui.change_rows; reads a.tools.ask_tool)
 priv fn ask_make(mut a: awl.app.App, mut q: Question, w: u64) -> bool needs { awl.os.Os } {
     let inside = awl.ledger.measure(w + 1) - 1
@@ -246,7 +230,7 @@ priv fn ask_make(mut a: awl.app.App, mut q: Question, w: u64) -> bool needs { aw
     let b = std.mem.replace(mut a.ui.ask_rows, awl.buf.Buf.init(1 << 30))
     b.truncate(0)
     ask_build(a, mut b, mut q, w, inside, x.items(), text_rows)
-    q.above = awl.zig.count(b.items(), "\n")
+    q.above = awl.bytes.count(b.items(), "\n")
     let full = b.full()
     a.ui.ask_rows = move b
     let h = awl.sys.term_rows().to_u64().saturating_sub(1)
@@ -276,21 +260,21 @@ priv fn ask_make(mut a: awl.app.App, mut q: Question, w: u64) -> bool needs { aw
     false
 }
 
-// zig: ui.zig:3248-3291   (the part of askMake that writes the rows, on its own because the
+// (the part of askMake that writes the rows, on its own because the
 // buffer is out of `a` meanwhile; `x` is the text as ask_rows spelled it)
 priv fn ask_build(a: awl.app.App, mut b: awl.buf.Buf, mut q: Question, w: u64, inside: u64, x: [u8], text_rows: u64) {
     let name = a.tools.ask_tool
-    let file = a.ui.have_change || awl.zig.eql(name, "write") || awl.zig.eql(name, "edit")
+    let file = a.ui.have_change || awl.bytes.eql(name, "write") || awl.bytes.eql(name, "edit")
     let new = a.ui.have_change && a.ui.change.new
     let facts = a.ui.change.facts
-    let plain_path = awl.zig.index_of_scalar(q.text, '\n') is .None && plain_ascii(q.text)
+    let plain_path = awl.bytes.index_of_scalar(q.text, '\n') is .None && plain_ascii(q.text)
     let in_title = file && text_rows == 1 && plain_path && cells_of(q.text) + 30 <= inside
     let hb = awl.buf.Buf.init(q.text.len() + 256)
     hb.add("? ")
     if in_title {
         hb.print("{s} {s}?", [.S(if new { "Make" } else { "Change" }), .S(q.text)])
-    } else if awl.zig.eql(name, "bash") {
-        let lines = awl.zig.count(awl.zig.trim(q.text, "\n"), "\n") + 1
+    } else if awl.bytes.eql(name, "bash") {
+        let lines = awl.bytes.count(awl.bytes.trim(q.text, "\n"), "\n") + 1
         if lines == 1 { hb.add("Run this command line?") } else { hb.print("Run this script of {d} lines?", [.U(lines)]) }
     } else {
         hb.add(if !file { "Use this tool?" } else if new { "Make this file?" } else { "Change this file?" })
@@ -309,12 +293,12 @@ priv fn ask_build(a: awl.app.App, mut b: awl.buf.Buf, mut q: Question, w: u64, i
     ask_words(a, mut b, "  ", q.why, .text, .ask_head, w)
     if !in_title {
         let all = x[0..x.len() - 1]
-        let it = awl.zig.split_scalar('\n')
+        let it = awl.bytes.split_scalar('\n')
         let y = awl.buf.Buf.init(4096)
         while it.next(all) is .Some(r) {
             let l = all[r.a..r.b]
             y.truncate(0)
-            let more_ = awl.zig.starts_with(l, continued)
+            let more_ = awl.bytes.starts_with(l, continued)
             if more_ { y.print("{s}{s}{s}", [.S(awl.look.on(a, .you, .ask, awl.look.Style {})), .S(continued), .S(awl.look.on(a, .strong, .ask, awl.look.Style {}))]) }
             y.add(if more_ { l[continued.len()..] } else { l })
             ask_row(a, mut b, y.items(), .strong, .ask, w)
@@ -322,11 +306,11 @@ priv fn ask_build(a: awl.app.App, mut b: awl.buf.Buf, mut q: Question, w: u64, i
     }
     q.left_out = false
     if a.ui.have_change && a.ui.change_rows.len() > 0 {
-        let all = awl.zig.trim_right(a.ui.change_rows.items(), "\n")
-        let it = awl.zig.split_scalar('\n')
+        let all = awl.bytes.trim_right(a.ui.change_rows.items(), "\n")
+        let it = awl.bytes.split_scalar('\n')
         while it.next(all) is .Some(r) {
             let l = all[r.a..r.b]
-            b.print("{s}▌{s}{s}\n", [.S(sty(a, .you)), .S(reset(a)), .S(if awl.zig.starts_with(l, " ") { l[1..] } else { l })])
+            b.print("{s}▌{s}{s}\n", [.S(sty(a, .you)), .S(reset(a)), .S(if awl.bytes.starts_with(l, " ") { l[1..] } else { l })])
         }
         q.left_out = facts.hidden + facts.cut > 0
         if q.left_out { b.print("{s}▌{s}    … ", [.S(sty(a, .you)), .S(sty(a, .quiet))]) }
@@ -336,7 +320,7 @@ priv fn ask_build(a: awl.app.App, mut b: awl.buf.Buf, mut q: Question, w: u64, i
     }
 }
 
-// zig: ui.zig:3312-3325   (`t.ptr == s.ptr` is "the first row": a bool)
+// `t.ptr == s.ptr` is "the first row": a bool
 priv fn ask_words(a: awl.app.App, mut b: awl.buf.Buf, first: [u8], s: [u8], role: awl.look.Role, tint: awl.look.Tint, w: u64) {
     let hang = cells_of(first)
     let t = s
@@ -349,23 +333,20 @@ priv fn ask_words(a: awl.app.App, mut b: awl.buf.Buf, first: [u8], s: [u8], role
         at_first = false
         y.print("{s}{s}", [.S(awl.look.on(a, role, tint, awl.look.Style { bold: tint == .ask_head && role == .strong })), .S(t[0..k])])
         ask_row(a, mut b, y.items(), role, tint, w)
-        t = awl.zig.trim_left(t[k..], " ")
+        t = awl.bytes.trim_left(t[k..], " ")
     }
 }
 
-// zig: ui.zig:3327-3332
 priv fn key_row_count(a: awl.app.App, q: Question, w: u64, form: Form) -> u64 {
     let b = awl.buf.Buf.init(1 << 14)
     key_rows(a, mut b, q, w, form)
-    awl.zig.count(b.items(), "\n")
+    awl.bytes.count(b.items(), "\n")
 }
 
-// zig: ui.zig:3338-3342   (`S.cap`)
 priv fn key_cap(a: awl.app.App, mut o: awl.buf.Buf, k: Key) {
     o.print("{s}{s} {s} {s} ", [.S(if o.len() == 0 { "  " } else { "   " }), .S(awl.look.on(a, .strong, .cap, awl.look.Style { bold: true })), .S(k.key), .S(awl.look.on(a, .text, .ask, awl.look.Style {}))])
 }
 
-// zig: ui.zig:3334-3352
 priv fn key_group(a: awl.app.App, mut b: awl.buf.Buf, keys: [Key], long: bool, join: bool, w: u64) {
     let l = awl.buf.Buf.init(4096)
     if join {
@@ -385,7 +366,6 @@ priv fn key_group(a: awl.app.App, mut b: awl.buf.Buf, keys: [Key], long: bool, j
     }
 }
 
-// zig: ui.zig:3354-3364
 priv fn key_rows(a: awl.app.App, mut b: awl.buf.Buf, q: Question, w: u64, form: Form) {
     let roomy = form == .roomy
     if q.tall {
@@ -407,7 +387,7 @@ priv fn key_rows(a: awl.app.App, mut b: awl.buf.Buf, q: Question, w: u64, form: 
 
 priv const TOO_SMALL: [[u8]; 3] = [" window too small: make it larger", " window too small", "too small"]
 
-// zig: ui.zig:3366-3373   (`s.ptr == says[last].ptr` is "the last one": the index)
+// `s.ptr == says[last].ptr` is "the last one": the index
 priv fn ask_block(a: awl.app.App, mut b: awl.buf.Buf, q: Question, w: u64) {
     if q.form == .none {
         for i in 0..TOO_SMALL.len() {
@@ -421,13 +401,12 @@ priv fn ask_block(a: awl.app.App, mut b: awl.buf.Buf, q: Question, w: u64) {
     key_rows(a, mut b, q, w, q.form)
 }
 
-// zig: ui.zig:3375-3416
 pub fn user_echo(mut a: awl.app.App, text0: [u8]) needs { awl.os.Os } {
     begin(mut a)
     if a.ui.above != .blank { put(mut a, "\n") }
     a.ui.above = .open
-    let text = awl.zig.trim_right(text0, " \n")
-    let cmd = text.len() > 0 && (text[0] == '/' || text[0] == '!') && awl.zig.index_of_scalar(text, '\n') is .None
+    let text = awl.bytes.trim_right(text0, " \n")
+    let cmd = text.len() > 0 && (text[0] == '/' || text[0] == '!') && awl.bytes.index_of_scalar(text, '\n') is .None
     if cmd || !a.ui.color {
         print(mut a, " {s}›{s} ", [.S(sty(a, .live)), .S(reset(a))])
         put_safe(mut a, text)
@@ -439,7 +418,7 @@ pub fn user_echo(mut a: awl.app.App, text0: [u8]) needs { awl.os.Os } {
     let widest: u64 = 0
     for pass in 0..2 {
         let draw = pass == 1
-        let it = awl.zig.split_scalar('\n')
+        let it = awl.bytes.split_scalar('\n')
         while it.next(text) is .Some(r) {
             let l = text[r.a..r.b]
             loop {
@@ -463,7 +442,7 @@ pub fn user_echo(mut a: awl.app.App, text0: [u8]) needs { awl.os.Os } {
                     put(mut a, reset(a))
                     put(mut a, "\n")
                 }
-                l = awl.zig.trim_left(l[p.len()..], " ")
+                l = awl.bytes.trim_left(l[p.len()..], " ")
                 if l.len() == 0 { break }
             }
         }
@@ -471,7 +450,6 @@ pub fn user_echo(mut a: awl.app.App, text0: [u8]) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// zig: ui.zig:3418-3426
 /// One line printed as given (it carries its own colors).
 pub fn raw(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     begin(mut a)
@@ -482,10 +460,8 @@ pub fn raw(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
     flush(mut a)
 }
 
-// zig: ui.zig:3428-3430
 pub fn note(mut a: awl.app.App, fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } { note_as(mut a, true, fmt, args) }
 
-// zig: ui.zig:3432-3444
 /// `short`: project paths read as relative (not for the banner, which names the project).
 pub fn note_as(mut a: awl.app.App, short: bool, fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
     begin(mut a)
@@ -506,7 +482,6 @@ pub fn note_as(mut a: awl.app.App, short: bool, fmt: [u8], args: [awl.buf.Arg]) 
     flush(mut a)
 }
 
-// zig: ui.zig:3446-3457
 pub fn warn(mut a: awl.app.App, fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
     begin(mut a)
     if a.ui.oneshot {

@@ -1,19 +1,14 @@
-/// awl.agent, unit "conv": agent.zig:661-971, 3213-3322 and 3428-3586. The
-/// conversation buffer (`msgs`, `offs`, `recs`, `n_msgs`): adding messages, elision, a prompt, a
+/// awl.agent: the conversation buffer (`msgs`, `offs`, `recs`, `n_msgs`): adding messages, elision, a prompt, a
 /// rewind; the reasoning windows; a reply and its tool results as messages; withholding
 /// credentials; the `tool` record. Types and State are in src/agent.blood.
 /// Tests: src/agent_conv_tests.blood.
 ///
-/// `offs` / `recs` are Vecs that start empty (CONVENTIONS section 4): written with
-/// `awl.zig.put_at(mut s.offs, i, x, 0)` / `put_at(mut s.recs, i, r, awl.session.Rec {})`, and
+/// `offs` / `recs` are Vecs that start empty: written with
+/// `awl.bytes.put_at(mut s.offs, i, x, 0)` / `put_at(mut s.recs, i, r, awl.session.Rec {})`, and
 /// every reader answers empty when `i >= s.offs.len()` or `s.offs[i] >= s.msgs.len()` (the buffers
 /// are taken out of the App while a request streams).
-///
-/// Differs from Zig: message 16383 of a conversation with more than 16384 ends where the buffer ends
-/// (Zig reads one entry past `offs` there); `cut_reasoning` is the tail both reasoning loops have in Zig.
 namespace awl.agent
 
-// zig: agent.zig:666-670
 priv fn count_images(mut s: State, json: [u8]) {
     let r = awl.image.url_bytes(json)
     s.img_bytes += r.bytes
@@ -21,14 +16,12 @@ priv fn count_images(mut s: State, json: [u8]) {
 }
 
 /// The bytes message `m` stands for in the context: an image as awl.image.est_bytes, not its base64.
-// zig: agent.zig:673-676
 priv fn msg_est(m: [u8]) -> u64 {
     let r = awl.image.url_bytes(m)
     m.len().saturating_sub(r.bytes) + r.n * awl.image.est_bytes
 }
 
 /// After messages were dropped or rewritten.
-// zig: agent.zig:679-683
 priv fn recount_images(mut s: State) {
     let bytes: u64 = 0
     let n: u64 = 0
@@ -42,11 +35,9 @@ priv fn recount_images(mut s: State) {
 }
 
 /// Prompt bytes for the estimates: each image as awl.image.est_bytes, not its base64.
-// zig: agent.zig:686-688
 priv fn est_bytes(s: State, raw: u64) -> u64 { raw.saturating_sub(s.img_bytes) + s.img_n * awl.image.est_bytes }
 
 /// Append one message. Also awl.session.load's `on_msg` (resume_), hence exactly this shape.
-// zig: agent.zig:690-719
 priv fn add(mut a: awl.app.App, json: [u8], rec: awl.session.Rec) {
     // A user message right after read's images (a steer, the step limit's note, the prompt after an
     // interrupt, a resumed session that ended there) joins that message: two user messages in a row
@@ -71,15 +62,14 @@ priv fn add(mut a: awl.app.App, json: [u8], rec: awl.session.Rec) {
     let n = a.agent.n_msgs
     if n < max_index {
         let at = a.agent.msgs.len()
-        awl.zig.put_at(mut a.agent.offs, n, at, 0)
-        awl.zig.put_at(mut a.agent.recs, n, rec, awl.session.Rec {})
+        awl.bytes.put_at(mut a.agent.offs, n, at, 0)
+        awl.bytes.put_at(mut a.agent.recs, n, rec, awl.session.Rec {})
     }
     a.agent.msgs.byte(',')
     a.agent.msgs.add(json)
     a.agent.n_msgs += 1
 }
 
-// zig: agent.zig:721-730
 pub fn clear(mut a: awl.app.App) {
     a.agent.msgs.reset()
     a.agent.n_msgs = 0
@@ -93,17 +83,15 @@ pub fn clear(mut a: awl.app.App) {
 
 /// Append one message (JSON object text `m`; `v`: the same as plain text) to the conversation, the
 /// session file and its view. `v` holds views: none of them may be a view into `a`.
-// zig: agent.zig:734-736
 priv fn push(mut a: awl.app.App, m: [u8], v: awl.session.Msg) needs { awl.os.Os } {
     let rec = awl.session.record(mut a, m, v)
     add(mut a, m, rec)
 }
 
 /// Message `i` (its JSON `m`) is a checklist: a todo call's result, not an output that starts like one.
-// zig: agent.zig:741-743
 priv fn is_checklist(s: State, i: u64, m: [u8]) -> bool {
     if i >= s.recs.len() || !s.recs[i].todo { return false }
-    awl.zig.index_of(m[0..std.num.min(m.len(), 200)], awl.zig.concat(["\"content\":\"", awl.tools.todo_marker])) != .None
+    awl.bytes.index_of(m[0..std.num.min(m.len(), 200)], awl.bytes.concat(["\"content\":\"", awl.tools.todo_marker])) != .None
 }
 
 /// When the prompt passes 60% of the window, replace the oldest large tool
@@ -114,8 +102,7 @@ priv fn is_checklist(s: State, i: u64, m: [u8]) -> bool {
 /// again), so below the reset point it only happens when it frees at least 10% of the
 /// window; from there on, where the alternative is a context reset, any saving goes.
 /// Only with AWL_ELIDE=on: by default nothing old is edited and the one reset frees the context.
-/// `ctx_tokens` and `ctx_limit` are the server's: what is reckoned from them wraps, as in Zig's release build.
-// zig: agent.zig:758-819
+/// `ctx_tokens` and `ctx_limit` are the server's: what is reckoned from them wraps on purpose.
 priv fn elide(mut a: awl.app.App) needs { awl.os.Os } {
     let limit = a.agent.ctx_limit
     let ctx = a.agent.ctx_tokens
@@ -134,10 +121,10 @@ priv fn elide(mut a: awl.app.App) needs { awl.os.Os } {
         let m = a.agent.msgs.items()[start + 1..end]
         new_offs.push(nb.len())
         let est = ctx.wrapping_sub(ctx.wrapping_mul(saved) / before)
-        if i + 8 < n_msgs && est > target && m.len() > 400 && !is_checklist(a.agent, i, m) && awl.zig.starts_with(m, tool_prefix) {
+        if i + 8 < n_msgs && est > target && m.len() > 400 && !is_checklist(a.agent, i, m) && awl.bytes.starts_with(m, tool_prefix) {
             // the id is the JSON string right after the prefix (ids never contain quotes)
             let rest = m[tool_prefix.len()..]
-            let q: Option<u64> = if rest.len() > 1 && rest[0] == '"' { awl.zig.index_of_scalar_pos(rest, 1, '"') } else { .None }
+            let q: Option<u64> = if rest.len() > 1 && rest[0] == '"' { awl.bytes.index_of_scalar_pos(rest, 1, '"') } else { .None }
             if q is .Some(k) {
                 let before_len = nb.len()
                 nb.byte(',')
@@ -183,7 +170,6 @@ priv fn elide(mut a: awl.app.App) needs { awl.os.Os } {
     }
 }
 
-// zig: agent.zig:832-839
 pub fn user(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
     // what finished since the last run (the TUI does not wait) goes with the prompt
     let nb = awl.buf.Buf.init(awl.tools.out_cap + 4096)
@@ -194,28 +180,25 @@ pub fn user(mut a: awl.app.App, text: [u8]) needs { awl.os.Os } {
 
 /// A background job or agent finished while the TUI sat at an empty prompt: its notice (reap_jobs'
 /// text) starts a turn of its own, as awl's message, and the model goes on.
-// zig: agent.zig:843-845
 pub fn wake(mut a: awl.app.App, note: [u8]) needs { awl.os.Os } { begin(mut a, note, "awl") }
 
-// zig: agent.zig:847-855
 priv fn begin(mut a: awl.app.App, text: [u8], by: [u8]) needs { awl.os.Os } {
     start_turn_use(mut a.agent, text)
     awl.undo.new_turn(mut a)
     if a.agent.n_starts < starts_max {
         let st = Start { msg: a.agent.n_msgs, turn: awl.undo.current(a) }
-        awl.zig.put_at(mut a.agent.starts, a.agent.n_starts, st, Start {})
+        awl.bytes.put_at(mut a.agent.starts, a.agent.n_starts, st, Start {})
         a.agent.n_starts += 1
     }
     add_user(mut a, text, by)
 }
 
 /// The user messages of the conversation, oldest first: their indices into `into`; how many.
-// zig: agent.zig:863-874
 pub fn user_messages(s: State, mut into: [u64]) -> u64 {
     let n: u64 = 0
     for i in 0..std.num.min(s.n_msgs, max_index) {
         let m = message(s, i)
-        if n < into.len() && awl.zig.starts_with(m, "{\"role\":\"user\"") && !awl.zig.starts_with(m, awl.image.seen_json) {
+        if n < into.len() && awl.bytes.starts_with(m, "{\"role\":\"user\"") && !awl.bytes.starts_with(m, awl.image.seen_json) {
             into[n] = i
             n += 1
         }
@@ -224,7 +207,6 @@ pub fn user_messages(s: State, mut into: [u64]) -> u64 {
 }
 
 /// The JSON text of message `i` ("" past the end, and while `msgs` is taken out).
-// zig: agent.zig:877-881
 pub fn message(s: State, i: u64) -> [u8] {
     let all = s.msgs.items()
     if i >= s.n_msgs || i >= max_index || i >= s.offs.len() || s.offs[i] >= all.len() { return all[0..0] }
@@ -234,7 +216,6 @@ pub fn message(s: State, i: u64) -> [u8] {
 }
 
 /// The /undo group of the first turn that started at or after message `i` (0: none this run).
-// zig: agent.zig:884-887
 pub fn turn_from(a: awl.app.App, i: u64) -> u32 {
     for k in 0..std.num.min(a.agent.n_starts, a.agent.starts.len()) {
         if a.agent.starts[k].msg >= i { return a.agent.starts[k].turn }
@@ -244,7 +225,6 @@ pub fn turn_from(a: awl.app.App, i: u64) -> u32 {
 
 /// Rewind: a new session file with the old one's lines before message `i`, so the file and its
 /// view keep their line numbers (elided outputs still point at the right lines). The old file stays.
-// zig: agent.zig:891-901
 pub fn restart_session_at(mut a: awl.app.App, i: u64) needs { awl.os.Os } {
     let n: u32 = if i < a.agent.n_msgs && i < max_index { a.agent.recs[i].n } else { 0 }
     if n > 0 && awl.session.restart_copy(mut a, n) { return }
@@ -260,7 +240,6 @@ pub fn restart_session_at(mut a: awl.app.App, i: u64) needs { awl.os.Os } {
 }
 
 /// Drop message `i` and everything after it.
-// zig: agent.zig:904-924
 pub fn rewind(mut a: awl.app.App, i: u64) {
     if i >= a.agent.n_msgs || i >= max_index { return }
     // A prompt that joined read's images (add): the images stay, for the tool results before them.
@@ -285,14 +264,14 @@ pub fn rewind(mut a: awl.app.App, i: u64) {
 /// A user message, with a `prompt` record before it saying when and from whom (`by`): "user" (a
 /// prompt), "steer" (typed while the agent worked: same /undo group as the turn it joins) or "awl"
 /// (a note awl wrote itself: a cut-off reply, the step limit, a summary of earlier work).
-// zig: agent.zig:929-965. `pending_note` is out of `a` while its text is written and recorded.
+// `pending_note` is out of `a` while its text is written and recorded.
 priv fn add_user(mut a: awl.app.App, text: [u8], by: [u8]) needs { awl.os.Os } {
     let note = std.mem.replace(mut a.agent.pending_note, awl.buf.Buf.init((64 << 10) + awl.tools.out_cap))
     withhold(mut a, mut note) // notices of what ended, from more than one place
     let m = awl.buf.Buf.init(text.len() * 6 + note.len() * 6 + 64 + awl.image.parts_len(a))
     m.add("{\"role\":\"user\",\"content\":")
     // only what the user typed carries the held images: awl's own notes leave them for that message
-    let with_images = awl.image.count(a) > 0 && !awl.zig.eql(by, "awl")
+    let with_images = awl.image.count(a) > 0 && !awl.bytes.eql(by, "awl")
     if with_images { m.add("[{\"type\":\"text\",\"text\":") }
     if a.agent.mode_note.len() > 0 {
         let keep = awl.buf.Buf.init(64 << 10)
@@ -318,22 +297,19 @@ priv fn add_user(mut a: awl.app.App, text: [u8], by: [u8]) needs { awl.os.Os } {
     prompt_record(mut a, by)
     let shown = if noted { note.items() } else { text }
     let none: Vec<awl.session.Call> = []
-    let r = awl.session.record(mut a, m.items(), awl.session.Msg { role: awl.zig.b("user"), text: shown, calls: move none })
-    r.awl = awl.zig.eql(by, "awl")
+    let r = awl.session.record(mut a, m.items(), awl.session.Msg { role: awl.bytes.b("user"), text: shown, calls: move none })
+    r.awl = awl.bytes.eql(by, "awl")
     add(mut a, m.items(), r)
     a.agent.pending_note.reset()
 }
 
-// zig: agent.zig:967-971
 priv fn prompt_record(mut a: awl.app.App, by: [u8]) needs { awl.os.Os } {
     if !awl.session.event(mut a, "prompt", awl.sys.wall_ms()) { return }
     a.session.rec.print(",\"by\":\"{s}\"", [.S(by)])
     awl.session.event_end(mut a)
 }
 
-/// The call's id, or "call_<step>_<i>" for one that came without. An owner (Zig: `c.id.get()` or a
-/// slice of `b`).
-// zig: agent.zig:3213-3216
+/// The call's id, or "call_<step>_<i>" for one that came without. An owner.
 priv fn call_id(c: awl.llm.Call, step: u64, i: u64) -> Vec<u8> {
     if c.id.n > 0 { return c.id.get().to_vec() }
     awl.buf.format("call_{d}_{d}", [.U(step), .U(i)])
@@ -342,7 +318,7 @@ priv fn call_id(c: awl.llm.Call, step: u64, i: u64) -> Vec<u8> {
 priv const REASONING_KEY: str = ",\"reasoning_content\":\""
 
 /// Cut `reasoning_content`, whose key starts at byte `k` of message `i`, out of the conversation.
-// zig: agent.zig:3244-3254 and 3284-3293
+// And 3284-3293
 priv fn cut_reasoning(mut s: State, i: u64, k: u64) {
     let cut: u64 = 0
     let m = message(s, i)
@@ -356,7 +332,7 @@ priv fn cut_reasoning(mut s: State, i: u64, k: u64) {
     let start = s.offs[i] + 1 + k
     let len = s.msgs.len()
     let all = s.msgs.items_mut()
-    awl.zig.copy_within(mut all, start, start + cut, len - cut - start)
+    awl.bytes.copy_within(mut all, start, start + cut, len - cut - start)
     s.msgs.truncate(len - cut)
     for q in i + 1..s.n_msgs { s.offs[q] -= cut }
 }
@@ -364,7 +340,6 @@ priv fn cut_reasoning(mut s: State, i: u64, k: u64) {
 /// Strip reasoning_content from assistant turns older than the newest `keep_reasoning` that carry it.
 /// Editing an old message makes the prefix cache miss from there, so this costs one re-prefill of the
 /// window per step; the session log keeps the full text, and a resumed session is windowed the same way.
-// zig: agent.zig:3232-3256
 priv fn drop_old_reasoning(mut s: State) {
     if s.keep_reasoning == std.u64.MAX || s.n_msgs > max_index { return }
     let seen: u64 = 0
@@ -372,8 +347,8 @@ priv fn drop_old_reasoning(mut s: State) {
     while i > 0 {
         i -= 1
         let m = message(s, i)
-        if !awl.zig.starts_with(m, "{\"role\":\"assistant\"") { continue }
-        let k = awl.zig.index_of(m, REASONING_KEY) ?? continue
+        if !awl.bytes.starts_with(m, "{\"role\":\"assistant\"") { continue }
+        let k = awl.bytes.index_of(m, REASONING_KEY) ?? continue
         seen += 1
         if seen <= s.keep_reasoning { continue }
         cut_reasoning(mut s, i, k)
@@ -382,11 +357,9 @@ priv fn drop_old_reasoning(mut s: State) {
 
 /// Strip `reasoning_content` from every assistant turn now in the conversation (a switch with
 /// AWL_SWITCH_REASONING=drop). Later turns of the new model still follow AWL_KEEP_REASONING.
-// zig: agent.zig:3260-3262
 priv fn drop_switch_reasoning(mut s: State) { drop_reasoning_on_first_assistants(mut s, std.u64.MAX) }
 
 /// Strip reasoning from the first `n` assistant messages. `n` = std.u64.MAX strips every one.
-// zig: agent.zig:3265-3295
 priv fn drop_reasoning_on_first_assistants(mut s: State, n: u64) {
     if s.n_msgs > max_index { return }
     let saved = s.keep_reasoning
@@ -401,17 +374,16 @@ priv fn drop_reasoning_on_first_assistants(mut s: State, n: u64) {
     for i in 0..s.n_msgs {
         if seen >= n { break }
         let m = message(s, i)
-        if !awl.zig.starts_with(m, "{\"role\":\"assistant\"") { continue }
+        if !awl.bytes.starts_with(m, "{\"role\":\"assistant\"") { continue }
         seen += 1
-        let k = awl.zig.index_of(m, REASONING_KEY) ?? continue
+        let k = awl.bytes.index_of(m, REASONING_KEY) ?? continue
         cut_reasoning(mut s, i, k)
     }
 }
 
 /// Resume: the file still holds the reasoning a drop stripped in memory. Count assistant
 /// messages before the last `model` record in the file and strip those, so a resumed drop-switch does
-/// not send the old model's reasoning again. A line over the buffer's 1 MiB ends the count, as in Zig.
-// zig: agent.zig:3300-3322
+/// not send the old model's reasoning again. A line over the buffer's 1 MiB ends the count.
 priv fn drop_reasoning_before_last_switch(mut s: State, path: [u8]) needs { awl.os.Os } {
     let fd = awl.sys.open(path, awl.os.O_CLOEXEC, 0) ?? return
     defer awl.sys.close(fd)
@@ -420,17 +392,17 @@ priv fn drop_reasoning_before_last_switch(mut s: State, path: [u8]) needs { awl.
     let before: Option<u64> = .None
     loop {
         let n = awl.sys.read_into(mut buf, fd, 1 << 16) ?? 0
-        let at: u64 = 0 // the lines before it are done (Zig moves the rest down after each line)
-        while awl.zig.index_of_scalar_pos(buf.items(), at, '\n') is .Some(nl) {
+        let at: u64 = 0 // the lines before it are done
+        while awl.bytes.index_of_scalar_pos(buf.items(), at, '\n') is .Some(nl) {
             let one = buf.items()[at..nl]
-            if awl.zig.starts_with(one, "{\"awl\":\"model\"") { before = .Some(asst) }
-            if awl.zig.starts_with(one, "{\"role\":\"assistant\"") { asst += 1 }
+            if awl.bytes.starts_with(one, "{\"awl\":\"model\"") { before = .Some(asst) }
+            if awl.bytes.starts_with(one, "{\"role\":\"assistant\"") { asst += 1 }
             at = nl + 1
         }
         if at > 0 {
             let rest = buf.len() - at
             let all = buf.items_mut()
-            awl.zig.copy_within(mut all, 0, at, rest)
+            awl.bytes.copy_within(mut all, 0, at, rest)
             buf.truncate(rest)
         }
         if n == 0 { break }
@@ -439,7 +411,7 @@ priv fn drop_reasoning_before_last_switch(mut s: State, path: [u8]) needs { awl.
 }
 
 /// The reply in `a.agent.turn` as an assistant message (step: for the ids of calls that came without one).
-// zig: agent.zig:3428-3473. `turn` is out of `a` meanwhile: the message's plain text is views of it.
+// `turn` is out of `a` meanwhile: the message's plain text is views of it.
 priv fn push_assistant(mut a: awl.app.App, step: u64) needs { awl.os.Os } {
     a.summary.steps += 1
     let turn = std.mem.replace(mut a.agent.turn, awl.llm.Turn.init())
@@ -452,7 +424,7 @@ priv fn push_assistant(mut a: awl.app.App, step: u64) needs { awl.os.Os } {
     awl.buf.str_(mut m, turn.content.items())
     if a.agent.keep_reasoning > 0 && turn.reasoning.len() > 0 && !turn.length_cut { // a cut-off thought is incomplete and huge: not sent back
         m.add(",\"reasoning_content\":")
-        awl.buf.str_(mut m, awl.zig.trim(turn.reasoning.items(), " \n"))
+        awl.buf.str_(mut m, awl.bytes.trim(turn.reasoning.items(), " \n"))
     }
     let calls: Vec<awl.session.Call> = []
     if turn.n > 0 {
@@ -464,13 +436,13 @@ priv fn push_assistant(mut a: awl.app.App, step: u64) needs { awl.os.Os } {
             m.add(",\"type\":\"function\",\"function\":{\"name\":")
             awl.buf.str_(mut m, turn.calls[i].name.get())
             m.add(",\"arguments\":")
-            let args = if json_object(turn.calls[i].args.items()) { turn.calls[i].args.items() } else { awl.zig.b("{}") }
+            let args = if json_object(turn.calls[i].args.items()) { turn.calls[i].args.items() } else { awl.bytes.b("{}") }
             awl.buf.str_(mut m, args) // AWL_PLAN: a then whose steps all ran is cut from this later (Thens.unsay)
             m.byte('}')
             // Gemini: each step's first call goes back with its thought signature, or the request is
             // refused. A call that came without one (a server that drops it) gets the documented
             // stand-in, which Google says costs some quality but is accepted.
-            let sig = if turn.calls[i].sig.len() > 0 { turn.calls[i].sig.items() } else if i == 0 && a.auth.google { awl.zig.b("skip_thought_signature_validator") } else { awl.zig.b("") }
+            let sig = if turn.calls[i].sig.len() > 0 { turn.calls[i].sig.items() } else if i == 0 && a.auth.google { awl.bytes.b("skip_thought_signature_validator") } else { awl.bytes.b("") }
             if sig.len() > 0 {
                 m.add(",\"extra_content\":{\"google\":{\"thought_signature\":")
                 awl.buf.str_(mut m, sig)
@@ -482,7 +454,7 @@ priv fn push_assistant(mut a: awl.app.App, step: u64) needs { awl.os.Os } {
         m.byte(']')
     }
     m.byte('}')
-    push(mut a, m.items(), awl.session.Msg { role: awl.zig.b("assistant"), text: turn.content.items(), calls: move calls })
+    push(mut a, m.items(), awl.session.Msg { role: awl.bytes.b("assistant"), text: turn.content.items(), calls: move calls })
     a.agent.turn = move turn
     drop_old_reasoning(mut a.agent)
 }
@@ -490,7 +462,6 @@ priv fn push_assistant(mut a: awl.app.App, step: u64) needs { awl.os.Os } {
 /// Credentials in a tool result are replaced before the model, the screen, the session file and its
 /// view see them (awl.redact); the model and the user are told what was withheld. Also the user's
 /// `!cmd` output and `@path` files (awl.tui): they go to the model too. `o` is not a place of `a`.
-// zig: agent.zig:3478-3480
 pub fn withhold(mut a: awl.app.App, mut o: awl.buf.Buf) needs { awl.os.Os } {
     let own: u64 = 0
     withhold_at(mut a, mut o, mut own, false)
@@ -504,9 +475,8 @@ priv fn scanned_to(o: awl.buf.Buf, w: u64) -> u64 {
 }
 
 /// withhold, keeping `own` (a byte offset in `o`: where a command's own output starts, after the job
-/// notices before it) on that same boundary as the text before it shrinks. Zig: `own: ?*usize`;
-/// `has_own` false is its null.
-// zig: agent.zig:3484-3504
+/// notices before it) on that same boundary as the text before it shrinks. `has_own` false: there is
+/// none.
 priv fn withhold_at(mut a: awl.app.App, mut o: awl.buf.Buf, mut own: u64, has_own: bool) needs { awl.os.Os } {
     if !a.redact.on { return }
     // One scan of the whole text, as always (a key id in a notice still covers a secret after it). The
@@ -527,16 +497,14 @@ priv fn withhold_at(mut a: awl.app.App, mut o: awl.buf.Buf, mut own: u64, has_ow
 
 /// Arguments that are not a JSON object (a call cut off by the output cap) go back as {}: chat templates
 /// iterate them as a mapping (Nanbeige: `arguments|items`) and a server would reject the next request.
-// zig: agent.zig:3508-3512
 priv fn json_object(s: [u8]) -> bool {
-    let t = awl.zig.trim(s, " \t\r\n")
+    let t = awl.bytes.trim(s, " \t\r\n")
     if t.len() < 2 || t[0] != '{' { return false }
     awl.js.validate(t)
 }
 
 /// After awl.tools.run: `ok` is its result, `cancelled` that it was interrupted. Reads a.summary.ran
 /// and a.tools.verdict.
-// zig: agent.zig:3528-3545
 pub fn ToolEv.finish(mut e: ToolEv, a: awl.app.App, name: [u8], t0: u64, ok: bool, cancelled: bool) needs { awl.os.Os } {
     let ran = a.summary.ran
     e.ms = (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms
@@ -544,7 +512,7 @@ pub fn ToolEv.finish(mut e: ToolEv, a: awl.app.App, name: [u8], t0: u64, ok: boo
     e.network = a.tools.verdict.network
     e.early = a.tools.verdict.early_ms
     e.status = if a.tools.verdict.status is .Some(st) { st } else if cancelled { .interrupted } else if ok { .ok } else { .failed }
-    if !awl.zig.eql(name, "bash") { return }
+    if !awl.bytes.eql(name, "bash") { return }
     match ran {
         .exited(code) => { e.exit = .Some(code) },
         .timed_out => { e.status = .timeout },
@@ -557,7 +525,6 @@ pub fn ToolEv.finish(mut e: ToolEv, a: awl.app.App, name: [u8], t0: u64, ok: boo
 }
 
 /// The `tool` record.
-// zig: agent.zig:3547-3559
 pub fn ToolEv.write(e: ToolEv, mut a: awl.app.App, name: [u8]) needs { awl.os.Os } {
     if !awl.session.event(mut a, "tool", e.t) { return }
     a.session.rec.print(",\"ms\":{d},\"tool\":", [.U(e.ms)])
@@ -573,7 +540,6 @@ pub fn ToolEv.write(e: ToolEv, mut a: awl.app.App, name: [u8]) needs { awl.os.Os
 }
 
 /// The images this step's `read` calls opened, in one user message after its tool results.
-// zig: agent.zig:3563-3572
 priv fn push_seen(mut a: awl.app.App) needs { awl.os.Os } {
     let m = awl.buf.Buf.init(awl.image.seen_len(a) + 256)
     let v = awl.buf.Buf.init(awl.image.seen_len(a))
@@ -581,12 +547,11 @@ priv fn push_seen(mut a: awl.app.App) needs { awl.os.Os } {
     awl.image.take_seen(mut a, mut m)
     prompt_record(mut a, "awl")
     let none: Vec<awl.session.Call> = []
-    push(mut a, m.items(), awl.session.Msg { role: awl.zig.b("user"), text: v.items(), calls: move none })
+    push(mut a, m.items(), awl.session.Msg { role: awl.bytes.b("user"), text: v.items(), calls: move none })
 }
 
-/// The result of call `i` of the reply in `a.agent.turn` (Zig's `c` is `&turn.calls[i]` at every
-/// call site). `text` is not a view into `a`. `turn` is out of `a` meanwhile.
-// zig: agent.zig:3574-3586
+/// The result of call `i` of the reply in `a.agent.turn`. `text` is not a view into `a`. `turn` is
+/// out of `a` meanwhile.
 priv fn push_result(mut a: awl.app.App, step: u64, i: u64, text: [u8], ev: ToolEv) needs { awl.os.Os } {
     let turn = std.mem.replace(mut a.agent.turn, awl.llm.Turn.init())
     let name = turn.calls[i].name.get()
@@ -600,6 +565,6 @@ priv fn push_result(mut a: awl.app.App, step: u64, i: u64, text: [u8], ev: ToolE
     awl.buf.str_(mut m, text)
     m.byte('}')
     let none: Vec<awl.session.Call> = []
-    push(mut a, m.items(), awl.session.Msg { role: awl.zig.b("tool"), text, calls: move none, of: .Some(awl.session.Call { name, args }) })
+    push(mut a, m.items(), awl.session.Msg { role: awl.bytes.b("tool"), text, calls: move none, of: .Some(awl.session.Call { name, args }) })
     a.agent.turn = move turn
 }

@@ -1,5 +1,4 @@
-/// Tests of awl.tui, unit 3 (src/tui_cmd.blood): the Zig tests of tui.zig:1323-1353, then the pure
-/// helpers no Zig test names.
+/// Tests of awl.tui (src/tui_cmd.blood), its pure helpers among them.
 namespace awl.tui
 
 test "diffKind tells headers from changed lines that look like them" {
@@ -12,7 +11,7 @@ test "diffKind tells headers from changed lines that look like them" {
 test "shownLine makes control bytes visible" {
     let b = awl.buf.Buf.init(64)
     shown_line(mut b, b"a\x1b[2Jb\tc\x7f\xc2\x9b2J\xc2\xa0")
-    assert awl.zig.eql(b.items(), b"a^[[2Jb\tc^?^?2J\xc2\xa0")
+    assert awl.bytes.eql(b.items(), b"a^[[2Jb\tc^?^?2J\xc2\xa0")
 }
 
 test "looksLikeCommand: a bare word is one, a path is not" {
@@ -27,17 +26,17 @@ test "histPush: an entry that does not fit whole is left out" {
     let h = awl.buf.Buf.init(4096)
     hist_push(mut h, "one")
     hist_push(mut h, "")
-    assert awl.zig.eql(h.items(), "one\0\0")
-    hist_push(mut h, awl.zigref.rep("x", 4091)) // its 0 would not fit
-    hist_push(mut h, awl.zigref.rep("x", 5000))
+    assert awl.bytes.eql(h.items(), "one\0\0")
+    hist_push(mut h, awl.golden.rep("x", 4091)) // its 0 would not fit
+    hist_push(mut h, awl.golden.rep("x", 5000))
     assert h.len() == 5
-    hist_push(mut h, awl.zigref.rep("x", 4090))
+    hist_push(mut h, awl.golden.rep("x", 4090))
     assert h.len() == 4096
 }
 
 test "promptText, isImagePath, is_cmd" {
-    assert awl.zig.eql(prompt_text("[note]\n\nhi\n\n<file path=\"a\">\nx</file>"), "hi")
-    assert awl.zig.eql(prompt_text("[note] hi"), "[note] hi") && awl.zig.eql(prompt_text("a [x]\n\nb"), "a [x]\n\nb")
+    assert awl.bytes.eql(prompt_text("[note]\n\nhi\n\n<file path=\"a\">\nx</file>"), "hi")
+    assert awl.bytes.eql(prompt_text("[note] hi"), "[note] hi") && awl.bytes.eql(prompt_text("a [x]\n\nb"), "a [x]\n\nb")
     assert is_image_path("a.PNG") && is_image_path("d/x.jpeg") && !is_image_path(".png") && !is_image_path("a.svg")
     assert is_cmd("/mode", "/mode") && is_cmd("/mode x", "/mode") && !is_cmd("/model", "/mode") && !is_cmd("/mod", "/mode")
 }
@@ -51,18 +50,18 @@ priv fn noted(mut a: awl.app.App) -> Vec<u8> {
         o.push(x)
     }
     a.ui.capture.reset()
-    awl.zig.trim(o, " ").to_vec()
+    awl.bytes.trim(o, " ").to_vec()
 }
 priv fn says(mut a: awl.app.App, want: [u8]) -> bool {
     let t = noted(mut a)
-    let hit = awl.zig.index_of(t, want).is_some()
+    let hit = awl.bytes.index_of(t, want).is_some()
     if !hit { let _ = dbg(std.bytes.to_str(t) ?? "?") }
     hit
 }
 /// An App with its home and its project in `d`; no sandbox, no model.
 priv fn at_home(d: [u8]) -> awl.app.App needs { awl.os.Os } {
     let a = awl.app.App.new()
-    a.sys.envp = [awl.zig.concat(["HOME=", d]), awl.zig.concat(["XDG_STATE_HOME=", d, "/st"]), awl.zig.concat(["XDG_RUNTIME_DIR=", d]), b"PATH=/usr/bin:/bin".to_vec(), b"GIT_CONFIG_NOSYSTEM=1".to_vec()]
+    a.sys.envp = [awl.bytes.concat(["HOME=", d]), awl.bytes.concat(["XDG_STATE_HOME=", d, "/st"]), awl.bytes.concat(["XDG_RUNTIME_DIR=", d]), b"PATH=/usr/bin:/bin".to_vec(), b"GIT_CONFIG_NOSYSTEM=1".to_vec()]
     a.session.start_cwd = d.to_vec()
     a.ui.capture_on = true
     a.ui.capture = awl.buf.Buf.init(1 << 22)
@@ -79,7 +78,7 @@ test "prompt commands: what is told before the prompt goes out, and what cannot 
         awl.testing.write_file(awl.testing.join(d, ".config/awl/prompts/bare.md"), "just this")
         let a = at_home(d)
         let o = awl.buf.Buf.init(1 << 20)
-        assert prompt_command(mut a, "/fix the door", mut o) && awl.zig.index_of(o.items(), "Mend\nthe door now").is_some()
+        assert prompt_command(mut a, "/fix the door", mut o) && awl.bytes.index_of(o.items(), "Mend\nthe door now").is_some()
         assert says(mut a, "/fix · mend ^[[31mit · 2 lines · /expand shows the prompt") && a.ui.kept_n == 1
         o.reset()
         assert prompt_command(mut a, "/bare", mut o) && says(mut a, "/bare · a saved prompt · /expand shows the prompt")
@@ -105,9 +104,9 @@ test "the shell, /diff and the network: what is shown, and what the model is tol
             show_diff(mut a)
             let ok = says(mut a, "no git repository here: /diff has nothing to compare with")
             shell(mut a, " git init -q . && echo one > a && git add a; echo err >&2; false ")
-            ok = ok && says(mut a, "err") && awl.zig.eql(a.agent.pending_note.items(), "[The user ran `git init -q . && echo one > a && git add a; echo err >&2; false` in the shell:\nerr\n\n[exit 1]\n]")
+            ok = ok && says(mut a, "err") && awl.bytes.eql(a.agent.pending_note.items(), "[The user ran `git init -q . && echo one > a && git add a; echo err >&2; false` in the shell:\nerr\n\n[exit 1]\n]")
             shell(mut a, "echo two >> a")
-            ok = ok && awl.zig.index_of(a.agent.pending_note.items(), "]\n[The user ran `echo two >> a` in the shell:\n").is_some()
+            ok = ok && awl.bytes.index_of(a.agent.pending_note.items(), "]\n[The user ran `echo two >> a` in the shell:\n").is_some()
             shell(mut a, "  ")
             let _ = noted(mut a)
             show_diff(mut a)
@@ -118,7 +117,7 @@ test "the shell, /diff and the network: what is shown, and what the model is tol
             a.tools.jobs = [awl.tools.Job { pid: awl.os.L.getpid(), id: 1 }]
             network_command(mut a, "on")
             ok = ok && a.sandbox.net && says(mut a, "network on: commands reach the host network without asking · /network off ends it · the sandbox restarted, ending its background jobs")
-            ok = ok && awl.zig.ends_with(a.agent.pending_note.items(), "\n[The sandbox restarted for it, which ended your 1 background job; start again what you still need.]")
+            ok = ok && awl.bytes.ends_with(a.agent.pending_note.items(), "\n[The sandbox restarted for it, which ended your 1 background job; start again what you still need.]")
             awl.os.L.exit_now(if ok { 0 } else { 1 })
         }
         assert awl.sys.wait_pid(pid) == 0
@@ -133,31 +132,31 @@ test "/resume: the list, a number, a session with a call that never got its resu
         assert command(mut a, "/resume") == .Some(false) && says(mut a, "no saved sessions for this folder")
         let sd = awl.testing.join(d, "st/awl/sessions")
         awl.session.mkdirs(sd)
-        let meta = awl.zig.concat(["{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"", d, "\"}\n"])
-        awl.testing.write_file(awl.testing.join(sd, "20260101-000000-1.jsonl"), awl.zig.concat([meta, "{\"role\":\"user\",\"content\":\"first é\"}\n{\"role\":\"assistant\",\"content\":\"hello\"}\n"]))
-        awl.testing.write_file(awl.testing.join(sd, "20260102-000000-1.jsonl"), awl.zig.concat([meta, "{\"role\":\"user\",\"content\":\"l1\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7\\nl8\\nl9\\nl10\\nl11\\nl12\"}\n{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}\n"]))
+        let meta = awl.bytes.concat(["{\"awl\":\"0.6.0\",\"model\":\"m\",\"cwd\":\"", d, "\"}\n"])
+        awl.testing.write_file(awl.testing.join(sd, "20260101-000000-1.jsonl"), awl.bytes.concat([meta, "{\"role\":\"user\",\"content\":\"first é\"}\n{\"role\":\"assistant\",\"content\":\"hello\"}\n"]))
+        awl.testing.write_file(awl.testing.join(sd, "20260102-000000-1.jsonl"), awl.bytes.concat([meta, "{\"role\":\"user\",\"content\":\"l1\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7\\nl8\\nl9\\nl10\\nl11\\nl12\"}\n{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}\n"]))
         a.session.path = awl.testing.join(sd, "20260101-000000-1.jsonl")
         assert command(mut a, "/resume") == .Some(false)
         let l = noted(mut a)
-        assert awl.zig.index_of(l, "first é (this one)").is_some() && awl.zig.ends_with(l, "/resume N to open one") && awl.zig.starts_with(l, "1 ")
+        assert awl.bytes.index_of(l, "first é (this one)").is_some() && awl.bytes.ends_with(l, "/resume N to open one") && awl.bytes.starts_with(l, "1 ")
         a.session.path = Vec.new()
         assert command(mut a, "/resume 3") == .Some(false) && says(mut a, "no session 3; /resume lists them")
         assert command(mut a, "/resume 1") == .Some(false)
         l = noted(mut a)
-        assert awl.zig.index_of(l, "resumed 2 messages · l1 l2 l3").is_some()
-        assert awl.zig.index_of(l, "1 call(s) had no result (awl was stopped while they ran): the model is told they may have run in part").is_some()
-        assert awl.zig.index_of(l, "l10 … 2 more lines").is_some()
-        assert awl.zig.ends_with(a.session.path, "20260102-000000-1.jsonl")
+        assert awl.bytes.index_of(l, "resumed 2 messages · l1 l2 l3").is_some()
+        assert awl.bytes.index_of(l, "1 call(s) had no result (awl was stopped while they ran): the model is told they may have run in part").is_some()
+        assert awl.bytes.index_of(l, "l10 … 2 more lines").is_some()
+        assert awl.bytes.ends_with(a.session.path, "20260102-000000-1.jsonl")
         let was = a.session.path.clone()
         open_session(mut a, awl.testing.join(sd, "none.jsonl"))
-        assert says(mut a, "cannot read ") && awl.zig.eql(a.session.path, was) // back where it was
+        assert says(mut a, "cannot read ") && awl.bytes.eql(a.session.path, was) // back where it was
         open_session(mut a, awl.testing.join(sd, "20260101-000000-1.jsonl"))
         assert says(mut a, "resumed 2 messages · first é") && a.session.filled == 0
         // another awl holds the one before
         let f = awl.sys.open(was, awl.os.O_RDWR | awl.os.O_CLOEXEC, 0)?
         assert awl.os.L.flock(f, awl.os.LOCK_EX | awl.os.LOCK_NB) == 0
         open_session(mut a, was)
-        assert noted(mut a).len() > 0 && awl.zig.ends_with(a.session.path, "20260101-000000-1.jsonl")
+        assert noted(mut a).len() > 0 && awl.bytes.ends_with(a.session.path, "20260101-000000-1.jsonl")
         awl.sys.close(f)
         awl.session.close(mut a)
     }
@@ -167,13 +166,13 @@ test "images: what is held, what is refused" {
     provide { awl.os.Os } {
         let a = at_home("/nonexistent")
         assert hold_image(mut a, "text", "x.png") == .None && says(mut a, "x.png is not a PNG, JPEG, WebP or GIF image")
-        let png = awl.zig.concat([b"\x89PNG\r\n\x1a\n", awl.zigref.rep("x", 2000)])
+        let png = awl.bytes.concat([b"\x89PNG\r\n\x1a\n", awl.golden.rep("x", 2000)])
         let m = hold_image(mut a, png, "x.png") ?? awl.sys.unreachable_()
-        assert awl.zig.eql(m, "[image 1]") && says(mut a, "x.png attached as [image 1] (2 KB); the model needs vision to see it")
+        assert awl.bytes.eql(m, "[image 1]") && says(mut a, "x.png attached as [image 1] (2 KB); the model needs vision to see it")
         for _ in 1..awl.image.max_images { let _ = hold_image(mut a, png, "x.png") }
         assert hold_image(mut a, png, "x.png") == .None && says(mut a, "at most 8 images per message")
         awl.image.reset(mut a)
-        let big = awl.zig.concat([png, awl.zigref.rep("\0", awl.image.max_bytes)])
+        let big = awl.bytes.concat([png, awl.golden.rep("\0", awl.image.max_bytes)])
         assert hold_image(mut a, big, "big.png") == .None && says(mut a, "big.png is over 10 MB: too large to send")
         assert paste_image(mut a) == .None && says(mut a, " · Ctrl-V is not paste in a terminal: press Ctrl-Shift-V or Shift-Insert")
     }

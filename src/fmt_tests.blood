@@ -1,8 +1,9 @@
-/// Differential tests of formatting (awl.buf.format and friends) and of awl.fmt.parse_float against
-/// Zig 0.16 (see awl.zigref). The float families are scripts/zigref-ffmt.zig, the rest scripts/zigref-ref.zig; scripts/zigref.sh runs both.
+/// Tests of formatting (awl.buf.format and friends) and of awl.fmt.parse_float (see awl.golden).
+/// The expected outputs are pinned ("golden"): a change to one must be explained by an intended
+/// change of behaviour.
 namespace awl.fmt
 
-priv fn all(mut x: awl.zigref.H, f: f64) {
+priv fn all(mut x: awl.golden.H, f: f64) {
     x.b(awl.buf.format("{d}", [.F(f)]))
     x.b(awl.buf.format("{d:.0}", [.F(f)]))
     x.b(awl.buf.format("{d:.1}", [.F(f)]))
@@ -10,16 +11,16 @@ priv fn all(mut x: awl.zigref.H, f: f64) {
     x.b(awl.buf.format("{d:.4}", [.F(f)]))
 }
 
-test "zig 0.16: floats n/1000 for n below 200000, as {d} {d:.0} {d:.1} {d:.2} {d:.4}" {
+test "golden: floats n/1000 for n below 200000, as {d} {d:.0} {d:.1} {d:.2} {d:.4}" {
     // tokens / 1000 ("12.3k"), milliseconds / 1e3 ("first 0.25s")
-    let x = awl.zigref.H.new()
+    let x = awl.golden.H.new()
     for n in 0..200000 { all(mut x, n.to_f64() / 1000.0) }
     assert x.h == 0xaedbaf7ba3499c35
 }
 
-test "zig 0.16: floats n/1024, as {d} {d:.0} {d:.1} {d:.2} {d:.4}" {
+test "golden: floats n/1024, as {d} {d:.0} {d:.1} {d:.2} {d:.4}" {
     // bytes / 1024 ("system prompt + tools 12.3 KB")
-    let x = awl.zigref.H.new()
+    let x = awl.golden.H.new()
     let n: u64 = 0
     while n < 100000 {
         all(mut x, n.to_f64() / 1024.0)
@@ -28,16 +29,16 @@ test "zig 0.16: floats n/1024, as {d} {d:.0} {d:.1} {d:.2} {d:.4}" {
     assert x.h == 0xbdffdbd918172a56
 }
 
-test "zig 0.16: floats of random bits (every exponent, inf, nan and -nan)" {
-    let x = awl.zigref.H.new()
-    let r = awl.zigref.Rng { seed: 1 }
+test "golden: floats of random bits (every exponent, inf, nan and -nan)" {
+    let x = awl.golden.H.new()
+    let r = awl.golden.Rng { seed: 1 }
     for _ in 0..3000 { all(mut x, std.f64.from_bits(r.next())) }
     assert x.h == 0x45c9ba9f7759d91c
 }
 
-test "zig 0.16: floats that are short decimals, both signs" {
-    let x = awl.zigref.H.new()
-    let r = awl.zigref.Rng { seed: 2 }
+test "golden: floats that are short decimals, both signs" {
+    let x = awl.golden.H.new()
+    let r = awl.golden.Rng { seed: 2 }
     let div: [f64; 6] = [1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0]
     for _ in 0..20000 {
         let a = r.next()
@@ -47,9 +48,9 @@ test "zig 0.16: floats that are short decimals, both signs" {
     assert x.h == 0x543fef2797ddf22
 }
 
-test "zig 0.16: small floats (a cost in dollars)" {
-    let x = awl.zigref.H.new()
-    let r = awl.zigref.Rng { seed: 3 }
+test "golden: small floats (a cost in dollars)" {
+    let x = awl.golden.H.new()
+    let r = awl.golden.Rng { seed: 3 }
     for _ in 0..20000 {
         let a = r.next()
         all(mut x, (a % 100000).to_f64() * 1e-7 * ((a >> 20) % 1000).to_f64())
@@ -57,8 +58,8 @@ test "zig 0.16: small floats (a cost in dollars)" {
     assert x.h == 0xcc4ec4e3b830a34e
 }
 
-test "zig 0.16: float edges" {
-    let x = awl.zigref.H.new()
+test "golden: float edges" {
+    let x = awl.golden.H.new()
     let inf = std.f64.INFINITY
     let fs: [f64; 40] = [0.0, -0.0, 0.5, 0.05, 0.005, 0.049, 0.95, 0.995, 9.5, 9.95, 99.5, 0.45, 1.5, 2.5, 0.25, 0.35, 1e21, 1e22, 1e23, 1e-7, 1e-5, 123456789012345680.0, 4.9e-324, 1.7976931348623157e308, inf, 0.0 - inf, std.f64.NAN, 1.005, 0.15, 0.1, 0.2, 0.3, 5.0, 15.0, 0.999, 0.9999, 0.99995, 0.00005, 0.00004, 0.5e-4]
     for f in fs { all(mut x, f) }
@@ -66,33 +67,32 @@ test "zig 0.16: float edges" {
 }
 
 test "the float forms awl prints, spelled out" {
-    // agent.zig fmtTokens, cost; tui.zig /context, the desktop note; ui.zig request facts
-    assert awl.zig.eql(awl.buf.format("{d:.1}k", [.F(12345.0 / 1000.0)]), "12.3k")
-    assert awl.zig.eql(awl.buf.format("{d:.1}k", [.F(99950.0 / 1000.0)]), "100.0k")
-    assert awl.zig.eql(awl.buf.format("{d:.4}", [.F(0.05)]), "0.0500")
-    assert awl.zig.eql(awl.buf.format("{d:.2}", [.F(1.005)]), "1.01")
-    assert awl.zig.eql(awl.buf.format("{d:.0}s", [.F(0.5)]), "1s")
-    assert awl.zig.eql(awl.buf.format("{d:.0}s", [.F(0.45)]), "0s")
-    assert awl.zig.eql(awl.buf.format("{d:.0}s", [.F(59.5)]), "60s")
-    assert awl.zig.eql(awl.buf.format("{d:.1} KB", [.F(4096.0 / 1024.0)]), "4.0 KB")
-    assert awl.zig.eql(awl.buf.format("first {d:.2}s", [.F(250.0 / 1e3)]), "first 0.25s")
+    // token counts, costs, /context, the desktop note, request facts
+    assert awl.bytes.eql(awl.buf.format("{d:.1}k", [.F(12345.0 / 1000.0)]), "12.3k")
+    assert awl.bytes.eql(awl.buf.format("{d:.1}k", [.F(99950.0 / 1000.0)]), "100.0k")
+    assert awl.bytes.eql(awl.buf.format("{d:.4}", [.F(0.05)]), "0.0500")
+    assert awl.bytes.eql(awl.buf.format("{d:.2}", [.F(1.005)]), "1.01")
+    assert awl.bytes.eql(awl.buf.format("{d:.0}s", [.F(0.5)]), "1s")
+    assert awl.bytes.eql(awl.buf.format("{d:.0}s", [.F(0.45)]), "0s")
+    assert awl.bytes.eql(awl.buf.format("{d:.0}s", [.F(59.5)]), "60s")
+    assert awl.bytes.eql(awl.buf.format("{d:.1} KB", [.F(4096.0 / 1024.0)]), "4.0 KB")
+    assert awl.bytes.eql(awl.buf.format("first {d:.2}s", [.F(250.0 / 1e3)]), "first 0.25s")
 }
 
-test "zig 0.16 quirks a port must know: width in bytes, the plus of a signed integer, {u} unpadded" {
-    // all four lines are the output of `zig run` (0.16.0)
-    assert awl.zig.eql(awl.buf.format("[{s:<3}]", [.S(b"\xc3\xa9")]), b"[\xc3\xa9 ]")
-    assert awl.zig.eql(awl.buf.format("[{d:0>2}] [{d:0>2}] [{d:0>4}] [{d:0>2}] [{d}] [{d: >4}]", [.I(5), .U(5), .I(-5), .I(0), .I(5), .I(7)]), "[+5] [05] [00-5] [+0] [5] [  +7]")
-    assert awl.zig.eql(awl.buf.format("[{u:>3}]", [.U('A')]), "[A]")
-    assert awl.zig.eql(awl.buf.format("[{d:^7}] [{s:^6}] [{d:*^8}]", [.U(42), .S("abc"), .U(7)]), "[  42   ] [ abc  ] [***7****]")
+test "width in bytes, the plus of a signed integer, {u} unpadded" {
+    assert awl.bytes.eql(awl.buf.format("[{s:<3}]", [.S(b"\xc3\xa9")]), b"[\xc3\xa9 ]")
+    assert awl.bytes.eql(awl.buf.format("[{d:0>2}] [{d:0>2}] [{d:0>4}] [{d:0>2}] [{d}] [{d: >4}]", [.I(5), .U(5), .I(-5), .I(0), .I(5), .I(7)]), "[+5] [05] [00-5] [+0] [5] [  +7]")
+    assert awl.bytes.eql(awl.buf.format("[{u:>3}]", [.U('A')]), "[A]")
+    assert awl.bytes.eql(awl.buf.format("[{d:^7}] [{s:^6}] [{d:*^8}]", [.U(42), .S("abc"), .U(7)]), "[  42   ] [ abc  ] [***7****]")
 }
 
 priv const UF: [str; 27] = ["{d}", "{x}", "{X}", "{o}", "{b}", "{d:0>2}", "{d:0>3}", "{d:0>4}", "{d:0>6}", "{d:>6}", "{d: >4}", "{d: >3}", "{d: >10}", "{d:>4}", "{d:>2}", "{d: >6}", "{d: >5}", "{x:0>4}", "{x:0>16}", "{X:0>2}", "{o:0>4}", "{d:<5}", "{d:^7}", "{d:*^8}", "{}", "{any}", "a{d}b{{}}"]
 priv const IF: [str; 10] = ["{d}", "{d:0>4}", "{d: >6}", "{d:<6}", "{x}", "{X:0>4}", "{o}", "{b}", "{}", "{any}"]
 priv const SF: [str; 8] = ["{s}", "{s:<12}", "{s:<11}", "{s:<10}", "{s:>8}", "{s:^9}", "{s:-<6}", "{s:3}"]
 
-test "zig 0.16: every integer, byte, code point and text form the sources use, and bufPrint's NoSpaceLeft" {
-    let r = awl.zigref.Rng { seed: 31 }
-    let x = awl.zigref.H.new()
+test "golden: every integer, byte, code point and text form the sources use, and bufPrint's NoSpaceLeft" {
+    let r = awl.golden.Rng { seed: 31 }
+    let x = awl.golden.H.new()
     let small: [u8; 40] = [0; 40]
     for _ in 0..30000 {
         let k = r.next()
@@ -104,7 +104,7 @@ test "zig 0.16: every integer, byte, code point and text form the sources use, a
         x.b(awl.buf.format("{c}|{d}|{x}|{c:>3}|{X:0>2}", [.C(c), .U(c.to_u64()), .U(c.to_u64()), .C(c), .U(c.to_u64())]))
         let cp = (k >> 24) & 0x1fffff
         x.b(awl.buf.format("{u}|{u:>3}", [.U(cp), .U(cp % 0x3000)]))
-        let s = awl.zigref.text(mut r, (k >> 48) % 9, false)
+        let s = awl.golden.text(mut r, (k >> 48) % 9, false)
         for f in SF { x.b(awl.buf.format(f, [.S(s)])) }
         x.b(awl.buf.format("{{{s}}} {d}% {d:0>2}:{d:0>2} {x}", [.S(s), .U(u % 101), .U(u % 24), .I(i & 63), .U(c.to_u64())]))
         let room = (k >> 40) % 40
@@ -117,10 +117,10 @@ test "zig 0.16: every integer, byte, code point and text form the sources use, a
     assert x.h == 0x59649cb9c722a48c
 }
 
-priv fn pf(mut x: awl.zigref.H, s: [u8]) {
+priv fn pf(mut x: awl.golden.H, s: [u8]) {
     let t = s
     if t.len() > 0 && (t[0] == '-' || t[0] == '+') { t = t[1..] }
-    if t.len() >= 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X') { return } // hex floats: not ported
+    if t.len() >= 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X') { return } // hex floats are skipped
     let r = try parse_float(s)
     match r {
         .Ok(v) => x.u(if v != v { 0x7ff8000000000000 } else { std.f64.to_bits(v) })
@@ -130,14 +130,14 @@ priv fn pf(mut x: awl.zigref.H, s: [u8]) {
 
 priv const PF_EDGES: [str; 70] = ["", ".", "0", "0.", ".0", "1.", ".5", "1..2", "1.2.3", "+", "-", "+1", "-1", "--1", "+-1", "1e5", "1E5", "1e", "1e+", "1e-", "e5", ".e5", "1.e5", "1_000", "_1", "1_", "1__0", "1_.5", "1._5", "1e1_0", "1_e5", "inf", "INF", "Inf", "+inf", "-inf", "infinity", "INFINITY", "-Infinity", "infinit", "infinityx", "nan", "NaN", "-nan", "nanx", " 1", "1 ", "1f", "1.5f", "0.1", "0.2", "0.3", "1.7976931348623157e308", "1.7976931348623159e308", "1e309", "4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1e-400", "9007199254740993", "9007199254740992.5", "0.000000000000000000000000000001", "123456789012345678901234567890", "5e-324", "2.2250738585072011e-308", "2.2250738585072014e-308", "00000.5", "0e999999999999", "1e99999999999999999999", "1e-99999999999999999999"]
 
-test "zig 0.16: std.fmt.parseFloat over 400000 texts: digits and points, exponents, underscores, 400 digits" {
-    let r = awl.zigref.Rng { seed: 41 }
-    let x = awl.zigref.H.new()
+test "golden: parse_float over 400000 texts: digits and points, exponents, underscores, 400 digits" {
+    let r = awl.golden.Rng { seed: 41 }
+    let x = awl.golden.H.new()
     for _ in 0..300000 {
         let k = r.next()
         let n = if k % 64 == 0 { 300 + (k >> 8) % 150 } else if k % 4 == 0 { 15 + (k >> 8) % 12 } else { (k >> 8) % 9 }
         let alpha: [u8] = if (k >> 20) % 4 != 0 { "0123456789." } else if (k >> 20) % 8 == 1 { "0123456789.eE+-_" } else { "0123456789" }
-        let s = awl.zigref.pick(mut r, n, alpha)
+        let s = awl.golden.pick(mut r, n, alpha)
         pf(mut x, s)
     }
     for _ in 0..100000 {

@@ -1,21 +1,7 @@
-/// awl.image: images for the next user message (Zig: src/image.zig): pasted from the clipboard
-/// (wl-paste, or xclip under X11) or attached as @file, each held as a base64 data URL until the
-/// message is sent; and the images the model's `read` calls opened in a step.
-/// One unit: image.zig:1-441; tests in src/image_tests.blood.
-///
-/// Parameter style: `a` / `mut a`. The text functions (`mime_of`, `marker`, `merge`, `unmerge`,
-/// `strip`, `url_bytes`, `has_line`) are pure. Only `clipboard` and `capture` need the OS (awl.buf
-/// needs none in Blood).
-///
-/// What differs from Zig, by CONVENTIONS.md:
-/// - `pending[8]` + `n_pending` is ONE `Vec<Pending>` (at most `max_images`).
-/// - `mime_of` returns the literal as `str`; `Pending.mime` is that `str`.
-/// - `marker(n, mut buf)` fills `buf` and returns the length (0 for Zig's "").
-/// - `url_bytes` returns the named struct `UrlBytes`.
-/// - `clipboard(.., mut why: Vec<u8>)`: Zig's `why: *[]const u8` (set to a literal when false).
-/// - `capture`'s argv is an `awl.sys.Args`; it takes `mut a` (awl.sys.drain_signals, awl.sandbox).
-/// - AddError and TooMuch are awl.err.E names: NotImage, TooLarge, TooMany, TooMuch.
-/// - `add_base64` is new: the Zig encoder writes into the Buf itself, awl.zig.base64_encode into a Vec.
+/// awl.image: images for the next user message: pasted from the clipboard (wl-paste, or xclip
+/// under X11) or attached as @file, each held as a base64 data URL until the message is sent;
+/// and the images the model's `read` calls opened in a step.
+/// Tests in src/image_tests.blood.
 namespace awl.image
 
 /// Larger images are refused: a 4K screenshot is ~3 MB as PNG; servers cap a request at 20 MB or so.
@@ -40,7 +26,7 @@ pub const seen_json: str = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\
 pub const max_request_bytes: u64 = 20971520
 
 pub struct State {
-    /// Zig: pending[max_images] + n_pending.
+    /// At most max_images.
     pub pending: Vec<Pending>
     /// AWL_VISION=0, or the server refused an image: `read` then attaches none.
     pub vision: bool = true
@@ -56,21 +42,19 @@ pub fn new_state() -> State {
     State { pending: [], seen: awl.buf.Buf.init(max_images * (max_bytes / 3 * 4 + 256)), seen_names: awl.buf.Buf.init(max_images * 4200) }
 }
 
-/// What `url_bytes` counts (Zig: an anonymous struct).
+/// What `url_bytes` counts.
 @derive(Copy, Eq)
 pub struct UrlBytes { pub bytes: u64 = 0, pub n: u64 = 0 }
 
-// zig: image.zig:24-30
 /// The type an image's first bytes say it is; .None if it is not one of the four that vision APIs take.
 pub fn mime_of(b: [u8]) -> Option<str> {
-    if awl.zig.starts_with(b, b"\x89PNG\r\n\x1a\n") { return .Some("image/png") }
-    if awl.zig.starts_with(b, b"\xff\xd8\xff") { return .Some("image/jpeg") }
-    if awl.zig.starts_with(b, "GIF87a") || awl.zig.starts_with(b, "GIF89a") { return .Some("image/gif") }
-    if b.len() >= 12 && awl.zig.eql(b[0..4], "RIFF") && awl.zig.eql(b[8..12], "WEBP") { return .Some("image/webp") }
+    if awl.bytes.starts_with(b, b"\x89PNG\r\n\x1a\n") { return .Some("image/png") }
+    if awl.bytes.starts_with(b, b"\xff\xd8\xff") { return .Some("image/jpeg") }
+    if awl.bytes.starts_with(b, "GIF87a") || awl.bytes.starts_with(b, "GIF89a") { return .Some("image/gif") }
+    if b.len() >= 12 && awl.bytes.eql(b[0..4], "RIFF") && awl.bytes.eql(b[8..12], "WEBP") { return .Some("image/webp") }
     return .None
 }
 
-// zig: image.zig:32-34
 pub fn count(a: awl.app.App) -> u64 { a.image.pending.len() }
 
 /// `bytes` in base64 onto the end of `out`, 48 KB at a time (a multiple of 3: no padding inside), so
@@ -79,34 +63,32 @@ priv fn add_base64(mut out: awl.buf.Buf, bytes: [u8]) {
     let i: u64 = 0
     while i < bytes.len() {
         let e = std.num.min(i + 49152, bytes.len())
-        let v: Vec<u8> = Vec.with_capacity(awl.zig.base64_size(e - i))
-        awl.zig.base64_encode(mut v, bytes[i..e])
+        let v: Vec<u8> = Vec.with_capacity(awl.bytes.base64_size(e - i))
+        awl.bytes.base64_encode(mut v, bytes[i..e])
         out.add(v)
         i = e
     }
 }
 
-// zig: image.zig:39-51. Fails with NotImage, TooLarge, TooMany.
+// Fails with NotImage, TooLarge, TooMany.
 /// Hold `bytes` for the next message; returns its number (from 1) for the `[image N]` marker.
 pub fn add(mut a: awl.app.App, bytes: [u8]) -> u64 fails { awl.err.Err } {
     let mime = mime_of(bytes) ?? fail awl.err.Err { e: .NotImage }
     if bytes.len() > max_bytes { fail awl.err.Err { e: .TooLarge } }
     if a.image.pending.len() == max_images { fail awl.err.Err { e: .TooMany } }
-    let url = awl.buf.Buf.init(32 + awl.zig.base64_size(bytes.len()))
+    let url = awl.buf.Buf.init(32 + awl.bytes.base64_size(bytes.len()))
     url.print("data:{s};base64,", [.S(mime)])
     add_base64(mut url, bytes)
     a.image.pending.push(Pending { mime, url: move url })
     a.image.pending.len()
 }
 
-// zig: image.zig:54-57
 /// Forget the held images (sent, or the draft was dropped).
 pub fn reset(mut a: awl.app.App) { a.image.pending = [] }
 
-// zig: image.zig:59-61. "[image N]" into `buf`; the length (0: Zig's "").
+// "[image N]" into `buf`; returns the length.
 pub fn marker(n: u64, mut buf: [u8]) -> u64 { awl.buf.buf_print(mut buf, "[image {d}]", [.U(n)]) ?? 0 }
 
-// zig: image.zig:64-68
 /// Bytes the image parts of `text`'s message will take: for sizing its buffer.
 pub fn parts_len(a: awl.app.App) -> u64 {
     let n: u64 = 0
@@ -114,7 +96,6 @@ pub fn parts_len(a: awl.app.App) -> u64 {
     n
 }
 
-// zig: image.zig:72-85
 /// The held images whose marker is in `text`, as `,{"type":"image_url",...}` parts appended to `out`;
 /// then forgets them all. Returns how many were written.
 pub fn write_parts(mut a: awl.app.App, text: [u8], mut out: awl.buf.Buf) -> u64 {
@@ -122,7 +103,7 @@ pub fn write_parts(mut a: awl.app.App, text: [u8], mut out: awl.buf.Buf) -> u64 
     for i in 0..a.image.pending.len() {
         let mb: [u8; 16] = [0; 16]
         let m = marker(i + 1, mut mb)
-        if awl.zig.index_of(text, mb[0..m]) == .None { continue }
+        if awl.bytes.index_of(text, mb[0..m]) == .None { continue }
         out.add(part_open)
         out.add(a.image.pending[i].url.items()) // base64 and a data: prefix: nothing to escape
         out.add("\"}}")
@@ -132,14 +113,14 @@ pub fn write_parts(mut a: awl.app.App, text: [u8], mut out: awl.buf.Buf) -> u64 
     k
 }
 
-// zig: image.zig:111-125. Fails with NotImage, TooLarge, TooMany, TooMuch.
+// Fails with NotImage, TooLarge, TooMany, TooMuch.
 /// Hold image `bytes` (`name`: its file, a PDF page) for the user message after this step's results.
 /// TooMuch: the step's images would pass max_request_bytes, and the request could carry none of them.
 pub fn attach(mut a: awl.app.App, bytes: [u8], name: [u8]) fails { awl.err.Err } {
     let mime = mime_of(bytes) ?? fail awl.err.Err { e: .NotImage }
     if bytes.len() > max_bytes { fail awl.err.Err { e: .TooLarge } }
     if a.image.n_seen == max_images { fail awl.err.Err { e: .TooMany } }
-    if a.image.seen.len() + awl.zig.base64_size(bytes.len()) > max_request_bytes { fail awl.err.Err { e: .TooMuch } }
+    if a.image.seen.len() + awl.bytes.base64_size(bytes.len()) > max_request_bytes { fail awl.err.Err { e: .TooMuch } }
     a.image.seen.add(part_open)
     a.image.seen.print("data:{s};base64,", [.S(mime)])
     add_base64(mut a.image.seen, bytes)
@@ -149,10 +130,8 @@ pub fn attach(mut a: awl.app.App, bytes: [u8], name: [u8]) fails { awl.err.Err }
     a.image.n_seen += 1
 }
 
-// zig: image.zig:127-129
 pub fn seen_count(a: awl.app.App) -> u64 { a.image.n_seen }
 
-// zig: image.zig:132-136
 /// The user message that carries the held images (JSON, into `out`); then forgets them.
 pub fn take_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
     out.add("{\"role\":\"user\",\"content\":[")
@@ -160,7 +139,6 @@ pub fn take_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
     out.add("]}")
 }
 
-// zig: image.zig:139-148
 /// The held images as content parts (a text part naming them first), into `out`; then forgets them.
 pub fn write_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
     out.add("{\"type\":\"text\",\"text\":")
@@ -172,7 +150,6 @@ pub fn write_seen(mut a: awl.app.App, mut out: awl.buf.Buf) {
     drop_seen(mut a)
 }
 
-// zig: image.zig:151-155
 /// The text of that message: which files the images are.
 pub fn seen_text(a: awl.app.App, mut out: awl.buf.Buf) {
     out.add(seen_prefix)
@@ -180,24 +157,21 @@ pub fn seen_text(a: awl.app.App, mut out: awl.buf.Buf) {
     out.byte(']')
 }
 
-// zig: image.zig:157-159
 pub fn seen_len(a: awl.app.App) -> u64 { a.image.seen.len() + a.image.seen_names.len() * 6 + 128 }
 
-// zig: image.zig:161-165
 pub fn drop_seen(mut a: awl.app.App) {
     a.image.seen.reset()
     a.image.seen_names.reset()
     a.image.n_seen = 0
 }
 
-// zig: image.zig:170-188
 /// `seen_msg` (a message with only read's images) and the user message `next` after it as one
 /// message, into `out`: next's text or parts first, then the images. False (nothing written) when
 /// seen_msg is not such a message or next is not a user message as awl writes them.
 pub fn merge(seen_msg: [u8], next: [u8], mut out: awl.buf.Buf) -> bool {
     let head: [u8] = "{\"role\":\"user\",\"content\":"
-    if !awl.zig.starts_with(seen_msg, seen_json) || !awl.zig.ends_with(seen_msg, "]}") { return false }
-    if !awl.zig.starts_with(next, head) || !awl.zig.ends_with(next, "}") { return false }
+    if !awl.bytes.starts_with(seen_msg, seen_json) || !awl.bytes.ends_with(seen_msg, "]}") { return false }
+    if !awl.bytes.starts_with(next, head) || !awl.bytes.ends_with(next, "}") { return false }
     let v = next[head.len()..next.len() - 1]
     if v.len() < 2 { return false }
     let text = v[0] == '"' && v[v.len() - 1] == '"'
@@ -215,25 +189,23 @@ pub fn merge(seen_msg: [u8], next: [u8], mut out: awl.buf.Buf) -> bool {
     true
 }
 
-// zig: image.zig:192-198
 /// The images part of a message merge() made, as a message of its own, into `out` (nothing for any
 /// other message).
 pub fn unmerge(m: [u8], mut out: awl.buf.Buf) {
     let head: [u8] = "{\"role\":\"user\",\"content\":["
-    if !awl.zig.starts_with(m, head) || awl.zig.starts_with(m, seen_json) { return }
-    let at = awl.zig.index_of(m, ",{\"type\":\"text\",\"text\":\"[Images from read: ") ?? return
+    if !awl.bytes.starts_with(m, head) || awl.bytes.starts_with(m, seen_json) { return }
+    let at = awl.bytes.index_of(m, ",{\"type\":\"text\",\"text\":\"[Images from read: ") ?? return
     out.add(head)
     out.add(m[at + 1..])
 }
 
-// zig: image.zig:202-216
 /// Message `m` with each image part replaced by a text part saying `note` (plain text, no quotes or
 /// backslashes), appended to `out`. Returns how many it replaced.
 pub fn strip(m: [u8], note: [u8], mut out: awl.buf.Buf) -> u64 {
-    let from: u64 = 0 // Zig: `rest`, which is m[from..]
+    let from: u64 = 0 // the rest is m[from..]
     let k: u64 = 0
-    while awl.zig.index_of_pos(m, from, "{\"type\":\"image_url\"") is .Some(at) {
-        let close = awl.zig.index_of_pos(m, at, "\"}}") ?? break
+    while awl.bytes.index_of_pos(m, from, "{\"type\":\"image_url\"") is .Some(at) {
+        let close = awl.bytes.index_of_pos(m, at, "\"}}") ?? break
         out.add(m[from..at])
         out.add("{\"type\":\"text\",\"text\":\"")
         out.add(note)
@@ -245,15 +217,14 @@ pub fn strip(m: [u8], note: [u8], mut out: awl.buf.Buf) -> u64 {
     k
 }
 
-// zig: image.zig:219-231
 /// The data URL bytes in one message's JSON (0 for most): what awl's byte-based estimates leave out.
 pub fn url_bytes(json: [u8]) -> UrlBytes {
     let r = UrlBytes {}
-    if !awl.zig.starts_with(json, "{\"role\":\"user\",\"content\":[") { return r }
+    if !awl.bytes.starts_with(json, "{\"role\":\"user\",\"content\":[") { return r }
     let i: u64 = 0
-    while awl.zig.index_of_pos(json, i, "\"url\":\"data:") is .Some(at) {
+    while awl.bytes.index_of_pos(json, i, "\"url\":\"data:") is .Some(at) {
         let s = at + 7
-        let e = awl.zig.index_of_scalar_pos(json, s, '"') ?? break
+        let e = awl.bytes.index_of_scalar_pos(json, s, '"') ?? break
         r.bytes += e - s
         r.n += 1
         i = e
@@ -261,7 +232,7 @@ pub fn url_bytes(json: [u8]) -> UrlBytes {
     r
 }
 
-// zig: image.zig:235-265. False: `why` says which (a literal in Zig).
+// False: `why` says which.
 /// The image on the clipboard, read into `out` (Wayland: wl-paste; X11: xclip). False when there is
 /// none, or no tool to read it with; `why` then says which.
 pub fn clipboard(mut a: awl.app.App, mut out: awl.buf.Buf, mut why: Vec<u8>) -> bool needs { awl.os.Os } {
@@ -315,16 +286,15 @@ pub fn clipboard(mut a: awl.app.App, mut out: awl.buf.Buf, mut why: Vec<u8>) -> 
     true
 }
 
-// zig: image.zig:267-271
 priv fn has_line(list: [u8], want: [u8]) -> bool {
-    let it = awl.zig.tokenize_any("\r\n")
+    let it = awl.bytes.tokenize_any("\r\n")
     while it.next(list) is .Some(l) {
-        if awl.zig.eql(awl.zig.trim(list[l.a..l.b], " \t"), want) { return true }
+        if awl.bytes.eql(awl.bytes.trim(list[l.a..l.b], " \t"), want) { return true }
     }
     false
 }
 
-// zig: image.zig:277-338. Fails only with Cancel. argv[0] is the program's path.
+// Fails only with Cancel. argv[0] is the program's path.
 /// Run argv and keep its stdout, at most `cap` bytes; false if it failed or took more than `ms`.
 /// `in_fd`: its stdin (-1: /dev/null). `jail`: in the session sandbox (a PDF the model may have
 /// written goes through poppler there); else outside it (the user's own clipboard tool). `int`:
@@ -389,7 +359,7 @@ pub fn capture(mut a: awl.app.App, argv: awl.sys.Args, in_fd: i32, jail: bool, i
         out.add(chunk[0..n])
     }
     if !ok { let _ = awl.os.L.kill(pid, awl.os.SIGKILL) }
-    // Not awl.sys.wait_pid: a wait that fails leaves the status 0 here, as in Zig, not -1.
+    // Not awl.sys.wait_pid: a wait that fails leaves the status 0 here, not -1.
     let status: i32 = 0
     while awl.os.e32(awl.os.L.wait4(pid, mut status, 0, 0)) == awl.os.EINTR {}
     if cancelled { fail awl.err.Err { e: .Cancel } }

@@ -3,18 +3,18 @@
 # into src/xtls_*.blood. The files keep `namespace tls`, so awl code writes `tls.Session`,
 # `tls.TlsHandshake.client(..)` exactly as with the package; pkg/tls/io and the tests stay out.
 #
-#   scripts/xtls-vendor.sh [BLOOD_REPO]      default: /home/user/anomalyco/blood
+#   scripts/xtls-vendor.sh BLOOD_REPO      (a checkout of the release package.blood pins)
 #
 # Why a copy and not `deps: [Dep { name: "tls" }]`, with three patches (each checked below):
 #   1. `tls.Session` holds a linear guard, and a linear value anywhere in awl.app.App makes the
 #      App linear, which refuses the whole tree. The guards lose `linear`, so the one TLS
-#      connection can live in `a.tls` as tls.zig keeps it in file-level variables.
+#      connection can live in `a.tls`.
 #   2. A leaf certificate that says cA is refused (`CaAsLeaf`). tests/e2e.sh serves a self-signed
-#      certificate that is its own trust anchor, and Zig's std.crypto.Certificate has no such
-#      rule: a leaf that says cA skips the leaf policy.
+#      certificate that is its own trust anchor, as people run at home: a leaf that says cA
+#      skips the leaf policy.
 # Proof: src/xtls_tests.blood (a handshake against `openssl s_server` with the e2e certificate).
 set -eu
-REPO=${1:-/home/user/anomalyco/blood}
+REPO=${1:?usage: scripts/xtls-vendor.sh BLOOD_REPO}
 T=$REPO/pkg/tls
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 [ -f "$T/types.blood" ] || { echo "xtls-vendor: no $T/types.blood" >&2; exit 1; }
@@ -36,8 +36,8 @@ patch("xtls_types.blood", "priv linear struct SessionGuard", "priv struct Sessio
 patch("xtls_ct.blood", "pub linear struct WipeGuard", "pub struct WipeGuard")
 patch("xtls_x509_verify.blood",
       "    if x509_leaf_policy(leaf) is .Some(fault) { return .Some(fault) }\n    x509_out_of_date(leaf, when)",
-      "    // awl: a leaf that says cA is not held to the leaf policy (Zig's std.crypto.Certificate has none;\n"
+      "    // awl: a leaf that says cA is not held to the leaf policy (people serve them at home, and\n"
       "    // tests/e2e.sh serves a self-signed certificate that is its own trust anchor).\n"
       "    if !leaf.ca { if x509_leaf_policy(leaf) is .Some(fault) { return .Some(fault) } }\n    x509_out_of_date(leaf, when)")
 PY
-echo "vendored $(ls "$HERE"/src/xtls_*.blood | grep -vc _tests) files from $T"
+echo "vendored $(find "$HERE/src" -name 'xtls_*.blood' ! -name '*_tests.blood' | wc -l) files from $T"

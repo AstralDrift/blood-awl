@@ -1,5 +1,5 @@
-/// Tests of awl.selcopy (Zig: the tests of src/selcopy.zig), and the whole of it against the Zig code:
-/// scripts/zigref-selcopy.zig (its header says how to run it) takes the same steps with src/selcopy.zig.
+/// Tests of awl.selcopy.
+/// Pinned values are "golden" outputs: a change to one must be explained by an intended change of behaviour.
 namespace awl.selcopy
 
 test "wanted: only after focus in; unknown and out never" {
@@ -24,12 +24,11 @@ test "lineCount" {
     assert line_count("one\ntwo\n") == 2
 }
 
-// ---- beyond the Zig tests ----
 
 test "feed: a line longer than is kept is read from its start; what is no number is none" {
     let a = awl.app.App.new()
     assert feed(mut a, "1\n") == .None
-    assert feed(mut a, awl.zig.concat([" 42", awl.zigref.rep(" ", 40), "7\n"])) == .Some(42)
+    assert feed(mut a, awl.bytes.concat([" 42", awl.golden.rep(" ", 40), "7\n"])) == .Some(42)
     assert a.selcopy.part_n == 0 && a.selcopy.lines == 2
     assert feed(mut a, "x\n") == .None
     assert feed(mut a, "99999999999999999999\n") == .None
@@ -77,7 +76,6 @@ priv fn step(mut w: awl.buf.Buf, mut a: awl.app.App, what: [u8]) needs { awl.os.
     show(mut w, a, what, g)
 }
 
-/// zigref-selcopy.zig's `main`.
 priv fn run_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
     let w = awl.buf.Buf.init(1 << 20)
     let a = awl.app.App.new()
@@ -89,7 +87,7 @@ priv fn run_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
         a.sys.envp = env.clone()
         a.sys.envp.push(std.bytes.of_str(x))
         w.print("{s} {d} ", [.S(x), .U(bit(enabled(a)))])
-        if !awl.zig.starts_with(x, "AWL_C") || !enabled(a) { start(mut a) } // nothing starts
+        if !awl.bytes.starts_with(x, "AWL_C") || !enabled(a) { start(mut a) } // nothing starts
         w.print("{d}\n", [.U(bit(a.selcopy.fd >= 0))])
     }
     a.sys.envp = move env
@@ -118,7 +116,7 @@ priv fn run_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
     change(a, fifo, "3\n262145\n")
     step(mut w, mut a, "large")
     for n in [262144u64, 262145, 0] {
-        awl.testing.write_file(sel, awl.zigref.rep("x", n))
+        awl.testing.write_file(sel, awl.golden.rep("x", n))
         change(a, fifo, "9\n")
         let _ = ready(mut a, false)
         take(mut w, mut a, "size")
@@ -158,7 +156,7 @@ priv fn run_out(d: [u8]) -> Vec<u8> needs { awl.os.Os } {
     let s = awl.testing.read_file(awl.testing.join(d, "log"))
     let i: u64 = 0
     while i < s.len() {
-        if awl.zig.starts_with(s[i..], d) {
+        if awl.bytes.starts_with(s[i..], d) {
             w.add("@D")
             i += d.len()
         } else {
@@ -180,15 +178,15 @@ priv fn make_fifo(p: [u8]) needs { awl.os.Os } {
     assert awl.sys.wait_pid(pid) == 0
 }
 
-test "zig 0.16: the watcher, a selection read, too large, failed, dropped, late; the watcher gone" {
+test "golden: the watcher, a selection read, too large, failed, dropped, late; the watcher gone" {
     provide { awl.os.Os } {
         let d = awl.testing.tmp_dir()
         defer awl.testing.remove_tree(d)
-        assert awl.zig.eql(run_out(d), run_zig)
+        assert awl.bytes.eql(run_out(d), run_want)
     }
 }
 
-priv const run_zig: str = r##"TMUX= 1 0
+priv const run_want: str = r##"TMUX= 1 0
 STY=1 1 0
 ZELLIJ=0 1 0
 AWL_COPY_SELECT=off 0 0

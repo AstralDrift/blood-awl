@@ -4,13 +4,13 @@
 # INSIDE-<name> and must appear, so the test cannot pass by nothing running.
 # Usage: tests/sandbox.sh [path/to/awl]
 set -u
-AWL=$(realpath "${1:-zig-out/bin/awl}")
+AWL=$(realpath "${1:-blood-out/awl}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 # No bubblewrap means nothing here would be tested: that is a failure, not a pass.
 [ -x /usr/bin/bwrap ] || { echo "FAIL no /usr/bin/bwrap: the sandbox checks cannot run (install bubblewrap)"; exit 1; }
 # Not under /tmp: the symlink check needs a home that is outside every writable place.
-mkdir -p "$HERE/../.zig-cache"
-W=$(mktemp -d -p "$(realpath "$HERE/../.zig-cache")")
+mkdir -p "$HERE/../blood-out/tmp"
+W=$(mktemp -d -p "$(realpath "$HERE/../blood-out/tmp")")
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"' EXIT
 unset AWL_URL AWL_MODEL AWL_KEY AWL_SYSTEM AWL_MAX_STEPS AWL_RSS AWL_AGENTS AWL_MODE AWL_SANDBOX AWL_SANDBOX_NET AWL_SANDBOX_WRITE AWL_SANDBOX_HOME
 unset HERDR_SOCKET_PATH HERDR_CLIENT_SOCKET_PATH TMUX TMUX_TMPDIR # the terminal this runs in
