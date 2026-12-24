@@ -28,6 +28,8 @@ pub const max_request_bytes: u64 = 20971520
 pub struct State {
     /// At most max_images.
     pub pending: Vec<Pending>
+    /// A message or a draft not sent yet names one of them: sending another keeps them.
+    pub waiting: bool = false
     /// BAWL_VISION=0, or the server refused an image: `read` then attaches none.
     pub vision: bool = true
     /// The server's model list says the model takes images. Else a server without vision may drop
@@ -97,20 +99,29 @@ pub fn parts_len(a: bawl.app.App) -> u64 {
 }
 
 /// The held images whose marker is in `text`, as `,{"type":"image_url",...}` parts appended to `out`;
-/// then forgets them all. Returns how many were written.
+/// then forgets them all unless one is `waiting`. Returns how many were written.
 pub fn write_parts(mut a: bawl.app.App, text: [u8], mut out: bawl.buf.Buf) -> u64 {
     let k: u64 = 0
     for i in 0..a.image.pending.len() {
-        let mb: [u8; 16] = [0; 16]
-        let m = marker(i + 1, mut mb)
-        if bawl.bytes.index_of(text, mb[0..m]) == .None { continue }
+        if !names(text, i) { continue }
         out.add(part_open)
         out.add(a.image.pending[i].url.items()) // base64 and a data: prefix: nothing to escape
         out.add("\"}}")
         k += 1
     }
-    reset(mut a)
+    if !a.image.waiting { reset(mut a) }
     k
+}
+
+priv fn names(text: [u8], i: u64) -> bool {
+    let mb: [u8; 16] = [0; 16]
+    let m = marker(i + 1, mut mb)
+    bawl.bytes.index_of(text, mb[0..m]) != .None
+}
+
+pub fn named(a: bawl.app.App, text: [u8]) -> bool {
+    for i in 0..a.image.pending.len() { if names(text, i) { return true } }
+    false
 }
 
 // Fails with NotImage, TooLarge, TooMany, TooMuch.

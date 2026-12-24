@@ -14,7 +14,6 @@ pub fn Editor.room(mut ed: Editor, n: u64) {
     bawl.bytes.bytes_at_least(mut ed.text, std.num.max(n, std.num.min(want, input_cap)))
 }
 
-/// bawl.ui.rows_now caches (so `mut a`).
 priv fn ed_up_now(mut a: bawl.app.App) -> u64 needs { bawl.os.Os } {
     let w = bawl.sys.term_cols().to_u64()
     if w >= a.tui.ed.drawn_w || a.tui.ed.row > a.tui.ed.above.len() { return a.tui.ed.row }
@@ -121,7 +120,6 @@ priv fn ed_peek_soon(mut a: bawl.app.App) -> Option<u8> needs { bawl.os.Os } {
 
 /// One prompt: the line typed (owned; "" when background work woke
 /// the prompt). None: quit.
-// With ed_begin and ed_step
 priv fn ed_read(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     ed_begin(mut a)
     loop {
@@ -132,7 +130,6 @@ priv fn ed_read(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     }
 }
 
-/// What `read` does before its loop.
 priv fn ed_begin(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.len = a.tui.ed.preset
     a.tui.ed.cur = a.tui.ed.preset
@@ -160,7 +157,6 @@ priv fn ed_begin(mut a: bawl.app.App) needs { bawl.os.Os } {
     }
 }
 
-/// One turn of the loop in `read`.
 priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
     let c = ed_byte(mut a) ?? {
         if a.tui.wake_note.len() == 0 { return .end(.None) }
@@ -429,7 +425,6 @@ priv fn ed_external_editor(mut a: bawl.app.App) needs { bawl.os.Os } {
     let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, pz, 0)
 }
 
-/// The rest of `externalEditor`: hand the terminal to the editor, take its file back.
 priv fn ed_run_editor(mut a: bawl.app.App, path: [u8]) needs { bawl.os.Os } {
     ed_aside(mut a)
     // the editor gets the terminal as we found it
@@ -486,7 +481,7 @@ priv fn ed_dashboard(mut a: bawl.app.App) needs { bawl.os.Os } {
 priv fn ed_after_dash(mut a: bawl.app.App, move act: bawl.dash.Action) needs { bawl.os.Os } {
     match act {
         .close => {},
-        .open(p) => { open_session(mut a, p) },
+        .open(p) => if a.tui.q_mem.len() > 0 { bawl.ui.note(mut a, "not opened: what you queued here runs first; open it again after that", []) } else { open_session(mut a, p) },
     }
     a.tui.watch_until = bawl.sys.now_ns() + 15 * bawl.sys.ns_per_s // an agent may have been started
     let _ = poll_agents_as(mut a, true)
@@ -506,10 +501,12 @@ priv fn ed_resume_dash(mut a: bawl.app.App) needs { bawl.os.Os } {
 
 priv fn ed_paste_end(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.pasting = false
-    if a.tui.ed.dropped > 0 {
-        bawl.ui.note(mut a, "input limit reached: {d} KB of the paste were not added (limit {d} MB)", [.U((a.tui.ed.dropped + 1023) / 1024), .U(input_cap >> 20)])
-        a.tui.ed.dropped = 0
-    }
+    note_dropped(mut a, a.tui.ed.dropped)
+    a.tui.ed.dropped = 0
+}
+
+priv fn note_dropped(mut a: bawl.app.App, n: u64) needs { bawl.os.Os } {
+    if n > 0 { bawl.ui.note(mut a, "input limit reached: {d} KB of the paste were not added (limit {d} MB)", [.U((n + 1023) / 1024), .U(input_cap >> 20)]) }
 }
 
 /// Insert `s` at the cursor; what would pass input_cap is counted in `dropped` instead.

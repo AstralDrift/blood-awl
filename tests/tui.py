@@ -6236,6 +6236,78 @@ class Asked(Tui):
 keys = lambda rows: all(any(re.search(r"\u258c.* %s  \w" % k, l) for l in rows) for k in ("y", "n"))
 
 
+def typed_while_busy():
+    """What is typed during a turn is kept, and happens in the order typed: messages, commands, the draft."""
+    def run(*after):
+        t = Tui([{"content": "slow", "delay": 1.2}, *[{"content": "ok"}] * 5], rows=40, cols=100, BAWL_SANDBOX="off")
+        t.send("go\r", 0.4)
+        for s in after:
+            t.send(s, 0.05)
+        return t
+
+    def users(t, n):
+        end = time.time() + 6
+        while len(t.reqs()) < n and time.time() < end:
+            time.sleep(0.05)
+        time.sleep(0.3)
+        return [m["content"] for m in (t.reqs() or [{"messages": []}])[-1]["messages"] if m["role"] == "user"]
+
+    t = run("text a", "\r", "!echo SHELL-RAN", "\r", "text b", "\r", "/view compact", "\r", "/mode plan", "\r", "text c", "\r")
+    t.until("text c")
+    waiting = t.plain()
+    u = users(t, 4)
+    check("typed while busy: every waiting command is named", "then !echo SHELL-RAN, /view compact" in waiting and "3 queued" in waiting, waiting[-300:])
+    check("typed while busy: text, commands and text go in the order typed", len(u) == 4 and u[1] == "text a" and "SHELL-RAN" in u[2] and u[2].endswith("\n\ntext b") and "Plan mode is on" in u[3] and u[3].endswith("text c"), u)
+    check("typed while busy: of two commands in a row both run", "view compact" in t.plain() and "mode: Plan" in t.plain(), t.plain()[-600:])
+    t.close()
+
+    t = run("/init", "\r", "half a draft")
+    users(t, 2)
+    t.send("\r")
+    u = users(t, 3)
+    check("typed while busy: the draft outlives a held command that starts a turn", len(u) == 3 and u[-1] == "half a draft", [x[-60:] for x in u])
+    t.close()
+
+    t = run("keep one", "\r", "/context", "\r", "keep two", "\r", "and a draft", "\x03")
+    t.until("context: ")
+    time.sleep(0.3)
+    t.send("\r")
+    u = users(t, 2)
+    check("typed while busy: Ctrl-C gives back every message, and the command runs", u[-1].endswith("keep one\n\nkeep two\nand a draft") and "context: " in t.plain(), u)
+    t.close()
+
+    t = run("/quit", "\r", "too late", "\r", "and this")
+    t.until("next time): and this")
+    said, hist = t.plain(), open(os.path.join(t.d, "state", "bawl", "history")).read() if os.path.exists(os.path.join(t.d, "state", "bawl", "history")) else ""
+    check("typed while busy: what is queued behind /quit and the draft are named and kept in the history", all("(\u2191 has it next time): " + x in said and x in hist for x in ("too late", "and this")), (said[-300:], hist))
+    t.close()
+
+    t = run("one", "\r", "\x1b[D")
+    opened = t.seen("agents & sessions", 2)
+    t.send("qtwo\r")
+    t.until("ok")
+    u = users(t, 2)
+    check("typed while busy: what was queued before the agents view and typed right behind its close both go", opened and u[1:] in (["one\n\ntwo"], ["one", "two"]), u)
+    t.close()
+
+
+def typed_rewind():
+    t = Tui([{"content": "one ok"}, {"content": "two ok"}], rows=40, cols=100)
+    t.send("the first prompt\r")
+    t.until("one ok")
+    time.sleep(0.3)
+    t.send("/rewind\r")
+    t.until("rewind to before this prompt")
+    t.send("\r")
+    t.until("before rewind")
+    time.sleep(0.3)
+    t.send(" again\r")
+    t.until("two ok")
+    r = t.reqs()
+    check("/rewind typed as a command gives the prompt back", len(r) == 2 and r[1]["messages"][-1]["content"].endswith("\n\nthe first prompt again") and len([m for m in r[1]["messages"] if m["role"] == "user"]) == 1 , r[-1]["messages"][-1:])
+    t.close()
+
+
 def early_answers():
     """A key that comes before a person can have read the question answers nothing, and bawl says so; one pressed later answers."""
     for args in ((), ("--full",)):
@@ -6653,6 +6725,8 @@ tmux_resizes()
 resized_rows()
 others_text()
 plain_words()
+typed_while_busy()
+typed_rewind()
 early_answers()
 questions()
 question_texts()

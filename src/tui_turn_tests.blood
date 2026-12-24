@@ -55,41 +55,73 @@ test "type-ahead: text, pastes, escapes and what is left for the editor" {
     }
 }
 
-test "the queue: messages join, a command waits for the turn's end, what does not fit stays" {
+/// An App with a state folder of its own and nothing drawn.
+priv fn quiet_app(d: [u8]) -> bawl.app.App {
+    let a = bawl.app.App.new()
+    a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), bawl.buf.format("HOME={s}", [.S(d)])]
+    a.ui.quiet = true
+    a.tui.hist_on = true
+    a.tui.ed.hist = bawl.buf.Buf.init(4096)
+    a
+}
+
+priv fn queue(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
+    add_draft(mut a, s)
+    queue_draft(mut a)
+}
+
+test "the queue: messages and commands stay in the order typed, what does not fit stays in the draft" {
     provide { bawl.os.Os } {
         let d = bawl.testing.tmp_dir()
         defer bawl.testing.remove_tree(d)
-        let a = bawl.app.App.new()
-        a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(d)]), bawl.buf.format("HOME={s}", [.S(d)])]
-        a.ui.quiet = true
-        a.tui.hist_on = true
-        a.tui.ed.hist = bawl.buf.Buf.init(4096)
-        add_draft(mut a, "  \n ")
-        queue_draft(mut a)
-        assert a.tui.q_count == 0 && a.tui.draft_mem.len() == 4
+        let a = quiet_app(d)
+        queue(mut a, "  \n ")
+        assert a.tui.q_mem.len() == 0 && a.tui.draft_mem.len() == 4
         a.tui.draft_mem.truncate(0)
-        add_draft(mut a, " one \n")
-        queue_draft(mut a)
-        add_draft(mut a, "/two\nlines")
-        queue_draft(mut a)
-        assert a.tui.q_count == 2 && bawl.bytes.eql(a.tui.q_mem.items(), "one\n\n/two\nlines") && a.tui.draft_mem.len() == 0
-        add_draft(mut a, "!ls ")
-        queue_draft(mut a)
-        assert bawl.bytes.eql(a.tui.cmd, "!ls") && bawl.bytes.eql(a.ui.held, "!ls") && a.tui.q_count == 2
+        queue(mut a, " one \n")
+        queue(mut a, "/two\nlines")
+        assert a.ui.queued == 2 && a.ui.held.len() == 0 && a.tui.draft_mem.len() == 0
+        queue(mut a, "!ls ")
+        queue(mut a, "/bg a\ntask")
+        queue(mut a, "three")
+        assert bawl.bytes.eql(a.ui.held, "!ls, /bg a task") && a.ui.queued == 3
         let t = take_queued(mut a) ?? bawl.sys.unreachable_()
-        assert bawl.bytes.eql(t, "one\n\n/two\nlines") && a.tui.q_count == 0 && a.tui.q_mem.len() == 0
-        assert take_queued(mut a) == .None
-        assert bawl.bytes.eql(held_command(mut a), "!ls") && a.tui.cmd.len() == 0
-        assert bawl.bytes.eql(a.tui.ed.hist.items(), "one\n\n/two\nlines\0!ls\0")
-        add_draft(mut a, bawl.golden.rep("x", 1025)) // no room for a command this long: it is a message
-        a.tui.draft_mem.set(0, '/')
-        queue_draft(mut a)
-        assert a.tui.q_count == 1 && a.tui.cmd.len() == 0
-        a.tui.q_mem.extend(input_cap)
-        assert a.tui.q_mem.len() == input_cap
-        add_draft(mut a, "more")
-        queue_draft(mut a)
-        assert a.tui.q_count == 1 && bawl.bytes.eql(a.tui.draft_mem.items(), "more")
+        assert bawl.bytes.eql(t, "one\n\n/two\nlines") && a.ui.queued == 1
+        assert take_queued(mut a) == .None // a command is before it
+        assert bawl.bytes.eql(held_command(mut a), "!ls") && take_queued(mut a) == .None
+        assert bawl.bytes.eql(held_command(mut a), "/bg a\ntask") && a.ui.held.len() == 0
+        assert bawl.bytes.eql(take_queued(mut a) ?? bawl.sys.unreachable_(), "three") && a.tui.q_mem.len() == 0
+        assert bawl.bytes.eql(a.tui.ed.hist.items(), "one\0/two\nlines\0!ls\0/bg a\ntask\0three\0")
+        queue(mut a, bawl.golden.rep("x", input_cap - 6))
+        queue(mut a, "more") // 4 bytes are left, and an entry needs 6
+        assert a.ui.queued == 1 && bawl.bytes.eql(a.tui.draft_mem.items(), "more") && a.tui.draft_dropped == 0
+        add_draft(mut a, "over")
+        assert a.tui.draft_dropped == 4
+    }
+}
+
+test "a turn that stopped: the messages come back to the prompt, the commands still run" {
+    provide { bawl.os.Os } {
+        let a = quiet_app("/nonexistent")
+        let typed: [str; 4] = ["one", "/view compact", "two", "/mode plan"]
+        for t in typed { queue(mut a, t) }
+        assert bawl.bytes.eql(messages_back(mut a), "one\n\ntwo") && a.ui.queued == 0
+        assert bawl.bytes.eql(held_command(mut a), "/view compact") && bawl.bytes.eql(held_command(mut a), "/mode plan")
+    }
+}
+
+test "a held image waits as long as something not sent names it" {
+    provide { bawl.os.Os } {
+        let a = quiet_app("/nonexistent")
+        for x in [b"\x89PNG\r\n\x1a\n1", b"\x89PNG\r\n\x1a\n2"] { let _ = try bawl.image.add(mut a, x) }
+        queue(mut a, "see [image 1]")
+        add_draft(mut a, "and [image 2]")
+        let _ = take_queued(mut a)
+        let o = bawl.buf.Buf.init(4096)
+        assert a.image.waiting && bawl.image.write_parts(mut a, "see [image 1]", mut o) == 1 && bawl.image.count(a) == 2
+        queue(mut a, "")
+        let _ = take_queued(mut a)
+        assert !a.image.waiting && bawl.image.write_parts(mut a, "and [image 2]", mut o) == 1 && bawl.image.count(a) == 0
     }
 }
 

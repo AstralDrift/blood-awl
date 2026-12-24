@@ -7,6 +7,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 ## Unreleased
 
 - A key pressed within half a second of a question being drawn does not answer it, and the question says so. Esc and Ctrl-C stop at once.
+- Everything typed while bawl works is kept and happens in the order typed. A second command no longer replaces the first, and
+  text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
+  the message that names it. What `/quit` leaves unsent is named and kept in the history. `/bg` takes a task of any length, and a
+  paste too large for the draft says so. `/rewind` gives the prompt back, as Esc Esc does.
 - awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
   settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
   model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep

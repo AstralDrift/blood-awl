@@ -7,6 +7,12 @@ namespace bawl.tui
 /// unsent draft in the editor (`a.tui.ed`).
 priv fn run_agent(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.hist_on = true
+    // a command held in the last turn starts this one: what was half typed is still the draft
+    a.tui.draft_mem.add(a.tui.ed.text[0..a.tui.ed.preset])
+    a.tui.ed.preset = 0
+    a.tui.ta_paste = a.tui.ta_paste || a.tui.ed.pasting
+    a.tui.ed.pasting = false
+    show_queue(mut a)
     bawl.agents.set(mut a, .running)
     set_title(mut a, "⋯")
     a.tools.ask = .TuiAskUser
@@ -36,7 +42,7 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
         o = bawl.agent.run(mut a)
         secs += a.agent.run_secs
         pump(mut a)
-        if o != .done || a.tui.q_count == 0 { break }
+        if o != .done { break }
         let t = take_queued(mut a) ?? break
         bawl.ui.user_echo(mut a, t)
         bawl.agent.user(mut a, t)
@@ -46,20 +52,15 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
             if secs >= least.to_f64() { notify(mut a, o, secs) }
         }
     }
-    // Interrupted: nothing auto-sends; queued text and the draft go back to the prompt.
-    let back = bawl.buf.Buf.init(input_cap)
-    back.add(a.tui.q_mem.items())
-    if a.tui.q_mem.len() > 0 && a.tui.draft_mem.len() > 0 { back.add("\n") }
-    back.add(a.tui.draft_mem.items())
-    let n = back.len()
-    bawl.bytes.bytes_at_least(mut a.tui.ed.text, n)
-    bawl.bytes.copy(mut a.tui.ed.text[0..n], back.items())
-    a.tui.ed.preset = n
+    // Interrupted: no message is sent by itself; those queued and the draft go back to the prompt.
+    let back = if o == .done { Vec.new() } else { messages_back(mut a) }
+    if back.len() > 0 && a.tui.draft_mem.len() > 0 { back.push('\n') }
+    bawl.bytes.append(mut back, a.tui.draft_mem.items())
+    a.tui.ed.set_text(back)
+    a.tui.ed.preset = back.len()
     a.dash.busy = false
     if a.tui.dash_busy { // the agents view is up and reads ed.in_: its keys and paste state stay
         a.tui.replay_n = 0
-        a.tui.q_mem.truncate(0)
-        a.tui.q_count = 0
         a.tui.draft_mem.truncate(0)
         a.tui.esc = .none
         a.tui.ta_paste = false
@@ -83,8 +84,6 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.in_i = 0
     if !a.tui.ed.pasting { a.tui.paste = Paste {} }
     a.tui.replay_n = 0
-    a.tui.q_mem.truncate(0)
-    a.tui.q_count = 0
     a.tui.draft_mem.truncate(0)
     a.tui.esc = .none
     a.tui.ta_paste = false
@@ -326,18 +325,78 @@ priv fn drop_keys(mut a: bawl.app.App, mut typed: bool) -> bool needs { bawl.os.
     got
 }
 
-/// The queued text, once (owned). Hook target (.TuiTakeQueued).
+/// The queued messages up to the first command, once (owned). Hook target (.TuiTakeQueued).
 pub fn take_queued(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
-    if a.tui.q_count == 0 { return .None }
-    let t = a.tui.q_mem.items().to_vec()
-    if a.tui.hist_on {
-        hist_push(mut a.tui.ed.hist, t)
-        bawl.session.append_history(a, t)
+    let all: Vec<u8> = []
+    while a.tui.q_mem.len() > 0 && a.tui.q_mem.items()[0] == 't' {
+        let t = take_entry(mut a, 0)
+        remember(mut a, t)
+        if all.len() > 0 { bawl.bytes.append(mut all, "\n\n") }
+        bawl.bytes.append(mut all, t)
     }
-    a.tui.q_mem.truncate(0)
+    if all.len() == 0 { .None } else { .Some(move all) }
+}
+
+priv fn take_entry(mut a: bawl.app.App, at: u64) -> Vec<u8> {
+    let n = a.tui.q_mem.len()
+    let end = (bawl.bytes.index_of_scalar_pos(a.tui.q_mem.items(), at, 0) ?? bawl.bytes.never()) + 1
+    let t = a.tui.q_mem.items()[at + 1..end - 1].to_vec()
+    let all = a.tui.q_mem.items_mut()
+    bawl.bytes.copy_within(mut all, at, end, n - end)
+    a.tui.q_mem.truncate(n - (end - at))
+    show_queue(mut a)
+    t
+}
+
+priv fn messages_back(mut a: bawl.app.App) -> Vec<u8> {
+    let all: Vec<u8> = []
+    let at: u64 = 0
+    while at < a.tui.q_mem.len() {
+        if a.tui.q_mem.items()[at] == 'c' {
+            at = (bawl.bytes.index_of_scalar_pos(a.tui.q_mem.items(), at, 0) ?? break) + 1
+            continue
+        }
+        if all.len() > 0 { bawl.bytes.append(mut all, "\n\n") }
+        bawl.bytes.append(mut all, take_entry(mut a, at))
+    }
+    all
+}
+
+/// What the state line and the held images need to know of the queue, after each change of it.
+priv fn show_queue(mut a: bawl.app.App) {
     a.tui.q_count = 0
-    a.ui.queued = 0
-    return .Some(move t)
+    let held: Vec<u8> = []
+    let it = bawl.bytes.tokenize_scalar(0)
+    while it.next(a.tui.q_mem.items()) is .Some(r) {
+        let e = a.tui.q_mem.items()[r.a..r.b]
+        if e[0] == 't' {
+            a.tui.q_count += 1
+            continue
+        }
+        if held.len() > 0 { bawl.bytes.append(mut held, ", ") }
+        bawl.bytes.append(mut held, bawl.fit.row(e[1..], 40))
+    }
+    a.ui.queued = a.tui.q_count
+    a.ui.held = move held
+    let draft = a.tui.ed.text[0..a.tui.ed.preset]
+    a.image.waiting = bawl.image.named(a, a.tui.q_mem.items()) || bawl.image.named(a, a.tui.draft_mem.items()) || bawl.image.named(a, draft)
+}
+
+priv fn remember(mut a: bawl.app.App, t: [u8]) needs { bawl.os.Os } {
+    if a.tui.hist_on { hist_push(mut a.tui.ed.hist, t) }
+    bawl.session.append_history(a, t)
+}
+
+/// /quit: what was queued behind it and the draft are not sent, and nothing of it is lost.
+priv fn quit_unsent(mut a: bawl.app.App) needs { bawl.os.Os } {
+    let all: Vec<Vec<u8>> = []
+    while a.tui.q_mem.len() > 0 { all.push(take_entry(mut a, 0)) }
+    all.push(bawl.bytes.trim(a.tui.ed.text[0..a.tui.ed.preset], " \t\n").to_vec())
+    for t in all {
+        if t.len() == 0 { continue }
+        remember(mut a, t)
+        bawl.ui.note(mut a, "not sent, bawl quit first (↑ has it next time): {s}", [.S(t)])
+    }
 }
 
 /// Keys while a turn runs. Hook target (.TuiPump).
@@ -408,7 +467,10 @@ priv fn busy_dash(mut a: bawl.app.App) needs { bawl.os.Os } {
         let k = dash_key(mut a, 0)
         if k == .none { break }
         if bawl.dash.feed(mut a, k).is_some() { // only .close: opening waits for the turn
+            let rest = a.tui.ed.in_[a.tui.ed.in_i..a.tui.ed.in_n].to_vec()
             close_busy_dash(mut a)
+            let second_esc = rest.len() > 0 && rest[0] == 27 && (rest.len() == 1 || (rest[1] != '[' && rest[1] != 'O'))
+            feed_keys(mut a, rest[(if second_esc { 1u64 } else { 0u64 })..])
             return
         }
     }
@@ -448,6 +510,8 @@ priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
             add_draft(mut a, t[0..n])
         } else {
             a.tui.ta_paste = false
+            note_dropped(mut a, a.tui.draft_dropped)
+            a.tui.draft_dropped = 0
         }
         return
     }
@@ -530,34 +594,32 @@ priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
 }
 
 priv fn add_draft(mut a: bawl.app.App, s: [u8]) {
-    a.tui.draft_mem.add(s) // cut at input_cap
+    let k = std.num.min(s.len(), input_cap.saturating_sub(a.tui.draft_mem.len() + a.tui.q_mem.len())) // both go back to one prompt
+    a.tui.draft_mem.add(s[0..k])
+    a.tui.draft_dropped += s.len() - k
     a.ui.draft_changed = true
 }
 
-/// The command held during the turn, echoed and put in the history (owned).
+/// The command that is first in the queue, echoed and put in the history (owned).
 priv fn held_command(mut a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
-    let t = std.mem.replace(mut a.tui.cmd, Vec.new())
+    let t = take_entry(mut a, 0)
     bawl.ui.user_echo(mut a, t)
-    if a.tui.hist_on { hist_push(mut a.tui.ed.hist, t) }
-    bawl.session.append_history(a, t)
+    remember(mut a, t)
     t
 }
 
-priv fn queue_draft(mut a: bawl.app.App) {
+priv fn queue_draft(mut a: bawl.app.App) needs { bawl.os.Os } {
     let t = bawl.bytes.trim(a.tui.draft_mem.items(), " \t\n").to_vec()
     if t.len() == 0 { return }
-    if (t[0] == '/' || t[0] == '!') && t.len() <= cmd_max && bawl.bytes.index_of_scalar(t, '\n').is_none() {
-        a.ui.held = t.clone()
-        a.tui.cmd = move t
-        a.tui.draft_mem.truncate(0)
-        a.ui.draft_changed = true
+    let command = bawl.bytes.starts_with(t, "/bg ") || ((t[0] == '/' || t[0] == '!') && bawl.bytes.index_of_scalar(t, '\n').is_none())
+    if a.tui.q_mem.len() + t.len() + 2 > input_cap {
+        bawl.ui.note(mut a, "too much is queued: not sent yet", [])
         return
     }
-    let sep = if a.tui.q_mem.len() > 0 { "\n\n" } else { "" }
-    if a.tui.q_mem.len() + sep.len() + t.len() > input_cap { return }
-    a.tui.q_mem.add(sep)
+    a.tui.q_mem.byte(if command { 'c' } else { 't' })
     a.tui.q_mem.add(t)
-    a.tui.q_count += 1
+    a.tui.q_mem.byte(0)
     a.tui.draft_mem.truncate(0)
     a.ui.draft_changed = true
+    show_queue(mut a)
 }
