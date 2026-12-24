@@ -545,6 +545,19 @@ err=$(cd "$W/above/outer/inner" && HOME=$W/aghome XDG_CONFIG_HOME=$W/cfg BAWL_AG
 [ -z "$err" ] && ok "BAWL_AGENTS=off in an untrusted folder: no AGENTS.md file is counted as left off" || bad "BAWL_AGENTS=off notice" "$err"
 stop
 
+mkdir -p "$W/big/.git" "$W/big/api"
+{ echo ROOT-RULE; head -c 7000 /dev/zero | tr '\0' a; } >"$W/big/AGENTS.md"
+head -c 19400 /dev/zero | tr '\0' b >"$W/big/api/AGENTS.md"
+serve "$W/ag.json"
+err=$(cd "$W/big/api" && HOME=$W/aghome XDG_CONFIG_HOME=$W/none "$BAWL" --trust -p hi 2>&1 >/dev/null)
+python3 - "$(sysmsg)" "$err" "$W/big" <<'EOF2' && ok "an AGENTS.md past the 24 KB limit: the user is told, and the model" || bad "AGENTS.md past the limit" "$err"
+import sys
+m, e, root = sys.argv[1:]
+assert f"\n\n# AGENTS.md from {root}\nROOT-RULE\n" in m and f"\n\n# {root}/api/AGENTS.md skipped (over the 24 KB AGENTS.md budget)" in m and "bbbb" not in m, m[-300:]
+assert e == f"{root}/api/AGENTS.md is not sent to the model: over the 24 KB limit for all of them", e
+EOF2
+stop
+
 # 2c2. GEMINI.md (Gemini CLI's and agy's name) where a folder has no AGENTS.md; AGENTS.md wins where both are
 mkdir -p "$W/gem/both"
 echo "GEMINI-RULE" >"$W/gem/GEMINI.md"

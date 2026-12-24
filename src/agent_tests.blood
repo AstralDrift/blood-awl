@@ -505,6 +505,31 @@ test "a prompt file that is hidden or cannot be read" {
     }
 }
 
+test "an AGENTS.md left out is said, except to a subagent; one that cannot be read gives way to GEMINI.md" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        put_in(d, "p/AGENTS.md/x", "a folder")
+        put_in(d, "p/GEMINI.md", "GEM-RULE")
+        put_in(d, "q/AGENTS.md", bawl.golden.rep("b", 24 * 1024))
+        let p = bawl.bytes.concat([d, "/p"])
+        let q = bawl.bytes.concat([d, "/q"])
+        for sub in [false, true] {
+            let a = bawl.app.App.new()
+            a.ui.capture_on = true
+            a.ui.color = false
+            a.tools.subagent = sub
+            let used: u64 = 0
+            add_agents_file(mut a, p, mut used)
+            add_agents_file(mut a, q, mut used)
+            assert used == 8
+            assert bawl.bytes.eql(a.agent.head.items(), bawl.buf.format("\\n\\n# GEMINI.md from {s}\\nGEM-RULE\\n\\n# {s}/AGENTS.md skipped (over the 24 KB AGENTS.md budget)\\n", [.S(p), .S(q)]))
+            let want = bawl.buf.format("{s}/AGENTS.md is not sent to the model: cannot be read\n{s}/AGENTS.md is not sent to the model: over the 24 KB limit for all of them", [.S(p), .S(q)])
+            assert bawl.bytes.eql(bawl.bytes.trim(a.ui.capture.items(), " \n"), if sub { bawl.bytes.b("") } else { want[0..] })
+        }
+    }
+}
+
 test "git head: a named pipe for HEAD reads as empty instead of blocking" {
     provide { bawl.os.Os } {
         let d = bawl.testing.tmp_dir()
@@ -529,7 +554,7 @@ test "golden: the request's start, the start record and a model switch for 40 se
         defer bawl.testing.remove_tree(d)
         let out = bawl.buf.Buf.init(1 << 28)
         for k in 0u64..40 { ri_case(mut out, d, k) }
-        assert out.len() == 1030874
-        assert bawl.golden.fnv1a(out.items()) == 17753239403330632503
+        assert out.len() == 1031494
+        assert bawl.golden.fnv1a(out.items()) == 11076917645919757662
     }
 }

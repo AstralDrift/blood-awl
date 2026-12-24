@@ -438,7 +438,7 @@ gone when bawl exits.
   file's text instead (an `arena/evolve.py profile` result), `off` adds nothing. It is picked for the
   model bawl starts with; `/context` names it.
 - `AGENTS.md`: your own `~/.config/bawl/AGENTS.md` (or `$XDG_CONFIG_HOME/bawl/`), then the git root
-  down to the working directory, outermost first so the nearest wins (24 KB cap). Nothing above the
+  down to the working directory, outermost first so the nearest wins (24 KB cap; a note names the ones past it). Nothing above the
   repository; outside one, only the working directory's file. A folder with no `AGENTS.md` gives its
   `GEMINI.md` (Gemini CLI's and agy's name) instead. `BAWL_AGENTS=off` loads none. The project's own
   files load only in a trusted folder, as its skills do (below): your own file always loads.

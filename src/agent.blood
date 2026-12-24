@@ -823,32 +823,32 @@ pub fn project_agents_files(a: bawl.app.App, root: [u8], cwd: [u8]) -> u64 needs
     n
 }
 
+/// A folder without AGENTS.md may have Gemini CLI's / agy's GEMINI.md instead. A hidden one
+/// (BAWL_SANDBOX_HIDE) is not read, as if it were not there.
 priv fn add_agents_file(mut a: bawl.app.App, dir: [u8], mut used: u64) needs { bawl.os.Os } {
     let fb: Vec<u8> = Vec.filled(32768, 0)
     let sep = if dir.len() > 0 && dir[dir.len() - 1] == '/' { "" } else { "/" }
-    // A folder without AGENTS.md may have Gemini CLI's / agy's GEMINI.md instead.
-    let name = "AGENTS.md"
-    // BAWL_SANDBOX_HIDE: a hidden one is not read, as if it were not there (nor is GEMINI.md then)
-    let p = fits(4200, "{s}{s}AGENTS.md", [.S(dir), .S(sep)]) ?? return
-    let got: Option<u64> = .None
-    if !bawl.sandbox.user_hidden(a, p) {
-        let r = try bawl.sys.read_file(p, mut fb)
-        if r is .Ok(k) { got = .Some(k) }
-    }
-    if got == .None {
-        name = "GEMINI.md"
-        let g = fits(4200, "{s}{s}GEMINI.md", [.S(dir), .S(sep)]) ?? return
-        if bawl.sandbox.user_hidden(a, g) { return }
-        got = .Some(bawl.sys.read_file(g, mut fb) ?? return)
-    }
-    let t = fb[0..got ?? 0]
-    if used + t.len() > 24 * 1024 {
-        bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s}{s}{s} skipped (over the 24 KB AGENTS.md budget)\n", [.S(dir), .S(sep), .S(name)]) ?? Vec.new())
+    for name in ["AGENTS.md", "GEMINI.md"] {
+        let p = fits(4200, "{s}{s}{s}", [.S(dir), .S(sep), .S(name)]) ?? return
+        if bawl.sandbox.user_hidden(a, p) { continue }
+        let n = bawl.sys.read_file(p, mut fb) ?? {
+            if bawl.sys.exists(p) { left_out(mut a, p, "cannot be read") }
+            continue
+        }
+        if used + n > 24 * 1024 {
+            left_out(mut a, p, "over the 24 KB limit for all of them")
+            bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s} skipped (over the 24 KB AGENTS.md budget)\n", [.S(p)]) ?? Vec.new())
+            return
+        }
+        used += n
+        bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s} from {s}\n", [.S(name), .S(dir)]) ?? b"\n\n# AGENTS.md\n".to_vec())
+        bawl.buf.escape(mut a.agent.head, fb[0..n])
         return
     }
-    used += t.len()
-    bawl.buf.escape(mut a.agent.head, fits(4300, "\n\n# {s} from {s}\n", [.S(name), .S(dir)]) ?? b"\n\n# AGENTS.md\n".to_vec())
-    bawl.buf.escape(mut a.agent.head, t)
+}
+
+priv fn left_out(mut a: bawl.app.App, p: [u8], why: [u8]) needs { bawl.os.Os } {
+    if !a.tools.subagent { bawl.ui.note(mut a, "{s} is not sent to the model: {s}", [.S(p), .S(why)]) }
 }
 
 /// What a failed request says on the retry line.

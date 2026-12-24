@@ -71,6 +71,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `/bg` and the agents view start an agent on a task of any length; over 128 KB it said "started" and nothing ran.
 - Skills are read and listed in the order of their folder names, the same on every machine: in `/`, on Tab and in the system
   prompt. Of more than 32 or 512, which ones were listed or loaded depended on the disk.
+- An `AGENTS.md` that is left out because all of them together pass 24 KB, or that cannot be read, is now said at start;
+  only the model was told.
 
 ## v0.6.0 (2026-12-23)
 
