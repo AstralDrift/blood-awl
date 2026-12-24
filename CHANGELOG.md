@@ -51,6 +51,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Ctrl-C and the time limits also end a key command that has only just started, and a key command, clipboard or PDF tool
   that closed its output and goes on.
 - A command or subagent that cannot start, as too many processes run, leaves no open file and no empty session behind.
+- A certificate bundle that holds only expired roots is reported as "no CA bundle found".
 
 ## v0.6.0 (2026-12-23)
 

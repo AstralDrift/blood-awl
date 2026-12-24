@@ -41,7 +41,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | quota `into` | Names are stored cut at 120 bytes and compared whole: a longer model name gets a new row each time. | read |
 | quota `readQuotas` | `pageToken` goes into the address without encoding. | read |
 | tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
-| tls | A certificate bundle with only expired roots loads empty; "no CA bundle found" is never said. | read |
 | session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
 | session | A first line over 8192 bytes is cut and is no longer JSON; `newChild` can then leave an empty file behind. | run |
 | session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
