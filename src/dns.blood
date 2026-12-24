@@ -57,22 +57,39 @@ priv fn from_hosts(text: [u8], name: [u8]) -> Option<[u8; 4]> {
     return .None
 }
 
-// Socket AF_INET/SOCK_DGRAM|SOCK_CLOEXEC, sendto port 53, poll 2000 ms, recv 1024
 priv fn query(ns: [u8; 4], name: [u8]) -> Option<[u8; 4]> needs { bawl.os.Os } {
     let pkt: [u8; 512] = [0; 512]
     let id: [u8; 2] = [0; 2]
     bawl.sys.random(mut id)
     let n = build_query(mut pkt, id, name) ?? return .None
-    let fd = bawl.sys.check32(bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_DGRAM | bawl.os.SOCK_CLOEXEC, 0)) ?? return .None
+    let fd = bawl.sys.check32(bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_DGRAM | bawl.os.SOCK_CLOEXEC | bawl.os.SOCK_NONBLOCK, 0)) ?? return .None
     defer bawl.sys.close(fd)
-    let addr = bawl.os.SockAddrIn.v4(ns, 53)
-    let _ = bawl.sys.check(bawl.os.L.sendto_in(fd, pkt[0..n], 0, addr, bawl.os.SOCKADDR_IN_LEN)) ?? return .None
-    let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd { fd, events: bawl.os.POLLIN, revents: 0 }]
-    let ready = bawl.sys.check32(bawl.os.L.poll(mut p, 2000)) ?? return .None
-    if ready == 0 { return .None }
+    if !ask(fd, ns, 53, pkt[0..n]) { return .None }
+    return reply(fd, pkt[0..n], 2000)
+}
+
+/// Connected, so that the kernel drops what anyone but the server sends.
+priv fn ask(fd: i32, ns: [u8; 4], port: u16, q: [u8]) -> bool needs { bawl.os.Os } {
+    bawl.os.L.connect_in(fd, bawl.os.SockAddrIn.v4(ns, port), bawl.os.SOCKADDR_IN_LEN) == 0 && bawl.os.L.send(fd, q, 0, 0, 0) >= 0
+}
+
+/// The answer to `q`, waited for `ms` in all; a packet that does not answer it is passed over.
+priv fn reply(fd: i32, q: [u8], ms: u64) -> Option<[u8; 4]> needs { bawl.os.Os } {
+    let end = bawl.sys.now_ns() + ms * bawl.sys.ns_per_ms
     let rb: [u8; 1024] = [0; 1024]
-    let got = bawl.sys.check(bawl.os.L.recv(fd, mut rb, 0, 0, 0)) ?? return .None
-    return parse_answer(rb[0..got], id)
+    loop {
+        let left = bawl.bytes.div_ceil(end.saturating_sub(bawl.sys.now_ns()), bawl.sys.ns_per_ms)
+        let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(fd)]
+        if left == 0 || bawl.os.L.poll(mut p, left.to_i32()) == 0 { return .None }
+        let got = bawl.os.L.recv(fd, mut rb, 0, 0, 0)
+        if got < 0 {
+            let e = bawl.os.L.errno()
+            if e == bawl.os.EINTR || e == bawl.os.EAGAIN { continue }
+            return .None
+        }
+        let r = rb[0..got.to_u64()]
+        if answers(r, q) { return parse_answer(r, q) }
+    }
 }
 
 /// A standard recursive A query for `name`; its length in `pkt`, or null for a bad name.
@@ -92,24 +109,64 @@ pub fn build_query(mut pkt: [u8], id: [u8; 2], name: [u8]) -> Option<u64> {
     return .Some(n + 5)
 }
 
-/// The first A record in a reply to the query `id`, or null (wrong id, error code, no A record).
-pub fn parse_answer(r: [u8], id: [u8; 2]) -> Option<[u8; 4]> {
-    if r.len() < 12 || r[0] != id[0] || r[1] != id[1] || (r[3] & 0x0f) != 0 { return .None }
-    let qd = std.bytes.load_u16_be(r, 4)
-    let an = std.bytes.load_u16_be(r, 6)
-    let i: u64 = 12
-    for _ in 0..qd.to_u64() { i = (skip_name(r, i) ?? return .None) + 4 }
-    for _ in 0..an.to_u64() {
-        i = skip_name(r, i) ?? return .None
-        if i + 10 > r.len() { return .None }
-        let typ = std.bytes.load_u16_be(r, i)
-        let len = std.bytes.load_u16_be(r, i + 8).to_u64()
-        i += 10
-        if i + len > r.len() { return .None }
-        if typ == 1 && len == 4 { return .Some([r[i], r[i + 1], r[i + 2], r[i + 3]]) }
-        i += len
+priv fn answers(r: [u8], q: [u8]) -> bool {
+    r.len() >= q.len() && r[0] == q[0] && r[1] == q[1] && r[2] & 0xf8 == 0x80 && bawl.bytes.eql(r[4..6], q[4..6]) && bawl.bytes.eql_ignore_case(r[12..q.len()], q[12..])
+}
+
+/// The first A record for the name `q` asks for, or for the one its CNAMEs lead to.
+pub fn parse_answer(r: [u8], q: [u8]) -> Option<[u8; 4]> {
+    if !answers(r, q) || (r[3] & 0x0f) != 0 { return .None }
+    let want: u64 = 12
+    for _ in 0..9 {
+        let next: Option<u64> = .None
+        let i = q.len()
+        for _ in 0..std.bytes.load_u16_be(r, 6).to_u64() {
+            let owner = i
+            i = skip_name(r, i) ?? return .None
+            if i + 10 > r.len() { return .None }
+            let typ = std.bytes.load_u16_be(r, i)
+            let class = std.bytes.load_u16_be(r, i + 2)
+            let len = std.bytes.load_u16_be(r, i + 8).to_u64()
+            i += 10
+            if i + len > r.len() { return .None }
+            if class == 1 && same_name(r, owner, want) {
+                if typ == 1 && len == 4 { return .Some([r[i], r[i + 1], r[i + 2], r[i + 3]]) }
+                if typ == 5 && next is .None { next = .Some(i) }
+            }
+            i += len
+        }
+        want = next ?? return .None
     }
     return .None
+}
+
+priv fn same_name(r: [u8], a0: u64, b0: u64) -> bool {
+    let a = a0
+    let b = b0
+    for _ in 0..128 {
+        let x = label(r, mut a) ?? return false
+        let y = label(r, mut b) ?? return false
+        if !bawl.bytes.eql_ignore_case(x, y) { return false }
+        if x.len() == 0 { return true }
+    }
+    false
+}
+
+/// The label at `at`, which moves past it; a pointer leads backwards only.
+priv fn label(r: [u8], mut at: u64) -> Option<[u8]> {
+    while at < r.len() {
+        let i = at
+        let c = r[i].to_u64()
+        if c < 64 {
+            if i + 1 + c > r.len() { return .None }
+            at = i + 1 + c
+            return .Some(r[i + 1..i + 1 + c])
+        }
+        if c < 0xc0 || i + 2 > r.len() { return .None }
+        at = std.bytes.load_u16_be(r, i).to_u64() & 0x3fff
+        if at >= i { return .None }
+    }
+    .None
 }
 
 /// Past a (possibly compressed) name starting at `i`.

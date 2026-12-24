@@ -46,6 +46,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   `.claude/settings.local.json`, `.mcp.json`, `.vscode/tasks.json`, `.envrc`, `.cursor/mcp.json` and `.cursor/hooks.json`.
   Commands cannot change or make them, and write and edit ask in every mode.
 - A sandbox that had to start twice, because a guarded file was replaced meanwhile, leaves no process behind.
+- A host name's address is taken only from the name server that was asked, for the name that was asked; an alias (CNAME) is
+  followed by its name.
 
 ## v0.6.0 (2026-12-23)
 

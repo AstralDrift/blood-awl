@@ -10,7 +10,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 |---|---|---|
 | undo | /undo puts a file that a command deleted back as 0644 or 0755: a deleted 0600 file becomes readable by others. | read |
 | mcp | The 48 KB limit on a tool server's result covers its text only: an error message, a resource's or a link's address reaches the model at any length. | read |
-| dns | Of a reply only the 16-bit id is checked, not the sender or the question. | read |
 
 ## Crashes, hangs and memory errors
 
