@@ -19,10 +19,21 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
+#include <sys/resource.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <sched.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -116,6 +127,61 @@ int bawl_execve_env(const char *path, const char *argv, size_t argv_len) {
     bawl_split(argv, argv_len, av);
     return execve(path, av, bawl_envp);
 }
+
+/* ---- calls that are libc's own here; src/shim_mac.c has the same names for macOS --------------- */
+
+#define SAME(type, name, params, args) type bawl_##name params { return name args; }
+SAME(int, wait4, (int p, int *s, int o, void *u), (p, s, o, u))
+SAME(int, waitid, (int t, unsigned id, void *i, int o), ((idtype_t)t, id, i, o))
+SAME(int, kill, (int p, int s), (p, s))
+SAME(int, prctl, (int o, uint64_t a, uint64_t b, uint64_t c, uint64_t d), (o, a, b, c, d))
+SAME(int, setns, (int f, int t), (f, t))
+SAME(int, getrlimit, (int l, void *r), (l, r))
+SAME(int, setrlimit, (int l, const void *r), (l, r))
+SAME(int, uname, (void *u), (u))
+SAME(int, clock_gettime, (int c, void *t), (c, t))
+SAME(long, getrandom, (void *b, size_t n, unsigned f), (b, n, f))
+SAME(long, read, (int f, void *b, size_t n), (f, b, n))
+SAME(long long, lseek, (int f, long long o, int w), (f, o, w))
+SAME(int, close, (int f), (f))
+SAME(int, dup, (int f), (f))
+SAME(int, dup2, (int a, int b), (a, b))
+SAME(int, fcntl, (int f, int c, int a), (f, c, a))
+SAME(int, pipe2, (int *p, int f), (p, f))
+SAME(int, memfd_create, (const char *n, unsigned f), (n, f))
+SAME(int, inotify_init1, (int f), (f))
+SAME(int, inotify_add_watch, (int f, const char *p, unsigned m), (f, p, m))
+SAME(int, mkdirat, (int d, const char *p, unsigned m), (d, p, m))
+SAME(int, unlinkat, (int d, const char *p, int f), (d, p, f))
+SAME(int, renameat, (int a, const char *o, int b, const char *n), (a, o, b, n))
+SAME(int, linkat, (int a, const char *o, int b, const char *n, int f), (a, o, b, n, f))
+SAME(int, symlinkat, (const char *t, int d, const char *l), (t, d, l))
+SAME(int, utimensat, (int d, const char *p, const void *t, int f), (d, p, t, f))
+SAME(long, readlinkat, (int d, const char *p, char *b, size_t n), (d, p, b, n))
+SAME(int, faccessat, (int d, const char *p, int m, int f), (d, p, m, f))
+SAME(int, fchmodat, (int d, const char *p, unsigned m, int f), (d, p, m, f))
+SAME(int, socket, (int f, int t, int p), (f, t, p))
+SAME(int, socketpair, (int f, int t, int p, int *s), (f, t, p, s))
+SAME(int, accept4, (int f, uint64_t a, uint64_t l, int g), (f, (void *)a, (void *)l, g))
+SAME(int, setsockopt, (int f, int l, int n, const int *v, unsigned k), (f, l, n, v, k))
+SAME(int, getsockopt, (int f, int l, int n, int *v, unsigned *k), (f, l, n, v, k))
+SAME(int, signalfd, (int f, const void *m, int g), (f, m, g))
+SAME(int, sigprocmask, (int h, const void *s, void *o), (h, s, o))
+uint64_t bawl_mmap(uint64_t a, uint64_t n, int p, int f, int d, int64_t o) { return (uint64_t)mmap((void *)a, n, p, f, d, o); }
+SAME(int, madvise, (uint64_t a, uint64_t n, int v), ((void *)a, n, v))
+int bawl_sigprocmask_get(int h, const void *s, void *o) { return sigprocmask(h, s, o); }
+int bawl_ioctl_winsize(int f, uint64_t r, void *w) { return ioctl(f, (int)r, w); }
+int bawl_ioctl_termios(int f, uint64_t r, void *t) { return ioctl(f, (int)r, t); }
+int bawl_ioctl_int(int f, uint64_t r, int *v) { return ioctl(f, (int)r, v); }
+int bawl_ioctl_arg(int f, uint64_t r, uint64_t a) { return ioctl(f, (int)r, a); }
+int bawl_connect_in(int f, const void *a, unsigned n) { return connect(f, a, n); }
+int bawl_connect_un(int f, const void *a, unsigned n) { return connect(f, a, n); }
+int bawl_bind_in(int f, const void *a, unsigned n) { return bind(f, a, n); }
+int bawl_bind_un(int f, const void *a, unsigned n) { return bind(f, a, n); }
+int bawl_getsockname_in(int f, void *a, unsigned *n) { return getsockname(f, a, n); }
+long bawl_send(int f, const void *b, size_t n, int g, uint64_t a, unsigned l) { return sendto(f, b, n, g, (void *)a, l); }
+long bawl_sendto_in(int f, const void *b, size_t n, int g, const void *a, unsigned l) { return sendto(f, b, n, g, a, l); }
+long bawl_recv(int f, void *b, size_t n, int g, uint64_t a, uint64_t l) { return recvfrom(f, b, n, g, (void *)a, (void *)l); }
 
 /* ---- files -------------------------------------------------------------------------------- */
 

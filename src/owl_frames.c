@@ -2,8 +2,15 @@
 #include <stddef.h>
 #include <string.h>
 
+#ifdef __APPLE__
+#define SECTION ".section __TEXT,__const\n"
+#define END(l) ".alt_entry " l "\n" l ":\n.text\n"
+#else
+#define SECTION ".section .rodata\n"
+#define END(l) l ":\n.previous\n"
+#endif
 #define PNG(v, n)                                                                                                      \
-    __asm__(".section .rodata\n" #v #n ":\n.incbin \"owl/" #v "/" #n ".png\"\n" #v #n "_end:\n.previous\n");           \
+    __asm__(SECTION #v #n ":\n.incbin \"owl/" #v "/" #n ".png\"\n" END(#v #n "_end"));                            \
     extern const unsigned char v##n[] __asm__(#v #n), v##n##_end[] __asm__(#v #n "_end");
 #define SET(v)                                                                                                         \
     PNG(v, 01) PNG(v, 02) PNG(v, 03) PNG(v, 04) PNG(v, 05) PNG(v, 06) PNG(v, 07) PNG(v, 08) PNG(v, 09)                 \
