@@ -1,0 +1,148 @@
+/// Tests of src/agent_request.blood: the Zig tests of agent.zig:2122-2127, 2155-2173, 2293-2307 and
+/// 2753-2765, and the functions on the request's head and images they leave out. stream_retrying,
+/// request_record and count_usage run against a server in src/agent_run_diff_tests.blood.
+namespace awl.agent
+
+// zig: agent.zig:2122-2127
+test "imageLimit: vLLM's count of images per request" {
+    assert image_limit("At most 2 image(s) may be provided in one request.") == .Some(2)
+    assert image_limit("At most 0 image(s) may be provided") == .None
+    assert image_limit("at most 5 tools") == .None
+    assert image_limit("too long") == .None
+}
+
+// zig: agent.zig:2155-2173
+test "imageError: no vision, one image's trouble, or not about images" {
+    assert image_error(500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "gpt-x", false) == .no_vision
+    assert image_error(400, "Invalid content type. image_url is only supported by certain models.", "gpt-x", false) == .no_vision
+    assert image_error(400, "Qwen3 is not a multimodal model", "gpt-x", false) == .no_vision
+    assert image_error(404, "No endpoints found that support image input", "gpt-x", false) == .no_vision
+    assert image_error(400, "You uploaded an unsupported image. Please make sure your image is valid.", "gpt-x", false) == .image
+    assert image_error(400, "At most 1 image(s) may be provided in one request.", "gpt-x", false) == .image
+    assert image_error(413, "Request Entity Too Large", "gpt-x", false) == .image
+    assert image_error(500, "upstream crashed", "gpt-x", true) == .image
+    assert image_error(500, "upstream crashed", "gpt-x", false) == .none
+    assert image_error(429, "rate limit: image input is not supported", "gpt-x", false) == .none
+    assert image_error(503, "qwen-vision is overloaded", "qwen-vision", false) == .none
+    assert image_error(400, "context too long for qwen-vision", "qwen-vision", false) == .none
+    assert image_error(400, "unknown field reasoning_effort", "gpt-x", false) == .none
+    assert image_error(400, "Failed to deserialize the JSON body into the target type: messages[1]: unknown variant `image_url`, expected `text`", "gpt-x", false) == .no_vision // DeepSeek
+}
+
+// zig: agent.zig:2293-2307
+test "retry wait: the backoff, or the server's longer Retry-After, up to 600 s" {
+    assert retry_wait(0, .None) == .Some(1000)
+    assert retry_wait(4, .None) == .Some(16000)
+    assert retry_wait(9, .None) == .Some(16000)
+    assert retry_wait(0, .Some(0)) == .Some(1000) // Retry-After: 0 keeps the backoff
+    assert retry_wait(3, .Some(20)) == .Some(8000) // retry-after-ms: 20 too
+    assert retry_wait(0, .Some(1500)) == .Some(1500)
+    assert retry_wait(2, .Some(30000)) == .Some(30000)
+    assert retry_wait(0, .Some(600000)) == .Some(600000)
+    assert retry_wait(0, .Some(600001)) == .None // a longer wait fails at once
+    assert retry_wait(4, .Some(86400000)) == .None
+}
+
+// zig: agent.zig:2753-2765
+test "overLength: a 413, or a 400, 422 or in-stream error that says the request is too long" {
+    assert over_length(413, "Request Entity Too Large")
+    assert over_length(400, "This model's maximum context length is 8192 tokens.")
+    assert over_length(422, "Input is too long for the model")
+    assert over_length(0, "context_length_exceeded")
+    assert !over_length(422, "unprocessable entity: unknown field")
+    assert over_length(422, "Input validation error: `inputs` tokens + `max_new_tokens` must be <= 4096. Given: 4000 `inputs` tokens and 200 `max_new_tokens`")
+    assert over_length(422, "Input validation error: `inputs` must have less than 1024 tokens. Given: 2000")
+    assert !over_length(0, "Rate limit reached: too many tokens per minute")
+    assert !over_length(0, "rate_limit_exceeded: request exceeds the token budget")
+    assert !over_length(429, "too many tokens")
+    assert !over_length(500, "prompt too long")
+}
+
+test "the request's head: max_tokens rewritten in place, reasoning_effort found and cut out" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        set_cap(mut a.agent, 7) // no field: only noted
+        assert a.agent.cap_now == 7 && a.agent.head.len() == 0
+        a.agent.head.add("{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":     65536,\"tools\":[]")
+        set_cap(mut a.agent, std.u64.MAX)
+        assert awl.zig.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":9999999999,\"tools\":[]")
+        fit_cap(mut a.agent, 3000) // AWL_MAX_TOKENS=0: no cap
+        assert a.agent.cap_now == std.u64.MAX
+        a.agent.cap_max = 65536
+        a.agent.ctx_limit = 8000
+        fit_cap(mut a.agent, 3000)
+        assert a.agent.cap_now == 8000 - 1000 - 256
+        fit_cap(mut a.agent, 30000)
+        assert awl.zig.eql(a.agent.head.items(), "{\"model\":\"m\",\"reasoning_effort\":\"low\",\"max_tokens\":      1024,\"tools\":[]")
+        a.llm.detail = b"HTTP 400: Unknown FIELD Reasoning_effort".to_vec()
+        assert about_thinking(a) && drop_reasoning(mut a)
+        assert awl.zig.eql(a.agent.head.items(), "{\"model\":\"m\",\"max_tokens\":      1024,\"tools\":[]")
+        assert !drop_reasoning(mut a) && effort_at(a.agent.head.items()) == .None // gone
+        a.llm.detail = b"bad role".to_vec()
+        assert !about_thinking(a)
+        // the count the server gave, against the window it names
+        a.agent.ctx_limit = 0
+        a.llm.detail = b"maximum context length of 9000 tokens. a total of 9100 tokens: 8000 tokens from the input messages".to_vec()
+        assert shrink_cap(mut a) && a.agent.cap_now == 936
+        a.agent.ctx_limit = 8064
+        assert !shrink_cap(mut a) // the prompt itself is too long
+    }
+}
+
+test "AWL_VISION=0 holds whatever the model list says; the list's yes is kept for read" {
+    let a = awl.app.App.new()
+    listed_vision(mut a, .Some(true))
+    assert a.image.vision && a.image.listed && a.agent.listed_vision == .Some(true)
+    listed_vision(mut a, .None)
+    assert a.image.vision && !a.image.listed
+    listed_vision(mut a, .Some(false))
+    assert !a.image.vision && !a.image.listed
+    a.agent.vision_env = false
+    listed_vision(mut a, .Some(true))
+    assert !a.image.vision && a.image.listed
+}
+
+/// A conversation: a user message, then `n` messages with an image of `size` bytes each, an answer after each.
+priv fn with_images(mut a: awl.app.App, n: u64, size: u64) needs { awl.os.Os } {
+    clear(mut a)
+    add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", awl.session.Rec { n: 1 })
+    for i in 0..n {
+        let url = awl.zig.concat(["{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:", awl.zigref.rep("Q", size), "\"}}]}"])
+        add(mut a, url, awl.session.Rec { n: 2 + 2 * i.to_u32() })
+        add(mut a, "{\"role\":\"assistant\",\"content\":\"seen\"}", awl.session.Rec { n: 3 + 2 * i.to_u32() })
+    }
+}
+
+test "images become notes: all, the newest, the oldest down to a count; offsets and records keep their messages" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let gone: [u8] = "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},{\"type\":\"text\",\"text\":\"[gone]\"}]}"
+        with_images(mut a, 3, 100)
+        assert a.agent.img_n == 3 && a.agent.n_msgs == 7
+        assert strip_images(mut a.agent, .newest, "[gone]", 0) == 1
+        assert a.agent.img_n == 2 && awl.zig.eql(message(a.agent, 5), gone) && !awl.zig.eql(message(a.agent, 1), gone)
+        assert awl.zig.eql(message(a.agent, 6), "{\"role\":\"assistant\",\"content\":\"seen\"}") && a.agent.recs[6].n == 7
+        assert strip_images(mut a.agent, .count, "[gone]", 1) == 1
+        assert a.agent.img_n == 1 && awl.zig.eql(message(a.agent, 1), gone) && !awl.zig.eql(message(a.agent, 3), gone)
+        assert strip_images(mut a.agent, .count, "[gone]", 0) == 0 // never the newest
+        assert strip_images(mut a.agent, .all, "[gone]", 0) == 1
+        assert a.agent.img_n == 0 && a.agent.img_bytes == 0 && strip_images(mut a.agent, .all, "[gone]", 0) == 0
+        assert awl.zig.eql(message(a.agent, 0), "{\"role\":\"user\",\"content\":\"go\"}")
+    }
+}
+
+test "over 20 MB of images: the oldest become markers until 12 MB are left" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        with_images(mut a, 5, 4 << 20)
+        assert a.agent.img_bytes > awl.image.max_request_bytes
+        cap_images(mut a)
+        assert a.agent.img_n == 2 && a.agent.img_bytes <= low_water // each is a little over 4 MB
+        assert awl.zig.index_of(message(a.agent, 1), image_gone).is_some() && awl.zig.index_of(message(a.agent, 5), image_gone).is_some()
+        assert awl.zig.index_of(message(a.agent, 7), image_gone).is_none()
+        cap_images(mut a)
+        assert a.agent.img_n == 2
+    }
+}

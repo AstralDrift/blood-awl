@@ -1,29 +1,72 @@
-/// awl.agent, unit "request": SKELETON of agent.zig:2037-2504 and 2732-2765. One model request:
+/// awl.agent, unit "request": port of agent.zig:2037-2504 and 2732-2765. One model request:
 /// its max_tokens cap, what a server's error says about images or reasoning_effort, the retry
 /// loop, the `request` record, the token count, "too long". Types and State are in
 /// src/agent.blood. Tests: src/agent_request_tests.blood.
 ///
-/// stream_retrying calls `awl.llm.stream(mut a, cfg, [h0, h1, msgs, tail], mut turn)` with `head`,
-/// `msgs` and `turn` TAKEN OUT of `a.agent` and `cfg` cloned, and puts them back before it looks at
-/// the result (CONVENTIONS 4.6, 5.5); the critic's trial port of this loop is
-/// /tmp/claude-0/s/888852506525/scratchpad/work/crit-agent/src/agent.blood.
+/// Differences from Zig, forced by Blood:
+/// - stream_retrying calls `awl.llm.stream(mut a, cfg, [h0, h1, msgs, tail], mut turn)` with `head`,
+///   `msgs` and `turn` TAKEN OUT of `a.agent` and `cfg` cloned, and puts them back before it looks at
+///   the result (CONVENTIONS 4.6, 5.5): whatever runs under a wait of the stream (a tick, a hook)
+///   finds them empty.
+/// - `awl.auth.fresh` gets a copy of `cfg.key`, stored back after the call (`refresh_key`).
+/// - What the server said (`a.llm.detail`) is copied before a call that takes `mut a`.
+/// - Arithmetic on numbers a server sent wraps, as in the shipped Zig binary (CONVENTIONS 9).
 namespace awl.agent
 
 /// Rewrite the request's max_tokens in place (the field is 10 characters wide, space padded).
 // zig: agent.zig:2048-2054
-priv fn set_cap(mut s: State, n: u64) {} // STUB
+priv fn set_cap(mut s: State, n: u64) {
+    s.cap_now = n
+    let key: [u8] = ",\"max_tokens\":"
+    let i = awl.zig.index_of(s.head.items(), key) ?? return
+    let at = i + key.len()
+    let b: [u8; 10] = [0; 10]
+    let _ = awl.buf.buf_print(mut b, "{d: >10}", [.U(std.num.min(n, 9999999999))]) ?? return
+    let h = s.head.items_mut()
+    awl.zig.copy(mut h[at..at + 10], b)
+}
 
-/// Before each request: the cap, or less when the window is known and the prompt is big.
+/// Servers refuse prompt + max_tokens > context (SGLang: "Requested token count exceeds the model's
+/// maximum context length"). Before each request: the cap, or less when the window is known and the
+/// prompt is big (prompt estimated at bytes / 3, which overcounts tokens; never below 1024).
 // zig: agent.zig:2059-2064
-priv fn fit_cap(mut s: State, prompt_bytes: u64) {} // STUB
+priv fn fit_cap(mut s: State, prompt_bytes: u64) {
+    if s.cap_max == 0 { return }
+    let n = s.cap_max.to_u64()
+    if s.ctx_limit > 0 { n = std.num.min(n, std.num.max(s.ctx_limit.saturating_sub(prompt_bytes / 3 + 256), 1024)) }
+    set_cap(mut s, n)
+}
 
-/// The server said exactly how many input tokens it counted: ask for what is left, once.
-// zig: agent.zig:2068-2084  (a.llm.detail)
-priv fn shrink_cap(mut a: awl.app.App) -> bool { awl.app.clobber(mut a); false } // STUB
+/// The server said exactly how many input tokens it counted ("…a total of N tokens: M tokens from the
+/// input messages and K tokens for the completion"): ask for what is left, once. False if the message
+/// has no such count.
+// zig: agent.zig:2068-2084
+priv fn shrink_cap(mut a: awl.app.App) -> bool {
+    if a.agent.cap_max == 0 { return false }
+    let d: Vec<u8> = a.llm.detail.clone()
+    let at = awl.zig.index_of(d, " tokens from the input") ?? return false
+    let i = at
+    while i > 0 && awl.zig.is_digit(d[i - 1]) { i -= 1 }
+    let input = awl.zig.parse_u64(d[i..at], 10) ?? return false
+    let lim = a.agent.ctx_limit
+    if lim == 0 {
+        let m = awl.zig.index_of(d, "context length of ") ?? return false
+        let e = m + 18
+        while e < d.len() && awl.zig.is_digit(d[e]) { e += 1 }
+        lim = awl.zig.parse_u64(d[m + 18..e], 10) ?? return false
+    }
+    if input.wrapping_add(64) >= lim { return false } // the prompt itself is too long: compaction's job
+    set_cap(mut a.agent, lim.wrapping_sub(input).wrapping_sub(64))
+    true
+}
 
 /// The model list's word on images for the current model: false turns read's images off.
-// zig: agent.zig:2095-2099  (writes a.image.vision / listed)
-pub fn listed_vision(mut a: awl.app.App, v: Option<bool>) { awl.app.clobber(mut a) } // STUB
+// zig: agent.zig:2095-2099
+pub fn listed_vision(mut a: awl.app.App, v: Option<bool>) {
+    a.agent.listed_vision = v
+    a.image.vision = a.agent.vision_env && v != .Some(false)
+    a.image.listed = v == .Some(true)
+}
 
 /// The statuses an image can cause.
 // zig: agent.zig:2105-2110
@@ -33,68 +76,445 @@ priv fn image_status(status: u16) -> bool {
 
 /// N in vLLM's "At most N image(s) may be provided in one request" (N > 0: 0 is no vision).
 // zig: agent.zig:2113-2120
-priv fn image_limit(d: [u8]) -> Option<u64> { .None } // STUB
+priv fn image_limit(d: [u8]) -> Option<u64> {
+    let at = awl.zig.index_of_ignore_case(d, "at most ") ?? return .None
+    let e = at + 8
+    let n: u64 = 0
+    while e < d.len() && awl.zig.is_digit(d[e]) && n < 1000 {
+        n = n * 10 + (d[e] - '0').to_u64()
+        e += 1
+    }
+    if !awl.zig.starts_with_ignore_case(d[e..], " image") { return .None }
+    return if n > 0 { .Some(n) } else { .None }
+}
 
-/// What the server's error says about the request's images.
+/// What the server's error says about the request's images. `no_vision`: the model takes none
+/// (llama.cpp without --mmproj answers 500 "image input is not supported", OpenAI 400 "image_url is
+/// only supported by certain models", vLLM "is not a multimodal model"). `image`: one image is the
+/// trouble (vLLM's "At most 1 image(s)", a size or pixel limit, a proxy's 413), or the request has
+/// failed before (`again`). Never a 429 or a 503, whatever model it names: the model's own id
+/// ("qwen-vision") is taken out of the text first.
 // zig: agent.zig:2135-2153
-priv fn image_error(status: u16, detail: [u8], model: [u8], again: bool) -> ImageError { .none } // STUB
+priv fn image_error(status: u16, detail: [u8], model: [u8], again: bool) -> ImageError {
+    if !image_status(status) { return .none } // 429, 502, 503: a limit or an outage
+    let b: [u8; 512] = [0; 512]
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < detail.len() && n < b.len() {
+        if model.len() >= 4 && awl.zig.starts_with_ignore_case(detail[i..], model) {
+            i += model.len()
+            continue
+        }
+        b[n] = detail[i]
+        n += 1
+        i += 1
+    }
+    let d = b[0..n]
+    if has_any(d, ["image input is not supported", "only supported by certain models", "not a multimodal", "mmproj", "endpoints found that support image", "at most 0 image", "unknown variant `image_url`"]) { return .no_vision }
+    if status == 413 || again || has_any(d, ["image", "pixel", "multimodal", "vision"]) { return .image }
+    return .none
+}
 
-/// Rebuild the conversation with image parts as `note`. Returns how many.
-// zig: agent.zig:2180-2209  (awl.image.url_bytes / strip, message, recount_images)
-priv fn strip_images(mut s: State, how: Strip, note: [u8], limit: u64) -> u64 { 0 } // STUB
+/// Rebuild the conversation with image parts as `note`: in every message (`all`), in the newest
+/// message that has any, or in the oldest ones (never the newest) until the rest fit low_water
+/// (`oldest`) or are at most `limit` images (`count`). Returns how many.
+// zig: agent.zig:2180-2209
+priv fn strip_images(mut s: State, how: Strip, note: [u8], limit: u64) -> u64 {
+    if s.img_n == 0 || s.n_msgs > max_index { return 0 }
+    let newest = s.n_msgs
+    for i in 0..s.n_msgs {
+        if awl.image.url_bytes(message(s, i)).n > 0 { newest = i }
+    }
+    let excess = if how == .count { s.img_n.saturating_sub(limit) } else { s.img_bytes.saturating_sub(low_water) }
+    let nb = awl.buf.Buf.init(s.msgs.cap)
+    let k: u64 = 0
+    for i in 0..s.n_msgs {
+        let at = nb.len()
+        nb.byte(',')
+        let m = message(s, i)
+        let r = awl.image.url_bytes(m)
+        let go = r.n > 0 && match how {
+            .all => true,
+            .newest => i == newest,
+            .oldest | .count => excess > 0 && i != newest,
+        }
+        if go {
+            excess = excess.saturating_sub(if how == .count { r.n } else { r.bytes })
+            k += awl.image.strip(m, note, mut nb)
+        } else {
+            nb.add(m)
+        }
+        awl.zig.put_at(mut s.new_offs, i, at, 0)
+    }
+    s.msgs = move nb
+    for i in 0..s.n_msgs {
+        let at = s.new_offs[i]
+        awl.zig.put_at(mut s.offs, i, at, 0)
+    }
+    recount_images(mut s)
+    k
+}
 
-/// The server refused the request because of its images.
-// zig: agent.zig:2220-2241  (a.llm.detail / last_status, image_error, strip_images, image_limit, awl.ui.note, a.image.vision)
-priv fn drop_images(mut a: awl.app.App, mut st: ImgTry) -> bool needs { awl.os.Os } { awl.app.clobber(mut a); false } // STUB
+/// The server refused the request because of its images. Wording that says the model takes none,
+/// before any image went through (a model without vision, llama.cpp without --mmproj), or again
+/// after the newest was dropped (the server swapped to a model without vision): every image part
+/// becomes a text note, and read attaches no more until /model. A count limit ("At most N
+/// image(s)"): the oldest go until N are left. Any other image error (or a second failure of a
+/// request with images: `st.failed`): the newest image message is dropped, once.
+// zig: agent.zig:2220-2241
+priv fn drop_images(mut a: awl.app.App, mut st: ImgTry) -> bool needs { awl.os.Os } {
+    if a.agent.img_n == 0 { return false }
+    let d: Vec<u8> = a.llm.detail.clone()
+    let e = image_error(a.llm.last_status, d, a.agent.cfg.model, st.failed)
+    if e == .none { return false }
+    let shown = d[0..std.num.min(d.len(), 120)]
+    if e == .no_vision && (!a.agent.images_ok || st.dropped || st.no_vision) {
+        if strip_images(mut a.agent, .all, image_refused, 0) == 0 { return false }
+        a.image.vision = false // read attaches no more: it says so instead
+        awl.ui.note(mut a, "the model server does not take images ({s}); sent without them", [.S(shown)])
+        return true
+    }
+    st.no_vision = e == .no_vision
+    if image_limit(d) is .Some(n) {
+        if strip_images(mut a.agent, .count, image_gone, n) > 0 {
+            awl.ui.note(mut a, "the model server takes at most {d} images a request; the oldest were left out", [.U(n)])
+            return true
+        }
+    }
+    if st.dropped { return false }
+    if strip_images(mut a.agent, .newest, "[image not sent: the model server refused this one]", 0) == 0 { return false }
+    st.dropped = true
+    awl.ui.note(mut a, "the model server refused an image ({s}); sent without it", [.S(shown)])
+    true
+}
 
-/// Over awl.image.max_request_bytes of images in the conversation: the oldest become markers.
+/// Over awl.image.max_request_bytes of images in the conversation (a long session, a resumed one): the
+/// oldest become markers, down to low_water so the next few images do not each rewrite an early
+/// message (and miss the server's prompt cache). The newest image message always stays.
 // zig: agent.zig:2247-2251
-priv fn cap_images(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn cap_images(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.agent.img_bytes <= awl.image.max_request_bytes { return }
+    let k = strip_images(mut a.agent, .oldest, image_gone, 0)
+    if k > 0 { awl.ui.note(mut a, "{d} old images left out of the request (over {d} MB of images)", [.U(k), .U(awl.image.max_request_bytes >> 20)]) }
+}
 
-/// The last error names the effort or thinking.
+/// The last error names the effort or thinking (a template's other exceptions, "bad role", do not).
 // zig: agent.zig:2258-2261
-priv fn about_thinking(a: awl.app.App) -> bool { false } // STUB
+priv fn about_thinking(a: awl.app.App) -> bool {
+    awl.zig.index_of_ignore_case(a.llm.detail, "reasoning").is_some() || awl.zig.index_of_ignore_case(a.llm.detail, "thinking").is_some()
+}
 
 /// Where `,"reasoning_effort":"…"` is in the request head: its start and end.
 // zig: agent.zig:2264-2268
-priv fn effort_at(h: [u8]) -> Option<[u64; 2]> { .None } // STUB
+priv fn effort_at(h: [u8]) -> Option<[u64; 2]> {
+    let i = awl.zig.index_of(h, ",\"reasoning_effort\":\"") ?? return .None
+    let end = awl.zig.index_of_scalar_pos(h, i + 21, '"') ?? return .None
+    return .Some([i, end + 1])
+}
 
 /// The server refused the request because of reasoning_effort: stop sending it.
 // zig: agent.zig:2271-2281
-priv fn drop_reasoning(mut a: awl.app.App) -> bool needs { awl.os.Os } { awl.app.clobber(mut a); false } // STUB
-
-/// The wait before retry `attempt` (0-based): the backoff 1, 2, 4, 8, 16 s, or the server's
-/// Retry-After when that is longer. .None when the server asks for more than max_wait_ms.
-// zig: agent.zig:2287-2291
-priv fn retry_wait(attempt: u32, asked: Option<u64>) -> Option<u64> { .None } // STUB
-
-/// One model request, retried with backoff on failures that are usually transient.
-/// `with_msgs`: the conversation goes between head and tail. `tail` is not a view into `a`.
-/// Fails with awl.llm's errors, .Budget (no room in AWL_BUDGET_TOKENS) or .Cancel.
-// zig: agent.zig:2315-2425  (cap_images, fit_cap, budget_room, set_cap, awl.auth.fresh / refreshable, awl.llm.stream,
-// request_record, count_usage, drop_images, drop_reasoning, shrink_cap, retry_wait, failure, awl.http.wait, awl.ui.*)
-priv fn stream_retrying(mut a: awl.app.App, with_msgs: bool, tail: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
-    awl.app.clobber(mut a)
-    fail awl.err.Err { e: .Closed } // STUB
+priv fn drop_reasoning(mut a: awl.app.App) -> bool needs { awl.os.Os } {
+    let d: Vec<u8> = a.llm.detail.clone()
+    if awl.zig.index_of_ignore_case(d, "reasoning").is_none() { return false }
+    let at = effort_at(a.agent.head.items()) ?? return false
+    let len = a.agent.head.len()
+    let h = a.agent.head.items_mut()
+    awl.zig.copy_within(mut h, at[0], at[1], len - at[1])
+    a.agent.head.set_len(len - (at[1] - at[0]))
+    awl.ui.note(mut a, "the server does not take reasoning_effort ({s}); continuing without it", [.S(d[0..std.num.min(d.len(), 120)])])
+    true
 }
 
-/// The `request` record of one model request (each retry is one). Zig: `use: ?Usage`, `err: ?llm.Error`.
-// zig: agent.zig:2434-2474  (awl.ui.request_facts, awl.session.event)
-priv fn request_record(mut a: awl.app.App, t_wall: i64, t0: u64, use_: Option<Usage>, err: Option<awl.err.E>) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+/// The wait before retry `attempt` (0-based): the backoff 1, 2, 4, 8, 16 s, or the server's
+/// Retry-After when that is longer (a rate limit's window: retrying sooner is refused again and spends
+/// the retries). A shorter one (0, 20 ms, a date already past) does not cut the backoff: a window that
+/// needs seconds to reset would take all the retries in milliseconds. .None when the server asks for
+/// more than max_wait_ms.
+// zig: agent.zig:2287-2291
+priv fn retry_wait(attempt: u32, asked: Option<u64>) -> Option<u64> {
+    let backoff = 1000u64 << std.num.min(attempt, 4).to_u64()
+    let w = asked ?? return .Some(backoff)
+    return if w > max_wait_ms { .None } else { .Some(std.num.max(w, backoff)) }
+}
+
+/// Zig: `if (!auth.fresh(&cfg.key, force)) ui.note(..)`.
+priv fn refresh_key(mut a: awl.app.App, force: bool) needs { awl.os.Os } {
+    let key: Option<Vec<u8>> = a.agent.cfg.key.clone()
+    let ok = awl.auth.fresh(mut a, mut key, force)
+    a.agent.cfg.key = move key
+    if !ok {
+        let why: Vec<u8> = a.auth.detail.clone()
+        awl.ui.note(mut a, "could not refresh the model server's token: {s}", [.S(why)])
+    }
+}
+
+/// `awl.llm.stream` of the request: the head (without its bytes cut[0]..cut[1]), the conversation, `tail`.
+/// The big buffers are out of the App for its duration, and back on every way out of it.
+priv fn stream_now(mut a: awl.app.App, cut: [u64; 2], with_msgs: bool, tail: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+    let cfg = a.agent.cfg.clone()
+    let head = std.mem.replace(mut a.agent.head, awl.buf.Buf.init(1 << 20))
+    let msgs = std.mem.replace(mut a.agent.msgs, awl.buf.Buf.init(1 << 30))
+    let turn = std.mem.replace(mut a.agent.turn, awl.llm.Turn.init())
+    let conv: [u8] = if with_msgs { msgs.items() } else { awl.zig.b("") }
+    let r = try awl.llm.stream(mut a, cfg, [head.items()[0..cut[0]], head.items()[cut[1]..], conv, tail], mut turn)
+    a.agent.head = move head
+    a.agent.msgs = move msgs
+    a.agent.turn = move turn
+    r?
+}
+
+/// One model request, retried with backoff (1, 2, 4, 8, 16 s, or the server's Retry-After) on failures
+/// that are usually transient: connection loss, 408/425/429/5xx (not 501/505), provider error events.
+/// Also once part of the reply has arrived: nothing of it is kept or run, and a note says the text shown
+/// so far is dropped (but not once awl -p has printed some of its text).
+/// `with_msgs`: the conversation goes between head and tail. It is read again on each attempt, since a
+/// retry may rebuild it (drop_images). `tail` is not a view into `a`.
+/// Fails with awl.llm's errors, .Budget (no room in AWL_BUDGET_TOKENS) or .Cancel.
+// zig: agent.zig:2315-2425
+priv fn stream_retrying(mut a: awl.app.App, with_msgs: bool, tail: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+    let attempt: u32 = 0
+    let shrunk = false
+    let img = ImgTry {} // a request with images failed once: a second failure drops the newest
+    if with_msgs { cap_images(mut a) }
+    let sent = est_bytes(a.agent, a.agent.head.len() + (if with_msgs { a.agent.msgs.len() } else { 0 }) + tail.len())
+    let reauth = false
+    fit_cap(mut a.agent, sent)
+    a.agent.retry_past_deadline = false
+    loop { // `attempt += 1` before every `continue`: Zig's `while (true) : (attempt += 1)`
+        if a.agent.run_budget != 0 { // each attempt: the failed one before it may have used tokens
+            let room = budget_room(a, sent) ?? fail awl.err.Err { e: .Budget }
+            if room < a.agent.cap_now { set_cap(mut a.agent, room) }
+        }
+        a.agent.turn.reset()
+        // A token about to expire (AWL_KEY_CMD's) is fetched again first.
+        refresh_key(mut a, false)
+        let t_wall = awl.sys.wall_ms()
+        let t0 = awl.sys.now_ns()
+        // A no-think request leaves reasoning_effort out once the server's template raised on the pair (no_think_effort)
+        let no_think = awl.zig.index_of(tail, "\"enable_thinking\":false").is_some()
+        let at = effort_at(a.agent.head.items())
+        let with_effort = at.is_some() && !(no_think && a.agent.no_think_effort)
+        let whole = [a.agent.head.len(), a.agent.head.len()]
+        let cut: [u64; 2] = if with_effort { whole } else { at ?? whole }
+        let r = try stream_now(mut a, cut, with_msgs, tail)
+        let e: awl.err.E = match r {
+            .Ok(_) => {
+                awl.ui.retry_over(mut a, .Some(true))
+                let used = count_usage(mut a, sent)
+                request_record(mut a, t_wall, t0, .Some(used), .None)
+                if with_msgs && a.agent.img_n > 0 { a.agent.images_ok = true }
+                return
+            },
+            .Err(x) => x.e,
+        }
+        // a reply that streamed something was generated (and billed) even though it failed
+        let some = a.agent.turn.content.len() > 0 || a.agent.turn.reasoning.len() > 0 || a.agent.turn.n > 0
+        let used: Option<Usage> = if a.agent.turn.prompt_tokens > 0 || some { .Some(count_usage(mut a, sent)) } else { .None }
+        request_record(mut a, t_wall, t0, used, .Some(e))
+        let status = a.llm.last_status
+        if e == .Status && status == 401 && !reauth && awl.auth.refreshable(a) {
+            reauth = true // refused: the token expired early or was revoked; one fresh one
+            refresh_key(mut a, true)
+            attempt = attempt.saturating_sub(1) + 1
+            continue
+        }
+        // the Qwen4 template in llama.cpp raises on enable_thinking=false with an effort (HTTP 500): once without it
+        if e == .Status && a.llm.template_err && no_think && with_effort && about_thinking(a) {
+            a.agent.no_think_effort = true
+            awl.ui.note(mut a, "the server's template refused reasoning_effort without thinking: left out", [])
+            attempt = attempt.saturating_sub(1) + 1
+            continue
+        }
+        let transient = match e {
+            .Status => match status {
+                // any 5xx a server recovers from (529 overloaded, a proxy's 520/524), not 501/505
+                500 => !a.llm.template_err, // a chat template's exception: the same request raises it again
+                408 | 425 | 429 => true,
+                x if (x >= 502 && x <= 504) || (x >= 506 && x <= 599) => true,
+                _ => false,
+            },
+            .Closed | .Connect | .Timeout => true,
+            // a "too long" error event: compaction's, as a 400 that says so
+            .Server => !a.llm.lasting && !too_long(a, e),
+            _ => false, // Cancel; Tls, Http, Resolve, Sys: the same request would fail the same way
+        }
+        // only a request that carries the conversation: compaction holds slices into msgs
+        // llama.cpp without --mmproj answers 500 ("image input is not supported"), others 400 or 404
+        if e == .Status && with_msgs && drop_images(mut a, mut img) {
+            img.failed = false // the request changed: its next failure is judged afresh
+            attempt = attempt.saturating_sub(1) + 1
+            continue
+        }
+        img.failed = e == .Status && with_msgs && a.agent.img_n > 0 && image_status(a.llm.last_status)
+        if e == .Status && a.llm.last_status == 400 && with_effort && drop_reasoning(mut a) {
+            img.failed = false // that was the trouble, not the images
+            attempt = attempt.saturating_sub(1) + 1
+            continue
+        }
+        if e == .Status && a.llm.last_status == 400 && !shrunk && shrink_cap(mut a) {
+            img.failed = false
+            shrunk = true
+            attempt = attempt.saturating_sub(1) + 1
+            continue
+        }
+        if !transient || attempt >= a.agent.max_retries { fail awl.err.Err { e } }
+        // awl -p wrote the text so far to stdout, which a retry cannot take back: the run fails, as before
+        if a.ui.started && a.ui.oneshot && !a.ui.quiet && !a.ui.json_out { fail awl.err.Err { e } }
+        if a.llm.spent {
+            awl.ui.end_message(mut a)
+            awl.ui.warn(mut a, "the account's quota or credit is used up, which retrying does not change", [])
+            fail awl.err.Err { e }
+        }
+        let asked: Option<u64> = if e == .Status || e == .Server { a.llm.retry_ms } else { .None }
+        if a.ui.started { a.ui.reply.reset() } // this reply's text, dropped: not for /copy or -p's JSON "response"
+        let ms = retry_wait(attempt, asked) ?? {
+            awl.ui.warn(mut a, "the server asks to wait {d} s before the next request, longer than awl waits ({d} s)", [.U((asked ?? 0).wrapping_add(999) / 1000), .U(max_wait_ms / 1000)])
+            fail awl.err.Err { e }
+        }
+        if a.agent.end_at != 0 { // AWL_DEADLINE: a step's retry waits not past the stop point, the final report's not past the deadline
+            let limit = if awl.zig.eql(a.agent.req_purpose, "report") { a.agent.end_at } else { a.agent.stop_at }
+            if awl.sys.now_ns() + ms * awl.sys.ns_per_ms >= limit {
+                let why = failure(a, e)
+                awl.ui.warn(mut a, "model request failed ({s}); no time for a retry before the run's deadline (AWL_DEADLINE)", [.S(why)])
+                a.agent.retry_past_deadline = a.agent.req_purpose.len() == 0
+                fail awl.err.Err { e }
+            }
+        }
+        // A reply cut off mid-stream was never added to the conversation, and none of its calls ran:
+        // it is asked for again whole, and the screen says the text above it is dropped.
+        let partial = a.agent.turn.content.len() > 0 || a.agent.turn.reasoning.len() > 0 || a.agent.turn.n > 0
+        let why = failure(a, e)
+        let most = a.agent.max_retries.to_u64()
+        if a.ui.oneshot {
+            awl.ui.end_message(mut a)
+            awl.ui.warn(mut a, "model request failed ({s}); retry {d}/{d} in {d}.{d} s{s}{s}", [
+                .S(why), .U(attempt.to_u64() + 1), .U(most), .U(ms / 1000), .U(ms % 1000 / 100),
+                .S(if (asked ?? 0) == ms { " (the server's wait)" } else { "" }),
+                .S(if partial { "; the reply so far is dropped" } else { "" }),
+            ])
+        } else {
+            awl.ui.retrying(mut a, why, attempt.to_u64() + 2, most + 1, ms)
+        }
+        let sigfd = a.sys.sigfd
+        if awl.http.wait(mut a, sigfd, ms.to_i32())? { fail awl.err.Err { e: .Cancel } }
+        attempt += 1
+    }
+}
+
+/// The `request` record of one model request (each retry is one): when it started, how long it
+/// took, how long until its first token and its last (`ttft_ms`, `last_ms`; the first: connecting, the
+/// server's queue and reading the prompt, apart from generating; ttft_ms null for a reply with no
+/// token), the model asked, the tokens it used (the server's count, or `estimated`), and the error when
+/// it failed. The assistant message it produced, if any, is the next line.
+/// Zig: `use: ?Usage`, `err: ?llm.Error`.
+// zig: agent.zig:2434-2474
+priv fn request_record(mut a: awl.app.App, t_wall: i64, t0: u64, use_: Option<Usage>, err: Option<awl.err.E>) needs { awl.os.Os } {
+    let used = use_ ?? Usage {}
+    let first_ns = a.agent.turn.first_ns
+    let last_ns = a.agent.turn.last_ns
+    let got = first_ns > t0
+    let purpose: Vec<u8> = a.agent.req_purpose.clone()
+    let failed: Vec<u8> = if err is .Some(e) { std.bytes.of_str(awl.err.name(e)) } else { [] }
+    awl.ui.request_facts(mut a, awl.ui.RequestFacts {
+        purpose: purpose,
+        in_: used.input,
+        cached: used.cached,
+        out: used.output,
+        estimated: used.estimated > 0,
+        limit: a.agent.ctx_limit,
+        ms: (awl.sys.now_ns() - t0) / awl.sys.ns_per_ms,
+        first_ms: if got { .Some((first_ns - t0) / awl.sys.ns_per_ms) } else { .None },
+        last_ms: if got { (last_ns - t0) / awl.sys.ns_per_ms } else { 0 },
+        failed: if err.is_some() { .Some(failed) } else { .None },
+    })
+    if !awl.session.event(mut a, "request", t_wall) { return }
+    a.session.rec.print(",\"ms\":{d}", [.U((awl.sys.now_ns() - t0) / awl.sys.ns_per_ms)])
+    if got {
+        a.session.rec.print(",\"ttft_ms\":{d},\"last_ms\":{d}", [.U((first_ns - t0) / awl.sys.ns_per_ms), .U((last_ns - t0) / awl.sys.ns_per_ms)])
+    } else if err.is_none() {
+        a.session.rec.add(",\"ttft_ms\":null") // an empty reply: no token came (not a record from before ttft_ms)
+    }
+    a.session.rec.add(",\"model\":")
+    awl.buf.str_(mut a.session.rec, a.agent.cfg.model)
+    if purpose.len() > 0 { a.session.rec.print(",\"purpose\":\"{s}\"", [.S(purpose)]) }
+    if use_ is .Some(u) {
+        a.session.rec.print(",\"in\":{d},\"out\":{d},\"cached\":{d}", [.U(u.input), .U(u.output), .U(u.cached)])
+        if u.estimated > 0 { a.session.rec.add(",\"estimated\":true") }
+        // Reasoning the server counted but did not stream (hidden or summarized thinking, under one byte
+        // a token): the first token streamed is not the first generated, so the viewer times it whole.
+        if a.agent.turn.reasoning_tokens > 0 {
+            a.session.rec.print(",\"reasoning_tokens\":{d}", [.U(a.agent.turn.reasoning_tokens)])
+            if a.agent.turn.reasoning_bytes < a.agent.turn.reasoning_tokens { a.session.rec.add(",\"reasoning_hidden\":true") }
+        }
+    }
+    if err is .Some(e) {
+        a.session.rec.print(",\"error\":\"{s}\"", [.S(awl.err.name(e))])
+        if e == .Status || e == .Server {
+            if e == .Status { a.session.rec.print(",\"http\":{d}", [.U(a.llm.last_status.to_u64())]) }
+            a.session.rec.add(",\"detail\":")
+            awl.buf.str_(mut a.session.rec, a.llm.detail[0..std.num.min(a.llm.detail.len(), 300)])
+        }
+    }
+    awl.session.event_end(mut a)
+}
 
 /// Add the reply in `a.agent.turn` to `token_use`. `sent`: the request's size in bytes, for the
 /// estimate. Returns what this request used.
-// zig: agent.zig:2478-2504  (prompt_est, start_turn_use, awl.agents.tokens)
-priv fn count_usage(mut a: awl.app.App, sent: u64) -> Usage needs { awl.os.Os } { awl.app.clobber(mut a); Usage {} } // STUB
+// zig: agent.zig:2478-2504
+priv fn count_usage(mut a: awl.app.App, sent: u64) -> Usage needs { awl.os.Os } {
+    let r = Usage { requests: 1 }
+    if a.agent.turn.prompt_tokens > 0 {
+        r.input = a.agent.turn.prompt_tokens
+        r.output = a.agent.turn.completion_tokens
+        r.cached = std.num.min(a.agent.turn.cached_tokens, a.agent.turn.prompt_tokens)
+        if sent > 0 {
+            a.agent.seen_tokens = r.input
+            a.agent.seen_bytes = sent
+        }
+    } else {
+        let out_bytes = a.agent.turn.content.len() + a.agent.turn.reasoning.len() + a.agent.turn.repeat_cut
+        for i in 0..a.agent.turn.n { out_bytes += a.agent.turn.calls[i].name.n + a.agent.turn.calls[i].args.len() }
+        // with a token budget the estimate is a high one (prompt_est), so that the budget holds
+        let high = a.agent.run_budget != 0
+        r.input = if high { prompt_est(a.agent, sent) } else { sent / 4 }
+        r.output = if high { prompt_est(a.agent, out_bytes) } else { out_bytes / 4 }
+        r.estimated = r.input + r.output
+    }
+    a.agent.token_use.add(r)
+    let max32 = std.u32.MAX.to_u64()
+    let q = Req { input: std.num.min(r.input, max32).to_u32(), cached: std.num.min(r.cached, max32).to_u32() }
+    let at = a.agent.n_reqs % max_reqs
+    awl.zig.put_at(mut a.agent.hist_req, at, q, Req {})
+    a.agent.n_reqs += 1
+    if a.agent.n_turns == 0 { start_turn_use(mut a.agent, "") } // a request before any prompt (a resumed session compacting)
+    a.agent.hist_turn[(a.agent.n_turns - 1) % max_turns].use_.add(r)
+    let input = a.agent.token_use.input
+    let output = a.agent.token_use.output
+    awl.agents.tokens(mut a, input, output)
+    r
+}
 
-/// The server rejected the request for its length: the last error's status and message.
-// zig: agent.zig:2733-2735  (a.llm.err_event / last_status / detail)
-priv fn too_long(a: awl.app.App, e: awl.err.E) -> bool { false } // STUB
+/// The server rejected the request for its length: the last error's status and message (see over_length).
+// zig: agent.zig:2733-2735
+priv fn too_long(a: awl.app.App, e: awl.err.E) -> bool {
+    (e == .Status || (e == .Server && a.llm.err_event)) && over_length(a.llm.last_status, a.llm.detail)
+}
 
-/// A 413, or a 400, a 422 or an error event in a 200 stream (status 0) whose message says the
-/// request is too long.
+/// A 413 (a proxy's limit on the body), or a 400, a 422 or an error event in a 200 stream (status 0)
+/// whose message says the request is too long (wording differs per server; TGI's 422: "`inputs` tokens +
+/// `max_new_tokens` must be <= 4096", "`inputs` must have less than 1024 tokens"). Not a rate limit's
+/// "too many tokens per minute", which waiting fixes.
 // zig: agent.zig:2741-2746
-priv fn over_length(status: u16, d: [u8]) -> bool { false } // STUB
+priv fn over_length(status: u16, d: [u8]) -> bool {
+    if status == 413 { return true }
+    if status != 0 && status != 400 && status != 422 { return false }
+    if has_any(d, ["rate limit", "rate_limit", "per min"]) { return false }
+    has_any(d, ["context length", "context_length", "maximum context", "too long", "too many tokens", "exceeds", "tokens + ", "must have less than"])
+}
 
-// zig: agent.zig:2748-2751  (awl.zig.index_of_ignore_case)
-priv fn has_any(h: [u8], list: [[u8]]) -> bool { false } // STUB
+// zig: agent.zig:2748-2751
+priv fn has_any(h: [u8], list: [[u8]]) -> bool {
+    for w in list { if awl.zig.index_of_ignore_case(h, w).is_some() { return true } }
+    false
+}

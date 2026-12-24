@@ -1,12 +1,177 @@
-/// Tests of awl.ui, unit 4 (src/ui_md.blood). To be written by the body porter of src/ui_md.blood.
-///
-/// Zig tests to port here, in this order, same titles (ui.zig; the helpers mdAll 3475 and expectMd 3482 go here too):
-///   1708 "plainText: escape sequences whole, controls and bad bytes out, tabs to their stops"
-///   1757 "awl -p on a terminal: the reply's control bytes and C1 controls are left out, also split across pieces"
-///   1791 "putSafe drops control and C1 bytes, keeps text, newline and tab"
-///   3490 "a reply: its mark, headings, bullets, code without its fences, tables, quotes"
-///   3497 "a table's columns line up under wide characters and signs; ---: aligns right"
-///   3503 "a reply's rows end between words, a list item's later rows under its text; a long line of code never starts at the edge"
-///   3507 "markdown-lite: links, rules, task items; brackets that are not links print as typed"
-///   3517 "a wide table wraps its cells to fit; too many columns become records"
+/// Tests of awl.ui, unit 4 (src/ui_md.blood): the Zig ones in the Zig order, then what they do not
+/// reach, then the differential against ui.zig (scripts/zigref-ui-md.zig).
 namespace awl.ui
+
+// zig: ui.zig:1708
+test "plainText: escape sequences whole, controls and bad bytes out, tabs to their stops" {
+    let cases: [[[u8]; 2]; 4] = [
+        [b"\x1b[1;31mred\x1b[0m a\tb\n\tc", b"red a   b\n        c"],
+        [b"x\x1b]52;c;aGk=\x07y\x1b]0;t\x1b\\z\x1bPq1\x1b\\!\x1b(B.\x1b7,\x07\x08\x7f\xc2\x9b;", b"xyz!.,;"],
+        [b"a\x1b]0;no end\nb\x1b[3", b"a\nb"],
+        [b"\xff\xe6\xbc\xa2\xe6\xbc", b"?\xe6\xbc\xa2??"],
+    ]
+    for c in cases {
+        let b: [u8; 256] = [0; 256]
+        let n = plain_text(mut b, c[0])
+        assert awl.zig.eql(b[0..n], c[1])
+    }
+}
+
+// zig: ui.zig:1757
+test "awl -p on a terminal: the reply's control bytes and C1 controls are left out, also split across pieces" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let path = awl.testing.join(dir, "out.txt")
+        let fd = awl.sys.open(path, awl.os.O_RDWR | awl.os.O_CREAT | awl.os.O_TRUNC | awl.os.O_CLOEXEC, 0o600)?
+        write_safe(mut a, fd, b"a\x1b]52;c;eA==\x07b\xc2")
+        write_safe(mut a, fd, b"\x9bc \xc2\xa9\t\n")
+        awl.sys.close(fd)
+        assert awl.zig.eql(awl.testing.read_file(path), b"a]52;c;eA==bc \xc2\xa9\t\n")
+    }
+}
+
+// zig: ui.zig:1791
+test "putSafe drops control and C1 bytes, keeps text, newline and tab" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        render_begin(mut a)
+        put_safe(mut a, b"a\x1b]52;c;xx\x07b\tc\n\xc2\x9bd\xc2\xa9e\x7f")
+        assert awl.zig.eql(render_end(mut a), b"a]52;c;xxb\tc\nd\xc2\xa9e")
+    }
+}
+
+// zig: ui.zig:3475-3480
+/// Stream `s` in small pieces, like the model does.
+priv fn md_all(mut a: awl.app.App, s: [u8]) needs { awl.os.Os } {
+    let i: u64 = 0
+    while i < s.len() {
+        content(mut a, s[i..std.num.min(i + 3, s.len())])
+        i += 3
+    }
+    end_message(mut a)
+}
+
+// zig: ui.zig:3482-3488   (a new App: `color`, `above` and the markdown state start as Zig's test sets them)
+priv fn expect_md(want: [u8], text: [u8]) needs { awl.os.Os } fails { awl.err.Err } {
+    let a = awl.app.App.new()
+    a.ui.color = true
+    render_begin(mut a)
+    md_all(mut a, text)
+    let got = strip_sgr(render_end(mut a))?
+    if !awl.zig.eql(got, want) { let _ = dbg(std.bytes.to_str(got) ?? "?") }
+    assert awl.zig.eql(got, want)
+}
+
+// zig: ui.zig:3490
+test "a reply: its mark, headings, bullets, code without its fences, tables, quotes" {
+    provide { awl.os.Os } {
+        expect_md(" ● Title\n   • item bold and x\n     const a = 1; // **no**\n   plain * star\n   #include\n", "# Title\n- item **bold** and `x`\n```zig\nconst a = 1; // **no**\n```\nplain * star\n#include\n")?
+        expect_md(awl.zig.concat(["   a  long name\n   ", awl.zigref.rep("─", 12), "\n   x  y\n ● after\n   │ q\n     | raw |\n"]), "| a | long name |\n|---|:---:|\n| `x` | **y** |\nafter\n> q\n```\n| raw |\n```\n")?
+        expect_md(" ● -\n   2 * 3 = 6*\n", "-\n2 * 3 = 6*\n")?
+        expect_md(" ● a\n\n     x\n\n       y\n   b\n", "a\n\n```\nx\n\n  y\n```\nb\n")?
+    }
+}
+
+// zig: ui.zig:3497
+test "a table's columns line up under wide characters and signs; ---: aligns right" {
+    provide { awl.os.Os } {
+        expect_md(awl.zig.concat(["   Test   OK     Time\n   ", awl.zigref.rep("─", 18), "\n", "   解析   ✅        7\n", "   lexer  ❌ 🚀   120\n"]), "| Test | OK | Time |\n|---|---|---:|\n| 解析 | ✅ | 7 |\n| lexer | ❌ 🚀 | 120 |\n")?
+    }
+}
+
+// zig: ui.zig:3503
+test "a reply's rows end between words, a list item's later rows under its text; a long line of code never starts at the edge" {
+    provide { awl.os.Os } {
+        let ab = awl.zigref.rep("alpha beta ", 3)
+        let x3 = awl.zigref.rep("x = 1; ", 3)
+        let want = awl.zig.concat([" ● • ", ab, ab, "alpha\n     beta ", ab, "end\n     ", awl.zigref.rep("x = 1; ", 10), "x = \n     1; ", x3, "\n"])
+        expect_md(want, awl.zig.concat(["- ", awl.zigref.rep("alpha beta ", 10), "end\n```\n", awl.zigref.rep("x = 1; ", 14), "\n```\n"]))?
+    }
+}
+
+// zig: ui.zig:3507
+test "markdown-lite: links, rules, task items; brackets that are not links print as typed" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.color = true
+        render_begin(mut a)
+        md_all(mut a, "see [docs](https://x.y/z) now\n---\n- [x] done\n- [ ] open\n- plain\n[1] a[i] [a](b c)\n")
+        let got = render_end(mut a)
+        assert awl.zig.index_of(got, "\x1b]8;;https://x.y/z\x1b\\\x1b[4mdocs\x1b[24m\x1b]8;;\x1b\\ now").is_some()
+        let txt = strip_sgr(got)?
+        assert awl.zig.index_of(txt, awl.zigref.rep("─", 20)).is_some()
+        assert awl.zig.index_of(txt, "   ✓ done\n   ○ open\n   • plain\n   [1] a[i] [a](b c)\n").is_some()
+    }
+}
+
+// zig: ui.zig:3517
+test "a wide table wraps its cells to fit; too many columns become records" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.color = true
+        let words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+        render_begin(mut a)
+        md_all(mut a, awl.zig.concat(["| n | note |\n|---|---|\n| a | ", words, " ", words, " |\n"]))
+        let got = strip_sgr(render_end(mut a))?
+        let s = awl.zig.trim_right(got, "\n")
+        let it = awl.zig.split_scalar('\n')
+        let rows: u64 = 0
+        while it.next(s) is .Some(r) {
+            assert cells_of(s[r.a..r.b]) <= 80
+            rows += 1
+        }
+        assert rows >= 4 && awl.zig.starts_with(got, "   n  note")
+        render_begin(mut a)
+        md_all(mut a, awl.zig.concat(["| a | b | c | d | e | f | g | h | i |\n|-|-|-|-|-|-|-|-|-|\n| ", awl.zigref.rep("xxxxxxxxxxxx | ", 8), "x |\n"]))
+        assert awl.zig.index_of(strip_sgr(render_end(mut a))?, "     b: xxxxxxxxxxxx\n").is_some()
+    }
+}
+
+test "cells of a table: the markers take no column; broken UTF-8 that swallows them wraps, as in Zig's release build; pieces break after words" {
+    // the numbers and pieces: ui.zig's cellWidth and wrapPiece, built -OReleaseSmall
+    assert cell_width(b"\xf0***") == 18446744073709551614 && cell_width("`漢` *b*") == 4
+    assert awl.zig.eql(wrap_piece("", 4), "") && awl.zig.eql(wrap_piece("one two three", 9), "one two")
+    assert awl.zig.eql(wrap_piece("漢字 x", 1), b"\xe6") && awl.zig.eql(wrap_piece("abcdefgh ij", 5), "abcde")
+}
+
+test "kept output: the table is read back after it was shifted; a cut output gets the next number" {
+    let a = awl.app.App.new()
+    for i in 0..kept_at_cap { assert keep_output(mut a, "ab", i % 2 == 0, i == 40) == (if i < 40 { 0 } else { 1 }) }
+    assert a.ui.kept_n == 64 && a.ui.kept_at[40].no == 1 && a.ui.kept_at[63].end == 128
+    assert keep_output(mut a, "xyz", true, true) == 2 // full: the older half goes
+    assert a.ui.kept_n == 33 && a.ui.kept_at[8].no == 1 && a.ui.kept_at[0].end == 2 && a.ui.kept_at[0].styled
+    let k = a.ui.kept_at[32]
+    assert k.no == 2 && k.end == 67 && k.styled && awl.zig.eql(a.ui.kept.items()[64..], "xyz")
+}
+
+test "an escape sequence longer than a Wrap keeps cannot come from a reply or a thought: ESC never gets there" {
+    provide { awl.os.Os } {
+        let long = awl.zig.concat(["\x1b[", awl.zigref.rep("1", 300), "m"]) // a Wrap has room for 96 bytes
+        let texts: [str; 11] = ["@ and\n", "**@** `@`\n", "# @\n", "- @\n> @\n1. @\n", "[@](@)\n", "[@](@", "| a@ | b |\n|---|---|\n| @ | @ |\n", "|a|b|c|d|e|f|g|h|i|j|\n|@|@|@|@|@|@|@|@|@|@|\n", "|@|@\n", "```zig\n@\n```\n", "@"]
+        for t in texts {
+            let s: Vec<u8> = Vec.new()
+            for c in std.bytes.of_str(t) { if c == '@' { awl.zig.append(mut s, long) } else { s.push(c) } }
+            for piece_ in [1u64, 7, 5000] {
+                let a = awl.app.App.new()
+                a.ui.color = true
+                a.ui.think_view = .full
+                render_begin(mut a)
+                let i: u64 = 0
+                while i < s.len() {
+                    reasoning(mut a, s[i..std.num.min(i + piece_, s.len())])
+                    i += piece_
+                }
+                i = 0
+                while i < s.len() {
+                    content(mut a, s[i..std.num.min(i + piece_, s.len())])
+                    i += piece_
+                }
+                show_thoughts(mut a)
+                end_message(mut a)
+                assert awl.zig.index_of(render_end(mut a), "\x1b[1111").is_none()
+            }
+        }
+    }
+}

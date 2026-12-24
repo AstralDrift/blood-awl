@@ -62,10 +62,11 @@ pub fn strip_sgr(s: [u8]) -> Vec<u8> fails { awl.err.Err } {
 test "pinned ui signatures: colour helpers as arguments of a mut a call" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
+        assert !a.ui.quiet && !a.screen.on
+        a.ui.capture_on = true
         note(mut a, "{s}x{s}", [.S(yellow(a)), .S(plain(a))])
         warn(mut a, "{s}{d}", [.S(sty(a, .type_)), .U(1)])
         err(mut a, "x", [])
-        assert !a.ui.quiet && !a.screen.on
     }
 }
 
@@ -106,6 +107,7 @@ test "ui skeleton: the text helpers forward to awl.width" {
 test "ui skeleton: the signatures that carry other modules' types compile" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
+        a.ui.capture_on = true
         let name: Vec<u8> = b"read".to_vec()
         let text: Vec<u8> = b"a.zig".to_vec()
         let more_ = call_more(text)
@@ -114,7 +116,7 @@ test "ui skeleton: the signatures that carry other modules' types compile" {
         print_row(mut a, r)
         let to = awl.buf.Buf.init(4096)
         let f = change_draw(a, mut to, 80, 10, false)
-        assert f.plus == 0 && a.ui.change.facts.hidden == 0
+        assert f.plus == 0 && f.minus == 0 && a.ui.change.facts.hidden == 0
         request_facts(mut a, RequestFacts { purpose: "turn", in_: 1, failed: .Some("x") })
         diff(mut a, "a.py", .None, "x\n", false)
         ask(mut a, Question.init("ls"))
@@ -123,5 +125,171 @@ test "ui skeleton: the signatures that carry other modules' types compile" {
         retry_over(mut a, .Some(true))
         assert rows_at(false, 500, 80) == 1 && rows_at(true, 161, 80) == 3 && rows_at(true, 0, 0) == 1
         assert rows_now(mut a, 10, 80) == 1
+    }
+}
+
+// ---- the Zig tests of unit 1 ----
+
+// zig: ui.zig:1770
+test "held output: whole when small; head, a note and tail when large, cut at line ends" {
+    let h = Held.init()
+    let o = awl.buf.Buf.init(2 << 20)
+    h.add("one\ntwo\n")
+    h.out(mut o, "", "")
+    assert awl.zig.eql(o.items(), "one\ntwo\n")
+    o.reset()
+    for i in 0..100000 { h.add(awl.buf.format("line {d:0>6}\n", [.U(i)])) }
+    h.out(mut o, "", "")
+    let t = o.items()
+    assert t.len() < 1100 << 10
+    assert awl.zig.starts_with(t, "line 000000\n")
+    assert awl.zig.ends_with(t, "line 099999\n")
+    assert awl.zig.index_of(t, "KB not shown") is .Some(_)
+    let s = t[0..t.len() - 1]
+    let it = awl.zig.split_scalar('\n')
+    while it.next(s) is .Some(r) {
+        let l = s[r.a..r.b]
+        assert (l.len() == 11 && awl.zig.starts_with(l, "line ")) || awl.zig.index_of(l, "KB not shown") is .Some(_)
+    }
+    assert h.total == 0 && !h.cut && h.head.len() == 0 && h.tail.len() == 0
+}
+
+// zig: ui.zig:2922
+test "NO_COLOR drops hues but keeps resets" {
+    let a = awl.app.App.new()
+    a.ui.color = true
+    a.ui.no_color = true
+    assert awl.zig.eql(accent(a), "")
+    assert awl.zig.eql(red(a), "")
+    assert awl.zig.eql(plain(a), "\x1b[0m")
+}
+
+// zig: ui.zig:3713
+test "trackCol: escapes and utf-8 continuation bytes take no column, a tab goes to the next stop" {
+    let a = awl.app.App.new()
+    track_col(mut a.ui, b"xx\r\x1b[1mab\x1b]8;;https://x.y\x1b\\c\xc3\xa9\tx")
+    assert a.ui.out_col == 9
+    track_col(mut a.ui, "\n")
+    assert a.ui.out_col == 0
+}
+
+// ---- beyond the Zig tests ----
+
+test "the theme: its fallbacks, a colors.toml, a change seen by its time, no file" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.color = true
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        awl.sys.set_envp(mut a, [std.bytes.to_str(awl.zig.concat(["HOME=", dir])) ?? ""])
+        load_theme(mut a)
+        assert awl.zig.eql(accent(a), "\x1b[34m") && awl.zig.eql(fg(a), "\x1b[39m") && awl.zig.eql(red(a), "\x1b[31m")
+        assert awl.zig.eql(green(a), "\x1b[32m") && awl.zig.eql(yellow(a), "\x1b[33m")
+        assert a.ui.theme_stamp == 0
+        let at = dir.clone()
+        for p in ["/.local", "/state", "/omarchy", "/current", "/theme"] {
+            awl.zig.append(mut at, p)
+            assert awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(at), 0o700) == 0
+        }
+        awl.zig.append(mut at, "/colors.toml")
+        awl.testing.write_file(at, "accent = \"#7aa2f7\"\nforeground = \"#00ff0a\"\n red =\t\"##123456\"\ngreen = \"#12345\"\nyellow = \"#ggg000\"\nno equals\nblue = \"#010203\"\n")
+        a.ui.capture_on = true // theme_tick asks the terminal nothing then
+        theme_tick(mut a)
+        assert a.ui.theme_stamp != 0
+        assert awl.zig.eql(accent(a), "\x1b[38;2;122;162;247m") && awl.zig.eql(fg(a), "\x1b[38;2;0;255;10m")
+        assert awl.zig.eql(red(a), "\x1b[38;2;18;52;86m") && awl.zig.eql(green(a), "\x1b[32m") && awl.zig.eql(yellow(a), "\x1b[33m")
+        assert a.look.hues[3] == [122, 162, 247] && a.look.themed[3] && a.look.hues[0] == [18, 52, 86] && !a.look.themed[1]
+        a.ui.th.accent = Sgr {}
+        theme_tick(mut a)
+        assert a.ui.th.accent.n == 0 // the same time: not read again
+        awl.sys.set_envp(mut a, [])
+        theme_tick(mut a)
+        assert a.ui.th.accent.n == 0
+        a.ui.color = false
+        assert accent(a).len() == 0 && muted(a).len() == 0 && plain(a).len() == 0 && sty(a, .bad).len() == 0 && sty_bold(a, .bad).len() == 0
+        a.ui.color = true
+        a.look.mono = true
+        a.ui.no_color = true
+        assert awl.zig.eql(muted(a), "\x1b[0;2m") && awl.zig.eql(sty_bold(a, .ok), "\x1b[0;1m") && awl.zig.eql(sty(a, .bad), "\x1b[0;1m")
+    }
+}
+
+test "output goes to one place: the capture, the screen, the reply held back, the agents view, nowhere" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.row_log_on = true
+        a.ui.capture_on = true
+        let long = awl.zigref.rep("0123456789", 2000)
+        put(mut a, long)
+        assert a.ui.capture.len() == 16384 && a.ui.ob.len() == 3616 // two full buffers went out
+        flush(mut a)
+        put(mut a, "\nab\n")
+        flush(mut a)
+        assert a.ui.capture.len() == 20004 && a.ui.ob.len() == 0
+        assert a.ui.row_log.n == 2 && a.ui.row_log.cols[0] == 20000 && a.ui.row_log.cols[1] == 2
+        a.ui.capture_on = false
+        a.screen.on = true
+        a.ui.redraw = .Count
+        put(mut a, "on the screen\n")
+        flush(mut a)
+        assert a.hooks.count == 1 && awl.zig.index_of(awl.screen.all(a.screen), "on the screen") is .Some(_)
+        put(mut a, "again\n")
+        flush(mut a)
+        assert a.hooks.count == 1 && a.ui.draw_pending // too soon
+        a.ui.holding = true
+        a.ui.last_draw = 0
+        draw_now(mut a)
+        assert a.hooks.count == 1 && a.ui.draw_pending
+        a.ui.holding = false
+        draw_now(mut a)
+        assert a.hooks.count == 2 && !a.ui.draw_pending
+        a.screen.on = false
+        a.ui.said_on = true
+        put(mut a, "said")
+        flush(mut a)
+        assert awl.zig.eql(a.ui.said.items(), "said")
+        a.ui.said_on = false
+        a.ui.scene = .Count
+        a.ui.holding = true
+        put(mut a, "held")
+        flush(mut a)
+        assert a.hooks.count == 2 && awl.zig.eql(a.ui.held_out.head.items(), "held")
+        write(mut a, " and written") // ends the scene first
+        assert a.hooks.count == 3 && a.ui.scene == .None && awl.zig.eql(a.ui.held_out.head.items(), "held and written")
+        a.ui.capture_on = true
+        a.ui.capture.truncate(0)
+        hold(mut a, false)
+        assert awl.zig.eql(a.ui.capture.items(), "held and written") && !a.ui.holding && a.ui.held_out.total == 0
+        a.ui.capture_on = false
+        a.ui.quiet = true
+        a.ui.scene = .Count
+        put(mut a, "nowhere")
+        flush(mut a)
+        assert a.hooks.count == 3 && a.ui.scene == .Count
+        a.ui.pending.add("waiting")
+        hold(mut a, true)
+        hold(mut a, true)
+        assert a.ui.holding && a.ui.pending.len() == 0 && awl.zig.eql(a.ui.held_out.head.items(), "waiting")
+    }
+}
+
+test "blank lines between blocks; a row of the ledger" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.capture_on = true
+        gap(mut a)
+        sep(mut a, .row)
+        put(mut a, "1\n")
+        sep(mut a, .row)
+        put(mut a, "2\n")
+        sep(mut a, .open)
+        put(mut a, "3\n")
+        sep(mut a, .row)
+        print(mut a, "{d}\n", [.U(4)])
+        gap(mut a)
+        gap(mut a)
+        print_row(mut a, awl.ledger.Row { verb: "run", text: "x" })
+        flush(mut a)
+        assert awl.zig.eql(a.ui.capture.items(), awl.zig.concat(["1\n2\n\n3\n\n4\n\n · run      x\n"]))
     }
 }

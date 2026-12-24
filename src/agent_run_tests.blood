@@ -1,0 +1,117 @@
+/// Tests of src/agent_run.blood: the Zig tests of agent.zig:3324-3353 and 3588-3605, and the small
+/// functions they leave out. The loop itself, the final report, Thens.run and text_call run against a
+/// server and are compared with the Zig code in src/agent_run_diff_tests.blood.
+namespace awl.agent
+
+/// The arguments of the calls in an assistant message.
+priv fn args_in(m: [u8]) -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    let t = awl.session.Json.parse(m) ?? return v
+    for c in t.tool_calls { v.push(c.function.arguments.clone()) }
+    v
+}
+
+// zig: agent.zig:3324-3353
+test "unsay: a call's then leaves its own arguments only, the messages after it keep their places" {
+    let a = awl.app.App.new()
+    let a1: [u8] = "{\"command\":\"false\",\"then\":[{\"command\":\"x\"}]}"
+    let a2: [u8] = "{\"command\":\"make\",\"then\":[{\"command\":\"make test\"}]}"
+    let m = awl.buf.Buf.init(4096)
+    m.add("{\"role\":\"assistant\",\"content\":\"see ,\\\"arguments\\\": here\",\"tool_calls\":[")
+    for i in 0..2u64 {
+        if i > 0 { m.byte(',') }
+        m.print("{{\"id\":\"c{d}\",\"type\":\"function\",\"function\":{{\"name\":\"bash\",\"arguments\":", [.U(i)])
+        awl.buf.str_(mut m, if i == 0 { a1 } else { a2 })
+        m.add("}}")
+    }
+    m.add("]}")
+    add(mut a, "{\"role\":\"user\",\"content\":\"go\"}", awl.session.Rec {})
+    add(mut a, m.items(), awl.session.Rec {})
+    add(mut a, "{\"role\":\"tool\",\"tool_call_id\":\"c0\",\"content\":\"r0\"}", awl.session.Rec {})
+    Thens.unsay(mut a.agent, 1, 1, a2)
+    let p = args_in(message(a.agent, 1))
+    assert p.len() == 2 && awl.zig.eql(p[0], a1)
+    assert awl.zig.eql(p[1], "{\"command\":\"make\"}")
+    assert awl.zig.eql(message(a.agent, 2), "{\"role\":\"tool\",\"tool_call_id\":\"c0\",\"content\":\"r0\"}")
+    assert awl.zig.eql(message(a.agent, 0), "{\"role\":\"user\",\"content\":\"go\"}")
+    Thens.unsay(mut a.agent, 1, 0, "{\"other\":1}") // arguments that are not the call's: nothing changes
+    assert awl.zig.eql(message(a.agent, 2), "{\"role\":\"tool\",\"tool_call_id\":\"c0\",\"content\":\"r0\"}")
+}
+
+// zig: agent.zig:3588-3605
+test "wrap-up warning: ten steps before the limit, scaled down for small limits, none below ten, 5% of a large one" {
+    let a = awl.app.App.new()
+    let limits: [u64; 7] = [default_max_steps, 1000, 220, 200, 30, 10, 9]
+    let wants: [u64; 7] = [9500, 950, 209, 190, 27, 9, 0]
+    for i in 0..7 {
+        a.agent.max_steps = limits[i]
+        assert wrap_at(a.agent) == wants[i]
+    }
+}
+
+test "loop detector: from the third same call and output on; a new output starts afresh; 64 calls are held" {
+    let a = awl.app.App.new()
+    let o = awl.buf.Buf.init(4096)
+    for n in 1..301u64 {
+        o.reset()
+        o.add("same")
+        repeats_note(mut a.agent, "read", "{}", mut o)
+        if n < 3 { assert awl.zig.eql(o.items(), "same") } else {
+            assert awl.zig.eql(o.items(), awl.buf.format("same\n[awl: you have made this exact call {d} times and got the same result each time. Use the result above, or try a different approach.]", [.U(std.num.min(n, 255))]))
+        }
+    }
+    o.reset()
+    o.add("other")
+    repeats_note(mut a.agent, "read", "{}", mut o)
+    assert awl.zig.eql(o.items(), "other") && a.agent.repeats_count[0] == 1
+    for i in 0..64u64 { // push it out
+        o.reset()
+        repeats_note(mut a.agent, "read", awl.buf.format("{d}", [.U(i)]), mut o)
+    }
+    assert a.agent.repeats_next == 1
+    for _ in 0..2 {
+        o.reset()
+        o.add("other")
+        repeats_note(mut a.agent, "read", "{}", mut o)
+        assert awl.zig.eql(o.items(), "other")
+    }
+}
+
+test "the MCP servers' tools go to the end of the tools array, once" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.agent.head.add("{\"tools\":[1],\"messages\":[x")
+        add_mcp_tools(mut a) // none configured
+        assert a.agent.mcp_added && awl.zig.eql(a.agent.head.items(), "{\"tools\":[1],\"messages\":[x")
+        a.mcp.tools.push(awl.mcp.Tool { server: 0, name: b"s_t".to_vec(), orig: b"t".to_vec(), desc: b"a \"b\"".to_vec(), schema: b"{}".to_vec() })
+        add_mcp_tools(mut a) // once: too late
+        assert a.agent.head.len() == 26
+        a.agent.mcp_added = false
+        add_mcp_tools(mut a)
+        assert awl.zig.eql(a.agent.head.items(), "{\"tools\":[1,{\"type\":\"function\",\"function\":{\"name\":\"s_t\",\"description\":\"a \\\"b\\\"\",\"parameters\":{}}}],\"messages\":[x")
+    }
+}
+
+test "a step's header stands off the result before it by one empty line; the records are kept in order" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let o = awl.buf.Buf.init(4096)
+        Thens.sep(mut o)
+        assert o.len() == 0
+        o.add("x")
+        Thens.sep(mut o)
+        assert awl.zig.eql(o.items(), "x\n\n")
+        o.reset()
+        o.add("x\n")
+        Thens.sep(mut o)
+        assert awl.zig.eql(o.items(), "x\n\n")
+        a.summary.path = .Some(b"/nonexistent/summary".to_vec())
+        a.summary.ran = .timed_out
+        a.agent.thens_args_buf.add("{\"command\":\"make\"}")
+        let th = Thens.init()
+        th.keep(.exited(3), ToolEv.init(0), awl.zig.Span { a: 0, b: 18 }, [0, 99])
+        assert th.n == 1 && th.evs.len() == 1
+        th.write(mut a, "text")
+        assert awl.zig.eql(a.summary.cmds.items(), "{\"command\":\"make\",\"then\":1,\"exit\":3}") && a.summary.ran == .timed_out
+    }
+}

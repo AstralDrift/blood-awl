@@ -1,47 +1,404 @@
-/// awl.tools, tests of unit 3 (src/tools_agents.blood). SKELETON: the unit's body porter
-/// replaces the smoke test below with the ported Zig tests, same titles, in this order:
-///   "agyModelLine: says which models a call may run on" (zig 960-977)
-///   "agent stop: an id that is not running" (zig 4770-4776)
-/// plus what CONVENTIONS section 12 asks (children's order, take_sub, the bg table read back
-/// after keep_bg / stop_bg, xml_attr, agent_run, tool_list).
-/// Shared helpers: src/tools_shared_tests.blood.
+/// awl.tools, tests of unit 3 (src/tools_agents.blood): the ported Zig tests, same titles and order,
+/// and what they do not reach. No test may exec /proc/self/exe (it is the test program here): a
+/// started subagent is AWL_ADVISOR_CMD's, or one whose model name is too long to start.
+/// Shared helpers: src/tools_shared_tests.blood, src/tools_spawn_tests.blood (`bash_argv`, `fake_sub`).
 namespace awl.tools
 
-test "skeleton: unit 3 (tools_agents.blood) compiles" {
+test "agyModelLine: says which models a call may run on" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let o = awl.buf.Buf.init(1024)
+        awl.sys.set_envp(mut a, [])
+        agy_model_line(a, mut o)
+        assert awl.zig.eql(o.items(), "model: agy's own default (a call can name one; /agy model NAME sets one)\n")
+        awl.sys.set_envp(mut a, ["AWL_AGY_MODEL=m-1", "AWL_AGY_MODELS=m-2,m-1 m-3"])
+        o.reset()
+        agy_model_line(a, mut o)
+        assert awl.zig.eql(o.items(), "model: m-1, by AWL_AGY_MODEL; a call may run on: m-1, m-2, m-3\n")
+        awl.sys.set_envp(mut a, [])
+        o.reset()
+        agy_model(mut a, "none", mut o)
+        assert awl.zig.eql(o.items(), "model: agy's own default, by /agy model none; a call may run on: agy's own default (no model)\n")
+    }
+}
+
+test "agent stop: an id that is not running" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let out = awl.buf.Buf.init(1 << 20)
+        let r = run(mut a, "agent", "{\"stop\":99}", mut out)?
+        assert !r.ok
+        assert awl.zig.eql(out.items(), "no background agent 99 is running (a finished one's answer has already come)")
+    }
+}
+
+test "is_tool: what this awl offers" {
+    let a = awl.app.App.new()
+    for n in ["read", "write", "edit", "bash", "fetch", "agent"] { assert is_tool(a, n) }
+    assert is_tool(a, "todo") == with_todo
+    assert !is_tool(a, "agy")
+    a.agy.path = b"/usr/bin/agy".to_vec()
+    assert is_tool(a, "agy")
+    a.tools.subagent = true
+    assert !is_tool(a, "agy")
+    assert !is_tool(a, "agent")
+    assert !is_tool(a, "grep")
+    assert !is_tool(a, "")
+    assert !is_tool(a, "x__y")
+}
+
+test "tool_list, xml_attr, agent_run" {
+    let a = awl.app.App.new()
+    assert awl.zig.eql(tool_list(a, true), ". The tools are read, write, edit, bash, fetch and todo.")
+    assert awl.zig.eql(tool_list(a, false), ". The tools are read, write, edit, bash, fetch, todo and agent.")
+    let out = awl.buf.Buf.init(4096)
+    xml_attr(mut out, "a<b>&\"c'")
+    assert awl.zig.eql(out.items(), "a&lt;b>&amp;&quot;c'")
+    let calls: Vec<Call> = []
+    assert agent_run(calls) == 0
+    for n in ["agent", "agent", "bash", "agent"] { calls.push(Call { name: std.bytes.of_str(n), args: [] }) }
+    assert agent_run(calls) == 2
+    assert agent_run(calls[2..]) == 0
+    assert agent_run(calls[3..]) == 1
+}
+
+test "children: in the order they started, each process once, none without a session" {
+    let a = awl.app.App.new()
+    let s = Sub.init()
+    s.file = b"/s/b".to_vec()
+    s.pid = 2
+    s.t0 = 20
+    a.tools.subs.push(s.clone())
+    s.pid = 9
+    s.file = []
+    a.tools.subs.push(s.clone())
+    s.file = b"/s/c".to_vec()
+    s.pid = 3
+    s.t0 = 30
+    a.tools.have_sub_now = true
+    a.tools.sub_now = s.clone()
+    a.tools.bg.push(Bg.init())
+    a.tools.bg[0].sub = s.clone()
+    a.tools.bg[0].id = 1
+    a.tools.bg.push(Bg.init())
+    s.file = b"/s/a".to_vec()
+    s.pid = 1
+    s.t0 = 10
+    a.tools.bg[1].sub = s.clone()
+    assert children(a, 16).len() == 2 // id 0: a free slot
+    a.tools.bg[1].id = 2
+    let c = children(a, 16)
+    assert c.len() == 3
+    assert c[0].pid == 1 && c[1].pid == 2 && c[2].pid == 3
+    assert awl.zig.eql(c[0].path, "/s/a") && awl.zig.eql(c[2].path, "/s/c")
+    assert children(a, 1).len() == 1
+}
+
+// ---- subagents that run ----
+
+/// An App whose advisor is the shell command `cmd`.
+priv fn advised(cmd: [u8]) -> awl.app.App {
+    let a = awl.app.App.new()
+    a.ui.quiet = true
+    awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin", "AWL_KEY=no", "SEEN=yes"])
+    a.tools.advisor.cmd = .Some(cmd.to_vec())
+    a
+}
+
+test "start_sub: AWL_ADVISOR_CMD gets the prompt on stdin, without awl's settings; its stderr is apart" {
+    provide { awl.os.Os } {
+        let a = advised("cat; echo \"$$SEEN/$$AWL_KEY\"; echo note >&2")
+        let out = awl.buf.Buf.init(1 << 20)
+        let big = awl.zigref.rep("0123456789", 20000) // no 128 KiB argument limit
+        let s = start_sub(mut a, "{}", big, .None, mut out, true, 1) ?? awl.zig.never()
+        assert s.file.len() == 0 && s.err >= 0 && s.share == 0
+        let whole = awl.buf.Buf.init(1 << 20)
+        loop {
+            let n = awl.sys.read_into(mut whole, s.fd, 1 << 16) ?? 0
+            if n == 0 { break }
+        }
+        halt(s)
+        let b: [u8; 16] = [0; 16]
+        let n = awl.os.L.pread(s.err, mut b, 0)
+        awl.sys.close(s.err)
+        assert awl.zig.eql(whole.items(), awl.zig.concat([big, "yes/\n"]))
+        assert n == 5 && awl.zig.eql(b[0..5], "note\n")
+        assert out.len() == 0
+        end_sub(mut a, mut s, mut out, true)
+        assert out.len() == 0 // no session, no count
+        a.tools.advisor.cmd = .Some(awl.zigref.rep("x", 4200))
+        assert start_sub(mut a, "{}", "p", .None, mut out, true, 1).is_none()
+        assert awl.zig.eql(out.items(), "not run: AWL_ADVISOR_CMD is too long")
+    }
+}
+
+test "start_sub: a session of its own, one run at a time, its share of the budget held; end_sub counts" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let out = awl.buf.Buf.init(1 << 20)
+        awl.sys.set_envp(mut a, [])
+        assert start_sub(mut a, "{}", "p", .None, mut out, false, 1).is_none()
+        assert awl.zig.eql(out.items(), "not run: the subagent's session file could not be made (set HOME or XDG_STATE_HOME)")
+        out.reset()
+        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", dir])]
+        a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
+        a.session.path = b"/s/parent.jsonl".to_vec()
+        a.agent.cfg.model = awl.zigref.rep("m", 400) // too long for the child's environment: it says so and ends
+        a.agent.budget_tokens = 700
+        let s = start_sub(mut a, "{\"x\":1}", "p", .None, mut out, false, 1) ?? awl.zig.never()
+        assert a.agent.budget_tokens == 700 // set for the child only
+        assert a.agent.granted == s.share
+        assert awl.zig.starts_with(s.file, dir) && awl.zig.ends_with(s.file, ".jsonl")
+        assert !agent_invalid(a, "p", .Some(s.file), mut out)
+        a.tools.subs.push(s.clone())
+        assert start_sub(mut a, "{}", "p", .Some(s.file), mut out, false, 1).is_none()
+        assert awl.zig.eql(out.items(), "not run: that subagent is answering another call; ask it again once that result is back")
+        out.reset()
+        assert take_sub(mut a, "{}").is_none()
+        assert take_sub(mut a, "{\"x\":1}").is_some()
+        assert a.tools.subs.len() == 0
+        assert !spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))?
+        assert awl.zig.eql(out.items(), "the subagent could not start (its environment or the model name is too large)\n[exit 127]")
+        out.reset()
+        let was = s.clone()
+        end_sub(mut a, mut s, mut out, true)
+        assert a.agent.granted == 0 && s.share == 0
+        assert out.len() == 0 // it never reached the model
+        let f = awl.sys.open(s.file, awl.os.O_WRONLY | awl.os.O_APPEND, 0)?
+        awl.sys.write_all(f, "{\"awl\":\"request\",\"in\":30,\"out\":4,\"cached\":20}\n{\"awl\":\"request\",\"in\":5,\"out\":1}\n")?
+        awl.sys.close(f)
+        was.share = 0
+        end_sub(mut a, mut was, mut out, true)
+        assert awl.zig.eql(out.items(), awl.buf.format("\n[subagent: 2 requests, 35 tokens in, 5 out; session (pass it as session for a follow-up): {s}]", [.S(s.file)]))
+        assert a.agent.tokens_in == 35 && a.agent.tokens_out == 5
+        assert start_sub(mut a, "{}", "p", .Some(awl.zigref.rep("x", 512)), mut out, false, 1).is_none()
+    }
+}
+
+test "agent_invalid: an empty prompt, a session that is not this one's" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
         let out = awl.buf.Buf.init(4096)
-        let _ = try run_agy(mut a, awl.sys.Args.new(), "", mut out)
-        agy_info(mut a, mut out)
-        agy_model_line(a, mut out)
-        agy_model(mut a, "none", mut out)
-        let c = children(a, 16)
-        assert c.len() == 0
-        let _ = is_tool(a, "read")
-        let _ = tool_list(a, false)
-        let files: Vec<Vec<u8>> = []
-        let _ = try advisor_prompt(mut a, "q", files, mut out)
-        xml_attr(mut out, "a<b")
-        let _ = agent_invalid(a, "p", .None, mut out)
-        let _ = agent_invalid(a, "p", .Some("s"), mut out)
-        let _ = start_sub(mut a, "{}", "p", .None, mut out, false, 1)
-        let s = Sub.init()
-        end_sub(mut a, mut s, mut out, false)
-        let _ = take_sub(mut a, "{}")
-        let st: i32 = 0
-        let _ = interrupt(0, mut st)
+        assert !agent_invalid(a, "p", .None, mut out)
+        assert agent_invalid(a, " \t\r\n", .None, mut out)
+        assert awl.zig.eql(out.items(), "not run: the prompt is empty; put the task and everything it needs in it")
+        out.reset()
+        assert agent_invalid(a, "p", .Some("/s/x.jsonl"), mut out)
+        assert awl.zig.eql(out.items(), "not run: /s/x.jsonl is not a subagent of this session; pass the session an agent result here named, or leave session out")
+    }
+}
+
+test "agent_args: what start_agents reads of a call" {
+    let p = agent_args("{\"session\":null,\"x\":[1],\"prompt\":\"a\\nb\"}")?
+    assert awl.zig.eql(p.prompt, "a\nb") && !p.has_session
+    let q = agent_args("{\"prompt\":\"a\",\"session\":\"/s\"}")?
+    assert q.has_session && awl.zig.eql(q.session, "/s")
+    for bad in ["{\"session\":\"/s\"}", "{\"prompt\":\"a\",\"prompt\":\"b\"}", "{\"prompt\":\"a\"} x", "[]", ""] {
+        let r = try agent_args(bad)
+        assert r.is_err()
+    }
+}
+
+test "start_agents: two or more calls in a row, only where none is asked about; stop_agents ends them" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        a.sys.envp = [awl.zig.concat(["XDG_STATE_HOME=", dir])]
+        a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
+        a.session.path = b"/s/parent.jsonl".to_vec()
+        a.agent.cfg.model = awl.zigref.rep("m", 400) // see above
         let calls: Vec<Call> = []
-        calls.push(Call { name: b"agent".to_vec(), args: b"{}".to_vec() })
-        let _ = agent_run(calls)
+        for x in ["{\"prompt\":\"one\"}", "{\"prompt\":\" \"}", "{\"prompt\":\"two\"}"] { calls.push(Call { name: b"agent".to_vec(), args: std.bytes.of_str(x) }) }
+        calls.push(Call { name: b"bash".to_vec(), args: b"{}".to_vec() })
+        start_agents(mut a, calls[2..])
+        assert a.tools.subs.len() == 0 // one alone runs in its turn
+        a.tools.mode = .ask
         start_agents(mut a, calls)
+        assert a.tools.subs.len() == 0
+        a.tools.mode = .plan // nobody to ask
+        start_agents(mut a, calls)
+        assert a.tools.subs.len() == 2 // the empty prompt says why in its turn
+        assert awl.zig.eql(a.tools.subs[1].args, "{\"prompt\":\"two\"}")
+        assert children(a, 16).len() == 2
+        let p = a.tools.subs[0].pid
         stop_agents(mut a)
-        halt(s)
-        let _ = keep_bg(mut a, mut s, "p", mut out)
-        let _ = stop_bg(mut a, 1, mut out)
+        assert a.tools.subs.len() == 0
+        assert !proc_alive(p)
+        a.tools.subagent = true
+        start_agents(mut a, calls)
+        assert a.tools.subs.len() == 0
+    }
+}
+
+test "background agents: kept, listed, answered, stopped; the table read back" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let out = awl.buf.Buf.init(1 << 20)
+        let s = fake_sub("sleep 0.2; echo the answer")?
+        assert keep_bg(mut a, mut s, "look\nat it", mut out)
+        assert awl.zig.eql(out.items(), "started background agent 1; its answer comes as a message when it is done: do not wait or poll for it. Stop it with agent stop=1.")
+        assert a.tools.bg[0].id == 1 && a.tools.bg[0].sub.args.len() == 0
+        assert awl.zig.eql(a.tools.bg[0].what, "look at it")
+        assert agents_running(a) == 1 && !bg_ready(a.tools.bg[0])
+        out.reset()
+        wait_jobs(mut a, 5000, mut out)?
+        assert awl.zig.eql(out.items(), "[background agent 1 (look at it) is done; its answer:]\nthe answer\n\n")
+        assert a.tools.bg[0].id == 0 && jobs_running(a) == 0
+        let e = end_at(a, out.items()) ?? awl.zig.never()
+        assert a.tools.ends[e].agent && a.tools.ends[e].how == .done
+        assert awl.zig.eql(a.tools.ends[e].line[0..a.tools.ends[e].line_n], "look at it")
+        // one that fails, its prompt cut inside a key
+        out.reset()
+        let q = fake_sub("echo no; exit 1")?
+        let key = test_keys()[0].clone()
+        assert keep_bg(mut a, mut q, awl.zig.concat([awl.zigref.rep("w ", 20), key]), mut out)
+        out.reset()
+        wait_jobs(mut a, 5000, mut out)?
+        assert awl.zig.index_of(out.items(), ") has failed; it said:]\nno\n\n[exit 1]\n") != .None
+        let f = end_at(a, out.items()) ?? awl.zig.never()
+        assert a.tools.ends[f].how == .failed
+        assert awl.zig.eql(a.tools.ends[f].line[0..a.tools.ends[f].line_n], awl.zigref.rep("w ", 20))
+        // eight at once, the ninth refused; one stopped by its id, the rest at the end
+        for _i in 0..8u64 {
+            let x = fake_sub("sleep 30")?
+            assert keep_bg(mut a, mut x, "p", mut out)
+        }
+        out.reset()
+        let nine = fake_sub("sleep 30")?
+        assert !keep_bg(mut a, mut nine, "p", mut out)
+        assert awl.zig.eql(out.items(), "not run: too many background agents (8); stop one with agent stop first")
+        assert a.tools.verdict.by == .awl && !proc_alive(nine.pid)
+        out.reset()
+        let third = a.tools.bg[2].sub.pid
+        assert stop_bg(mut a, a.tools.bg[2].id, mut out)
+        assert awl.zig.starts_with(out.items(), "stopped background agent ")
+        assert a.tools.bg[2].id == 0 && !proc_alive(third)
+        assert agents_running(a) == 7
+        let last = a.tools.bg[7].sub.pid
         stop_bg_all(mut a)
-        a.tools.bg.push(Bg.init())
-        finish_bg(mut a, 0, mut out)
-        let _ = bg_ready(a.tools.bg[0])
-        halt(a.tools.bg[0].sub)
+        assert agents_running(a) == 0 && !proc_alive(last)
+        out.reset()
+        assert !stop_bg(mut a, 0, mut out)
+        assert awl.zig.eql(out.items(), "no background agent 0 is running (a finished one's answer has already come)")
+    }
+}
+
+/// `{dir}/agy`: a shell script with `body`.
+priv fn fake_agy(mut a: awl.app.App, dir: [u8], body: [u8]) needs { awl.os.Os } {
+    let p = awl.testing.join(dir, "agy")
+    awl.testing.write_file(p, awl.zig.concat(["#!/bin/sh\n", body, "\n"]))
+    let _ = awl.os.L.fchmodat(awl.os.AT_FDCWD, awl.sys.zs(p), 493, 0)
+    a.agy.path = p
+}
+
+test "agy_info, agy_model: what agy says, and what awl says when it says nothing" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let o = awl.buf.Buf.init(1 << 16)
+        agy_info(mut a, mut o)
+        assert awl.zig.eql(o.items(), "no agy: Antigravity's agy CLI is not in ~/.local/bin, /usr/local/bin or /usr/bin (AWL_AGY=path names another)")
+        let line = "model: agy's own default (a call can name one; /agy model NAME sets one)\n"
+        o.reset()
+        agy_model(mut a, "", mut o)
+        assert awl.zig.eql(o.items(), awl.zig.concat([line, "no agy: Antigravity's agy CLI is not installed"]))
+        a.agy.why_not = b"why".to_vec()
+        o.reset()
+        agy_info(mut a, mut o)
+        assert awl.zig.eql(o.items(), "no agy: why")
+        fake_agy(mut a, dir, "if [ \"$$1\" = login ]; then exit 1; fi")
+        o.reset()
+        agy_info(mut a, mut o)
+        assert awl.zig.eql(o.items(), awl.zig.concat(["agy: ", dir, "/agy\n", line, "not signed in: run agy once and sign in\n(no usage shown)\n"]))
+        fake_agy(mut a, dir, "if [ \"$$1\" = usage ]; then echo 5 of 9; fi")
+        a.tools.subagent = true
+        o.reset()
+        agy_info(mut a, mut o)
+        assert awl.zig.eql(o.items(), awl.zig.concat(["agy: ", dir, "/agy (not offered to a subagent)\n", line, "signed in\n5 of 9\n"]))
+        let help = "/agy model NAME sets one for this session; /agy model none uses agy's own; /agy model default goes back to AWL_AGY_MODEL"
+        o.reset()
+        agy_model(mut a, "", mut o)
+        assert awl.zig.eql(o.items(), awl.zig.concat([line, "(agy models listed none)\n", help]))
+        fake_agy(mut a, dir, "exit 7")
+        o.reset()
+        agy_model(mut a, "", mut o)
+        assert awl.zig.eql(o.items(), awl.zig.concat([line, "agy models failed (exit 7; /agy shows whether it is signed in)\n", help]))
+        o.reset()
+        agy_model(mut a, "-x", mut o)
+        assert awl.zig.eql(o.items(), "not a model name: -x (letters, digits, - _ . : /, not starting with -; /agy model lists them)")
+        o.reset()
+        agy_model(mut a, "m-9", mut o)
+        assert awl.zig.starts_with(o.items(), "model: m-9, by ")
+        o.reset()
+        agy_model(mut a, "default", mut o)
+        assert awl.zig.eql(o.items(), line)
+    }
+}
+
+test "run_agy: its answer, its stderr apart, its buffers put back" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let a = awl.app.App.new()
+        awl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let o = awl.buf.Buf.init(1 << 20)
+        fake_agy(mut a, dir, "echo warn >&2; echo '{\"status\":\"SUCCESS\",\"response\":\"hello there\"}'")
+        let av = awl.sys.Args.new()
+        av.add(a.agy.path)
+        let ok = run_agy(mut a, av, "", mut o)?
+        assert ok
+        assert awl.zig.index_of(o.items(), "hello there") != .None
+        assert a.tools.agy_err_fd == -1 && a.tools.agy_out.len() == 0 && a.tools.agy_out.cap == 16 << 20
+        // an answer longer than the room
+        let small = awl.buf.Buf.init(4096)
+        fake_agy(mut a, dir, "printf '{\"status\":\"SUCCESS\",\"response\":\"%9000s\"}' x")
+        let _ = run_agy(mut a, av, "", mut small)?
+        assert small.len() == 4096
+        let sig = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
+        a.sys.sigfd = sig.r
+        let info: [u8; 128] = [0; 128]
+        info[0] = awl.os.SIGINT.to_u8()
+        awl.sys.write_all(sig.w, info)?
+        o.reset()
+        fake_agy(mut a, dir, "exec sleep 30")
+        let r = try run_agy(mut a, av, "", mut o)
+        awl.sys.close(sig.r)
+        awl.sys.close(sig.w)
+        assert r.is_err()
+        assert awl.zig.eql(o.items(), "[interrupted by user]")
+        assert a.tools.agy_err_fd == -1 && a.tools.agy_out.len() == 0
+    }
+}
+
+test "advisor_prompt: the question, then at most 8 files as read shows them, redacted" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        let key = test_keys()[0].clone()
+        let f = awl.testing.join(dir, "a&b")
+        awl.testing.write_file(f, "one\ntwo\n")
+        let files: Vec<Vec<u8>> = [f.clone()]
+        advisor_prompt(mut a, awl.zig.concat(["is it ", key, " ?"]), files, mut out)?
+        let head = awl.zig.concat([advisor_preamble, "\n\n<question>\nis it "])
+        assert awl.zig.starts_with(out.items(), head)
+        assert awl.zig.index_of(out.items(), key[4..20]) == .None
+        assert awl.zig.index_of(out.items(), awl.zig.concat(["\n</question>\n\n<file path=\"", dir, "/a&amp;b\">\n"])) != .None
+        assert awl.zig.index_of(out.items(), "one\n") != .None && awl.zig.ends_with(out.items(), "\n</file>")
+        while files.len() < 10 { files.push(f.clone()) }
+        out.reset()
+        advisor_prompt(mut a, "q", files, mut out)?
+        assert awl.zig.count(out.items(), "</file>") == 8
+        assert awl.zig.ends_with(out.items(), "\n</file>\n\n(2 more files were named; only the first 8 are attached)")
     }
 }

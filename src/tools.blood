@@ -1,6 +1,5 @@
-/// awl.tools: SKELETON of src/tools.zig (5266 lines, 65 tests). Types, constants and State are
-/// final; every function whose body is marked `// STUB` is to be ported from the Zig lines its
-/// comment names. The module is cut into nine files, all `namespace awl.tools`:
+/// awl.tools: port of src/tools.zig (5266 lines, 65 tests). Types, constants and State are
+/// final. The module is cut into nine files, all `namespace awl.tools`:
 ///
 ///   src/tools.blood         types, State, constants; modes, approvals, prefixes, schema, run   (zig 1-558)
 ///   src/tools_run.blood     run_tool: argument parsing and dispatch of every tool             (zig 560-880)
@@ -538,7 +537,22 @@ pub fn mode_desc(m: Mode) -> str {
 
 /// A mode by its tag (`ask`) or its name, in any case, with `-` or a space between words.
 // zig: tools.zig:56-66
-pub fn parse_mode(s: [u8]) -> Option<Mode> { .None } // STUB
+pub fn parse_mode(s: [u8]) -> Option<Mode> {
+    for m in MODES {
+        if awl.zig.eql_ignore_case(s, m.tag_name()) { return .Some(m) }
+        if same_mode_name(s, mode_name(m)) { return .Some(m) }
+    }
+    return .None
+}
+
+/// The inner loop of Zig's parseMode: `-` in `s` stands for a space of the name.
+priv fn same_mode_name(s: [u8], n: [u8]) -> bool {
+    if s.len() != n.len() { return false }
+    for i in 0..s.len() {
+        if awl.zig.to_lower(s[i]) != awl.zig.to_lower(n[i]) && !(s[i] == '-' && n[i] == ' ') { return false }
+    }
+    true
+}
 
 /// Does this mode ask before a file change (`changes_files`) or a command, with a terminal?
 /// Zig reads the global `mode`: pass `a.tools.mode`.
@@ -558,95 +572,352 @@ priv fn refuse(mut a: awl.app.App, by: By) {
 
 /// Ask the user (`f`: the hook tag, never `.None`) and write the `approval` record.
 // zig: tools.zig:111-129
-priv fn ask_for(mut a: awl.app.App, f: awl.hooks.Ask, what: [u8], name: [u8], text: [u8]) -> Answer needs { awl.os.Os } { awl.app.clobber(mut a); .cancel } // STUB
+priv fn ask_for(mut a: awl.app.App, f: awl.hooks.Ask, what: [u8], name: [u8], text: [u8]) -> Answer needs { awl.os.Os } {
+    a.tools.ask_tool = name.to_vec()
+    a.tools.ask_text = text.to_vec()
+    let at = awl.sys.wall_ms()
+    let t0 = awl.sys.now_ns()
+    let had = a.tools.prefixes.len()
+    let x = awl.hooks.ask(mut a, f)
+    a.tools.verdict.by = .user
+    if x == .cancel { a.tools.verdict.status = .Some(.skipped) } // the run stops at the question: the call never started
+    if awl.session.event(mut a, "approval", at) {
+        let more = a.tools.prefixes.len() > had
+        let answer: str = if more { "prefix" } else if x == .cancel { "stop" } else { x.tag_name() }
+        a.session.rec.print(",\"ms\":{d},\"for\":\"{s}\",\"answer\":\"{s}\",\"by\":\"user\"", [.U((awl.sys.now_ns() - t0) / awl.sys.ns_per_ms), .S(what), .S(answer)])
+        if more {
+            a.session.rec.add(",\"prefix\":")
+            let p = a.tools.prefixes[had].clone()
+            awl.buf.str_(mut a.session.rec, p)
+        }
+        awl.session.event_end(mut a)
+    }
+    x
+}
 
 /// Change the mode, with a `mode` record saying who did.
 // zig: tools.zig:133-139
-pub fn set_mode(mut a: awl.app.App, m: Mode, by: [u8]) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn set_mode(mut a: awl.app.App, m: Mode, by: [u8]) needs { awl.os.Os } {
+    if m == a.tools.mode { return }
+    a.tools.mode = m
+    if !awl.session.event(mut a, "mode", awl.sys.wall_ms()) { return }
+    a.session.rec.print(",\"mode\":\"{s}\",\"by\":\"{s}\"", [.S(m.tag_name()), .S(by)])
+    awl.session.event_end(mut a)
+}
 
 /// /network on|off. Returns how many jobs were running.
 // zig: tools.zig:147-158
-pub fn set_network(mut a: awl.app.App, on: bool) -> u64 needs { awl.os.Os } { awl.app.clobber(mut a); 0 } // STUB
+pub fn set_network(mut a: awl.app.App, on: bool) -> u64 needs { awl.os.Os } {
+    if on == a.sandbox.net { return 0 }
+    a.tools.net_by_user = on
+    let n: u64 = 0
+    for j in a.tools.jobs {
+        if j.pid != 0 && !j.stopped && awl.os.L.kill(j.pid, 0) == 0 { n += 1 }
+    }
+    a.sandbox.net = on
+    awl.sandbox.stop(mut a)
+    if !awl.session.event(mut a, "network", awl.sys.wall_ms()) { return n }
+    a.session.rec.print(",\"network\":\"{s}\",\"by\":\"user\"", [.S(if on { "on" } else { "off" })])
+    awl.session.event_end(mut a)
+    n
+}
 
-/// The words that name what `cmd` runs (a sub-slice of `cmd`, or empty).
+/// The tools whose second word is a subcommand (Zig: a constant inside commandPrefix).
+const PREFIX_SUB: [[u8]; 23] = ["git", "cargo", "npm", "pnpm", "yarn", "bun", "go", "zig", "docker", "podman", "kubectl", "uv", "pip", "mise", "mix", "gh", "dotnet", "mvn", "gradle", "deno", "swift", "systemctl", "just"]
+
+/// The words that name what `cmd` runs: its first word, plus the second for tools whose second
+/// word is a subcommand (a sub-slice of `cmd`, or empty).
 // zig: tools.zig:176-187
-pub fn command_prefix(cmd: [u8]) -> [u8] { cmd[0..0] } // STUB
+pub fn command_prefix(cmd: [u8]) -> [u8] {
+    let c0 = awl.zig.trim(cmd, " \t")
+    let it = awl.zig.tokenize_scalar(' ')
+    let first = it.next(c0) ?? return cmd[0..0]
+    let second = it.next(c0) ?? return c0[first.a..first.b]
+    for x in PREFIX_SUB {
+        if awl.zig.eql(c0[first.a..first.b], x) {
+            for c in c0[second.a..second.b] {
+                if !(awl.zig.is_lower(c) || c == '-' || c == '_') { return c0[first.a..first.b] }
+            }
+            return c0[0..second.b]
+        }
+    }
+    c0[first.a..first.b]
+}
 
 /// Is the option `o` in `cmd` once the shell has taken the quotes out?
 // zig: tools.zig:196-207
-priv fn has_option(cmd: [u8], o: [u8]) -> bool { false } // STUB
+priv fn has_option(cmd: [u8], o: [u8]) -> bool {
+    let n: u64 = 0 // how much of o stands before c
+    for c in cmd {
+        if c == '"' || c == '\'' || c == '\\' { continue }
+        while n > 0 && c != o[n] { n = if n == 2 && c == '-' { 1 } else { 0 } }
+        if c == o[n] { n += 1 }
+        if n == o.len() { return true }
+    }
+    false
+}
 
 /// The prefix `p` allows for the session (a sub-slice of `cmd`), or empty.
 // zig: tools.zig:211-222
-pub fn session_prefix(cmd: [u8]) -> [u8] { cmd[0..0] } // STUB
+pub fn session_prefix(cmd: [u8]) -> [u8] {
+    if awl.zig.index_of_any(cmd, ";&|`<>\n\r") is .Some(_) { return cmd[0..0] }
+    if awl.zig.index_of(cmd, "$(") is .Some(_) { return cmd[0..0] }
+    if awl.zig.index_of(cmd, r#"${"#) is .Some(_) { return cmd[0..0] }
+    if awl.zig.index_of(cmd, "$[") is .Some(_) { return cmd[0..0] }
+    let p = command_prefix(cmd)
+    // Options that start a program or name a file to overwrite, also with quotes in them. Not a guard against every
+    // way to write one (a file name behind a `*`): rg may start a program as `go test -exec` does.
+    if awl.zig.eql(p, "rg") && (has_option(cmd, "--pre") || has_option(cmd, "--hostname-bin")) { return cmd[0..0] }
+    if awl.zig.starts_with(p, "git ") && has_option(cmd, "--ou") { return cmd[0..0] }
+    let list = awl.zig.b(offered)
+    let it = awl.zig.split_scalar(',')
+    while it.next(list) is .Some(x) {
+        if awl.zig.eql(list[x.a..x.b], p) { return p }
+    }
+    cmd[0..0]
+}
 
 // zig: tools.zig:224-229
-pub fn allow_prefix(mut a: awl.app.App, p: [u8]) { awl.app.clobber(mut a) } // STUB
+pub fn allow_prefix(mut a: awl.app.App, p: [u8]) {
+    if a.tools.prefixes.len() == prefixes_max || p.len() == 0 || p.len() > 64 { return }
+    a.tools.prefixes.push(p.to_vec())
+}
 
 /// Another conversation (/new, /resume): what was allowed for the last one asks again.
 // zig: tools.zig:232-234
 pub fn end_prefixes(mut a: awl.app.App) { a.tools.prefixes.truncate(0) }
 
 // zig: tools.zig:236-240
-priv fn prefix_allowed(a: awl.app.App, cmd: [u8]) -> bool { false } // STUB
+priv fn prefix_allowed(a: awl.app.App, cmd: [u8]) -> bool {
+    let p = session_prefix(cmd)
+    if p.len() > 0 {
+        for x in a.tools.prefixes { if awl.zig.eql(x, p) { return true } }
+    }
+    false
+}
 
 /// May this file change or command run? false: refused, and `out` says why.
 // zig: tools.zig:292-328
-priv fn gate(mut a: awl.app.App, name: [u8], changes_files: bool, text: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); false } // STUB
+priv fn gate(mut a: awl.app.App, name: [u8], changes_files: bool, text: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    if a.tools.verdict.by == .none { a.tools.verdict.by = .mode } // unless a guarded-file question was answered first
+    if a.tools.mode == .plan && changes_files {
+        out.add("Plan mode: files are read-only. Investigate with read and bash, then describe the change you propose; the user will switch modes to let you make it.")
+        refuse(mut a, .mode)
+        return false
+    }
+    if !mode_asks(a.tools.mode, changes_files) || (changes_files && a.tools.guard_ok) { return true }
+    let f = a.tools.ask
+    if f == .None {
+        // nobody to ask (awl -p): a mode refuses what it would have asked about (plan's commands run read-only)
+        if a.tools.mode == .plan { return true }
+        out.print("not {s}: {s} mode needs the user's yes for this {s} call and there is no terminal to ask in (awl -p). The user can run with AWL_MODE=auto to allow it.", [.S(if changes_files { "written" } else { "run" }), .S(a.tools.mode.tag_name()), .S(name)])
+        refuse(mut a, .no_terminal)
+        return false
+    }
+    if !changes_files && prefix_allowed(a, a.tools.ask_command) {
+        a.tools.verdict.by = .prefix
+        return true
+    }
+    a.tools.ask_reason = std.bytes.of_str(if changes_files { "change a file" } else { "run a command" })
+    match ask_for(mut a, f, if changes_files { "file" } else { "command" }, name, text) {
+        .yes => { return true },
+        .always => {
+            if a.tools.mode == .ask || a.tools.mode == .edits { set_mode(mut a, .auto, "approval") }
+            return true
+        },
+        .no => {
+            out.print("The user declined this {s} call. Ask what they want, or try another way.", [.S(name)])
+            refuse(mut a, .user)
+            return false
+        },
+        .cancel => {
+            out.add("[interrupted by user]")
+            fail awl.err.Err { e: .Cancel }
+        },
+    }
+}
 
 /// Snapshot `path` for /undo before it changes.
 // zig: tools.zig:331-333
-priv fn save(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn save(mut a: awl.app.App, path: [u8]) needs { awl.os.Os } {
+    if !awl.undo.snapshot(mut a, path) { awl.ui.note(mut a, "{s} is too large for /undo; the change goes ahead", [.S(path)]) }
+}
 
 /// A command the user typed with `!`: no approval, same output limits as bash.
 // zig: tools.zig:336-340
-pub fn user_shell(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); false } // STUB
+pub fn user_shell(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    let none = awl.buf.Buf.init(0)
+    let _ = sweep_guarded(mut a, mut none, false, false) // a background job may have made one since the last call
+    let argv = awl.sys.Args.of(["/bin/bash", "-c"])
+    argv.add(cmd)
+    spawn(mut a, argv, 600000, mut out, .bash, false, .None)?
+}
 
 /// A command of awl's own that runs git in the project, in a sandbox of its own.
 // zig: tools.zig:344-349
-pub fn own_git(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); false } // STUB
+pub fn own_git(mut a: awl.app.App, cmd: [u8], mut out: awl.buf.Buf) -> bool needs { awl.os.Os } fails { awl.err.Err } {
+    let argv = awl.sys.Args.of(["/bin/bash", "-c"])
+    argv.add(cmd)
+    let on = a.sandbox.on
+    a.tools.ro_once = on
+    let r = try spawn(mut a, argv, 600000, mut out, .bash, on, .None)
+    a.tools.ro_once = false
+    r?
+}
 
 /// The project's files for the @file picker, one per line.
 // zig: tools.zig:352-356
-pub fn list_files(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } { awl.app.clobber(mut a); false } // STUB
+pub fn list_files(mut a: awl.app.App, mut out: awl.buf.Buf) -> bool needs { awl.os.Os } {
+    if !a.tools.have_fd { return false }
+    let argv = awl.sys.Args.of([fd_path, "--type", "f", "--color", "never", "--max-results", "20000"])
+    spawn(mut a, argv, 5000, mut out, .find, false, .None) ?? false
+}
 
 // zig: tools.zig:358-364
-pub fn undo_last(mut a: awl.app.App, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } { awl.app.clobber(mut a); 0 } // STUB
+pub fn undo_last(mut a: awl.app.App, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
+    a.tools.guard_ok = true // the user's own /undo may put a guarded file back
+    awl.reads.begin(mut a) // what changed before it is still news; what it puts back the model is told anyway
+    let n = awl.undo.undo(mut a, write, mut out)
+    awl.reads.check(mut a, .None)
+    a.tools.guard_ok = false
+    n
+}
 
 /// Rewind: put back every file change from undo turn `from` on.
 // zig: tools.zig:367-371
-pub fn undo_from(mut a: awl.app.App, from: u32, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } { awl.app.clobber(mut a); 0 } // STUB
+pub fn undo_from(mut a: awl.app.App, from: u32, mut out: awl.buf.Buf) -> u64 needs { awl.os.Os } {
+    a.tools.guard_ok = true
+    let n = awl.undo.undo_from(mut a, from, write, mut out)
+    a.tools.guard_ok = false
+    n
+}
 
 // zig: tools.zig:377-382
-pub fn detect(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn detect(mut a: awl.app.App) needs { awl.os.Os } {
+    a.tools.have_fd = awl.sys.exists(fd_path)
+    let ts = awl.os.Timespec { sec: 0, nsec: 0 }
+    let _ = awl.os.L.clock_gettime(awl.os.CLOCK_REALTIME, mut ts)
+    a.tools.t0_ns = ts.sec * 1000000000 + ts.nsec
+}
 
 /// `path` is in the project, not in awl's sessions folder, and was modified since awl started.
 // zig: tools.zig:389-406
-pub fn changed_here(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } { false } // STUB
+pub fn changed_here(a: awl.app.App, path: [u8]) -> bool needs { awl.os.Os } {
+    let ab: [u8; 4096] = [0; 4096]
+    let nb: [u8; 4096] = [0; 4096]
+    let sb: [u8; 4096] = [0; 4096]
+    let cwd = workdir() // getcwd: already the real path
+    let an = awl.sandbox.absolute(path, cwd, mut ab)
+    let nn = awl.sandbox.resolve(ab[0..an], mut nb) // links followed, as the kernel would
+    let abs = nb[0..nn]
+    let sn = awl.sandbox.resolve(awl.zig.dirname(a.session.view_path) ?? awl.zig.b("/nonexistent"), mut sb)
+    if !in_dir(abs, cwd) || abs.len() == cwd.len() || in_dir(abs, sb[0..sn]) { return false }
+    let zb: [u8; 256] = [0; 256]
+    let _ = awl.sys.z(mut zb, path)
+    let st = awl.os.Statx.zero()
+    if awl.os.L.statx(awl.os.AT_FDCWD, zb, 0, awl.os.STATX_MTIME, mut st) != 0 { return false }
+    // Zig compares i128 nanoseconds; seconds first, so that no file time overflows here
+    let sec = a.tools.t0_ns / 1000000000
+    st.mtime_sec > sec || (st.mtime_sec == sec && st.mtime_nsec.to_i64() >= a.tools.t0_ns % 1000000000)
+}
+
+/// Zig: the function inside changedHere.
+priv fn in_dir(p: [u8], d: [u8]) -> bool {
+    d.len() > 1 && awl.zig.starts_with(p, d) && (p.len() == d.len() || p[d.len()] == '/')
+}
 
 /// The quota tool: an account is set up, this is not a subagent, and the network is allowed.
 // zig: tools.zig:437-439
-priv fn quota_on(a: awl.app.App) -> bool { false } // STUB
+priv fn quota_on(a: awl.app.App) -> bool { !a.tools.subagent && !a.sandbox.no_net && a.quota.have_gcp }
 
 /// Where AWL_PLAN's `then` goes in the bash entry of `schema_core` (Zig: a comptime constant).
 // zig: tools.zig:443-447
-pub fn then_at() -> u64 { 0 } // STUB
+pub fn then_at() -> u64 {
+    let core = awl.zig.b(schema_core)
+    let bash = awl.zig.index_of(core, "{\"name\":\"bash\"") ?? awl.zig.never()
+    bash + (awl.zig.index_of(core[bash..], "},\"required\":[\"command\"]") ?? awl.zig.never())
+}
 
 // zig: tools.zig:448-458
-pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {} // STUB
+pub fn schema(a: awl.app.App, mut out: awl.buf.Buf) {
+    let core = awl.zig.b(schema_core)
+    if a.plan.on {
+        let at = then_at()
+        out.add(core[0..at])
+        out.add(awl.plan.schema_then)
+        out.add(core[at..])
+    } else { out.add(core) }
+    if with_todo { out.add(schema_todo) } // Zig: the end of schema_core, at compile time
+    if !a.tools.subagent { out.add(schema_agent) }
+    if !a.tools.subagent && a.agy.path.len() > 0 { out.add(schema_agy) }
+    if quota_on(a) { out.add(schema_quota) }
+    if advisor_on(a) { out.print("{s} {d}{s}", [.S(schema_advisor_a), .U(a.tools.advisor.max), .S(schema_advisor_b)]) }
+}
 
 /// /advisor: the advisor setting, or a change to it (`arg`: MODEL, on, off); the reply in `out`.
 // zig: tools.zig:472-492
-pub fn advisor_command(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) { awl.app.clobber(mut a) } // STUB
+pub fn advisor_command(mut a: awl.app.App, arg: [u8], mut out: awl.buf.Buf) {
+    if !advisor_on(a) {
+        out.add("advisor: none. Start awl with AWL_ADVISOR=MODEL (and AWL_ADVISOR_URL for another server) or AWL_ADVISOR_CMD; see docs/advisor.md")
+        return
+    }
+    if awl.zig.eql(arg, "off") { a.tools.advisor.off = true } else if awl.zig.eql(arg, "on") { a.tools.advisor.off = false } else if arg.len() > 0 {
+        if arg.len() > 256 {
+            out.add("advisor: that model name is too long")
+            return
+        }
+        a.tools.advisor.model = .Some(arg.to_vec())
+        a.tools.advisor.cmd = .None
+        a.tools.advisor.off = false
+    }
+    if a.tools.advisor.cmd is .Some(c) { out.print("advisor: command `{s}`", [.S(c)]) } else {
+        let model = a.tools.advisor.model.clone() ?? awl.zig.never()
+        let url = a.tools.advisor.server.url.clone() ?? std.bytes.of_str("this server")
+        out.print("advisor: {s} at {s}", [.S(model), .S(url)])
+    }
+    if a.tools.advisor.off { out.add(" · off (/advisor on)") } else { out.print(" · {d} of {d} calls left for this prompt (/advisor MODEL, off)", [.U(a.tools.advisor.max.saturating_sub(a.tools.advisor.used)), .U(a.tools.advisor.max)]) }
+}
 
 // zig: tools.zig:497-499
-pub fn advisor_on(a: awl.app.App) -> bool { false } // STUB
+pub fn advisor_on(a: awl.app.App) -> bool {
+    !a.tools.subagent && a.tools.advisor.max > 0 && (a.tools.advisor.model.is_some() || a.tools.advisor.cmd.is_some())
+}
 
 /// Record a one-line summary of the call and show it before the tool runs.
 // zig: tools.zig:521-535
-priv fn sum(mut a: awl.app.App, mut r: Result, name: [u8], fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn sum(mut a: awl.app.App, mut r: Result, name: [u8], fmt: [u8], args: [awl.buf.Arg]) needs { awl.os.Os } {
+    let full = awl.buf.Buf.init(1 << 20)
+    full.print(fmt, args)
+    let sb: Vec<u8> = Vec.filled(full.len(), 0)
+    let n = awl.ui.shorten(a.ui.cwd, full.items(), mut sb) // paths under the project read as relative
+    r.summary = sb[0..std.num.min(n, 160)].to_vec()
+    for c in mut r.summary { if c == '\n' { c = ' ' } }
+    awl.ui.tool(mut a, name, sb[0..n])
+}
 
 /// Run tool `name` with JSON `args`. Output text goes to `out` (bounded), then the files the
 /// model read that something else changed (awl.reads).
 // zig: tools.zig:539-557
-pub fn run(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } { awl.app.clobber(mut a); Result.init(false) } // STUB
+pub fn run(mut a: awl.app.App, name: [u8], args: [u8], mut out: awl.buf.Buf) -> Result needs { awl.os.Os } fails { awl.err.Err } {
+    awl.reads.begin(mut a)
+    a.tools.changes_at = .None
+    let x = try run_tool(mut a, name, args, mut out)
+    if x.is_err() {
+        let w = awl.reads.words(args)
+        awl.reads.check(mut a, .Some([w]))
+    }
+    let r = x?
+    if !a.tools.have_said_to {
+        a.tools.have_said_to = true
+        a.tools.said_to = out.len()
+    }
+    // What a command did to a file it names is no news to the model, nor what the AWL_CHANGES note lists. A
+    // command now in the background goes on: what it changes is told.
+    if !(awl.zig.eql(name, "read") || awl.zig.eql(name, "write") || awl.zig.eql(name, "edit") || awl.zig.eql(name, "todo")) {
+        let w: Vec<u8> = if a.summary.ran is .background(_) { Vec.new() } else { awl.reads.words(args) }
+        let listed: Vec<u8> = if a.tools.changes_at is .Some(at) { out.items()[at..].to_vec() } else { Vec.new() }
+        awl.reads.check(mut a, .Some([w, listed]))
+    }
+    if !awl.zig.eql(name, "todo") { awl.reads.note(mut a, mut out, name, r.ok) } // a checklist is carried over a reset as it is
+    r
+}

@@ -1,52 +1,85 @@
-/// awl.tools, tests of unit 4 (src/tools_guard.blood). SKELETON: the unit's body porter
-/// replaces the smoke test below with the ported Zig tests, same titles, in this order:
-///   "htmlText keeps the words, drops the markup" (zig 1768-1775)
-///   "bad tool arguments say what is wrong" (zig 4520-4541)
-///   "other harnesses' argument names work as awl's own" (zig 4543-4576)
-///   "fetch: a redirect to another site is not followed unless the network runs without asking" (zig 5255-5266)
-/// plus what CONVENTIONS section 12 asks (Keys.next, entity, origin, simple_git, tell, every
-/// format string of the approval and sandbox messages).
-/// Shared helpers: src/tools_shared_tests.blood.
+/// awl.tools, tests of unit 4 (src/tools_guard.blood): the ported Zig tests, same titles and order.
+/// The approvals, the messages, fetch, the argument errors and the HTML text against the Zig code
+/// itself: src/tools_diff_tests.blood. Shared helpers: src/tools_shared_tests.blood.
 namespace awl.tools
 
-test "skeleton: unit 4 (tools_guard.blood) compiles" {
+test "htmlText keeps the words, drops the markup" {
+    let b = awl.buf.Buf.init(4096)
+    html_text(awl.zig.concat(["<html><head><title>T</title><style>p{x}</style><script>if(a<b)x()</SCRIPT></head><body><h1>Format</h1>",
+        "<p>A &lt;b&gt; &amp; c&#39;s\n   <a href=x>page</a>.</p><!-- no <p> --><pre>  x = 1\n  y</pre><ul><li>one</li><li>t&#x20AC;o &bogus; &</li></ul>",
+        "<table><tr><td>k</td><td>v</td></tr></table></body></html>"]), mut b)
+    assert awl.zig.eql(b.items(), "T\nFormat\nA <b> & c's page.\n  x = 1\n  y\none\nt€o &bogus; &\nk v\n")
+}
+
+test "bad tool arguments say what is wrong" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(4096)
-        let _ = workdir()
-        let _ = outside(mut a, "x", mut out)
-        tell(mut a, mut out, "[{s} {d}]", [.S("x"), .U(2)])
-        assert out.items().eq(b"[x 2]")
-        assert a.tools.notes.items().eq(b"[x 2]\n")
+        a.ui.quiet = true
+        let out = awl.buf.Buf.init(1 << 16)
+        let _ = run(mut a, "edit", "{\"old_string\":\"a\",\"new_string\":\"b\"}", mut out)?
+        let takes = ". edit takes path (required), old_string, new_string, replace_all, edits"
+        assert awl.zig.eql(out.items(), awl.zig.concat(["invalid arguments for edit: missing path", takes]))
         out.reset()
-        let _ = sweep_guarded(mut a, mut out, false, false)
-        let _ = blocked_guarded(a, "x")
-        let _ = simple_git("git status")
-        guarded_hint(mut a, mut out, "git status")
-        let _ = try guarded(mut a, "write", "x", mut out)
-        let _ = try network_approved(mut a, "bash", "curl x", mut out)
-        let _ = try mcp_approved(mut a, "s__t", "{}", mut out)
-        let _ = try fetch(mut a, "http://x/", mut out, false)
-        let _ = origin("http://x/y")
-        let _ = redirect_ok("http://x/", "http://x/y", false)
-        a.tls.detail = b"why".to_vec()
-        assert awl.zig.eql(tls_detail(a), "why")
-        assert !fetch_err(mut out, "u", "w")
-        assert out.items().eq(b"not fetched: u: w")
-        html_text("<p>x</p>", mut out)
-        let _ = entity("&amp;")
-        hide_stopped(mut a, mut out, true)
-        terminal_note(mut a)
-        replaced_note(mut a)
-        let _ = not_locked(mut a, mut out, "run", "why")
-        let _ = sandbox_ready(mut a, mut out)
-        let r = Result.init(true)
-        r.summary = b"s".to_vec()
-        let r2 = bad_args(mut a, mut out, "read", "{}", mut r)
-        assert awl.zig.eql(r2.summary, "s")
-        let k = Keys {}
-        let _ = k.next("{\"a\":1}")
-        let _ = awl_name("file_path")
-        assert awl.zig.eql(aliased("{}"), "{}")
+        let _ = run(mut a, "edit", "{\"path\":\"x\"}", mut out)?
+        assert awl.zig.eql(out.items(), awl.zig.concat(["invalid arguments for edit: missing old_string + new_string (or edits)", takes]))
+        out.reset()
+        let _ = run(mut a, "read", "{\"pth\":\"x\",\"limit\":5,\"opts\":{\"a\":1}}", mut out)?
+        assert awl.zig.eql(out.items(), "invalid arguments for read: missing path. read takes path (required), offset, limit; this call also had pth, opts")
+        out.reset()
+        let _ = run(mut a, "bash", "{\"command\":\"true\",\"timeout\":\"soon\"}", mut out)?
+        assert awl.zig.eql(out.items(), "invalid arguments for bash: a field has the wrong type. bash takes command (required), timeout, background, network")
+        out.reset()
+        let _ = run(mut a, "write", "{\"path\":\"x\",\"content\":\"abc", mut out)?
+        assert awl.zig.eql(out.items(), "invalid arguments for write: not valid JSON (was the call cut off?)")
+        out.reset()
+        let _ = run(mut a, "write", "{}", mut out)?
+        assert awl.zig.eql(out.items(), "invalid arguments for write: missing path, content. write takes path (required), content (required)")
     }
+}
+
+test "other harnesses' argument names work as awl's own" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let d = tmpdir()
+        defer awl.testing.remove_tree(d)
+        let f = awl.testing.join(d, "alias.py")
+        let out = awl.buf.Buf.init(1 << 20)
+        assert run(mut a, "write", awl.buf.format("{{\"file_path\":\"{s}\",\"contents\":\"x = 1\\ny = 1\\n\"}}", [.S(f)]), mut out)?.ok
+        out.reset()
+        assert run(mut a, "edit", awl.buf.format("{{\"filePath\" : \"{s}\",\"edits\":[{{\"old_str\":\"x = 1\",\"new_str\":\"x = 2\"}},{{\"oldText\":\"y = 1\",\"newText\":\"y = 3\"}}]}}", [.S(f)]), mut out)?.ok
+        out.reset()
+        assert run(mut a, "read", awl.buf.format("{{\"absolute_path\":\"{s}\",\"start_line\":\"2\"}}", [.S(f)]), mut out)?.ok
+        assert awl.zig.eql(out.items(), "2→y = 3\n")
+        out.reset()
+        assert run(mut a, "bash", "{\"cmd\":\"echo file_path\",\"timeout_seconds\":5}", mut out)?.ok
+        assert awl.zig.eql(out.items(), "file_path\n") // a value is never renamed
+        // awl's own name wins; the alias is then an unknown key
+        assert awl.zig.eql(aliased("{\"path\":\"a\",\"file_path\":\"b\"}"), "{\"path\":\"a\",\"file_path\":\"b\"}")
+        assert awl.zig.eql(aliased("{\"x\":\"\\\"cmd\\\": 1\"}"), "{\"x\":\"\\\"cmd\\\": 1\"}")
+        // each object on its own: one edit with awl's names does not stop the next from being renamed
+        assert awl.zig.eql(aliased("{\"path\":\"f\",\"edits\":[{\"old_string\":\"a\",\"new_string\":\"b\"},{\"old_str\":\"c\",\"new_str\":\"d\"}]}"), "{\"path\":\"f\",\"edits\":[{\"old_string\":\"a\",\"new_string\":\"b\"},{\"old_string\":\"c\",\"new_string\":\"d\"}]}")
+        // two aliases of one name: the first is renamed, the second stays as it was (no key twice)
+        assert awl.zig.eql(aliased("{\"oldText\":\"a\",\"old_text\":\"b\"}"), "{\"old_string\":\"a\",\"old_text\":\"b\"}")
+        assert awl.zig.eql(aliased("{\"file\" :\"cmd\"}"), "{\"path\" :\"cmd\"}") // the value stays
+        // an invalid call: what the tool takes; advisor's schema too
+        out.reset()
+        let r = Result.init(false)
+        let _ = bad_args(mut a, mut out, "advisor", "{\"files\":3}", mut r)
+        assert awl.zig.index_of(out.items(), ". advisor takes question (required), files, session") is .Some(_)
+        assert awl.zig.index_of(out.items(), "also had") is .None
+    }
+}
+
+test "fetch: a redirect to another site is not followed unless the network runs without asking" {
+    assert redirect_ok("https://example.com/a", "https://EXAMPLE.com/b?x", false)
+    assert redirect_ok("https://example.com", "https://example.com/", false)
+    assert !redirect_ok("https://example.com/a", "https://evil.example/b", false)
+    assert !redirect_ok("https://example.com/a", "http://example.com/a", false) // scheme
+    assert !redirect_ok("http://example.com/a", "http://example.com:8080/a", false) // port
+    assert !redirect_ok("https://example.com/a", "http://169.254.169.254/latest", false)
+    assert !redirect_ok("https://example.com@evil.example/", "https://example.com/", false)
+    assert redirect_ok("https://example.com/a", "http://127.0.0.1/", true)
+    assert origin("https://h:1?q#f").eq(b"https://h:1")
+    assert origin("/relative").len() == 0
 }

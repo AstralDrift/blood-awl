@@ -1,0 +1,936 @@
+/// Differential tests of awl.tools' read, write, edit, path hints and todo against the Zig code.
+/// scripts/zigref-tools_files.zig reads `fd_scenarios` out of THIS file, runs the steps through
+/// src/tools.zig and prints what `fd_expected` holds; with the argument `gen` it walks the steps of
+/// `fd_gen_out` and prints that text's length and FNV-1a (its header says how). Change both together.
+///
+/// One step per line, D the scenario's folder (/var/tmp: commands may write all of /tmp), @D its
+/// path (in the steps and in what is printed). Fields are cut at `|`; \n \r \t \0 \\ \| in them:
+///   == name      a fresh folder D with D/p, state as at the start          sh CMD    run CMD in D
+///   on           the sandbox's path rules, D/p the project                 closed    D is a hidden home, D/.ssh secret
+///   ok, no       the user approved the guarded file, or not                hide LIST AWL_SANDBOX_HIDE=LIST
+///   lock WHY     awl cannot keep its settings from commands
+///   w P|T..      write the parts T to P            r P|OFFSET|LIMIT  read (LIMIT -: none)
+///   e P|O|N..    edit_file, a pair for each O, N   a P|O|N           replace_all
+///   d P|O|N      preview of an edit                h P               path_hint
+///   m T          missing_hints of the text T       g P               is_guarded
+///   t X|S..      todo, an item for each X, S
+///   tree         what D holds: name, type, mode, link target; then the bytes of its small files
+namespace awl.tools
+
+priv const fd_scenarios: str = r##"
+== plain
+w @D/p/a.txt|one\ntwo\n
+w @D/p/new/deep/er/b|x||y\n
+w @D/p/a.txt/c|not a folder
+w @D/p/new|a folder
+w @D/p/|no name
+w /|no name
+w @D/p/new/../c|dots
+w @D/p/none/../d|dots
+sh chmod 750 p/a.txt; printf 'x' >p/ro; chmod 400 p/ro; ln -s a.txt p/link; ln -s /nowhere p/dangling; ln -s new p/dirlink; mkfifo p/pipe; chmod 6755 p/c
+w @D/p/a.txt|again\n
+w @D/p/ro|over a file nobody may write
+w @D/p/link|through a link\n
+w @D/p/dirlink/deep/f|by a folder link
+w @D/p/dirlink/../e|up from a link
+w @D/p/pipe|x
+w @D/p/c|setuid
+w @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|a name whose temp name is too long
+w @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|a name too long
+w @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/f|a folder name too long
+tree
+== read
+sh printf 'one\ntwo\n\nfour\r\nfive' >p/a; : >p/empty; printf 'ab\0cd' >p/bin; mkfifo p/pipe; mkdir p/dir; ln -s a p/l; ln -s /nowhere p/dangling; printf '\n' >p/nl; seq 25 >p/n
+r @D/p/a|0|-
+r @D/p/a|2|1
+r @D/p/a|5|7
+r @D/p/a|6|-
+r @D/p/a|18446744073709551615|-
+r @D/p/a|1|0
+r @D/p/l|1|-
+r @D/p/empty|1|-
+r @D/p/empty|4|-
+r @D/p/bin|1|-
+r @D/p/nl|1|-
+r @D/p/nl|2|-
+r @D/p/n|3|19
+r @D/p/dir|1|-
+r @D/p/pipe|1|-
+r @D/p/dangling|1|-
+r @D/p/a/x|1|-
+r @D/p/dir/../a|1|1
+r /dev/null|1|-
+r @D/p/no|1|-
+== hints
+sh mkdir -p p/bench/day/runs/run-1/bb p/app p/node_modules/q/zz p/.hid/q/zz p/d1/d2/d3/q; touch p/bench/day/runs/run-1/bb/x.js p/app/app.html p/node_modules/q/zz/f p/.hid/q/zz/f p/d1/d2/d3/q/w p/d1/d2/q2
+h @D/p/bench/run-1/bb/x.js
+h @D/p/app/app/app/app.html
+h @D/p/q/zz/f
+h @D/p/q/w
+h @D/p/d2/q2
+h @D/p/d2/q2//
+h @D/p/bench
+h @D/p/BENches/y
+h @D/p/be/y
+h /awl-no-such-thing/x
+h
+r @D/p/app/app/app.html|1|-
+e @D/p/apq/a|x|y
+m cat: @D/p/bench/run-1/bb/x.js: No such file or directory\nls: cannot access '@D/p/app/app/app.html': No such file or directory\ncat: @D/p/d2/q2: No such file or directory\n
+m cat: rel/x: No such file or directory\nx: No such file or directory\ncat: @D/p/zzz: No such file or directory\ncat: @D/p/d2/q2: No such file or directory\ncat: @D/p/d2/q2: No such file or directory
+m nothing here
+== rules
+sh mkdir -p out p/.git/hooks p/sub; echo o >out/f; echo h >p/.git/hooks/h; echo A >p/AGENTS.md; ln -s ../out p/out; ln -s .git p/g; ln -s ../out/f p/lf; ln -s AGENTS.md p/doc.md
+on
+w @D/p/f|in the project\n
+w @D/out/f|outside
+w @D/out/made/f|no folder made outside
+w @D/p/out/f|by a link
+w @D/p/lf|by a link
+w @D/p/out/../f2|up from a link
+w @D/p/.git/config|guarded
+w @D/p/g/hooks/h|guarded by a link
+w @D/p/AGENTS.md|guarded
+w @D/p/doc.md|guarded by a link
+w @D/p/sub/AGENTS.md|guarded, nested
+w @D/p/sub/deeper/GEMINI.md|guarded; the folder is made
+w /proc/self/comm|x
+e @D/p/AGENTS.md|A|B
+a @D/out/f|o|p
+g @D/p/AGENTS.md
+g @D/p/f
+g @D/p/g/x
+r @D/out/f|1|-
+r /proc/self/comm|1|-
+r /proc/1/../self/comm|1|-
+ok
+w @D/p/AGENTS.md|approved\n
+w @D/p/sub/AGENTS.md|approved\n
+e @D/p/doc.md|approved|by a link
+w @D/out/f|outside, approved for guarded files only
+tree
+== home
+sh mkdir -p p/x .ssh; echo K >.ssh/id; echo n >note; echo f >p/f; ln -s ../note p/n; ln -s ../.ssh p/s
+closed
+r @D/note|1|-
+r @D/.ssh/id|1|-
+r @D/p/n|1|-
+r @D/p/s/id|1|-
+r @D/p/f|1|-
+r @D/no|1|-
+h @D/ssh/id
+h @D/p/none/id
+m cat: @D/noti: No such file or directory\ncat: @D/.ssh/ie: No such file or directory\n
+w @D/note|x
+w @D/p/s/id|x
+e @D/p/n|n|m
+tree
+== hide
+sh mkdir -p p/keys p/ok; echo SECRET >p/secret.txt; echo KEY >p/keys/a; ln -s secret.txt p/link; ln -s keys p/klink; echo fine >p/ok.txt
+hide secret.txt:keys
+sh ln p/secret.txt p/hard
+r @D/p/secret.txt|1|-
+r @D/p/link|1|-
+r @D/p/hard|1|-
+r @D/p/keys/a|1|-
+r @D/p/klink/a|1|-
+r @D/p/ok.txt|1|-
+w @D/p/secret.txt|planted
+w @D/p/link|planted
+w @D/p/hard|planted
+w @D/p/keys/a|planted
+w @D/p/klink/a|planted
+w @D/p/keys/new/b|planted
+w @D/p/ok/../keys/c|planted
+w @D/p/ok.txt|fine too\n
+e @D/p/secret.txt|SECRET|planted
+e @D/p/klink/a|KEY|planted
+a @D/p/hard|SECRET|planted
+h @D/p/ok/keys/a
+h @D/p/ok/ok.txt
+m cat: @D/p/keys/b: No such file or directory\n
+tree
+on
+r @D/p/keys/a|1|-
+w @D/p/klink/a|planted
+w @D/p/ok.txt|x
+== edits
+w @D/p/a|a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n
+e @D/p/a|b|B
+e @D/p/a|k|K|a\nB|A\nB
+e @D/p/a|c\nd|c|d\ne|d
+e @D/p/a|\n|x
+e @D/p/a|A|a|\n|x
+e @D/p/a|nothing like it|x
+e @D/p/a|nothing like it|x|A|a
+e @D/p/a|A\nB\nc\nd\nE|x
+e @D/p/a|l\n|
+d @D/p/a|c|C
+a @D/p/a|c|CC
+a @D/p/a|zz|x
+a @D/p/a|\n|\n\n
+r @D/p/a|1|-
+w @D/p/q|t["due"] = 'it\\'s'\nu["x"]\n
+e @D/p/q|t[\\"due\\"]|t[\\"when\\"]
+e @D/p/q|it\\'s|it\\'z
+e @D/p/q|\\"x\\"|\\"y\\"|u|v
+e @D/p/q|\\"y\\"|\\'z\\'
+r @D/p/q|1|-
+w @D/p/crlf|a\r\nb\r\nc
+e @D/p/crlf|a\nb|x\ny\nz
+e @D/p/crlf|c|c\nd
+e @D/p/crlf|z\r\n|\n
+r @D/p/crlf|1|-
+tree
+== todo
+t read|done|fix|doing|add|pending|docs|skip
+t a|done
+t x|maybe
+t x|done|y|Done
+t
+== locked
+lock config is a link\nwhy\nwhat to do
+w @D/p/a|x
+e @D/p/none|x|y
+sh echo a >p/b
+e @D/p/b|a|b
+r @D/p/b|1|-
+tree
+"##
+
+/// What the Zig code prints for `fd_scenarios` (bytes outside ASCII as <hh>).
+priv const fd_expected: str = r##"
+== plain
+w true none: 
+w true none: 
+w false none: write @D/p/a.txt/c: NOTDIR
+w false none: write @D/p/new: NOTDIR
+w false none: write @D/p/: NOTDIR
+w false none: write /: NOTDIR
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w true none: 
+w false none: write @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: NAMETOOLONG
+w false none: write @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: NAMETOOLONG
+w false none: write @D/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/f: NAMETOOLONG
+p/a.txt|f|750|
+p/c|f|6755|
+p/dangling|l|777|/nowhere
+p/dirlink|l|777|new
+p/d|f|644|
+p/e|f|644|
+p/link|l|777|a.txt
+p/new/deep/er/b|f|644|
+p/new/deep/er|d|755|
+p/new/deep/f|f|644|
+p/new/deep|d|755|
+p/new|d|755|
+p/pipe|f|644|
+p/ro|f|400|
+p|d|755|
+[./p/a.txt]
+through a link
+[./p/c]
+setuid[./p/d]
+dots[./p/e]
+up from a link[./p/new/deep/er/b]
+xy
+[./p/new/deep/f]
+by a folder link[./p/pipe]
+x[./p/ro]
+over a file nobody may write== read
+r true none: 1<e2><86><92>one
+two
+
+four
+five
+
+r true none: 2<e2><86><92>two
+[lines 2-2 of 5; use offset=3 to continue]
+r true none: 5<e2><86><92>five
+
+r false none: offset 6 is past the end (5 lines)
+r false none: offset 18446744073709551615 is past the end (5 lines)
+r true none: [lines 1-0 of 5; use offset=1 to continue]
+r true none: 1<e2><86><92>one
+two
+
+four
+five
+
+r true none: (empty file)
+r true none: (empty file)
+r true none: (binary file, 5 bytes)
+r true none: 1<e2><86><92>
+
+r false none: offset 2 is past the end (1 lines)
+r true none: 3<e2><86><92>3
+4
+5
+6
+7
+8
+9
+10<e2><86><92>10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20<e2><86><92>20
+21
+[lines 3-21 of 25; use offset=22 to continue]
+r false none: read @D/p/dir: is a directory
+r false none: read @D/p/pipe: is not a regular file (a pipe, socket or device)
+r false none: read @D/p/dangling: no such file or directory Close names in @D/p/: dangling
+r false none: read @D/p/a/x: NOTDIR
+r true none: 1<e2><86><92>one
+[lines 1-1 of 5; use offset=2 to continue]
+r false none: read /dev/null: is not a regular file (a pipe, socket or device)
+r false none: read @D/p/no: no such file or directory
+== hints
+h true none:  Did you mean @D/p/bench/day/runs/run-1/bb/x.js?
+h true none:  Did you mean @D/p/app/app.html?
+h false none: 
+h true none:  Did you mean @D/p/d1/d2/d3/q/w?
+h true none:  Did you mean @D/p/d1/d2/q2?
+h true none:  Did you mean @D/p/d1/d2/q2?
+h false none: 
+h true none:  Close names in @D/p/: bench
+h false none: 
+h false none: 
+h false none: 
+r false none: read @D/p/app/app/app.html: no such file or directory Did you mean @D/p/app/app.html?
+e false none: edit @D/p/apq/a: no such file or directory
+m true none: x
+cat: @D/p/bench/run-1/bb/x.js: No such file or directory
+ls: cannot access '@D/p/app/app/app.html': No such file or directory
+cat: @D/p/d2/q2: No such file or directory
+
+[@D/p/bench/run-1/bb/x.js does not exist. Did you mean @D/p/bench/day/runs/run-1/bb/x.js?]
+[@D/p/d2/q2 does not exist. Did you mean @D/p/d1/d2/q2?]
+m true none: x
+cat: rel/x: No such file or directory
+x: No such file or directory
+cat: @D/p/zzz: No such file or directory
+cat: @D/p/d2/q2: No such file or directory
+cat: @D/p/d2/q2: No such file or directory
+[@D/p/d2/q2 does not exist. Did you mean @D/p/d1/d2/q2?]
+m true none: x
+nothing here
+== rules
+w true none: 
+w false none: write @D/out/f: permission denied
+w false none: write @D/out/made/f: permission denied
+w false none: write @D/p/out/f: permission denied
+w false none: write @D/p/lf: permission denied
+w false none: write @D/p/out/../f2: permission denied
+w false sandbox: not written: @D/p/.git/config is guarded and this call was not approved for it
+w false sandbox: not written: @D/p/.git/hooks/h is guarded and this call was not approved for it
+w false sandbox: not written: @D/p/AGENTS.md is guarded and this call was not approved for it
+w false sandbox: not written: @D/p/AGENTS.md is guarded and this call was not approved for it
+w false sandbox: not written: @D/p/sub/AGENTS.md is guarded and this call was not approved for it
+w false sandbox: not written: @D/p/sub/deeper/GEMINI.md is guarded and this call was not approved for it
+w false none: write /proc/self/comm: permission denied
+e false sandbox: not written: @D/p/AGENTS.md is guarded and this call was not approved for it
+a false none: write @D/out/f: permission denied
+g true none: 
+g false none: 
+g true none: 
+r true none: 1<e2><86><92>o
+
+r false sandbox: not read: /proc/self/comm is hidden from the model (secrets, other processes, the user's sockets)
+r false sandbox: not read: /proc/1/../self/comm is hidden from the model (secrets, other processes, the user's sockets)
+w true none: 
+w true none: 
+e true none: edited @D/p/doc.md at line 1 (-1 +1 lines):
+1<e2><86><92>by a link
+
+w false none: write @D/out/f: permission denied
+out/f|f|644|
+out|d|755|
+p/.git/hooks/h|f|644|
+p/.git/hooks|d|755|
+p/.git|d|755|
+p/AGENTS.md|f|644|
+p/doc.md|l|777|AGENTS.md
+p/f|f|644|
+p/g|l|777|.git
+p/lf|l|777|../out/f
+p/out|l|777|../out
+p/sub/AGENTS.md|f|644|
+p/sub/deeper|d|755|
+p/sub|d|755|
+p|d|755|
+[./out/f]
+o
+[./p/.git/hooks/h]
+h
+[./p/AGENTS.md]
+by a link
+[./p/f]
+in the project
+[./p/sub/AGENTS.md]
+approved
+== home
+r false sandbox: not read: @D/note is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME=@D/note
+r false sandbox: not read: @D/.ssh/id is hidden from the model (secrets, other processes, the user's sockets)
+r false sandbox: not read: @D/p/n is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME=@D/p/n
+r false sandbox: not read: @D/p/s/id is hidden from the model (secrets, other processes, the user's sockets)
+r true none: 1<e2><86><92>f
+
+r false sandbox: not read: @D/no is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME=@D/no
+h false none: 
+h false none: 
+m true none: x
+cat: @D/noti: No such file or directory
+cat: @D/.ssh/ie: No such file or directory
+
+[@D/noti is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME=@D/noti]
+[@D/.ssh/ie is hidden from the model (secrets, other processes, the user's sockets)]
+w false none: write @D/note: permission denied
+w false none: write @D/p/s/id: permission denied
+e false sandbox: edit @D/p/n: is hidden: of the home folder, the model sees only the project, toolchains and caches. The user can show it by starting awl with AWL_SANDBOX_HOME=@D/p/n
+.ssh/id|f|644|
+.ssh|d|755|
+note|f|644|
+p/f|f|644|
+p/n|l|777|../note
+p/s|l|777|../.ssh
+p/x|d|755|
+p|d|755|
+[./.ssh/id]
+K
+[./note]
+n
+[./p/f]
+f
+== hide
+r false sandbox: not read: @D/p/secret.txt is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+r false sandbox: not read: @D/p/link is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+r false sandbox: not read: @D/p/hard is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+r false sandbox: not read: @D/p/keys/a is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+r false sandbox: not read: @D/p/klink/a is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+r true none: 1<e2><86><92>fine
+
+w false sandbox: write @D/p/secret.txt: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/link: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/hard: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/keys/a: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/klink/a: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/keys/new/b: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/ok/../keys/c: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w true none: 
+e false sandbox: edit @D/p/secret.txt: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+e false sandbox: edit @D/p/klink/a: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+a false sandbox: edit @D/p/hard: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+h false none: 
+h false none: 
+m true none: x
+cat: @D/p/keys/b: No such file or directory
+
+[@D/p/keys/b is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user]
+p/hard|f|644|
+p/keys/a|f|644|
+p/keys|d|755|
+p/klink|l|777|keys
+p/link|l|777|secret.txt
+p/ok.txt|f|644|
+p/ok|d|755|
+p/secret.txt|f|644|
+p|d|755|
+[./p/hard]
+SECRET
+[./p/keys/a]
+KEY
+[./p/ok.txt]
+fine too
+[./p/secret.txt]
+SECRET
+r false sandbox: not read: @D/p/keys/a is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w false sandbox: write @D/p/klink/a: is hidden by AWL_SANDBOX_HIDE: the user keeps it from the model. Do without it, or ask the user
+w true none: 
+== edits
+w true none: 
+e true none: edited @D/p/a at line 2 (-1 +1 lines):
+1<e2><86><92>a
+B
+c
+
+e true none: edited @D/p/a: 2 changes at lines 1, 11 (-3 +3 lines):
+1<e2><86><92>A
+B
+c
+<e2><80><a6>
+10<e2><86><92>j
+K
+l
+
+e false none: edits 1 and 2 overlap in @D/p/a; merge them into one edit. No changes were made.
+e false none: old_string matches 12 places in @D/p/a. Add surrounding lines to make it unique.
+e false none: edit 2 of 2: old_string matches 12 places in @D/p/a. Add surrounding lines to make it unique. No changes were made.
+e false none: old_string not found in @D/p/a. Read the file and copy the text exactly, including whitespace.
+e false none: edit 1 of 2: old_string not found in @D/p/a. Read the file and copy the text exactly, including whitespace. No changes were made.
+e false none: old_string not found in @D/p/a. It matches the file up to line 5, where the file has `e` and old_string has `E`.
+e true none: edited @D/p/a at line 12 (-2 +1 lines):
+11<e2><86><92>K
+
+d true none: 
+a true none: replaced 1 occurrences in @D/p/a:
+2<e2><86><92>B
+CC
+d
+
+a false none: old_string not found in @D/p/a. Read the file and copy the text exactly, including whitespace.
+a true none: replaced 11 occurrences in @D/p/a (the first 3 shown):
+1<e2><86><92>A
+
+B
+4<e2><86><92>
+CC
+6<e2><86><92>
+d
+
+r true none: 1<e2><86><92>A
+
+B
+
+CC
+
+d
+
+e
+10<e2><86><92>
+f
+
+g
+
+h
+
+i
+
+j
+20<e2><86><92>
+K
+
+
+w true none: 
+e true none: edited @D/p/q at line 1 (-1 +1 lines) (matched after removing backslashes before quotes; new_string unescaped the same way):
+1<e2><86><92>t["when"] = 'it\'s'
+u["x"]
+
+e true none: edited @D/p/q at line 1 (-1 +1 lines):
+1<e2><86><92>t["when"] = 'it\'z'
+u["x"]
+
+e true none: edited @D/p/q: 2 changes at lines 2, 2 (-2 +2 lines) (matched after removing backslashes before quotes; new_string unescaped the same way):
+1<e2><86><92>t["when"] = 'it\'z'
+v["y"]
+
+e true none: edited @D/p/q at line 2 (-1 +1 lines) (matched after removing backslashes before quotes; new_string unescaped the same way):
+1<e2><86><92>t["when"] = 'it\'z'
+v['z']
+
+r true none: 1<e2><86><92>t["when"] = 'it\'z'
+v['z']
+
+w true none: 
+e true none: edited @D/p/crlf at line 1 (-2 +3 lines):
+1<e2><86><92>x
+y
+z
+c
+
+e true none: edited @D/p/crlf at line 4 (-1 +2 lines):
+3<e2><86><92>z
+c
+d
+
+e true none: edited @D/p/crlf at line 3 (-2 +2 lines):
+2<e2><86><92>y
+
+c
+
+r true none: 1<e2><86><92>x
+y
+
+c
+d
+
+p/a|f|644|
+p/crlf|f|644|
+p/q|f|644|
+p|d|755|
+[./p/a]
+A
+
+B
+
+CC
+
+d
+
+e
+
+f
+
+g
+
+h
+
+i
+
+j
+
+K
+
+[./p/crlf]
+x<0d>
+y<0d>
+<0d>
+c<0d>
+d[./p/q]
+t["when"] = 'it\'z'
+v['z']
+== todo
+t true none: Checklist (current):
+[x] read
+[>] fix
+[ ] add
+[-] docs
+(2/4 done)
+t true none: Checklist (current):
+[x] a
+(1/1 done)
+t false none: unknown status "maybe" for "x"; use pending, doing, done or skip
+t false none: unknown status "Done" for "y"; use pending, doing, done or skip
+t true none: Checklist (current):
+(0/0 done)
+== locked
+w false sandbox: not written: config is a link awl cannot keep its own settings from commands here. Only the user can solve this: tell them awl shows how on their screen, and do not work around it.
+e false none: edit @D/p/none: no such file or directory
+e false sandbox: not written: config is a link awl cannot keep its own settings from commands here. Only the user can solve this: tell them awl shows how on their screen, and do not work around it.
+r true none: 1<e2><86><92>a
+
+p/b|f|644|
+p|d|755|
+[./p/b]
+a
+"##
+
+/// `s` with @D for the folder's path (`in_`: the other way), into `o`.
+priv fn fd_put(mut o: awl.buf.Buf, d: [u8], s: [u8], in_: bool) {
+    let from: [u8] = if in_ { "@D" } else { d }
+    let to: [u8] = if in_ { d } else { "@D" }
+    let i: u64 = 0
+    while i < s.len() {
+        if from.len() > 0 && awl.zig.starts_with(s[i..], from) {
+            o.add(to)
+            i += from.len()
+        } else {
+            o.byte(s[i])
+            i += 1
+        }
+    }
+}
+/// Bytes that are not ASCII text as <hh>, so that `fd_expected` can be a literal.
+priv fn fd_visible(s: [u8]) -> Vec<u8> {
+    let o = awl.buf.Buf.init(1 << 24)
+    for c in s { if c >= 0x80 || (c < 0x20 && c != '\n') { o.print("<{x:0>2}>", [.U(c.to_u64())]) } else { o.byte(c) } }
+    o.items().to_vec()
+}
+priv fn step_sh(d: [u8], cmd: [u8]) needs { awl.os.Os } {
+    let c = awl.buf.Buf.init(65536)
+    c.print("cd {s} && ", [.S(d)])
+    fd_put(mut c, d, cmd, true)
+    let av = awl.sys.Args.of(["/bin/sh", "-c"])
+    av.add(c.items())
+    let ev = awl.sys.Args.of(["PATH=/usr/bin:/bin", "LC_ALL=C"])
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.sys.execve("/bin/sh", av, ev)
+        awl.os.L.exit_now(127)
+    }
+    let _ = awl.sys.wait_pid(pid)
+}
+/// A fresh folder with `p` in it, not under /tmp.
+priv fn step_begin(name: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let d = awl.buf.format("/var/tmp/awl-tools-{d}-{s}", [.I(awl.os.L.getpid().to_i64()), .S(name)])
+    awl.testing.remove_tree(d)
+    step_sh("/", awl.zig.concat(["umask 022; mkdir -p ", d, "/p"]))
+    d
+}
+/// A field of a step, its escapes and @D replaced.
+priv fn fd_field(d: [u8], s: [u8]) -> Vec<u8> {
+    let o: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] == '\\' {
+            i += 1
+            o.push(match s[i] { 'n' => 10, 'r' => 13, 't' => 9, '0' => 0, c => c })
+        } else if awl.zig.starts_with(s[i..], "@D") {
+            awl.zig.append(mut o, d)
+            i += 1
+        } else { o.push(s[i]) }
+        i += 1
+    }
+    o
+}
+priv fn fd_fields(d: [u8], arg: [u8]) -> Vec<Vec<u8>> {
+    let v: Vec<Vec<u8>> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= arg.len() {
+        if i < arg.len() && arg[i] == '\\' {
+            i += 2
+            continue
+        }
+        if i == arg.len() || arg[i] == '|' {
+            v.push(fd_field(d, arg[from..i]))
+            from = i + 1
+        }
+        i += 1
+    }
+    v
+}
+priv fn pairs_of(f: [Vec<u8>]) -> Vec<Pair> {
+    let ps: Vec<Pair> = []
+    for j in 0..f.len() / 2 { ps.push(Pair { old: f[1 + 2 * j].clone(), new: f[2 + 2 * j].clone() }) }
+    ps
+}
+priv fn step_state(mut a: awl.app.App) needs { awl.os.Os } {
+    a = awl.app.App.new()
+    a.ui.quiet = true
+    a.ui.oneshot = true
+    awl.os.L.last_errno_set(0)
+}
+
+const fd_tree_cmd: str = r#"find . -mindepth 1 -printf '%P|%y|%m|%l\n' | sort; find . -type f -size -2 -print | sort | while IFS= read -r f; do echo "[$f]"; cat "$f"; done"#
+
+test "zig 0.16: what read, write, edit, the hints and todo say and leave, on real trees" {
+    provide { awl.os.Os } {
+        let out = awl.buf.Buf.init(1 << 24)
+        let a = awl.app.App.new()
+        let d: Vec<u8> = []
+        let text = std.bytes.of_str(fd_scenarios)
+        let lines = awl.zig.split_scalar('\n')
+        while lines.next(text) is .Some(sp) {
+            let l = text[sp.a..sp.b]
+            if l.len() == 0 { continue }
+            let k = awl.zig.index_of_scalar(l, ' ') ?? l.len()
+            let op = l[0..k]
+            let arg = if k < l.len() { l[k + 1..] } else { l[k..] }
+            let o = awl.buf.Buf.init(1 << 20)
+            let f = fd_fields(d, arg)
+            a.tools.verdict = Verdict {}
+            let r = true
+            if op.eq(b"==") {
+                if d.len() > 0 { awl.testing.remove_tree(d) }
+                out.print("== {s}\n", [.S(arg)])
+                d = step_begin(arg)
+                step_state(mut a)
+                continue
+            } else if op.eq(b"sh") {
+                step_sh(d, arg)
+                continue
+            } else if op.eq(b"on") || op.eq(b"closed") {
+                a.sandbox.enforce = true
+                a.sandbox.root = awl.zig.concat([d, "/p"])
+                a.sandbox.gitdir = awl.zig.concat([d, "/p/.git"])
+                if op.eq(b"closed") {
+                    a.sandbox.closed = true
+                    a.sandbox.home = d.clone()
+                    a.sandbox.secrets_at[0] = awl.zig.concat([d, "/.ssh"])
+                }
+                continue
+            } else if op.eq(b"ok") || op.eq(b"no") {
+                a.tools.guard_ok = op.eq(b"ok")
+                continue
+            } else if op.eq(b"hide") {
+                a.sandbox.root = awl.zig.concat([d, "/p"])
+                a.sys.envp = [awl.zig.concat(["AWL_SANDBOX_HIDE=", arg])]
+                let wb: [u8; 4400] = [0; 4400]
+                assert awl.sandbox.find_hidden(mut a, mut wb) is .None
+                continue
+            } else if op.eq(b"lock") {
+                a.sandbox.lock_why = f[0].clone()
+                continue
+            } else if op.eq(b"tree") {
+                step_sh(d, awl.zig.concat(["{ ", fd_tree_cmd, "\n} >@D.list 2>&1"]))
+                let list = awl.zig.concat([d, ".list"])
+                fd_put(mut out, d, awl.testing.read_file(list), false)
+                awl.testing.remove_tree(list)
+                continue
+            } else if op.eq(b"w") {
+                r = if f.len() == 2 { write(mut a, f[0], [f[1]], mut o) } else { write(mut a, f[0], [f[1], f[2], f[3]], mut o) }
+            } else if op.eq(b"r") {
+                let lim: Option<u64> = if f[2].eq(b"-") { .None } else { .Some(awl.zig.parse_u64(f[2], 10)?) }
+                r = read(mut a, f[0], awl.zig.parse_u64(f[1], 10)?, lim, mut o, true)?
+            } else if op.eq(b"e") {
+                r = edit_file(mut a, f[0], pairs_of(f), mut o)
+            } else if op.eq(b"a") {
+                r = replace_all(mut a, f[0], f[1], f[2], mut o)
+            } else if op.eq(b"d") {
+                r = preview(mut a, f[0], pairs_of(f), false, mut o)
+            } else if op.eq(b"h") {
+                r = path_hint(a, mut o, f[0])
+            } else if op.eq(b"g") {
+                r = is_guarded(a, f[0])
+            } else if op.eq(b"m") {
+                o.add("x\n")
+                o.add(f[0])
+                missing_hints(a, mut o, 2)
+            } else {
+                assert op.eq(b"t")
+                let it: Vec<TodoItem> = []
+                for j in 0..f.len() / 2 { it.push(TodoItem { text: f[2 * j].clone(), status: f[1 + 2 * j].clone() }) }
+                r = todo(it, mut o)
+            }
+            out.print("{s} {s} {s}: ", [.S(op), .S(if r { "true" } else { "false" }), .S(a.tools.verdict.by.tag_name())])
+            fd_put(mut out, d, o.items(), false)
+            out.byte('\n')
+        }
+        awl.testing.remove_tree(d)
+        let got = fd_visible(out.items())
+        assert awl.zig.eql(got, std.bytes.of_str(fd_expected)[1..])
+    }
+}
+
+// ---- made-up files ----
+
+priv fn fd_vocab() -> Vec<Vec<u8>> {
+    let k = test_keys()
+    let h = awl.zig.concat(["-----BEGIN RSA ", "PRIVATE KEY-----"])
+    let e = awl.zig.concat(["-----END RSA ", "PRIVATE KEY-----"])
+    [
+        b"fn main() {".to_vec(), b"}".to_vec(), b"    const x = foo(1);".to_vec(), b"    const y = bar(2);".to_vec(), Vec.new(), Vec.new(),
+        b"  return `${n} x @ ${fmt(p)}`;".to_vec(), b"\ttabbed line".to_vec(), std.bytes.of_str("é and más ünï ✓"), awl.zigref.rep("ab cd é ", 60),
+        awl.zigref.rep("x", 2100), b"let t = a[\"due\"];".to_vec(), b"'a'b'".to_vec(), b"a".to_vec(), k[0].clone(),
+        awl.zig.concat(["k = ", k[0], " # key"]), awl.zig.concat([awl.zigref.rep("ab ", 663), k[1], " tail"]), b"    ".to_vec(),
+        h.clone(), std.bytes.of_str(L64), std.bytes.of_str(L64), std.bytes.of_str(L64), e.clone(), b"const z = \"it's\";".to_vec(),
+    ]
+}
+priv fn fd_bytes(mut out: awl.buf.Buf, d: [u8], s: [u8]) {
+    let t = awl.buf.Buf.init(1 << 20)
+    fd_put(mut t, d, s, false) // (the length of the folder's path depends on the pid)
+    out.print("{d} {s}\n", [.U(t.len()), .S(t.items())])
+}
+priv fn fd_result(mut out: awl.buf.Buf, d: [u8], r: bool, mut o: awl.buf.Buf) {
+    out.add(if r { "true " } else { "false " })
+    fd_bytes(mut out, d, o.items())
+    o.reset()
+}
+/// A part of `b`, changed as a model might get it wrong.
+priv fn fd_piece(mut r: awl.zigref.Lcg, voc: [Vec<u8>], b: [u8]) -> Vec<u8> {
+    if b.len() == 0 { return b"nothing".to_vec() }
+    let o: Vec<u8> = []
+    let i = r.rnd() % b.len()
+    let most: u64 = if r.rnd() % 3 == 0 { 200 } else { 30 }
+    let j = i + 1 + r.rnd() % std.num.min(b.len() - i, most)
+    let s = b[i..j]
+    let how = r.rnd() % 9
+    if how == 1 { o.push('`') }
+    for k in 0..s.len() {
+        let c = s[k]
+        if how == 2 && c == '\r' { continue }
+        if how == 3 && (c == '"' || c == '\'') { o.push('\\') }
+        o.push(if how == 4 && k == s.len() - 1 { '#' } else { c })
+        if how == 5 && k == s.len() / 2 { o.push(' ') }
+    }
+    if how == 6 { awl.zig.append(mut o, voc[r.rnd() % voc.len()]) }
+    if how == 7 { awl.zig.append(mut o, "  \n") }
+    o
+}
+priv fn fd_gen_out(rounds: u64) -> awl.buf.Buf needs { awl.os.Os } fails { awl.err.Err } {
+    let out = awl.buf.Buf.init(1 << 26)
+    let a = awl.app.App.new()
+    a.ui.quiet = true
+    a.ui.oneshot = true
+    let d = step_begin("gen")
+    let f = awl.zig.concat([d, "/f.txt"])
+    let r = awl.zigref.Lcg { x: 43 }
+    let voc = fd_vocab()
+    let b = awl.buf.Buf.init(1 << 20)
+    let o = awl.buf.Buf.init(1 << 20)
+    for round in 0..rounds {
+        let on = round % 16 != 15
+        a.redact.on = on
+        b.reset()
+        let eol = r.rnd() % 4
+        let lines = r.rnd() % 40
+        for _ in 0..lines {
+            b.add(voc[r.rnd() % voc.len()])
+            if eol == 1 || (eol == 2 && r.rnd() % 2 == 0) { b.byte('\r') }
+            b.byte('\n')
+        }
+        if b.len() > 0 && r.rnd() % 3 == 0 { let n1 = b.len() - 1; b.truncate(n1) }
+        let all: Vec<u8> = b.items().to_vec()
+        let n = all.len()
+        out.print("== {d} {d}\n", [.U(round), .U(n)])
+        // the hint, and its parts
+        let old = fd_piece(mut r, voc, all)
+        out.print("{d} ", [.U(matched_prefix(all, old))])
+        let hinted = miss_hint(on, all, old, mut o)
+        fd_result(mut out, d, hinted, mut o)
+        fd_bytes(mut out, d, around(old, r.rnd() % (old.len() + 1)))
+        let from = r.rnd() % (n + 1)
+        add_line(on, mut o, all[from..])
+        fd_result(mut out, d, true, mut o)
+        // a changed text: up to 3 spans, in order
+        let sp: Vec<Span> = []
+        let ns = 1 + r.rnd() % 3
+        let p: u64 = 0
+        for _ in 0..ns {
+            p += r.rnd() % (n - p + 1)
+            let len: u64 = if r.rnd() % 4 == 0 { 0 } else { r.rnd() % std.num.min(n - p + 1, 90) }
+            sp.push(Span { at: p, len })
+            p += len
+        }
+        show_changed(on, all, sp, mut o)
+        fd_result(mut out, d, true, mut o)
+        // read
+        let off = r.rnd() % 45
+        let lim: Option<u64> = if r.rnd() % 2 == 0 { .None } else { .Some(r.rnd() % 30) }
+        let shown = show_lines(mut a, all, off, lim, mut o)
+        fd_result(mut out, d, shown, mut o)
+        // edits of a real file
+        assert write(mut a, f, [all], mut o)
+        let ps: Vec<Pair> = []
+        let np = 1 + r.rnd() % 3
+        for _ in 0..np {
+            let x = fd_piece(mut r, voc, all)
+            let y = fd_piece(mut r, voc, all)
+            ps.push(Pair { old: move x, new: move y })
+        }
+        let every = r.rnd() % 4 == 0
+        let done = if every { replace_all(mut a, f, ps[0].old, ps[0].new, mut o) } else { edit_file(mut a, f, ps, mut o) }
+        fd_result(mut out, d, done, mut o)
+        let m = map_file(a, f)?
+        fd_bytes(mut out, d, m.bytes)
+        // pages
+        for i in 0..n { if all[i] == 'a' { all[i] = 0x0c } }
+        let pages = pdf_pages(all, mut o)
+        out.print("{d} {d} ", [.U(pages), .U(if scanned(all, pages) { 1 } else { 0 })])
+        fd_result(mut out, d, true, mut o)
+    }
+    awl.testing.remove_tree(d)
+    out
+}
+
+test "zig 0.16: made-up files through read's lines, edit, replace_all, the hint, what an edit shows, a PDF's pages" {
+    provide { awl.os.Os } {
+        let w = fd_gen_out(700)?
+        assert w.len() == 16204332
+        assert awl.zigref.fnv1a(w.items()) == 11764183226547790491
+    }
+}

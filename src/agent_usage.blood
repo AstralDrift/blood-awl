@@ -1,44 +1,205 @@
-/// awl.agent, unit "usage": SKELETON of agent.zig:47-106 and 2506-2730. The token counters'
+/// awl.agent, unit "usage": agent.zig:47-106 and 2506-2730. The token counters'
 /// history and what /usage, /context and the status line show of them. `Usage`, `Req`, `TurnUse`
 /// and their State fields (`token_use`, `hist_req`, `n_reqs`, `hist_turn`, `n_turns`) are in
 /// src/agent.blood; `count_usage`, which fills them per request, is in src/agent_request.blood.
 /// Tests: src/agent_usage_tests.blood.
+///
+/// Token counts come from servers and session files: sums and products of them wrap, as in Zig's
+/// release build. One difference: a label that is not UTF-8 and longer than its column (`used_cols`
+/// over 26 in usage_panel) counts `for (used_cols..lw)` round the whole of u64 there and hangs awl; here
+/// that padding is empty.
 namespace awl.agent
 
 /// A subagent's run (its session file's requests): its tokens are this run's too.
 // zig: agent.zig:77-84  (awl.agents.tokens)
-pub fn count_sub(mut a: awl.app.App, input: u64, output: u64, cached: u64, requests: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn count_sub(mut a: awl.app.App, input: u64, output: u64, cached: u64, requests: u64) needs { awl.os.Os } {
+    a.agent.tokens_in = a.agent.tokens_in.wrapping_add(input)
+    a.agent.tokens_out = a.agent.tokens_out.wrapping_add(output)
+    let r = Usage { input, output, cached: std.num.min(cached, input), requests }
+    a.agent.token_use.add(r)
+    if a.agent.n_turns > 0 {
+        let k = (a.agent.n_turns - 1) % max_turns
+        if k < a.agent.hist_turn.len() { a.agent.hist_turn[k].use_.add(r) }
+    }
+    let tin = a.agent.token_use.input
+    let tout = a.agent.token_use.output
+    awl.agents.tokens(mut a, tin, tout)
+}
 
 /// A prompt you sent starts a turn in the /usage table, labelled with its first line.
 /// `s.hist_turn` is a Vec: `awl.zig.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())`.
 // zig: agent.zig:97-106
-priv fn start_turn_use(mut s: State, text: [u8]) {} // STUB
+priv fn start_turn_use(mut s: State, text: [u8]) {
+    let t = TurnUse.init()
+    let line = awl.zig.trim(text[0..awl.zig.index_of_scalar(text, '\n') ?? text.len()], " \t\r")
+    let n = std.num.min(line.len(), 48)
+    while n > 0 && n < line.len() && line[n] & 0xC0 == 0x80 { n -= 1 } // whole code points
+    awl.zig.copy(mut t.label_b[0..n], line[0..n])
+    t.label_n = n.to_u8()
+    awl.zig.put_at(mut s.hist_turn, s.n_turns % max_turns, t, TurnUse.init())
+    s.n_turns += 1
+}
 
 /// A token count for people, in at most 6 columns below 100 billion: 950, 34.1k, 182k, 1.24M, 12.4M, 182M.
 /// Into `b`; the length (0 when it does not fit).
 // zig: agent.zig:2508-2512
-pub fn fmt_tokens(n: u64, mut b: [u8]) -> u64 { 0 } // STUB
+pub fn fmt_tokens(n: u64, mut b: [u8]) -> u64 {
+    let f = n.to_f64()
+    if n < 1000 { return awl.buf.buf_print(mut b, "{d}", [.U(n)]) ?? 0 }
+    if n < 100000 { return awl.buf.buf_print(mut b, "{d:.1}k", [.F(f / 1000.0)]) ?? 0 }
+    if n < 1000000 { return awl.buf.buf_print(mut b, "{d}k", [.U(n / 1000)]) ?? 0 }
+    if n < 10000000 { return awl.buf.buf_print(mut b, "{d:.2}M", [.F(f / 1000000.0)]) ?? 0 }
+    if n < 100000000 { return awl.buf.buf_print(mut b, "{d:.1}M", [.F(f / 1000000.0)]) ?? 0 }
+    awl.buf.buf_print(mut b, "{d}M", [.U(n / 1000000)]) ?? 0
+}
 
 /// A status line's token item: "↑1.24M ↓34.1k", "~" in front when much of it is estimated, "" when
 /// no request was made. Into `b`; the length.
 // zig: agent.zig:2516-2521
-pub fn usage_short(u: Usage, mut b: [u8]) -> u64 { 0 } // STUB
+pub fn usage_short(u: Usage, mut b: [u8]) -> u64 {
+    if u.requests == 0 { return 0 }
+    let ib: [u8; 16] = [0; 16]
+    let ob: [u8; 16] = [0; 16]
+    let i = fmt_tokens(u.input, mut ib)
+    let o = fmt_tokens(u.output, mut ob)
+    awl.buf.buf_print(mut b, "{s}↑{s} ↓{s}", [.S(if u.rough() { "~" } else { "" }), .S(ib[0..i]), .S(ob[0..o])]) ?? 0
+}
 
-/// /context's token lines.
+/// /context's token lines: input and output as bars on one scale (▒ the input the server served
+/// from its prompt cache, █ the rest), the cached share, and the average per request.
 // zig: agent.zig:2525-2544
-pub fn usage_report(s: State, mut o: awl.buf.Buf) {} // STUB
+pub fn usage_report(s: State, mut o: awl.buf.Buf) {
+    let t = s.token_use
+    if t.requests == 0 {
+        o.add("\ntokens: no requests yet")
+        return
+    }
+    let b: [u8; 16] = [0; 16]
+    let max = std.num.max(t.input, t.output)
+    o.print("\ntokens{s} · {d} request{s} since awl started", [.S(if t.rough() { " (partly estimated)" } else { "" }), .U(t.requests), .S(if t.requests == 1 { "" } else { "s" })])
+    o.add("\n  ↑ in   ")
+    let n = fmt_tokens(t.input, mut b)
+    padded(mut o, b[0..n], 6)
+    o.add("  ")
+    bar(mut o, t.input, t.cached, max, 24)
+    if t.cached > 0 { o.print("  ▒ {d}% cached", [.U(t.cached.wrapping_mul(100) / t.input)]) }
+    o.add("\n  ↓ out  ")
+    n = fmt_tokens(t.output, mut b)
+    padded(mut o, b[0..n], 6)
+    o.add("  ")
+    bar(mut o, t.output, 0, max, 24)
+    n = fmt_tokens(t.input / t.requests, mut b)
+    o.print("\n  per request {s} in", [.S(b[0..n])])
+    n = fmt_tokens(t.output / t.requests, mut b)
+    o.print(" · {s} out", [.S(b[0..n])])
+}
 
-/// The /usage panel, `cols` wide.
-// zig: agent.zig:2548-2603  (awl.utf8.count_or_len)
-pub fn usage_panel(s: State, mut o: awl.buf.Buf, cols: u64) {} // STUB
+priv const LEVELS: [str; 7] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇"]
+priv const EIGHTHS: [str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+
+/// The history's entry of request `i` / turn `i`, as the ring has it.
+priv fn req_at(s: State, i: u64) -> Req {
+    let k = i % max_reqs
+    if k < s.hist_req.len() { s.hist_req[k] } else { Req {} }
+}
+priv fn turn_at(s: State, i: u64) -> TurnUse {
+    let k = i % max_turns
+    if k < s.hist_turn.len() { s.hist_turn[k] } else { TurnUse.init() }
+}
+
+/// The /usage panel, `cols` wide: the totals (as in /context), a chart of input per request (▒ cached,
+/// █ new; context growing step by step, falling where it was compacted), and a table of the last turns.
+// zig: agent.zig:2548-2603
+pub fn usage_panel(s: State, mut o: awl.buf.Buf, cols: u64) {
+    usage_report(s, mut o)
+    if s.n_reqs == 0 { return }
+    // chart: one column per request, the newest on the right, 6 rows of 8 levels each
+    let h: u64 = 6
+    let n = std.num.min(std.num.min(s.n_reqs, max_reqs), std.num.max(cols, 12) - 4)
+    let first = s.n_reqs - n
+    let peak: u64 = 1
+    for i in first..s.n_reqs { peak = std.num.max(peak, req_at(s, i).input.to_u64()) }
+    let b: [u8; 16] = [0; 16]
+    let k = fmt_tokens(peak, mut b)
+    o.print("\n\ninput per request, last {d} (▒ cached, █ new; tallest {s})", [.U(n), .S(b[0..k])])
+    let row: u64 = h
+    while row > 0 {
+        row -= 1
+        o.add("\n  ")
+        for i in first..s.n_reqs {
+            let q = req_at(s, i)
+            let least: u64 = if q.input > 0 { 1 } else { 0 }
+            let total = std.num.max(least, q.input.to_u64() * h * 8 / peak) // in eighths of a row
+            let cached = q.cached.to_u64() * h * 8 / peak
+            let lo = row * 8
+            if total >= lo + 8 {
+                o.add(if cached >= lo + 4 { "▒" } else { "█" }) // a whole cell: the part that fills most of it
+            } else if total > lo {
+                o.add(LEVELS[total - lo - 1])
+            } else { o.byte(' ') }
+        }
+    }
+    o.add("\n  ")
+    for _ in 0..n { o.add("─") }
+
+    // table: the last turns, newest at the bottom
+    let shown = std.num.min(std.num.min(s.n_turns, max_turns), 12)
+    let top: u64 = 1
+    for i in s.n_turns - shown..s.n_turns { top = std.num.max(top, turn_at(s, i).use_.input) }
+    o.add("\n\nby turn")
+    if s.n_turns > shown { o.print(" (last {d} of {d})", [.U(shown), .U(s.n_turns)]) }
+    o.add("\n    #  prompt                      req      in     out  cached")
+    for i in s.n_turns - shown..s.n_turns {
+        let t = turn_at(s, i)
+        let u = t.use_
+        o.print("\n  {d: >3}  ", [.U(i + 1)])
+        let label: Vec<u8> = if t.label_n == 0 { b"(before the first prompt)".to_vec() } else { t.label_b[0..t.label_n.to_u64()].to_vec() }
+        let lw: u64 = 26
+        let cut = cut_cols(label, lw)
+        o.add(cut)
+        let used_cols = awl.utf8.count_or_len(cut)
+        if cut.len() < label.len() { o.add("…") } else { o.byte(' ') }
+        for _ in used_cols..lw { o.byte(' ') }
+        o.print(" {d: >3}  ", [.U(u.requests)])
+        k = fmt_tokens(u.input, mut b)
+        padded(mut o, b[0..k], 6)
+        o.add("  ")
+        k = fmt_tokens(u.output, mut b)
+        padded(mut o, b[0..k], 6)
+        if u.input > 0 { o.print("  {d: >5}%  ", [.U(u.cached.wrapping_mul(100) / u.input)]) } else { o.add("          ") }
+        bar(mut o, u.input, u.cached, top, 16)
+    }
+}
 
 /// `s` cut to at most `w` code points (each taken as one column).
 // zig: agent.zig:2606-2611
-priv fn cut_cols(s: [u8], w: u64) -> [u8] { s } // STUB
+priv fn cut_cols(s: [u8], w: u64) -> [u8] {
+    let cols: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && cols < w {
+        i += awl.utf8.seq_len_or(s[i], 1)
+        cols += 1
+    }
+    s[0..std.num.min(i, s.len())]
+}
 
 // zig: agent.zig:2613-2616
-priv fn padded(mut o: awl.buf.Buf, s: [u8], w: u64) {} // STUB
+priv fn padded(mut o: awl.buf.Buf, s: [u8], w: u64) {
+    if s.len() < w { for _ in s.len()..w { o.byte(' ') } }
+    o.add(s)
+}
 
-/// n of max as a bar `w` cells wide.
+/// n of max as a bar `w` cells wide: █ per whole cell, an eighth block for the rest (at least ▏ when
+/// n > 0), the cells of the first `light` tokens drawn ▒.
 // zig: agent.zig:2620-2627
-priv fn bar(mut o: awl.buf.Buf, n: u64, light: u64, max: u64, w: u64) {} // STUB
+priv fn bar(mut o: awl.buf.Buf, n: u64, light: u64, max: u64, w: u64) {
+    if n == 0 || max == 0 { return }
+    let eighths = std.num.max(1, n.wrapping_mul(w).wrapping_mul(8) / max)
+    let shaded = light.wrapping_mul(w) / max
+    let i: u64 = 0
+    while i < eighths / 8 {
+        o.add(if i < shaded { "▒" } else { "█" })
+        i += 1
+    }
+    o.add(EIGHTHS[eighths % 8])
+}

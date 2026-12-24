@@ -1,7 +1,103 @@
-/// Tests of awl.ui, unit 6 (src/ui_ask.blood). To be written by the body porter of src/ui_ask.blood.
-///
-/// Zig tests to port here, in this order, same titles (ui.zig):
-///   3648 "a question shows what the call writes as it is, and a key the file has only masked"
-///   3689 "a question's rows: nothing hidden, wrapped at words and between commands, with a mark"
-///   3708 "long notes are printed whole"
+/// Tests of awl.ui, unit 6 (src/ui_ask.blood): the three Zig tests, then what they do not reach.
+/// The comparison with the Zig code itself is in src/ui_diff_tests.blood.
 namespace awl.ui
+
+priv fn rows_are(w: u64, s: [u8], want: [u8]) {
+    let o = awl.buf.Buf.init(1 << 16)
+    let n = ask_rows(mut o, s, w)
+    assert awl.zig.eql(o.items(), want)
+    assert n == awl.zig.count(want, "\n")
+}
+
+// zig: ui.zig:3648
+test "a question shows what the call writes as it is, and a key the file has only masked" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.color = true
+        a.redact.on = true
+        a.tools.mode = .ask
+        let key = awl.zig.concat(["gh", "p_", "a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5", "f6G7h8"])
+        let theirs = awl.zig.concat(["gh", "p_", "z9Y8x7W6v5z9Y8x7W6v5z9Y8x7W6v5", "u4T3s2"])
+        let was = awl.zig.concat(["token=", theirs, "; old\n"])
+        let now = awl.zig.concat(["token=", theirs, "; old\nx=", key, "; rm -r build\n"])
+        diff(mut a, "a.sh", .Some(was), now, true)
+        let to = std.mem.replace(mut a.ui.change_rows, awl.buf.Buf.init(1 << 30))
+        let _ = change_draw(a, mut to, 80, wide, false)
+        a.ui.change_rows = move to
+        let rows = strip_sgr(a.ui.change_rows.items())?
+        assert awl.zig.eql(awl.zig.trim_right(rows, " \n"), awl.zig.concat(["      1   token=[REDACTED]; old\n      2 + x=", key, "; rm -r build"]))
+        render_begin(mut a)
+        print_change(mut a)
+        assert render_end(mut a).len() == 0
+
+        let q = Question.init(awl.zig.concat(["echo ", key, "; rm -r build"]))
+        a.tools.ask_tool = b"bash".to_vec()
+        drop_change(mut a)
+        let _ = ask_make(mut a, mut q, 100)
+        assert awl.zig.index_of(strip_sgr(a.ui.ask_rows.items())?, awl.zig.concat(["echo ", key, "; rm -r build"])) is .Some(_)
+    }
+}
+
+// zig: ui.zig:3689
+test "a question's rows: nothing hidden, wrapped at words and between commands, with a mark" {
+    rows_are(13, "echo abcdefghijklm", "  echo \n↳ abcdefghij\n↳ klm\n")
+    rows_are(80, "make && git push", "  make && git push\n")
+    rows_are(18, "make a && git push; echo 'a; b' | cat", "  make a \n↳ && git push; \n↳ echo 'a; b' \n↳ | cat\n")
+    let s = awl.zig.concat(["a\x1b\u{202e}", b"\xff", "b\u{9b}", awl.zigref.rep(" ", 41), "c\n\n \n\n\nd\te", awl.zigref.rep(" ", 40), "f"])
+    rows_are(80, s, awl.zig.concat(["  a\\u{1b}\\u{202e}\\x{ff}b\\u{9b}[41 spaces]c\n  [4 blank lines]\n  d    e", awl.zigref.rep(" ", 40), "f\n"]))
+    rows_are(80, b"\xff", "  \\x{ff}\n")
+    rows_are(11, "漢漢漢漢漢", "  漢漢漢漢\n↳ 漢\n")
+    rows_are(80, "echo\n↳ rm x", "  echo\n  ↳ rm x\n")
+}
+
+// zig: ui.zig:3708
+test "long notes are printed whole" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        render_begin(mut a)
+        note(mut a, "{s}", [.S(awl.zigref.rep("x", 3000))])
+        assert render_end(mut a).len() == 3001
+    }
+}
+
+test "a question's life: asked, a hint, shown whole, answered; what it offers" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.capture_on = true
+        a.tools.ask_tool = b"bash".to_vec()
+        assert !offers(a, 'n') && !asking(a)
+        ask_hint(mut a, "not kept")
+        assert a.ui.question.hint.len() == 0
+        let q = Question.init("make")
+        q.once.push(Key.of("y", "yes", "yes, once"))
+        ask(mut a, move q)
+        assert !a.ui.have_question && a.ui.next_ask.form == .roomy && a.ui.next_ask.t0 > 0
+        ask_keys(mut a)
+        assert asking(a) && offers(a, 'n') && offers(a, 'y') && offers(a, 'p') && !offers(a, 's')
+        ask_hint(mut a, "press a key")
+        ask_whole(mut a)
+        let t0 = a.ui.question.t0
+        ask(mut a, Question.init("make all")) // drawn again: what the person did to it stays
+        assert a.ui.question.t0 == t0 && a.ui.question.whole && awl.zig.eql(a.ui.question.hint, "press a key") && awl.zig.eql(a.ui.question.text, "make all")
+        a.ui.question.form = .least
+        assert offers(a, 'y') && !offers(a, 'p')
+        a.ui.question.form = .none
+        assert offers(a, 'n') && !offers(a, 'y')
+        a.ui.tool_t0 = 0
+        answered(mut a)
+        assert !asking(a) && a.ui.tool_t0 > 0 && a.ui.ask_rows.len() == 0 && !a.ui.have_change
+    }
+}
+
+test "err is kept for the summary; one-shot output is one line as it is" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.oneshot = true
+        render_begin(mut a)
+        err(mut a, "no {s}: {d}", [.S("x"), .U(3)])
+        warn(mut a, "w {d}", [.U(1)])
+        raw(mut a, "r")
+        assert awl.zig.eql(render_end(mut a), "no x: 3\nw 1\nr\n")
+        assert awl.zig.index_of(awl.summary.last_error(a), "no x: 3") is .Some(_)
+    }
+}

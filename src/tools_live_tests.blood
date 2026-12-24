@@ -1,42 +1,413 @@
-/// awl.tools, tests of unit 8 (src/tools_live.blood). SKELETON: the unit's body porter replaces
-/// the smoke test below with the ported Zig tests, same titles, in this order (with the helpers
-/// `not_ahead` (zig 3984-3994) and `expect_views` (zig 4071-4084) in THIS file):
-///   "Preview: a credential never shows, wherever two reads or the kept text cut it" (zig 3939-3982)
-///   "Preview: shows nothing the finished output withholds, in color, with a prefix on each line, cut anywhere" (zig 3996-4069)
-///   "live output: base64 right after an END line does not undo the private key before it" (zig 4086-4092)
-///   "live output: a key joined to its neighbour text once the escape sequences are out" (zig 4094-4100)
-///   "live output: no byte of a key that is still being written" (zig 4102-4108)
-///   "Preview: text dropped up to a private key's END line; the next key, with other text before its lines, is still known" (zig 4110-4122)
-///   "Preview: an AWS secret whose key name, id or neighbour secret was dropped just before it does not show" (zig 4124-4143)
-///   "live output: the word being written shows as far as it can be no key" (zig 4145-4157)
-///   "Preview: output of digits alone goes on showing" (zig 4159-4169)
-///   "Preview: lines after a long progress bar show at once" (zig 4171-4182)
-///   "Preview: the finished output's redaction and more; no control or escape sequence" (zig 4184-4214)
-///   "collapseCr and utf8Floor" (zig 4906-4912)
-/// These tests use `a.tools.running` (Zig: `const p = &running`) or a local `Preview.init()`,
-/// with `a.redact.on` as Zig's tests set `redact.on`. The second test above also runs the
-/// finished-output path (spawn's shape): say in the report if it waits for unit 9.
+/// awl.tools, tests of unit 8 (src/tools_live.blood). Zig's `const p = &running` is a local
+/// `Preview.init()` here: these functions take no App.
 /// Shared helpers: src/tools_shared_tests.blood (`test_keys`, `leaks`).
 namespace awl.tools
 
-test "skeleton: unit 8 (tools_live.blood) compiles" {
-    let a = awl.app.App.new()
-    let s = b"a\rb\n".to_vec()
-    let sp = live_text(a.redact.on, mut s, 0, true)
-    assert sp.a <= sp.b
-    let _ = clear_of("abc", .Some(1))
-    a.tools.running.start()
-    a.tools.running.feed(a.redact.on, "x\n", 1)
-    a.tools.running.trim(a.redact.on, 0)
-    let n = a.tools.running.text(a.redact.on, 5)
-    assert n == 0
-    let _ = a.tools.running.make(a.redact.on)
+priv const L64: str = "MIIEowIBAAKCAQEAq7Bz/9f+aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5AbC7d"
+
+/// The first Preview test for the keys `from..to` of test_keys twice over, the second time in
+/// color. Cut into six tests: a make over 32 KB takes 10 ms in a test build, 17 s in all.
+// zig: tools.zig:3939-3982
+priv fn never_shows(from: u64, to: u64) fails { awl.err.Err } {
     let p = Preview.init()
-    p.feed(false, "y", 2)
+    let cap = preview_cap
+    let keys = test_keys()
+    let nk = keys.len()
+    let fill = awl.zigref.rep("ab cd\n", cap / 6 / 2)
+    for nth in from..to {
+        let key = keys[nth % nk].clone()
+        let text: Vec<u8> = []
+        awl.zig.append(mut text, "first line\nkey: ")
+        for i in 0..key.len() { // the second time in color, codes inside the key too
+            if nth >= nk && (i % 9 == 4 || i == 0) { awl.zig.append(mut text, b"\x1b[1;32m") }
+            text.push(key[i])
+        }
+        let key_len = text.len() - 16
+        awl.zig.append(mut text, " after\nlast line\n")
+        for k in 0..text.len() { // in two reads
+            p.start()
+            p.feed(true, text[0..k], 1)
+            p.b_n = p.make(true)
+            leaks(p.b[0..p.b_n], key)?
+            p.feed(true, text[k..], 1)
+            p.b_n = p.make(true)
+            leaks(p.b[0..p.b_n], key)?
+            assert awl.zig.starts_with(p.b[0..p.b_n], "first line\n") && awl.zig.ends_with(p.b[0..p.b_n], "last line\n")
+            assert awl.zig.index_of(p.b[0..p.b_n], awl.redact.marker) is .Some(_)
+        }
+        for k in 0..key_len + 8 { // older bytes dropped up to byte k of it
+            p.start()
+            let at = cap / 2 - k - 8
+            p.feed(true, fill[0..at], 1)
+            p.feed(true, text[11..], 1)
+            let left = cap - 8 - p.n
+            p.feed(true, fill[0..std.num.min(left, cap / 2)], 1)
+            let rest = cap - 8 - p.n
+            p.feed(true, fill[0..rest], 1)
+            p.feed(true, "the end is\nhere now\n", 1)
+            assert p.lines > awl.zig.count(p.raw[0..p.n], "\n") // so they were
+            p.b_n = p.make(true)
+            leaks(p.b[0..p.b_n], key)?
+            assert awl.zig.ends_with(p.b[0..p.b_n], "ab cd\nthe end is\nhere now\n") || awl.zig.ends_with(p.b[0..p.b_n], "the end is\nhere now\n")
+        }
+    }
+}
+test "Preview: a credential never shows, wherever two reads or the kept text cut it" { never_shows(0, 4)? }
+test "Preview: a credential never shows, wherever two reads or the kept text cut it (keys 5 to 7)" { never_shows(4, 7)? }
+test "Preview: a credential never shows, wherever two reads or the kept text cut it (keys 1 and 2 in color)" { never_shows(7, 9)? }
+test "Preview: a credential never shows, wherever two reads or the kept text cut it (keys 3 and 4 in color)" { never_shows(9, 11)? }
+test "Preview: a credential never shows, wherever two reads or the kept text cut it (keys 5 and 6 in color)" { never_shows(11, 13)? }
+test "Preview: a credential never shows, wherever two reads or the kept text cut it (key 7 in color)" { never_shows(13, 14)? }
+
+/// Every 8 bytes of `secret` in the preview are in the finished output too.
+// zig: tools.zig:3984-3994
+priv fn not_ahead(mut p: Preview, secret: [u8], finished: [u8]) fails { awl.err.Err } {
+    p.b_n = p.make(true)
+    let i: u64 = 0
+    while i + 8 <= secret.len() {
+        let part = secret[i..i + 8]
+        i += 1
+        if awl.zig.index_of(p.b[0..p.b_n], part) is .None || awl.zig.index_of(finished, part) is .Some(_) { continue }
+        fail awl.err.Err { e: .Leak }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum KStyle { plain, inside, lines, cat_n, grep, diff, indent, json }
+@derive(Copy, Eq)
+priv enum KPart { whole, no_end, no_begin, dots }
+
+/// The second Preview test for the keys `from..to` of test_keys and the long private key (the 8th).
+// zig: tools.zig:3996-4069
+priv fn withheld(from: u64, to: u64) fails { awl.err.Err } {
+    let p = Preview.init()
+    let keys = test_keys()
+    let long = awl.zig.concat(["-----BEGIN RSA ", "PRIVATE KEY-----\n", L64])
+    for x in ["Q2", "R3", "S4", "T5", "U6", "V7", "W8"] {
+        long.push('\n')
+        awl.zig.append(mut long, x)
+        awl.zig.append(mut long, std.bytes.of_str(L64)[2..])
+    }
+    awl.zig.append(mut long, "\n5rS7tU9vZz==\n-----END RSA ")
+    awl.zig.append(mut long, "PRIVATE KEY-----")
+    keys.push(move long)
+    let styles: [KStyle; 8] = [.plain, .inside, .lines, .cat_n, .grep, .diff, .indent, .json]
+    let parts: [KPart; 4] = [.whole, .no_end, .no_begin, .dots]
+    let fill = awl.zigref.rep("ab cd\n", 50)
+    for nk in from..to { for style in styles { for part in parts {
+        let key = keys[nk].clone()
+        let is_pem = key[0] == '-'
+        if part != .whole && !is_pem { continue }
+        let body: [u8] = match part {
+            .whole => key[0..],
+            .no_begin => key[(awl.zig.index_of_scalar(key, '\n') ?? awl.zig.never()) + 1..],
+            _ => key[0..awl.zig.index_of(key, "\n-----END") ?? awl.zig.never()],
+        }
+        let text = awl.buf.Buf.init(4096)
+        text.add("first line\n")
+        let it = awl.zig.split_scalar('\n')
+        let ln: u64 = 8
+        while it.next(body) is .Some(r) {
+            ln += 1
+            match style {
+                .plain | .inside | .json => {},
+                .lines => text.add(b"\x1b[32m"),
+                .cat_n => text.print("{d: >6}\t", [.U(ln)]),
+                .grep => text.print("etc/key.pem:{d}:", [.U(ln)]),
+                .diff => text.add("+"),
+                .indent => text.add("    "),
+            }
+            for i in 0..r.b - r.a {
+                if style == .inside && i % 9 == 4 { text.add(b"\x1b[1;32m") }
+                text.byte(body[r.a + i])
+            }
+            if style == .lines { text.add(b"\x1b[0m") }
+            if it.peek(body) is .Some(_) { text.add(if style == .json { "\\n" } else { "\n" }) }
+        }
+        text.add(if part == .dots { "... and so on\nlast line\n" } else { "\nlast line\n" })
+        // the bytes that are secret: the key without its BEGIN and END lines and its name
+        let secret: [u8] = if is_pem { awl.zig.trim_left(body, "-BEGINRSPVATKY ") } else if awl.zig.starts_with(key, "aws_") { key[24..] } else { key[0..] }
+        let stop = awl.zig.index_of(secret, "\n-----END") ?? secret.len()
+        let fb: Vec<u8> = text.items().to_vec()
+        let done: [u8; 2048] = [0; 2048]
+        let fbn = awl.redact.scan(mut fb).len
+        let dn = awl.width.plain_text(mut done, fb[0..fbn])
+        let tl = text.len()
+        let step: u64 = if tl < 300 { 1 } else { 7 }
+        let k: u64 = 0
+        while k <= tl { // in two reads
+            p.start()
+            p.feed(true, text.items()[0..k], 1)
+            not_ahead(mut p, secret[0..stop], done[0..dn])?
+            p.feed(true, text.items()[k..], 1)
+            not_ahead(mut p, secret[0..stop], done[0..dn])?
+            assert awl.zig.ends_with(p.b[0..p.b_n], " line\n") // what is no key shows
+            k += step
+        }
+        k = 1
+        while k < tl { // what came before byte k dropped, the rest coming in two reads
+            for to_ in [std.num.min(k + 150, tl), tl] { // feed keeps 16 KB after the cut
+                p.start()
+                p.feed(true, fill, 1)
+                p.feed(true, text.items()[0..to_], 1)
+                p.trim(true, fill.len() + k)
+                not_ahead(mut p, secret[0..stop], done[0..dn])?
+                p.feed(true, text.items()[to_..], 1)
+                p.feed(true, fill, 1)
+                not_ahead(mut p, secret[0..stop], done[0..dn])?
+            }
+            k += 2 * step + 1
+        }
+    } } }
+}
+
+test "Preview: shows nothing the finished output withholds, in color, with a prefix on each line, cut anywhere" {
+    withheld(0, 7)?
+}
+test "Preview: shows nothing the finished output withholds, in color, with a prefix on each line, cut anywhere (a long private key)" {
+    withheld(7, 8)?
+}
+
+/// `raw` as the live lines and as a job's log show it, all at once: neither may have `secret` in it, both must have `seen`.
+// zig: tools.zig:4071-4084
+priv fn expect_views(raw: [u8], secret: [u8], seen: [u8]) {
+    let p = Preview.init()
+    p.start()
+    p.feed(true, raw, 1)
+    p.b_n = p.make(true)
+    let b = raw.to_vec()
+    let v = live_text(true, mut b, 0, true)
+    assert awl.zig.index_of(p.b[0..p.b_n], secret) is .None
+    assert awl.zig.index_of(p.b[0..p.b_n], seen) is .Some(_)
+    assert awl.zig.index_of(b[v.a..v.b], secret) is .None
+    assert awl.zig.index_of(b[v.a..v.b], seen) is .Some(_)
+}
+
+// zig: tools.zig:4086-4092
+test "live output: base64 right after an END line does not undo the private key before it" {
+    let l64 = std.bytes.of_str(L64)
+    let end = awl.zig.concat(["-----END ", "PRIVATE KEY-----"])
+    // tail -n +2 key.pem; cat ca.b64: the file has no line end
+    expect_views(awl.zig.concat(["start\n", l64, "\n", l64, "\n5rS7tU9v==\n", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
+    expect_views(awl.zig.concat(["start\nk.pem:-----BEGIN ", "PRIVATE KEY-----\nk.pem:", l64, "\nk.pem:", end, "Q2", l64[2..], "\n"]), l64[8..], "start\n")
+}
+
+// zig: tools.zig:4094-4100
+test "live output: a key joined to its neighbour text once the escape sequences are out" {
+    let keys = test_keys()
+    let key = keys[0].clone()
+    let secret = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2yZ3a"
+    expect_views(awl.zig.concat([b"\x1b[1mtoken\x1b[0m", key, "\n"]), key[4..], "token${awl.redact.marker}\n")
+    expect_views(awl.zig.concat([b"token\x1b[20G", key, "\n"]), key[4..], "token${awl.redact.marker}\n")
+    expect_views(awl.zig.concat(["aws_secret_access_key=", secret, b"\x1b[0mregion=us-east-1\n"]), secret, "aws_secret_access_key=${awl.redact.marker}region=us-east-1\n")
+}
+
+// zig: tools.zig:4102-4108
+test "live output: no byte of a key that is still being written" {
+    let keys = test_keys()
+    for k in 1..keys[0].len() {
+        let s = awl.buf.format("ready\nkey {s}", [.S(keys[0][0..k])])
+        let v = live_text(true, mut s, 0, true)
+        assert awl.zig.eql(s[v.a..v.b], "ready\nkey ")
+    }
+}
+
+// zig: tools.zig:4110-4122
+test "Preview: text dropped up to a private key's END line; the next key, with other text before its lines, is still known" {
+    let p = Preview.init()
+    let l64 = std.bytes.of_str(L64)
+    let h = awl.zig.concat(["-----BEGIN ", "PRIVATE KEY-----\n"])
+    let e = awl.zig.concat(["-----END ", "PRIVATE KEY-----\n"])
+    let one = awl.zig.concat(["    10\t", h, awl.zigref.rep(awl.zig.concat(["    11\t", l64, "\n"]), 20), "    12\t", e])
+    p.start()
+    p.feed(true, awl.zig.concat([one, "web-1 | 10:00:38Z ", h, awl.zigref.rep(awl.zig.concat(["web-1 | 10:00:39Z Q2", l64[2..], "\n"]), 5), "all is done\nand well\n"]), 1)
+    p.trim(true, one.len() - 9)
+    p.b_n = p.make(true)
+    assert awl.zig.index_of(p.b[0..p.b_n], l64[8..]) is .None
+}
+
+// zig: tools.zig:4124-4143
+test "Preview: an AWS secret whose key name, id or neighbour secret was dropped just before it does not show" {
+    let p = Preview.init()
+    let keys = test_keys()
+    let secret = b"aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2yZ3a".to_vec()
+    let befores: [Vec<u8>] = [
+        awl.zig.concat([keys[5], "\n"]),
+        awl.zig.concat([keys[3], "\n"]),
+        awl.zig.concat([keys[3], "\n", awl.zigref.rep(awl.zig.concat(["Zz", secret[2..], "\n"]), 40)]),
+    ]
+    let lead = awl.zigref.rep("\n", 16 << 10)
+    for before in befores { for j in 0..12 {
+        p.start()
+        // the buffer is full, with its middle a little after the secret's line starts
+        let key = before.len() + j * 4
+        p.feed(true, lead[0..lead.len() - std.num.min(key, lead.len())], 1)
+        p.feed(true, before, 1)
+        p.feed(true, awl.zig.concat([secret, "\n"]), 1)
+        while p.n + 100 <= preview_cap { p.feed(true, "{\"a\": 1, \"b\": 22}, {\"a\": 1}\n", 1) }
+        for _ in 0..8 { p.feed(true, "{\"a\": 1, \"b\": 22}, {\"a\": 1}\n", 1) }
+        p.b_n = p.make(true)
+        assert awl.zig.index_of(p.b[0..p.b_n], secret) is .None
+        assert awl.zig.ends_with(p.b[0..p.b_n], "{\"a\": 1}\n")
+    } }
+}
+
+// zig: tools.zig:4145-4157
+test "live output: the word being written shows as far as it can be no key" {
+    let cases: [[str; 2]; 7] = [
+        ["tests/a.py .....", "tests/a.py ....."], ["Compiling serde v1.0.219", "Compiling serde v1.0."],
+        ["saved as report_final_v2.", "saved as report_final_v2."], ["port 3000", "port "], // may be a private key's line
+        ["run sk-", "run "], ["x npm_", "x "],
+        ["a ----", "a "],
+    ]
+    for c in cases {
+        let b = std.bytes.of_str(c[0])
+        let v = live_text(true, mut b, 0, true)
+        assert awl.zig.eql(b[v.a..v.b], c[1])
+    }
+}
+
+// zig: tools.zig:4159-4169
+test "Preview: output of digits alone goes on showing" {
+    let p = Preview.init()
+    p.start()
+    for i in 0..20000 { p.feed(true, awl.buf.format("{d}\n", [.U(i)]), 1) }
+    p.b_n = p.make(true)
+    assert awl.zig.ends_with(p.b[0..p.b_n], "\n19999\n")
+}
+
+// zig: tools.zig:4171-4182
+test "Preview: lines after a long progress bar show at once" {
+    let p = Preview.init()
+    p.start()
+    for i in 0..4000 { p.feed(true, awl.buf.format("\r{d} of 4000 files done", [.U(i + 1)]), 1) }
+    p.feed(true, "\nlinking\n", 1)
+    p.b_n = p.make(true)
+    assert awl.zig.eql(p.b[0..p.b_n], "4000 of 4000 files done\nlinking\n")
+}
+
+// zig: tools.zig:4184-4214
+test "Preview: the finished output's redaction and more; no control or escape sequence" {
+    let p = Preview.init()
+    let keys = test_keys()
+    p.start()
+    p.feed(true, b"\x1b[31mred\x1b[0m\x1b]52;c;aGk=\x07 \xc2\x9b2J\x07ok\x08\n10%\r55%\r99% of it", 5)
+    p.b_n = p.make(true)
+    assert awl.zig.eql(p.b[0..p.b_n], "red 2Jok\n99% of ") // the word being written is not certain yet
+    // colors inside a key: joined on screen, so masked as joined
+    p.start()
+    p.feed(true, awl.zig.concat([keys[0][0..20], b"\x1b[1m", keys[0][20..], "\n"]), 5)
+    p.b_n = p.make(true)
+    assert awl.zig.eql(p.b[0..p.b_n], "${awl.redact.marker}\n")
+    p.start() // and the first part of one, before the rest comes
+    p.feed(true, awl.zig.concat(["x ", keys[0][0..20], b"\x1b[1m"]), 5)
+    p.b_n = p.make(true)
+    assert awl.zig.eql(p.b[0..p.b_n], "x ")
+    // a long progress line, with no line end in all of the kept text: its last frame
+    p.start()
+    for i in 0..2000 { p.feed(true, awl.buf.format("\r{d} of 2000 files done", [.U(i + 1)]), 5) }
+    p.b_n = p.make(true)
+    assert awl.zig.eql(p.b[0..p.b_n], "2000 of 2000 files ")
+    // AWL_REDACT=off: as the finished output, everything
+    p.start()
+    p.feed(false, keys[0], 5)
     p.b_n = p.make(false)
-    let t = b"ab".to_vec()
-    assert collapse_cr(mut t) == 2
-    let c = collapse(mut t, 0)
-    assert c.n == 2 && c.fresh is .None
-    let _ = utf8_floor("ab")
+    assert awl.zig.eql(p.b[0..p.b_n], keys[0])
+}
+
+// zig: tools.zig:4906-4912
+test "collapseCr and utf8Floor" {
+    let s1 = b"a\rb\r\nc\rd\re\n\r".to_vec()
+    let n = collapse_cr(mut s1)
+    assert awl.zig.eql(s1[0..n], "b\ne\n")
+    assert utf8_floor(b"a\xc3") == 1
+    assert utf8_floor(b"a\xc3\xa9") == 3
+    assert utf8_floor(b"a\xe2\x82") == 1
+    assert utf8_floor(b"\xa9\xa9") == 0
+}
+
+// ---- beyond the Zig tests ----
+
+test "Preview.text: at most once a second, and the table of a State keeps what feed wrote" {
+    let a = awl.app.App.new()
+    a.tools.running.start()
+    assert a.tools.running.on
+    a.tools.running.feed(true, "one\n", 7)
+    assert a.tools.running.last == 7 && a.tools.running.lines == 1 && a.tools.running.n == 4
+    assert a.tools.running.text(true, 5) == 0 // not a second since 0
+    let n = a.tools.running.text(true, preview_every)
+    assert awl.zig.eql(a.tools.running.b[0..n], "one\n") && a.tools.running.shown == 1
+    a.tools.running.feed(true, "two\n", 8)
+    assert a.tools.running.text(true, 2 * preview_every - 1) == 4
+    assert a.tools.running.text(true, 2 * preview_every) == 8
+    assert a.tools.running.made == 2 * preview_every && a.tools.running.shown == 2
+}
+
+/// Pieces of made-up output: keys whole and in part, progress frames, color codes, prefixes.
+priv fn diff_parts() -> Vec<Vec<u8>> {
+    let v = test_keys()
+    let h = awl.zig.concat(["-----BEGIN RSA ", "PRIVATE KEY-----"])
+    let e = awl.zig.concat(["-----END RSA ", "PRIVATE KEY-----"])
+    let more: [[u8]] = [
+        h, h, e, e, L64, L64, "\n", "\n", "\n", "\r", "\r", "\r\n", b"\x1b[32m", b"\x1b[m\x1b[K", b"\x1b[20G", b"\x1b[", b"\x1b", "aws_secret_access_key=",
+        " ", ": ", "k.pem:12:", "     7\t", "\t", "word", "55% of it", "\\n", "-", "sk-", "eyJ", "AK", "1234567", "é",
+    ]
+    for x in more { v.push(x.to_vec()) }
+    v
+}
+
+priv fn put_span(mut w: awl.buf.Buf, s: [u8]) {
+    w.print("{d} ", [.U(s.len())])
+    w.add(s)
+    w.byte('\n')
+}
+priv fn opt_str(x: Option<u64>) -> Vec<u8> { if x is .Some(n) { awl.buf.format("{d}", [.U(n)]) } else { std.bytes.of_str("n") } }
+
+/// The steps of scripts/zigref-tools_live.zig: change both together.
+priv fn live_diff_out() -> awl.buf.Buf {
+    let w = awl.buf.Buf.init(1 << 26)
+    let r = awl.zigref.Lcg { x: 43 }
+    let parts = diff_parts()
+    let fill = awl.zigref.rep("ab cd\n", 1000)
+    let p = Preview.init()
+    for round in 0..500 {
+        let on = round % 16 != 15
+        let t: Vec<u8> = []
+        let np = 1 + r.rnd() % 14
+        for _ in 0..np { awl.zig.append(mut t, parts[r.rnd() % parts.len()]) }
+        let n = t.len()
+        if r.rnd() % 4 == 0 { n = r.rnd() % (n + 1) }
+        t.truncate(n)
+        // collapse, clear_of, utf8_floor
+        let b = t.clone()
+        let c = collapse(mut b, r.rnd() % (n + 1))
+        w.print("{d} {d} {s} ", [.U(round), .U(c.n), .S(opt_str(c.fresh))])
+        put_span(mut w, b[0..c.n])
+        let at = r.rnd() % (n + 1)
+        w.print("{d} {d} {d}\n", [.U(clear_of(t, .Some(at))), .U(clear_of(t, .None)), .U(utf8_floor(t[0..at]))])
+        // live_text
+        let lost: u64 = if r.rnd() % 2 == 0 { 0 } else if r.rnd() % 2 == 0 { 1024 } else { r.rnd() % 100 }
+        let open = r.rnd() % 3 > 0
+        b = t.clone()
+        let v = live_text(on, mut b, lost, open)
+        put_span(mut w, b[v.a..v.b])
+        // Preview: some rounds go on where the last one stopped
+        if r.rnd() % 4 == 0 { p.start() }
+        let cut = r.rnd() % (n + 1)
+        p.feed(on, t[0..cut], 1)
+        if r.rnd() % 3 == 0 { let k = p.make(on); put_span(mut w, p.b[0..k]) }
+        p.feed(on, t[cut..], 2)
+        if r.rnd() % 5 == 0 { let q = r.rnd() % (p.n + 1); p.trim(on, q) }
+        if r.rnd() % 6 == 0 { for _ in 0..r.rnd() % 8 { p.feed(on, fill, 3) } }
+        w.print("{d} {d} {d} {d}\n", [.U(p.n), .U(p.lines), .U(if p.cr { 1 } else { 0 }), .U(if p.cut { 1 } else { 0 })])
+        let k = p.make(on)
+        put_span(mut w, p.b[0..k])
+    }
+    w
+}
+
+test "zig 0.16: made-up output through collapse, clear_of, utf8_floor, live_text and Preview" {
+    let w = live_diff_out()
+    assert w.len() == 4979725
+    assert awl.zigref.fnv1a(w.items()) == 10347737859810455943
 }

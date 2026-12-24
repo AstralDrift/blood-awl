@@ -1,9 +1,7 @@
-/// Tests of src/agent.blood (unit 1 of awl.agent). The body porter of unit 1 adds the Zig tests
-/// "os name from /etc/os-release", "git head: branch and commit from a git directory, loose or
-/// packed, worktree or detached" and "a model switch rewrites the request's model and the system
-/// prompt's Model: fact" here. The two skeleton tests stay: the first pins the texts generated
-/// from agent.zig, the second makes the compiler lower every signature of the seven units (it
-/// runs none of them).
+/// Tests of src/agent.blood (unit 1 of awl.agent): the two skeleton tests (the first pins the texts
+/// generated from agent.zig, the second makes the compiler lower every signature of the seven units; it
+/// runs none of them), the unit's three Zig tests in their order, what no Zig test reaches, and the
+/// requests Zig pins by scripts/zigref-agent-conv.zig (its header says how to run it).
 namespace awl.agent
 
 test "skeleton: the texts of awl.agent are agent.zig's, byte for byte" {
@@ -263,5 +261,276 @@ test "skeleton: the types of awl.agent build, the one-line methods answer, every
         a.agent.max_steps = 9
         assert wrap_at(a.agent) == 0
         assert image_status(413) && image_status(500) && !image_status(429) && !image_status(503)
+    }
+}
+
+test "os name from /etc/os-release" {
+    provide { awl.os.Os } {
+        let fb: [u8; 4096] = [0; 4096]
+        let nb: [u8; 160] = [0; 160]
+        let r = os_name(mut fb, mut nb)
+        if awl.sys.exists("/etc/os-release") { assert (r ?? 0u64) > 0 } else { assert r == .None }
+    }
+}
+
+/// `text` in the file `name` under `dir`, its folders made on the way.
+priv fn put_in(dir: [u8], name: [u8], text: [u8]) needs { awl.os.Os } {
+    let p = awl.zig.concat([dir, "/", name])
+    let i: u64 = 1
+    while awl.zig.index_of_scalar_pos(p, i, '/') is .Some(k) {
+        let _ = awl.os.L.mkdirat(awl.os.AT_FDCWD, awl.sys.zs(p[0..k]), 448)
+        i = k + 1
+    }
+    awl.testing.write_file(p, text)
+}
+/// git_head as "branch commit", "-" for none.
+priv fn gh(root: [u8]) -> Vec<u8> needs { awl.os.Os } {
+    let bb: [u8; 64] = [0; 64]
+    let cb: [u8; 64] = [0; 64]
+    let g = git_head(root, mut bb, mut cb) ?? { return b"-".to_vec() }
+    awl.zig.concat([bb[0..g.branch], " ", cb[0..g.commit]])
+}
+
+test "git head: branch and commit from a git directory, loose or packed, worktree or detached" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        assert awl.zig.eql(gh(d), "-")
+        put_in(d, "a/.git/HEAD", "ref: refs/heads/main\n")
+        put_in(d, "a/.git/refs/heads/main", "0123456789abcdef0123456789abcdef01234567\n")
+        assert awl.zig.eql(gh(awl.zig.concat([d, "/a"])), "main 0123456")
+        put_in(d, "b/.git/HEAD", "ref: refs/heads/feat/x\n")
+        put_in(d, "b/.git/packed-refs", "# pack-refs with: peeled fully-peeled sorted\nfedcba9876543210fedcba9876543210fedcba98 refs/heads/feat/x\n")
+        assert awl.zig.eql(gh(awl.zig.concat([d, "/b"])), "feat/x fedcba9")
+        put_in(d, "c/.git/HEAD", "89abcdef0123456789abcdef0123456789abcdef\n")
+        assert awl.zig.eql(gh(awl.zig.concat([d, "/c"])), " 89abcde")
+        // a worktree: .git is a file; HEAD is in its git dir, the branch's ref in the common dir
+        put_in(d, "w/.git", "gitdir: ../a/.git/worktrees/w\n")
+        put_in(d, "a/.git/worktrees/w/HEAD", "ref: refs/heads/side\n")
+        put_in(d, "a/.git/worktrees/w/commondir", "../..\n")
+        put_in(d, "a/.git/refs/heads/side", "aaaaaaabbbbbbbcccccccdddddddeeeeeeefffff\n")
+        assert awl.zig.eql(gh(awl.zig.concat([d, "/w"])), "side aaaaaaa")
+    }
+}
+
+test "a model switch rewrites the request's model and the system prompt's Model: fact" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.agent.head.add("{\"model\":\"a\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: a\\nDate: 1\"}")
+        a.agent.cfg.model = b"a".to_vec()
+        set_model(mut a, "b/c")
+        assert awl.zig.eql(a.agent.head.items(), "{\"model\":\"b/c\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"x\\nModel: b/c\\nDate: 1\"}")
+    }
+}
+
+/// scripts/zigref-agent.zig, step by step. `r`: its generator; `notes` is `a.ui.capture`.
+priv fn ri_text(mut r: awl.zigref.Lcg, big: bool) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let n = r.rnd() % 9
+    for _ in 0..n {
+        let k = r.rnd() % 11
+        if k == 5 { b.push(0xff) } else {
+            awl.zig.append(mut b, match k { 0 => "Use tabs. ", 1 => "\"quoted\" ", 2 => "\\n ", 3 => "\n", 4 => "é", 6 => "\x02", 7 => "# Rules\n", 8 => "\t", 9 => "$$HOME ", _ => "日\r\n" })
+        }
+    }
+    if big {
+        let len: [u64; 5] = [0, 9000, 16383, 23000, 33000]
+        awl.zig.append(mut b, awl.zigref.rep("r", len[r.rnd() % 5]))
+    }
+    b
+}
+/// One of `list` as the setting `name`, or none.
+priv fn ri_pick(mut r: awl.zigref.Lcg, mut env: Vec<str>, name: [u8], list: [[u8]]) {
+    let k = r.rnd() % (list.len() + 1)
+    if k > 0 { ri_env(mut env, awl.zig.concat([name, "=", list[k - 1]])) }
+}
+priv fn ri_env(mut env: Vec<str>, s: [u8]) { env.push((std.bytes.to_str(s) ?? awl.zig.never()).clone()) }
+
+/// `s` into `out`: the folder's path as @D, and what follows each key left out up to its end.
+priv fn ri_flush(mut out: awl.buf.Buf, s: [u8], d: [u8]) {
+    let cut: [[str; 3]; 5] = [["\\nDate: ", "\\n", "\""], ["\\nSystem: ", "\\n", "\""], ["\"version\":", ",\"ui\"", ",\"ui\""], ["\"system_bytes\":", ",", ","], ["\"t\":\"", "\"", "\""]]
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] == d[0] && awl.zig.starts_with(s[i..], d) {
+            out.add("@D")
+            i += d.len()
+            continue
+        }
+        let hit = false
+        if s[i] == '\\' || s[i] == '"' {
+            for c in cut {
+                if !awl.zig.starts_with(s[i..], c[0]) { continue }
+                out.add(c[0])
+                i += c[0].len()
+                while i < s.len() && !awl.zig.starts_with(s[i..], c[1]) && !awl.zig.starts_with(s[i..], c[2]) { i += 1 }
+                hit = true
+                break
+            }
+        }
+        if hit { continue }
+        out.byte(s[i])
+        i += 1
+    }
+}
+
+priv fn ri_case(mut out: awl.buf.Buf, d: [u8], k: u64) needs { awl.os.Os } {
+    let a = awl.app.App.new()
+    let r = awl.zigref.Lcg { x: 500 + k }
+    let base = awl.buf.format("{s}/{d}", [.S(d), .U(k)])
+    a.ui.capture_on = true
+    a.ui.color = false
+    // the files
+    if r.rnd() % 2 == 0 { put_in(base, "home/.config/awl/AGENTS.md", ri_text(mut r, true)) }
+    if r.rnd() % 5 == 0 { put_in(base, "home/.config/awl/GEMINI.md", "user gemini\n") }
+    if r.rnd() % 4 == 0 { put_in(base, "home/.config/awl/SYSTEM.md", ri_text(mut r, true)) }
+    if r.rnd() % 4 == 0 { put_in(base, "home/.config/awl/APPEND_SYSTEM.md", ri_text(mut r, true)) }
+    if r.rnd() % 2 == 0 { put_in(base, "home/.agents/skills/one/SKILL.md", "---\nname: one\ndescription: does \"one\" thing\n---\nbody\n") }
+    if r.rnd() % 4 != 0 { put_in(base, "repo/.git/HEAD", "ref: refs/heads/ma\"in\n") }
+    if r.rnd() % 2 == 0 { put_in(base, "repo/.git/refs/heads/ma\"in", "0123456789abcdef0123456789abcdef01234567\n") }
+    put_in(base, "repo/sub/deep/x", "")
+    for p in ["repo/", "repo/sub/", "repo/sub/deep/"] {
+        for n in ["AGENTS.md", "GEMINI.md"] {
+            if r.rnd() % 3 != 0 { continue }
+            let big = r.rnd() % 2 == 0
+            put_in(base, awl.zig.concat([p, n]), ri_text(mut r, big))
+        }
+    }
+    if r.rnd() % 2 == 0 { put_in(base, "repo/.agents/skills/one/SKILL.md", "---\nname: one\ndescription: the project's\n---\nbody\n") }
+    put_in(base, "extra.md", ri_text(mut r, false))
+    // the settings
+    let env: Vec<str> = []
+    ri_env(mut env, awl.zig.concat(["HOME=", base, "/home"]))
+    ri_env(mut env, awl.zig.concat(["XDG_STATE_HOME=", base, "/state"]))
+    if r.rnd() % 6 == 0 { ri_env(mut env, awl.zig.concat(["XDG_CONFIG_HOME=", base, "/none"])) }
+    let extra = awl.zig.concat([base, "/extra.md"])
+    if r.rnd() % 3 == 0 { ri_pick(mut r, mut env, "AWL_SYSTEM", ["", extra, extra, "/nonexistent/s"]) }
+    if r.rnd() % 2 == 0 { ri_pick(mut r, mut env, "AWL_PROFILE", ["", "auto", "off", extra, extra, "/nonexistent/p"]) }
+    ri_pick(mut r, mut env, "AWL_REDACT", ["off", "on"])
+    ri_pick(mut r, mut env, "AWL_CTX_MODE", ["compact", "fresh", "x"])
+    ri_pick(mut r, mut env, "AWL_ELIDE", ["on", "off"])
+    ri_pick(mut r, mut env, "AWL_VISION", ["0", "off", "1"])
+    ri_pick(mut r, mut env, "AWL_REASONING", ["", "off", "high", "lo\"w", "é"])
+    ri_pick(mut r, mut env, "AWL_MAX_TOKENS", ["0", "1000", "4294967295", "4294967296", "many", ""])
+    ri_pick(mut r, mut env, "AWL_THINK_BUDGET", ["0", "2048", "-1", "x"])
+    if r.rnd() % 6 == 0 { ri_pick(mut r, mut env, "AWL_AGENTS", ["off", "on"]) }
+    awl.sys.set_envp(mut a, env)
+    // the states
+    if r.rnd() % 4 == 0 {
+        a.agent.has_effort = true
+        a.agent.effort = b"xhigh".to_vec()
+    }
+    a.agent.budget_tokens = if r.rnd() % 3 == 0 { 5000 } else { 0 }
+    let lv = r.rnd() % 3
+    a.agent.listed_vision = if lv == 0 { .None } else { .Some(lv == 1) }
+    a.agent.ctx_limit = r.rnd() % 300000
+    a.sandbox.missing = r.rnd() % 6 == 0
+    a.sandbox.on = !a.sandbox.missing && r.rnd() % 2 == 0
+    a.sandbox.net = r.rnd() % 3 == 0
+    a.sandbox.no_net = r.rnd() % 3 == 0
+    a.tools.subagent = r.rnd() % 5 == 0
+    if r.rnd() % 3 == 0 { a.tools.advisor.model = .Some(b"big".to_vec()) }
+    a.tools.advisor.max = r.rnd() % 5
+    let modes: [awl.tools.Mode; 5] = [.ask, .edits, .auto, .full, .plan]
+    a.tools.mode = modes[r.rnd() % 5]
+    a.plan.on = r.rnd() % 4 == 0
+    if r.rnd() % 4 == 0 { a.agy.path = b"/usr/bin/agy".to_vec() }
+    a.skills.project_trusted = r.rnd() % 3 != 0
+    a.ui.oneshot = r.rnd() % 2 == 0
+    a.agent.cfg.url.host = b"h\"ost:8080".to_vec()
+    a.agent.cfg.url.tls = r.rnd() % 2 == 0
+    let models: [str; 4] = ["m", "gemini-3-pro", "v/m\"q\"", "Qwen3.6-27B"]
+    a.agent.cfg.model = std.bytes.of_str(models[r.rnd() % 4])
+    let subs: [str; 3] = ["", "/sub", "/sub/deep"]
+    let cwd = awl.zig.concat([base, "/repo", subs[r.rnd() % 3]])
+    let stop = load_prompt(mut a) ?? b"-".to_vec()
+    let raw = awl.buf.Buf.init(1 << 26)
+    raw.print("\n== {d} {s}\n", [.U(k), .S(stop)])
+    init(mut a, cwd)
+    prompt_report(a.agent, mut raw)
+    let bits: Vec<u8> = []
+    for f in [a.redact.on, a.session.view_on, a.agent.elide_on, a.agent.vision_env, a.image.vision, a.image.listed, a.agent.project_agents_md] { bits.push(if f { '1' } else { '0' }) }
+    raw.print("\n{d} {s} {s} {d} {s}\n", [.U(a.agent.cap_max.to_u64()), .S(bits), .S(profile_name(a.agent)), .U(project_agents_files(a, project_root(cwd), cwd)), .S(a.agent.ctx_mode.tag_name())])
+    raw.add(a.agent.head.items())
+    raw.byte('\n')
+    let model = a.agent.cfg.model.clone()
+    awl.session.set_meta(mut a, model, cwd)
+    a.session.on_start = .AgentSessionStart
+    awl.session.create(mut a, "{}")
+    set_model(mut a, models[r.rnd() % 4])
+    begin(mut a, "hi", "user")
+    raw.add(a.agent.head.items())
+    raw.add(a.agent.msgs.items())
+    raw.byte('\n')
+    raw.add(a.ui.capture.items())
+    raw.add(awl.testing.read_file(a.session.path))
+    awl.sys.close(a.session.fd)
+    if a.session.view_fd >= 0 { awl.sys.close(a.session.view_fd) }
+    a.session.fd = -1
+    awl.agents.end(mut a)
+    ri_flush(mut out, raw.items(), d)
+}
+
+test "failure: what each failed request says" {
+    let a = awl.app.App.new()
+    a.agent.cfg.url.host = b"h:1".to_vec()
+    assert awl.zig.eql(failure(a, .Connect), "cannot connect to h:1")
+    a.agent.cfg.url.host = awl.zigref.rep("h", 302) // "cannot connect to " and 302 bytes: 320, the buffer's length
+    assert failure(a, .Connect).len() == 320
+    a.agent.cfg.url.host = awl.zigref.rep("h", 303)
+    assert awl.zig.eql(failure(a, .Connect), "cannot connect")
+    assert awl.zig.eql(failure(a, .Closed), "the server closed the connection")
+    assert awl.zig.eql(failure(a, .Timeout), "no data from the server")
+    assert awl.zig.eql(failure(a, .Cancel), "Cancel")
+    a.llm.detail = b"{\"error\":{\"message\":\"no\\nroom\"}}".to_vec()
+    assert awl.zig.eql(failure(a, .Status), awl.fit.row(awl.llm.said(a), 100)) && awl.zig.index_of(failure(a, .Server), "no") != .None
+}
+
+test "a prompt file that is hidden or cannot be read" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        put_in(d, "awl/APPEND_SYSTEM.md", "add me")
+        let a = awl.app.App.new()
+        a.ui.capture_on = true
+        a.ui.color = false
+        let env = awl.zig.concat(["XDG_CONFIG_HOME=", d])
+        awl.sys.set_envp(mut a, [std.bytes.to_str(env)?])
+        assert load_prompt(mut a) == .None && awl.zig.eql(a.agent.prompt_more.text, "add me") && !a.agent.have_prompt_base
+        a.agent.prompt_more = PromptFile.init()
+        a.sandbox.hide = [awl.zig.concat([d, "/awl"])]
+        assert load_prompt(mut a) == .None && a.agent.prompt_more.path.len() == 0
+        assert awl.zig.index_of(a.ui.capture.items(), "APPEND_SYSTEM.md not used: AWL_SANDBOX_HIDE hides it") != .None
+        let env2 = awl.zig.concat(["AWL_SYSTEM=", d, "/none"])
+        awl.sys.set_envp(mut a, [std.bytes.to_str(env2)?])
+        assert awl.zig.eql(load_prompt(mut a) ?? Vec.new(), awl.zig.concat(["AWL_SYSTEM: cannot read ", d, "/none"]))
+    }
+}
+
+test "git head: a named pipe for HEAD reads as empty instead of blocking" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        put_in(d, "x/.git/y", "")
+        let argv = awl.sys.Args.of(["/usr/bin/mkfifo"])
+        argv.add(awl.zig.concat([d, "/x/.git/HEAD"]))
+        let envp = awl.sys.Args.new()
+        let pid = awl.os.L.fork()
+        if pid == 0 {
+            let _ = awl.sys.execve("/usr/bin/mkfifo", argv, envp)
+            awl.os.L.exit_now(127)
+        }
+        let _ = awl.sys.wait_pid(pid)
+        assert awl.zig.eql(gh(awl.zig.concat([d, "/x"])), " ")
+    }
+}
+
+test "differential: the request's start, the start record and a model switch for 40 settings are what the Zig code writes" {
+    provide { awl.os.Os } {
+        let d = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(d)
+        let out = awl.buf.Buf.init(1 << 28)
+        for k in 0u64..40 { ri_case(mut out, d, k) }
+        assert out.len() == 1030453
+        assert awl.zigref.fnv1a(out.items()) == 11604109033376308763
     }
 }

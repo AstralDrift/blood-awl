@@ -3,7 +3,11 @@
 /// end, retries, the "said" buffer, the cell helpers (zig 852-1393), and the checklist
 /// (zig 1395-1510). Types and State are in src/ui.blood; tests go to src/ui_live_tests.blood.
 ///
-/// SKELETON (sk-ui): bodies marked `// STUB` are to be ported from the Zig lines named.
+/// Differences from Zig (CONVENTIONS 4.1, 4.6):
+/// - `frame_now` works on a copy of `pending`, and has `zone`, `zone_was` and `frame_buf` taken out of
+///   `a.ui` from the composing of the region to its end; nothing below it reads those three.
+/// - `run_label` fills `b` and returns the length.
+/// - `retrying`: the time of the next try wraps instead of trapping (`ms` can come from a server).
 ///
 /// `rows_over`, `row_bytes`, `rows_of` take what Zig read from globals (`terminalRewraps()`,
 /// `live_col`) as arguments, because their text is a view of `a.ui.live_over`: get
@@ -11,38 +15,84 @@
 namespace awl.ui
 
 // zig: ui.zig:870-872
-priv fn zoned(a: awl.app.App) -> bool { false } // STUB
+priv fn zoned(a: awl.app.App) -> bool {
+    a.ui.color && (a.ui.busy || a.ui.live) && !a.ui.oneshot && !a.ui.quiet && !a.ui.capture_on && !a.screen.on && !a.ui.holding
+}
 
 // zig: ui.zig:874-878
 priv fn live_up(mut a: awl.app.App, cols: u64) -> u64 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    0
-} // STUB
+    let h = awl.sys.term_rows().to_u64()
+    let from = if a.ui.live_size == [h, cols] { a.ui.scrolled_off } else { 0 }
+    let rw = terminal_rewraps(mut a)
+    std.num.min(rows_over(rw, a.ui.live_col, a.ui.live_over.items()[from..], cols), h.saturating_sub(1))
+}
 
 // zig: ui.zig:880-887   (`rewraps`: terminal_rewraps(mut a); `live_col`: a.ui.live_col)
-priv fn rows_over(rewraps: bool, live_col: u64, text: [u8], cols: u64) -> u64 { 0 } // STUB
+priv fn rows_over(rewraps: bool, live_col: u64, text: [u8], cols: u64) -> u64 {
+    let n: u64 = if rewraps { live_col / std.num.max(cols, 1) } else { 0 }
+    let it = awl.zig.split_scalar('\n')
+    while it.next(text) is .Some(r) {
+        if it.peek(text).is_some() { n += rows_of(rewraps, text[r.a..r.b], cols) }
+    }
+    n
+}
 
 // zig: ui.zig:889-891
-priv fn cursor_row(a: awl.app.App, h: u64) -> u64 needs { awl.os.Os } { 0 } // STUB
+priv fn cursor_row(a: awl.app.App, h: u64) -> u64 needs { awl.os.Os } {
+    if a.ui.window == window_size() { a.look.cursor_row ?? h.saturating_sub(1) } else { h.saturating_sub(1) }
+}
+
+/// Zig: `.{ sys.termRows(), sys.termCols() }`.
+priv fn window_size() -> [u64; 2] needs { awl.os.Os } {
+    [awl.sys.term_rows().to_u64(), awl.sys.term_cols().to_u64()]
+}
 
 // zig: ui.zig:893-896
 priv fn cut_off(mut a: awl.app.App) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    false
-} // STUB
+    let cols = awl.sys.term_cols().to_u64()
+    if !a.ui.live || a.ui.live_size[1] == cols { return false }
+    let rw = terminal_rewraps(mut a)
+    rows_over(rw, a.ui.live_col, a.ui.live_over.items(), cols) > cursor_row(a, awl.sys.term_rows().to_u64())
+}
 
 // zig: ui.zig:898-911
-priv fn keep_scrolled_off(mut a: awl.app.App, h: u64, cols: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn keep_scrolled_off(mut a: awl.app.App, h: u64, cols: u64) needs { awl.os.Os } {
+    if a.ui.live_size != [h, cols] {
+        let rw = terminal_rewraps(mut a)
+        let text = a.ui.live_over.items()
+        let lost = rows_over(rw, a.ui.live_col, text, cols).saturating_sub(cursor_row(a, h))
+        let off: u64 = 0
+        while lost > 0 && off < text.len() {
+            off += row_bytes(rw, text[off..], cols)
+            lost -= 1
+        }
+        let inside = off > 0 && text[off - 1] != '\n'
+        if inside {
+            a.ui.live_over.truncate(off)
+            a.ui.live_over.byte('\n')
+            off += 1
+        }
+        a.ui.scrolled_off = off
+    }
+    a.ui.live_over.truncate(a.ui.scrolled_off)
+}
 
 // zig: ui.zig:913-917   (`rewraps`: terminal_rewraps(mut a))
-priv fn row_bytes(rewraps: bool, s: [u8], cols: u64) -> u64 { 0 } // STUB
+priv fn row_bytes(rewraps: bool, s: [u8], cols: u64) -> u64 {
+    let l = s[0..awl.zig.index_of_scalar(s, '\n') ?? s.len()]
+    let k = if rewraps { std.num.max(clip_cells(l, cols), std.num.min(l.len(), 1)) } else { l.len() }
+    if k == l.len() && k < s.len() { k + 1 } else { k }
+}
 
 // zig: ui.zig:919-922   (writes the cache `a.ui.rewraps`; reads TMUX, XTERM_VERSION, TERM with
 // awl.sys.getenv_in. pub: tui asks once and then calls `rows_at` inside its loops over state)
 pub fn terminal_rewraps(mut a: awl.app.App) -> bool {
-    awl.app.clobber(mut a)
-    false
-} // STUB
+    if a.ui.rewraps is .Some(x) { return x }
+    let term: [u8] = awl.sys.getenv_in(a.sys.envp, "TERM") ?? awl.zig.b("")
+    let x = awl.sys.getenv_in(a.sys.envp, "TMUX").is_some() || (awl.sys.getenv_in(a.sys.envp, "XTERM_VERSION").is_none() && !awl.zig.eql(term, "linux"))
+    a.ui.rewraps = .Some(x)
+    x
+}
 
 // zig: ui.zig:924-927
 /// Rows a line of `c` columns takes now.
@@ -59,70 +109,474 @@ pub fn rows_at(rewraps: bool, c: u64, cols: u64) -> u64 {
 }
 
 // zig: ui.zig:929-934   (`rewraps`: terminal_rewraps(mut a))
-priv fn rows_of(rewraps: bool, l: [u8], cols: u64) -> u64 { 1 } // STUB
+priv fn rows_of(rewraps: bool, l: [u8], cols: u64) -> u64 {
+    let n: u64 = 1
+    let at = row_bytes(rewraps, l, cols)
+    while at < l.len() {
+        at += row_bytes(rewraps, l[at..], cols)
+        n += 1
+    }
+    n
+}
 
 // zig: ui.zig:968-970
-pub fn clear_up(mut b: awl.buf.Buf, up: u64) {} // STUB
+pub fn clear_up(mut b: awl.buf.Buf, up: u64) {
+    if up > 0 { b.print("\x1b[{d}A\r\x1b[K\r\n\x1b[J\x1b[A", [.U(up)]) } else { b.add("\r\x1b[J") }
+}
 
 // zig: ui.zig:972-976
-pub fn take_down_in(mut a: awl.app.App, mut b: awl.buf.Buf) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn take_down_in(mut a: awl.app.App, mut b: awl.buf.Buf) needs { awl.os.Os } {
+    if !a.ui.live { return }
+    clear_up(mut b, live_up(mut a, awl.sys.term_cols().to_u64()))
+    a.ui.live = false
+}
 
 // zig: ui.zig:977-983
-pub fn take_down(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn take_down(mut a: awl.app.App) needs { awl.os.Os } {
+    let b = awl.buf.Buf.init(256)
+    let whole = a.ui.pending.len() > 0 && awl.zig.ends_with(a.ui.pending.items(), "\n")
+    if whole { frame_now(mut a) }
+    take_down_in(mut a, mut b)
+    if b.len() > 0 { awl.sys.show(awl.sys.stdout, b.items()) }
+}
 
 // zig: ui.zig:985-994
-pub fn end_turn(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn end_turn(mut a: awl.app.App) needs { awl.os.Os } {
+    begin(mut a)
+    retry_over(mut a, .None)
+    a.ui.tool_on = false
+    flush(mut a)
+    if zoned(a) { frame_now(mut a) }
+    a.ui.busy = false
+    a.ui.turn_t0 = 0
+    a.ui.step_no = 0
+}
 
 // zig: ui.zig:995-1000
-pub fn start_turn(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn start_turn(mut a: awl.app.App) needs { awl.os.Os } {
+    a.ui.busy = true
+    a.ui.turn_t0 = awl.sys.now_ns()
+    a.ui.over = false
+    if !a.screen.on { frame(mut a) }
+}
 
 // zig: ui.zig:1002-1005
 /// A new wait starts (model request or tool): restart the timer.
-pub fn live_start(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn live_start(mut a: awl.app.App) needs { awl.os.Os } { a.ui.live_t0 = awl.sys.now_ns() }
 
 // zig: ui.zig:1011-1014   (the target of awl.hooks.Tick.UiTick)
-pub fn tick(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn tick(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.screen.on && a.ui.color && !a.ui.quiet && !a.ui.holding { // the timer, the draft, any output held back
+        draw_now(mut a)
+        return
+    }
+    if zoned(a) { frame(mut a) }
+}
 
 // zig: ui.zig:1024-1028   (`sys.settle == &frame` is `a.sys.settle == .UiFrame`)
-priv fn later(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn later(mut a: awl.app.App) needs { awl.os.Os } {
+    if a.sys.settle_at != 0 && a.sys.settle == .UiFrame { return }
+    a.sys.settle = .UiFrame
+    a.sys.settle_at = std.num.max(a.ui.last_frame + frame_ms * awl.sys.ns_per_ms, awl.sys.now_ns() + 1)
+}
 
 // zig: ui.zig:1036-1040
-pub fn ask_cursor(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn ask_cursor(mut a: awl.app.App) needs { awl.os.Os } {
+    a.ui.window = window_size()
+    a.ui.cursor_at = .Some(awl.sys.now_ns())
+    awl.sys.show(awl.sys.stdout, awl.look.cursor_question(mut a))
+}
 
 // zig: ui.zig:1042-1045
-pub fn cursor_due(a: awl.app.App) -> bool needs { awl.os.Os } { false } // STUB
+pub fn cursor_due(a: awl.app.App) -> bool needs { awl.os.Os } {
+    let at = a.ui.cursor_at ?? return false
+    a.look.cursor_row.is_none() && awl.sys.now_ns() < at + answer_ns
+}
 
 // zig: ui.zig:1047-1065   (pub: the target of awl.hooks.Settle.UiFrame)
-pub fn frame(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn frame(mut a: awl.app.App) needs { awl.os.Os } {
+    let now = awl.sys.now_ns()
+    let size = window_size()
+    if a.ui.window[1] > 0 && size != a.ui.window {
+        a.ui.window_at = now
+        a.ui.cursor_at = .None
+    }
+    a.ui.window = size
+    if !a.ui.live || !a.ui.busy || a.ui.pending.len() > a.ui.pending.cap / 2 {
+        frame_now(mut a)
+        return
+    }
+    let moving = now < a.ui.window_at + resize_ns
+    if !moving {
+        if a.ui.live_size == size {
+            frame_now(mut a)
+            return
+        }
+        if a.ui.cursor_at.is_none() { ask_cursor(mut a) } else if !cursor_due(a) {
+            frame_now(mut a)
+            return
+        }
+    }
+    stash(mut a, awl.sys.stdout)
+    if !zoned(a) { return }
+    a.sys.settle = .UiFrame
+    a.sys.settle_at = if moving { a.ui.window_at + resize_ns } else { (a.ui.cursor_at ?? awl.sys.unreachable_()) + answer_ns }
+}
 
 // zig: ui.zig:1067-1170   (zone, zone_was, frame_buf, pending, said, live_over are all `a.ui` buffers:
 // take out / copy what is read across `region_`, `settle_said`, `scene_end`; CONVENTIONS 4.6)
-priv fn frame_now(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn frame_now(mut a: awl.app.App) needs { awl.os.Os } {
+    stash(mut a, awl.sys.stdout)
+    if a.sys.settle == .UiFrame { a.sys.settle_at = 0 }
+    a.ui.draft_changed = false
+    if !zoned(a) { return }
+    a.ui.last_frame = awl.sys.now_ns()
+    let h = awl.sys.term_rows().to_u64()
+    let w = awl.sys.term_cols().to_u64().saturating_sub(1)
+    if a.ui.said_on && awl.zig.count(a.ui.said.items(), "\n") > std.num.clamp(h / 3, 4, 14) { settle_said(mut a, .answer) }
+    let p: Vec<u8> = a.ui.pending.items().to_vec()
+    let done = if awl.zig.last_index_of_scalar(p, '\n') is .Some(i) { i + 1 } else { 0 }
+    scene_end(mut a)
+    if a.ui.live && a.ui.live_size[1] != w + 1 {
+        let off = cut_off(mut a)
+        a.ui.room_above = a.ui.room_above || off
+        a.ui.floor = if off { h } else if a.ui.room_above { live_up(mut a, w + 1) + 2 } else { 0 }
+    }
+    let rw = terminal_rewraps(mut a)
+    let printed: u64 = 0
+    let whole = p[0..done]
+    let lines = awl.zig.split_scalar('\n')
+    while lines.next(whole) is .Some(r) { printed += rows_of(rw, whole[r.a..r.b], w + 1) }
+    a.ui.floor = a.ui.floor.saturating_sub(printed - 1)
+
+    let zone = std.mem.replace(mut a.ui.zone, awl.buf.Buf.init(0))
+    let zone_was = std.mem.replace(mut a.ui.zone_was, awl.buf.Buf.init(0))
+    let o = std.mem.replace(mut a.ui.frame_buf, awl.buf.Buf.init(0))
+    zone.truncate(0)
+    let cur: [u64; 2] = [0, 0]
+    if a.ui.busy {
+        zone_text(mut zone, p[done..])
+        if a.ui.said_on { zone_text(mut zone, a.ui.said.items()) }
+        let open = zone.len() > 0
+        let rows = a.ui.floor
+        cur = region_(mut a, mut zone, w, open, rows)
+    } else if done < p.len() { zone.add(p[done..]) }
+
+    o.truncate(0)
+    o.add("\x1b[?2026h")
+    if done > 0 || !a.ui.live || !awl.zig.eql(zone.items(), zone_was.items()) {
+        compose(mut a, mut o, zone.items(), zone_was.items(), p, done, cur, h, w)
+        awl.sys.show(awl.sys.stdout, o.items())
+        let n = a.ui.pending.len()
+        let all = a.ui.pending.items_mut()
+        if n >= p.len() { awl.zig.copy_within(mut all, 0, done, p.len() - done) }
+        a.ui.pending.truncate(if a.ui.busy { p.len() - done } else { 0 })
+        zone_was.truncate(0)
+        zone_was.add(zone.items())
+    }
+    a.ui.zone = move zone
+    a.ui.zone_was = move zone_was
+    a.ui.frame_buf = move o
+}
+
+/// Zig: the body of frameNow's loop over the open text: `x`, its colors closed, on lines of its own.
+priv fn zone_text(mut zone: awl.buf.Buf, x: [u8]) {
+    if cells_of(x) == 0 { return }
+    zone.add(x)
+    zone.add(if x[x.len() - 1] == '\n' { "\x1b[0m" } else { "\x1b[0m\n" })
+}
+
+/// Zig: frameNow from `const up` to the end of the synchronized update: the frame's bytes into `o`, the
+/// live region's facts into `a.ui`. Apart, because `zone`, `was_` and `p` are views of frame_now's locals.
+priv fn compose(mut a: awl.app.App, mut o: awl.buf.Buf, zone: [u8], was_: [u8], p: [u8], done: u64, cur: [u64; 2], h: u64, w: u64) needs { awl.os.Os } {
+    let up = if a.ui.live { live_up(mut a, w + 1) } else { 0 }
+    if done > 0 || !a.ui.busy {
+        if a.ui.live { clear_up(mut o, up) } else { o.byte('\r') }
+        o.add(p[0..done])
+    } else {
+        if up > 0 { o.print("\x1b[{d}A", [.U(up)]) }
+        o.byte('\r')
+    }
+    if a.ui.live && done == 0 { keep_scrolled_off(mut a, h, w + 1) } else {
+        a.ui.scrolled_off = 0
+        a.ui.live_over.truncate(0)
+    }
+    a.ui.live = a.ui.busy
+    if a.ui.busy {
+        o.add("\x1b[0m\x1b[?7l")
+        let rows: u64 = 0
+        let skip = (awl.zig.count(zone, "\n") + 1).saturating_sub(h.saturating_sub(1))
+        let same = done == 0 && up > 0 && skip == 0 && a.ui.zone_size == [h, w]
+        let was = awl.zig.split_scalar('\n')
+        a.ui.zone_size = if skip == 0 { [h, w] } else { [0, 0] }
+        let closed = true
+        let i: u64 = 0
+        let it = awl.zig.split_scalar('\n')
+        while it.next(zone) is .Some(at) {
+            if i < skip {
+                i += 1
+                continue
+            }
+            let r = zone[at.a..at.b]
+            o.add(if rows > 0 { "\r\n" } else { "" })
+            let ends = awl.zig.ends_with(r, "0m")
+            let own = ends || awl.zig.index_of_scalar(r, 0x1b).is_none()
+            let old: Option<awl.zig.Span> = if same { was.next(was_) } else { .None }
+            let kept_ = if old is .Some(x) { awl.zig.eql(r, was_[x.a..x.b]) } else { false }
+            if !closed || !own || !kept_ || it.peek(zone).is_none() {
+                o.add("\x1b[K")
+                o.add(r)
+            }
+            closed = ends || (closed && own)
+            rows += 1
+            i += 1
+        }
+        let below = rows.wrapping_sub(1) // a window of one row shows none of them: Zig's release build wraps here
+        a.ui.live_cur = std.num.min(cur[0].saturating_sub(skip), below)
+        a.ui.live_col = std.num.min(cur[1], w)
+        a.ui.live_size = [h, w + 1]
+        a.ui.cursor_at = .None
+        a.look.cursor_row = .None
+        let again = awl.zig.split_scalar('\n')
+        for _ in 0..skip { let _ = again.next(zone) }
+        for _ in 0..a.ui.live_cur {
+            let at = again.next(zone) ?? break
+            let l = zone[at.a..at.b]
+            a.ui.live_over.add(l[0..clip_cells(l, w + 1)])
+            a.ui.live_over.byte('\n')
+        }
+        o.add("\x1b[J\x1b[?7h")
+        if below > a.ui.live_cur { o.print("\x1b[{d}A", [.U(below - a.ui.live_cur)]) }
+        o.byte('\r')
+        if cur[1] > 0 { o.print("\x1b[{d}C", [.U(std.num.min(cur[1], w))]) }
+        a.ui.floor = rows
+    } else { o.add(zone) }
+    if a.ui.cursor_hidden != a.ui.have_question {
+        a.ui.cursor_hidden = a.ui.have_question
+        o.add(if a.ui.cursor_hidden { "\x1b[?25l" } else { "\x1b[?25h" })
+    }
+    o.add("\x1b[?2026l")
+}
 
 // zig: ui.zig:1172-1206   (`b` is the caller's buffer, never one of `a.ui`: frame_now takes `zone` out)
 /// Compose the live region into `b`; returns (row of the prompt line, cursor column).
 pub fn region_(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64, open: bool, rows: u64) -> [u64; 2] needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    [0, 0]
-} // STUB
+    let h = awl.sys.term_rows().to_u64().saturating_sub(1)
+    let at = b.len()
+    let lead_ = if a.ui.have_question { a.ui.question.form == .roomy } else { open || a.ui.above == .open }
+    if lead_ { b.byte('\n') }
+    let top = b.len()
+    stage(mut a, mut b, w)
+    if b.len() == top { b.truncate(at) }
+    let have = awl.zig.count(b.items(), "\n")
+    let foot = awl.buf.Buf.init(1 << 18)
+    if !a.ui.over { state_line(mut a, mut foot, w) }
+    let col: u64 = 0
+    let hook = a.ui.prompt_rows
+    let prompted = hook != .None && (!a.ui.have_question || have + 3 <= h)
+    if prompted {
+        foot.byte('\n')
+        col = awl.hooks.prompt_rows(mut a, hook, mut foot, w)
+    }
+    let n = awl.zig.count(foot.items(), "\n") + 1
+    let gap_: u64 = if h > 11 && have + n < h && (a.ui.above != .blank || b.len() > 0) { 1 } else { 0 }
+    let spare = std.num.min(rows, h).saturating_sub(have + n + gap_)
+    a.ui.room_above = a.ui.room_above && spare > 0
+    if a.ui.room_above {
+        let x: Vec<u8> = b.items().to_vec()
+        b.truncate(0)
+        for _ in 0..spare { b.byte('\n') }
+        b.add(x)
+    }
+    for _ in 0..gap_ + (if a.ui.room_above { 0 } else { spare }) { b.byte('\n') }
+    let first = awl.zig.count(b.items(), "\n")
+    b.add(foot.items())
+    [first + (if prompted { 1 } else { 0 }), col]
+}
 
 // zig: ui.zig:1208-1243   (awl.tools `a.tools.running`, awl.dash.kid_rows, awl.ledger.row)
-priv fn stage(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn stage(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
+    if a.ui.have_question {
+        ask_block(a, mut b, a.ui.question, w)
+        return
+    }
+    if a.ui.have_retry {
+        let r = a.ui.retry
+        awl.ledger.row(a, mut b, awl.ledger.Row { mark: "!", role: .you, verb: "model", text: r.why_b[0..r.why_n] }, w + 1)
+        b.byte('\n')
+    } else if a.ui.thinking {
+        thought_rows(mut a, mut b, w)
+    } else if a.ui.tool_on {
+        let name: Vec<u8> = a.ui.tool_name.clone()
+        let text: Vec<u8> = a.ui.tool_text.items().to_vec()
+        let more_ = call_more(text)
+        let r = call_row(name, text, more_, a.ui.tool_mine, a.tools.verdict.status == .Some(.unknown), in_back(a))
+        r.mark = awl.zig.b("►")
+        r.role = .live
+        r.text_role = .strong
+        let ms = awl.sys.now_ns().saturating_sub(a.ui.tool_t0) / awl.sys.ns_per_ms
+        let so_far: Vec<u8> = Vec.new()
+        if a.tools.running.on && ms >= 1000 {
+            let _ = a.tools.running.text(a.redact.on, awl.sys.now_ns()) // the count goes with the rows
+            let shown = a.tools.running.shown
+            so_far = if a.tools.running.last == 0 { b"no output yet".to_vec() } else { awl.buf.format("{d} line{s} so far", [.U(shown), .S(if shown == 1 { "" } else { "s" })]) }
+            r.result = [awl.ledger.Part { s: so_far }]
+        }
+        r.ms = .Some(ms)
+        r.clock = true
+        awl.ledger.row(a, mut b, r, w + 1)
+        b.byte('\n')
+        preview_rows(mut a, mut b, w)
+    } else if a.ui.form_name.len() > 0 {
+        let kb = (a.ui.form_bytes + 512) / 1024
+        let size = awl.buf.format("{d} KB", [.U(kb)])
+        let result: Vec<awl.ledger.Part> = Vec.new()
+        if kb > 0 { result.push(awl.ledger.Part { s: size }) }
+        let name: Vec<u8> = a.ui.form_name.clone()
+        let verb: [u8] = if awl.zig.eql(name, "bash") { awl.zig.b("run") } else { name }
+        awl.ledger.row(a, mut b, awl.ledger.Row { mark: "►", role: .live, verb: verb, text: "…", text_role: .quiet, result: move result }, w + 1)
+        b.byte('\n')
+    }
+    let h = awl.sys.term_rows().to_u64()
+    let used = awl.zig.count(b.items(), "\n") + 6
+    let most = std.num.min(std.num.min(std.num.max(h / 4, 2), 12), h.saturating_sub(used))
+    let _ = awl.dash.kid_rows(a, mut b, w, most, "\n")
+    panel(a, mut b, w)
+}
 
 // zig: ui.zig:1245-1285
-priv fn state_line(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn state_line(mut a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
+    let l = awl.buf.Buf.init(4096)
+    let now = awl.sys.now_ns()
+    let word: [u8] = "WORKING"
+    let role: awl.look.Role = .live
+    let since = a.ui.turn_t0
+    if a.ui.have_question {
+        word = awl.zig.b("NEEDS YOU")
+        role = .you
+        since = a.ui.question.t0
+        if a.ui.question.hint.len() > 0 { l.print(" · {s}", [.S(a.ui.question.hint)]) }
+    } else if a.ui.have_retry {
+        word = awl.zig.b("RETRYING")
+        role = .you
+        l.print(" · try {d} of {d}", [.U(a.ui.retry.try_no), .U(a.ui.retry.of)])
+        if a.ui.retry.until > now { l.print(" in {d}s", [.U((a.ui.retry.until - now) / awl.sys.ns_per_s + 1)]) }
+    } else {
+        if a.ui.step_no > 0 { l.print(" · step {d}", [.U(a.ui.step_no)]) }
+        let hundreds = a.ui.thoughts.len().saturating_sub(a.ui.thought_at) / 400 // about four bytes a token
+        if a.ui.thinking {
+            if a.ui.think_view != .peek { l.add(" · thinking") }
+            if hundreds > 0 {
+                let few = hundreds < 10
+                l.print(" · ~{d}{s}{d}{s} tokens", [.U(if few { hundreds } else { hundreds / 10 }), .S(if few { "" } else { "." }), .U(if few { 0 } else { hundreds % 10 }), .S(if few { "0" } else { "k" })])
+            }
+        }
+        let last = a.tools.running.last
+        if a.tools.running.on && last > 0 && now.saturating_sub(last) >= 10 * awl.sys.ns_per_s { l.print(" · last output {d}s ago", [.U((now - last) / awl.sys.ns_per_s)]) }
+        if a.ui.tbl.len() > 0 { l.print(" · table, {d} rows", [.U(awl.zig.count(a.ui.tbl.items(), "\n").saturating_sub(2))]) }
+    }
+    if a.ui.plan_hidden && a.ui.plan.len() > 0 {
+        let c = plan_counts(a)
+        if c[0] < c[1] { l.print(" · ☰ {d}/{d}", [.U(c[0]), .U(c[1])]) }
+    }
+    if !a.ui.have_question {
+        let rb: [u8; 96] = [0; 96]
+        let subs = a.ui.subs
+        let bgs = a.ui.bgs
+        let n = run_label(mut a, mut rb, " · ◆ ", subs, bgs)
+        l.add(rb[0..n])
+    }
+    if a.ui.queued > 0 { l.print(" · {d} queued", [.U(a.ui.queued)]) }
+    if a.ui.held.len() > 0 { l.print(" · then {s}", [.S(a.ui.held[0..std.num.min(a.ui.held.len(), 40)])]) }
+    let s = l.items()
+    let tb: [u8; 16] = [0; 16]
+    let time = awl.ledger.clock(mut tb, now.saturating_sub(if since == 0 { a.ui.tool_t0 } else { since }) / awl.sys.ns_per_s)
+    let m = std.num.min(awl.ledger.measure(w + 1), if awl.sys.term_rows() > 8 { 103 } else { 40 })
+    ruled(a, mut b, m, word, role, true, if s.len() > 0 { s[4..] } else { s }, tb[0..time]) // 4: the " · " it starts with
+}
 
 // zig: ui.zig:1287-1302   (reads colours only; `about` and `clock` must not be views of `b`)
-priv fn ruled(a: awl.app.App, mut b: awl.buf.Buf, m: u64, word: [u8], role: awl.look.Role, chip: bool, about: [u8], clock: [u8]) {} // STUB
+priv fn ruled(a: awl.app.App, mut b: awl.buf.Buf, m: u64, word: [u8], role: awl.look.Role, chip: bool, about: [u8], clock: [u8]) {
+    let time: [u8] = if m < 24 { awl.zig.b("") } else { clock }
+    let most = m.saturating_sub(if m < 24 { 1 } else { 10 })
+    let l = awl.buf.Buf.init(4096)
+    if chip { l.print("  {s} {s} {s}", [.S(awl.look.chip(a, role)), .S(word), .S(reset(a))]) } else { l.print("   {s}── {s}{s}", [.S(sty(a, .faint)), .S(sty_bold(a, role)), .S(word)]) }
+    let dot: [u8] = if about.len() == 0 { awl.zig.b("") } else if chip { awl.zig.b(" ") } else { awl.zig.b(" · ") }
+    l.print("{s}{s}{s}", [.S(sty(a, .quiet)), .S(dot), .S(about)])
+    let k = clip_cells(l.items(), most)
+    l.truncate(k)
+    b.add(l.items())
+    let col = cells_of(l.items()) + 1
+    b.print(" {s}", [.S(sty(a, .faint))])
+    while col + 7 < m {
+        b.add("─")
+        col += 1
+    }
+    b.add(sty(a, .quiet))
+    while col + time.len() < m {
+        b.byte(' ')
+        col += 1
+    }
+    b.print("{s}{s}", [.S(time), .S(reset(a))])
+}
 
 // zig: ui.zig:1307-1318
-pub fn retrying(mut a: awl.app.App, why: [u8], no: u64, of: u64, ms: u64) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn retrying(mut a: awl.app.App, why: [u8], no: u64, of: u64, ms: u64) needs { awl.os.Os } {
+    let some = a.ui.started
+    close_message(mut a)
+    let seen = some && !a.ui.said_on
+    settle_said(mut a, .dropped)
+    let now = awl.sys.now_ns()
+    let r = Retry {
+        try_no: no
+        of: of
+        until: now.wrapping_add(ms.wrapping_mul(awl.sys.ns_per_ms))
+        t0: if a.ui.have_retry { a.ui.retry.t0 } else { awl.sys.now_ns() }
+        dropped: seen || (a.ui.have_retry && a.ui.retry.dropped)
+    }
+    let t = cut(why, 160)
+    awl.zig.copy(mut r.why_b[0..t.len()], t)
+    r.why_n = t.len()
+    a.ui.retry = r
+    a.ui.have_retry = true
+    flush(mut a)
+}
 
 // zig: ui.zig:1320-1328
-pub fn retry_over(mut a: awl.app.App, ok: Option<bool>) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+pub fn retry_over(mut a: awl.app.App, ok: Option<bool>) needs { awl.os.Os } {
+    if !a.ui.have_retry { return }
+    let r = a.ui.retry
+    a.ui.have_retry = false
+    let good = ok ?? return
+    sep(mut a, .row)
+    let res = if good { awl.buf.format("answered on try {d}{s}", [.U(r.try_no), .S(if r.dropped { ", the reply above is dropped" } else { "" })]) } else { awl.buf.format("{d} tries failed", [.U(r.try_no)]) }
+    let ms = (awl.sys.now_ns() - r.t0) / awl.sys.ns_per_ms
+    print_row(mut a, awl.ledger.Row { mark: "!", role: .you, verb: "model", text: r.why_b[0..r.why_n], result: [awl.ledger.Part { s: res }], ms: .Some(ms) })
+}
 
 // zig: ui.zig:1336-1350   (Zig's parameter is named `as`)
-priv fn settle_said(mut a: awl.app.App, how: Said) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn settle_said(mut a: awl.app.App, how: Said) needs { awl.os.Os } {
+    if !a.ui.said_on { return }
+    stash(mut a, awl.sys.stdout)
+    a.ui.said_on = false
+    let whole = a.ui.said_end
+    a.ui.said_end = false
+    if how == .answer {
+        if !a.screen.on {
+            let s: Vec<u8> = a.ui.said.items().to_vec()
+            route(mut a, awl.sys.stdout, s)
+        }
+        return
+    }
+    if a.screen.on { awl.screen.cut_to(mut a.screen, a.ui.said_mark) }
+    a.ui.above = a.ui.said_above
+    if how == .dropped { return }
+    sep(mut a, .open)
+    a.ui.remark = true
+    let text: Vec<u8> = a.ui.reply.items().to_vec()
+    plain_md(mut a, text)
+    if whole { close_message(mut a) }
+}
 
 // zig: ui.zig:1353-1359
 /// Display columns of a row: escape sequences take none, a wide character two.
@@ -138,39 +592,138 @@ priv fn step(s: [u8], i: u64, mut cols: u64) -> u64 { awl.width.step(s, i, mut c
 
 // zig: ui.zig:1400-1410
 /// Items finished (done or skipped) and in all.
-priv fn plan_counts(a: awl.app.App) -> [u64; 2] { [0, 0] } // STUB
+priv fn plan_counts(a: awl.app.App) -> [u64; 2] {
+    let c: [u64; 2] = [0, 0]
+    let s = a.ui.plan.items()
+    let it = awl.zig.split_scalar('\n')
+    while it.next(s) is .Some(r) {
+        let l = s[r.a..r.b]
+        if l.len() < 4 { continue }
+        if l[1] == 'x' || l[1] == '-' { c[0] += 1 }
+        c[1] += 1
+    }
+    c
+}
 
 // zig: ui.zig:1417-1425   (fills `b`, returns the length; awl.tools.shell_jobs reaps: `mut a`, the OS)
 /// `start`, then what runs in the background, shell jobs counted here; nothing when nothing does.
 pub fn run_label(mut a: awl.app.App, mut b: [u8], start: [u8], n_subs: u64, n_agents: u64) -> u64 needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    0
-} // STUB
+    let n: u64 = 0
+    let ks: [u64; 3] = [n_subs, n_agents, awl.tools.shell_jobs(mut a)]
+    let whats: [str; 3] = ["subagent", "agent", "job"]
+    for i in 0..3 {
+        let k = ks[i]
+        if k == 0 { continue }
+        n += awl.buf.buf_print(mut b[n..], "{s}{d} {s}{s}", [.S(if n == 0 { start } else { awl.zig.b(", ") }), .U(k), .S(whats[i]), .S(if k == 1 { "" } else { "s" })]) ?? return 0
+    }
+    if n > 0 { n += awl.buf.buf_print(mut b[n..], " running · ←", []) ?? return 0 }
+    n
+}
 
 // zig: ui.zig:1427-1432
 /// Ctrl-T. Returns the new state (true: shown).
 pub fn toggle_plan(mut a: awl.app.App) -> bool {
-    awl.app.clobber(mut a)
-    false
-} // STUB
+    a.ui.plan_hidden = !a.ui.plan_hidden
+    a.ui.draft_changed = true // redraw the live area now
+    !a.ui.plan_hidden
+}
 
 // zig: ui.zig:1434-1441
 /// The whole checklist, on request (Ctrl-T at the prompt). False when there is none.
 pub fn show_plan(mut a: awl.app.App) -> bool needs { awl.os.Os } {
-    awl.app.clobber(mut a)
-    false
-} // STUB
+    if a.ui.plan.len() == 0 { return false }
+    a.ui.plan_asked = true
+    checklist(mut a)
+    a.ui.plan_asked = false
+    true
+}
 
 // zig: ui.zig:1445-1448
 /// Forget the checklist (a new conversation).
 pub fn clear_plan(mut a: awl.app.App) { a.ui.plan.truncate(0) }
 
 // zig: ui.zig:1450-1455
-priv fn set_plan(mut a: awl.app.App, text: [u8]) { awl.app.clobber(mut a) } // STUB
+priv fn set_plan(mut a: awl.app.App, text: [u8]) {
+    let body = awl.zig.trim_left(text[awl.zig.b(awl.tools.todo_marker).len()..], "\n")
+    let end = awl.zig.last_index_of(body, "\n(") ?? body.len() // drop "(3/7 done)"
+    a.ui.plan.truncate(0)
+    a.ui.plan.add(body[0..std.num.min(end, plan_cap)])
+}
 
 // zig: ui.zig:1457-1485
 /// The whole checklist after a todo call.
-priv fn checklist(mut a: awl.app.App) needs { awl.os.Os } { awl.app.clobber(mut a) } // STUB
+priv fn checklist(mut a: awl.app.App) needs { awl.os.Os } {
+    let c = plan_counts(a)
+    let plan: Vec<u8> = a.ui.plan.items().to_vec()
+    let doing: [u8] = ""
+    let it = awl.zig.split_scalar('\n')
+    while it.next(plan) is .Some(r) {
+        let l = plan[r.a..r.b]
+        if l.len() > 4 && l[1] == '>' {
+            doing = l[4..]
+            break
+        }
+    }
+    let whole = a.ui.plan_asked || (in_full(a) && !a.ui.plan_hidden)
+    sep(mut a, if whole { .open } else { .row })
+    let all = c[0] == c[1]
+    let done = awl.buf.format("{d} of {d} done{s}", [.U(c[0]), .U(c[1]), .S(if a.ui.plan_hidden && !whole { " · Ctrl-T" } else { "" })])
+    print_row(mut a, awl.ledger.Row { mark: if all { "✓" } else { "·" }, role: if all { .ok } else { .quiet }, verb: "plan", text: doing, result: [awl.ledger.Part { s: done }] })
+    if !whole {
+        flush(mut a)
+        return
+    }
+    let it2 = awl.zig.split_scalar('\n')
+    while it2.next(plan) is .Some(r) {
+        let l = plan[r.a..r.b]
+        if l.len() < 4 { continue }
+        let mark: str = match l[1] {
+            'x' => "✓",
+            '>' => "►",
+            '-' => "–",
+            _ => "○",
+        }
+        let role: awl.look.Role = match l[1] {
+            'x' => .ok,
+            '>' => .live,
+            _ => .quiet,
+        }
+        let text_role: awl.look.Role = match l[1] {
+            'x' | '-' => .quiet,
+            '>' => .strong,
+            _ => .text,
+        }
+        print(mut a, "     {s}{s} {s}", [.S(sty(a, role)), .S(mark), .S(sty(a, text_role))])
+        put(mut a, awl.fit.row(l[4..], width().saturating_sub(7)))
+        print(mut a, "{s}\n", [.S(reset(a))])
+    }
+    flush(mut a)
+}
 
 // zig: ui.zig:1487-1510   (reads only; `b` is the caller's buffer)
-priv fn panel(a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {} // STUB
+/// The checklist as it stands, compact: finished items folded into one count, then
+/// the item in progress and the next few. Nothing once every item is finished.
+priv fn panel(a: awl.app.App, mut b: awl.buf.Buf, w: u64) needs { awl.os.Os } {
+    if a.ui.plan.len() == 0 || !a.ui.color || a.ui.oneshot || a.ui.plan_hidden { return }
+    let c = plan_counts(a)
+    let open = c[1] - c[0]
+    if open == 0 { return }
+    let h = awl.sys.term_rows().to_u64()
+    let max_open = std.num.min(std.num.clamp(h / 6, 4, 10), h.saturating_sub(8 + awl.zig.count(b.items(), "\n")))
+    if max_open == 0 { return }
+    if c[0] > 0 { b.print("     {s}✓ {s}{d} done{s}\n", [.S(sty(a, .ok)), .S(sty(a, .quiet)), .U(c[0]), .S(reset(a))]) }
+    let shown: u64 = 0
+    let s = a.ui.plan.items()
+    let it = awl.zig.split_scalar('\n')
+    while it.next(s) is .Some(r) {
+        let l = s[r.a..r.b]
+        if l.len() < 4 || l[1] == 'x' || l[1] == '-' { continue }
+        if shown == max_open {
+            b.print("       {s}… {d} more{s}\n", [.S(sty(a, .quiet)), .U(open - shown), .S(reset(a))])
+            break
+        }
+        let doing = l[1] == '>'
+        b.print("     {s}{s} {s}{s}{s}\n", [.S(sty(a, if doing { .live } else { .quiet })), .S(if doing { "►" } else { "○" }), .S(sty(a, if doing { .strong } else { .text })), .S(awl.fit.row(l[4..], w.saturating_sub(7))), .S(reset(a))])
+        shown += 1
+    }
+}

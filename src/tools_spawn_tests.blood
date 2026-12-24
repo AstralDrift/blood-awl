@@ -1,31 +1,524 @@
-/// awl.tools, tests of unit 9 (src/tools_spawn.blood). SKELETON: the unit's body porter
-/// replaces the smoke test below with the ported Zig tests, same titles, in this order:
-///   "spawn returns when the command exits even if a background job holds the pipe" (zig 4845-4855)
-///   "spawn: a server started with & keeps its output: it goes on in the log, and the job ends with it" (zig 4857-4877)
-///   "spawn: bash output is cut on whole lines, with line numbers, and progress frames collapse" (zig 4879-4904)
-///   "spawn: progress frames collapse in the tail too, so they do not push real lines out of it" (zig 4914-4934)
-///   "spawn: held output has 16 places of its own; killJobs stops what holds it" (zig 4963-4985)
-///   "spawn: a drainer does not keep awl's own output open after awl dies" (zig 4987-5019)
-///   "spawn: output, exit code, truncation, timeout kills grandchild" (zig 5021-5047)
-///   "spawn: a key cut in two at the kept head or tail goes with the cut" (zig 5049-5062)
-///   "spawn: a color code cut in two by the omission, and a key in color cut, hide no key" (zig 5077-5098)
-///   "spawn: the rest of a private key whose start the omission cut goes too" (zig 5100-5116)
-/// plus what CONVENTIONS section 12 asks (ring_put / kept_tail over a wrap, shape's every marker).
+/// awl.tools, tests of unit 9 (src/tools_spawn.blood): the ported Zig tests, same titles and order,
+/// then what the Zig tests do not reach.
 /// Shared helpers: src/tools_shared_tests.blood (`test_keys`, `leaks`, `proc_alive`, `gone_soon`).
+///
+/// The kept head and tail (`kept output: ...`) are compared with the real Zig code by
+/// scripts/zigref-tools-spawn.zig, which walks the same generated outputs.
 namespace awl.tools
 
-test "skeleton: unit 9 (tools_spawn.blood) compiles" {
+/// `[_:null]?[*:0]const u8{ "/bin/bash", "-c", cmd }`
+priv fn bash_argv(cmd: [u8]) -> awl.sys.Args {
+    let v = awl.sys.Args.of(["/bin/bash", "-c"])
+    v.add(cmd)
+    v
+}
+
+/// The first "/tmp/awl-...log" in `s` ("" when none).
+priv fn log_in(s: [u8]) -> Vec<u8> {
+    let from = awl.zig.index_of(s, "/tmp/awl-") ?? return Vec.new()
+    let to = awl.zig.index_of_pos(s, from, ".log") ?? return Vec.new()
+    s[from..to + 4].to_vec()
+}
+priv fn drop_file(p: [u8]) needs { awl.os.Os } { let _ = awl.os.L.unlinkat(awl.os.AT_FDCWD, awl.sys.zs(p), 0) }
+
+/// Remove the logs of every job in the tables: the tests leave no file (some Zig tests do).
+priv fn drop_logs(a: awl.app.App) needs { awl.os.Os } {
+    for j in a.tools.jobs { if j.log_n > 0 { drop_file(j.log[0..j.log_n]) } }
+    for j in a.tools.past { if j.log_n > 0 { drop_file(j.log[0..j.log_n]) } }
+}
+
+/// The number at the start of `s`.
+priv fn lead_num(s: [u8]) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && awl.zig.is_digit(s[n]) { n += 1 }
+    awl.zig.parse_u64(s[0..n], 10) ?? 0
+}
+
+test "spawn returns when the command exits even if a background job holds the pipe" {
     provide { awl.os.Os } {
         let a = awl.app.App.new()
-        let out = awl.buf.Buf.init(4096)
-        let tn: u64 = 0
-        let dropped: u64 = 0
-        ring_put(mut a, 'x', mut tn, mut dropped, 16)
-        let _ = try spawn(mut a, awl.sys.Args.of(["/bin/true"]), 1000, mut out, .bash, false, .None)
-        let s = Sub.init()
-        let _ = try spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))
-        assert s.fd == -1
-        let _ = kept_tail(mut a, 0, 16)
-        shape(mut a, mut out, 0, 0, 16, 0, 0, 0, "")
+        let out = awl.buf.Buf.init(1 << 20)
+        let t0 = awl.sys.now_ns()
+        let ok = spawn(mut a, bash_argv("sleep 5 & echo started"), 10000, mut out, .bash, false, .None)?
+        let took = awl.sys.now_ns() - t0
+        let running = jobs_running(a)
+        kill_jobs(mut a)
+        drop_logs(a)
+        assert ok
+        assert took < 2 * awl.sys.ns_per_s
+        assert awl.zig.starts_with(out.items(), "started\n\n[a process it started in the background still has this output open: what it writes goes on in /tmp/awl-")
+        assert awl.zig.index_of(out.items(), "awl stops the original process group on exit") != .None
+        assert running == 0 // nothing to wait for at the end of a run
+    }
+}
+
+test "spawn: a server started with & keeps its output: it goes on in the log, and the job ends with it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        assert spawn(mut a, bash_argv("(echo one; sleep 0.3; echo two; sleep 0.3; echo three) & echo started"), 10000, mut out, .bash, false, .None)?
+        let log = log_in(out.items())
+        let ob = awl.buf.Buf.init(1 << 16)
+        let tries: u64 = 0
+        while ob.len() == 0 && tries < 100 {
+            awl.sys.sleep_ns(30 * awl.sys.ns_per_ms)
+            reap_jobs(mut a, mut ob, true)
+            tries += 1
+        }
+        let fb: [u8; 256] = [0; 256]
+        let n = awl.sys.read_file(log, mut fb)?
+        drop_file(log)
+        assert awl.zig.index_of(ob.items(), "ended: nothing holds its output any more; output in /tmp/awl-") != .None
+        assert awl.zig.index_of(fb[0..n], "two\nthree\n") != .None // written after the command had exited
+    }
+}
+
+test "spawn: bash output is cut on whole lines, with line numbers, and progress frames collapse" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        assert spawn(mut a, bash_argv(r#"printf 'start\n\rp 10%%\rp 50%%\rp 100%%\ndone\r\n'"#), 5000, mut out, .bash, false, .None)?
+        assert awl.zig.eql(out.items(), "start\np 100%\ndone\n")
+        out.reset()
+        assert spawn(mut a, bash_argv(r#"for i in $(seq 1 5000); do echo "line $i é"; done"#), 5000, mut out, .bash, false, .None)?
+        let o = out.items()
+        drop_file(log_in(o))
+        let m = awl.zig.index_of(o, "\n[… lines ") ?? awl.zig.never()
+        assert o[m - 1] == '\n' // the head ends on a whole line
+        let nums = o[m + 12..]
+        let a1 = lead_num(nums)
+        let dash = awl.zig.index_of_scalar(nums, '-') ?? awl.zig.never()
+        let of = awl.zig.index_of(nums, " of ") ?? awl.zig.never()
+        let b1 = awl.zig.parse_u64(nums[dash + 1..of], 10)?
+        assert awl.zig.starts_with(nums[of..], " of 5000 omitted: the full output (")
+        assert awl.zig.ends_with(o[0..m], awl.buf.format("line {d} é\n", [.U(a1 - 1)]))
+        let tail = o[(awl.zig.index_of(o, "missing …]\n") ?? awl.zig.never()) + 13..]
+        assert awl.zig.starts_with(tail, awl.buf.format("line {d} é\n", [.U(b1 + 1)]))
+        assert awl.zig.ends_with(tail, "line 5000 é\n")
+    }
+}
+
+test "spawn: progress frames collapse in the tail too, so they do not push real lines out of it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        assert spawn(mut a, bash_argv(r#"seq 1 6000; for i in $(seq 1 2000); do printf 'p %d\r' $i; done; echo; echo end"#), 10000, mut out, .bash, false, .None)?
+        let o = out.items()
+        drop_file(log_in(o))
+        assert awl.zig.ends_with(o, "\n5999\n6000\np 2000\nend\n")
+        assert awl.zig.index_of(o, "p 1999") == .None
+        let m = awl.zig.index_of(o, "\n[… lines ") ?? awl.zig.never()
+        let nums = o[m + 12..]
+        let dash = awl.zig.index_of_scalar(nums, '-') ?? awl.zig.never()
+        let of = awl.zig.index_of(nums, " of ") ?? awl.zig.never()
+        let b1 = awl.zig.parse_u64(nums[dash + 1..of], 10)?
+        assert awl.zig.starts_with(nums[of..], " of 6002 omitted")
+        let tail = o[(awl.zig.index_of(o, "missing …]\n") ?? awl.zig.never()) + 13..]
+        assert awl.zig.starts_with(tail, awl.buf.format("{d}\n", [.U(b1 + 1)])) // line b+1 of the log
+        assert b1 < 4000 // about 2400 short lines fit in the tail: the frames take none of it
+    }
+}
+
+test "spawn: held output has 16 places of its own; killJobs stops what holds it" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        a.ui.quiet = true
+        let out = awl.buf.Buf.init(1 << 16)
+        let cmd = "sleep 30 & echo $!"
+        let last: i32 = 0
+        for _i in 0..job_max {
+            out.reset()
+            assert spawn(mut a, bash_argv(cmd), 5000, mut out, .bash, false, .None)?
+            assert awl.zig.index_of(out.items(), "still has this output open") != .None
+            last = lead_num(out.items()).to_i32()
+        }
+        out.reset() // the 17th: closed as before
+        assert spawn(mut a, bash_argv(cmd), 5000, mut out, .bash, false, .None)?
+        let extra = awl.zig.parse_int(awl.zig.trim_right(out.items(), "\n"), 10, 32)?.to_i32()
+        let _ = awl.os.L.kill(extra, awl.os.SIGKILL)
+        out.reset() // a background job still has its place
+        let r = run(mut a, "bash", "{\"command\":\"sleep 30\",\"background\":true}", mut out)?
+        let one = jobs_running(a)
+        let up = proc_alive(last)
+        kill_jobs(mut a)
+        drop_logs(a)
+        assert r.ok
+        assert one == 1
+        assert up
+        for j in a.tools.jobs { assert j.pid == 0 }
+        assert gone_soon(.proc, last)
+    }
+}
+
+test "spawn: a drainer does not keep awl's own output open after awl dies" {
+    provide { awl.os.Os } {
+        let pp = awl.sys.pipe(0)?
+        let side = awl.sys.pipe(awl.os.O_CLOEXEC)? // the group to stop at the end (Zig leaves sleep 3 to itself)
+        let pid = awl.os.L.fork()
+        if pid == 0 { // awl, its output a pipe, killed while a server holds a command's output
+            let a = awl.app.App.new()
+            let _ = awl.os.L.dup2(pp.w, 1)
+            let _ = awl.os.L.dup2(pp.w, 2)
+            let _ = awl.os.L.close(pp.r)
+            let _ = awl.os.L.close(pp.w)
+            let out = awl.buf.Buf.init(1 << 16)
+            let _ = try spawn(mut a, bash_argv("sleep 3 & echo x"), 5000, mut out, .bash, false, .None)
+            let g: i32 = if a.tools.jobs.len() > 0 { a.tools.jobs[0].grp } else { 0 }
+            let _ = try awl.sys.write_all(side.w, awl.buf.format("{d}", [.I(g.to_i64())]))
+            let _ = try awl.sys.write_all(1, out.items())
+            awl.os.L.exit_now(0)
+        }
+        let _ = awl.os.L.close(pp.w)
+        let _ = awl.os.L.close(side.w)
+        let t0 = awl.sys.now_ns()
+        let got = awl.buf.Buf.init(1 << 16)
+        let b: [u8; 512] = [0; 512]
+        loop {
+            let k = awl.sys.read(pp.r, mut b) ?? 0
+            if k == 0 { break }
+            got.add(b[0..k])
+        }
+        let took = awl.sys.now_ns() - t0
+        let k = awl.sys.read(side.r, mut b) ?? 0
+        let g = lead_num(b[0..k]).to_i32()
+        if g > 1 { let _ = awl.os.L.kill(0 - g, awl.os.SIGKILL) }
+        drop_file(log_in(got.items()))
+        let _ = awl.os.L.close(pp.r)
+        let _ = awl.os.L.close(side.r)
+        let _ = awl.sys.wait_pid(pid)
+        assert g > 1
+        assert took < 2 * awl.sys.ns_per_s // end of file when awl ended, not when sleep 3 did
+    }
+}
+
+test "spawn: output, exit code, truncation, timeout kills grandchild" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        assert !spawn(mut a, bash_argv("echo hi; exit 3"), 5000, mut out, .bash, false, .None)?
+        assert awl.zig.eql(out.items(), "hi\n\n[exit 3]")
+        out.reset()
+        assert spawn(mut a, bash_argv(r#"head -c 200000 /dev/zero | tr '\0' x"#), 5000, mut out, .bash, false, .None)?
+        assert out.len() < 21 * 1024 + 200
+        assert awl.zig.index_of(out.items(), "[… part of line 1 of 1 omitted: the full output (196 KB) is in /tmp/awl-") != .None
+        let log = log_in(out.items())
+        let whole = awl.testing.read_file(log)
+        drop_file(log)
+        assert whole.len() == 200000
+        out.reset()
+        assert spawn(mut a, bash_argv("echo small"), 5000, mut out, .bash, false, .None)?
+        assert awl.zig.eql(out.items(), "small\n") // short output: no log file mentioned
+        out.reset()
+        let t0 = awl.sys.now_ns()
+        assert !spawn(mut a, bash_argv("(sleep 30; echo leaked) & sleep 30"), 300, mut out, .bash, false, .None)?
+        assert awl.sys.now_ns() - t0 < 2 * awl.sys.ns_per_s
+        assert awl.zig.index_of(out.items(), "timed out") != .None
+        assert a.tools.last_exit == awl.agy.timed_out
+    }
+}
+
+test "spawn: a key cut in two at the kept head or tail goes with the cut" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        let key = test_keys()[0].clone()
+        // the head keeps 8192 bytes: the first key is cut 12 bytes in; the tail keeps 12288: the second, 22 bytes in
+        let cmd = awl.zig.concat(["printf '%8180s' ''; printf ", key, "; printf '%20000s' ''; printf ", key, "; printf '%12270s' ''"])
+        assert spawn(mut a, bash_argv(cmd), 5000, mut out, .bash, false, .None)?
+        let o = out.items()
+        drop_file(log_in(o))
+        assert awl.zig.index_of(o, "part of line 1 of 1 omitted") != .None
+        assert awl.zig.index_of(o, key[0..6]) == .None && awl.zig.index_of(o, key[22..28]) == .None
+    }
+}
+
+test "spawn: a color code cut in two by the omission, and a key in color cut, hide no key" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        let key = test_keys()[0].clone()
+        // the tail keeps 12288 bytes, `pad` of them after the key: it starts at each byte of the code before the key, then
+        // at some inside the key and the code in it. The head keeps 8192: the key there is cut in the same places.
+        let word = awl.zig.concat(["\x1b[1;32m", key[0..10], "\x1b[m\x1b[K", key[10..]])
+        for k in 0..word.len() - 6 {
+            out.reset()
+            let cmd = awl.buf.format("printf '%{d}s' ''; printf '{s}'; printf '%20000s' ''; printf '{s}'; printf '%{d}s' ''", [.U(8192 - k), .S(word), .S(word), .U(12288 - (word.len() - k))])
+            assert spawn(mut a, bash_argv(cmd), 5000, mut out, .bash, false, .None)?
+            drop_file(log_in(out.items()))
+            awl.redact.scan_buf(mut out, true)
+            leaks(out.items(), key)?
+            assert awl.zig.index_of(out.items(), "part of line 1 of 1 omitted") != .None
+        }
+    }
+}
+
+test "spawn: the rest of a private key whose start the omission cut goes too" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        for on in [false, true] { // plain, and a color on each line
+            let c0 = if on { "\x1b[32m" } else { "" }
+            let c1 = if on { "\x1b[0m" } else { "" }
+            out.reset()
+            // BEGIN in the head, 400 body lines of 64 bytes, END and one line after it in the tail
+            let cmd = awl.zig.concat(["echo '", c0, "-----BEGIN RSA ", "PRIVATE KEY-----", c1, r#"'; for i in $(seq 400); do printf '"#, c0, r#"'; printf 'QUJD%.0s' $(seq 16); echo '"#, c1, "'; done; echo '-----END RSA ", "PRIVATE \x1b[1mKEY-----'; echo after"])
+            assert spawn(mut a, bash_argv(cmd), 5000, mut out, .bash, false, .None)?
+            let o = out.items()
+            drop_file(log_in(o))
+            let m = awl.zig.index_of(o, " omitted") ?? awl.zig.never()
+            assert awl.zig.ends_with(o, "\nafter\n") || awl.zig.index_of(o[m..], "\nafter\n") != .None
+            assert awl.zig.index_of(o[m..], "QUJDQUJD") == .None && awl.zig.index_of(o[m..], "END RSA") == .None
+        }
+    }
+}
+
+// ---- beyond the Zig tests ----
+
+test "ring_put, kept_tail: the last bytes, oldest first, also over a wrap" {
+    let a = awl.app.App.new()
+    awl.zig.bytes_at_least(mut a.tools.tail_ring, 16)
+    let tn: u64 = 0
+    let dropped: u64 = 0
+    for c in b"abcde" { ring_put(mut a, c, mut tn, mut dropped, 8) }
+    assert tn == 5 && dropped == 0
+    assert kept_tail(mut a, tn, 8) == 5
+    assert awl.zig.eql(a.tools.tail_ring[0..5], "abcde")
+    for c in b"fghijk" { ring_put(mut a, c, mut tn, mut dropped, 8) }
+    assert tn == 11 && dropped == 3
+    assert kept_tail(mut a, tn, 8) == 8
+    assert awl.zig.eql(a.tools.tail_ring[0..8], "defghijk")
+}
+
+test "shape: past the log's cap the marker says so" {
+    let a = awl.app.App.new()
+    awl.zig.bytes_at_least(mut a.tools.tail_ring, out_cap / 2)
+    let out = awl.buf.Buf.init(4096)
+    out.add("x:one\ntw")
+    let tn: u64 = 0
+    let dropped: u64 = 0
+    for c in b"zzzz\nlast\n" { ring_put(mut a, c, mut tn, mut dropped, 8) }
+    shape(mut a, mut out, 2, tn, 8, dropped, log_cap + 1, 9, "/tmp/L")
+    assert awl.zig.eql(out.items(), "x:one\n\n[… lines 2-8 of 9 omitted: the output (65537 KB) is in /tmp/L up to its first 64 MB. Read them with sed -n '2,8p' /tmp/L, or search it with grep -n PATTERN /tmp/L; they were not searched, so look there before you conclude something is missing …]\nlast\n")
+    assert a.tools.tail_ring.len() == out_cap / 2 // put back
+}
+
+test "spawn: a model's command still running at its timeout goes on as a job" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 16)
+        assert spawn(mut a, bash_argv("echo one; sleep 0.6; echo two; exit 4"), 300, mut out, .bash, true, .None)?
+        assert a.tools.jobs.len() == 1
+        let pid = a.tools.jobs[0].pid
+        let log = log_in(out.items())
+        let want = awl.buf.format("one\n\n[still running after 0 s: it continues as background job 1 (pid {d}); its output goes on in {s}. Read or tail that file when you need the rest; stop it with: kill -- -{d}]", [.I(pid.to_i64()), .S(log), .I(pid.to_i64())])
+        assert awl.zig.eql(out.items(), want)
+        assert awl.zig.eql(a.tools.notes.items(), awl.zig.concat([want[4..], "\n"]))
+        assert a.tools.have_said_to && a.tools.said_to == 4
+        assert a.tools.verdict.status == .Some(.timeout)
+        assert a.summary.ran is .background(1)
+        assert jobs_running(a) == 1
+        out.reset()
+        wait_jobs(mut a, 5000, mut out)?
+        let whole = awl.testing.read_file(log)
+        for _i in 0..100u64 { // the drainer is not awl's child: the last bytes may come a moment later
+            if whole.len() == 8 { break }
+            awl.sys.sleep_ns(10 * awl.sys.ns_per_ms)
+            whole = awl.testing.read_file(log)
+        }
+        drop_file(log)
+        assert awl.zig.eql(out.items(), awl.buf.format("[background job 1 (echo one; sleep 0.6; echo two; exit 4) exited with code 4; output in {s}]\n", [.S(log)]))
+        assert awl.zig.eql(whole, "one\ntwo\n")
+        assert a.tools.jobs[0].pid == 0 && a.tools.past[0].id == 1
+    }
+}
+
+test "spawn: Ctrl-C ends the command, its group and what it had written" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let sig = awl.sys.pipe(awl.os.O_CLOEXEC | awl.os.O_NONBLOCK)?
+        a.sys.sigfd = sig.r
+        let info: [u8; 128] = [0; 128]
+        info[0] = awl.os.SIGINT.to_u8()
+        awl.sys.write_all(sig.w, info)?
+        let out = awl.buf.Buf.init(1 << 16)
+        let t0 = awl.sys.now_ns()
+        let r = try spawn(mut a, bash_argv("sleep 30 & sleep 30"), 20000, mut out, .bash, false, .None)
+        awl.sys.close(sig.r)
+        awl.sys.close(sig.w)
+        assert r == .Err(awl.err.Err { e: .Cancel })
+        assert awl.sys.now_ns() - t0 < 2 * awl.sys.ns_per_s
+        assert awl.zig.ends_with(out.items(), "\n[interrupted by user]")
+        assert a.summary.ran is .interrupted
+        assert !a.tools.running.on
+    }
+}
+
+test "spawn: the other kinds, their endings and their omission" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        assert spawn(mut a, bash_argv("true"), 5000, mut out, .find, false, .None)?
+        assert awl.zig.eql(out.items(), "no files found")
+        out.reset()
+        assert spawn(mut a, bash_argv("true"), 5000, mut out, .bash, false, .None)?
+        assert awl.zig.eql(out.items(), "(no output)")
+        out.reset()
+        assert !spawn(mut a, awl.sys.Args.of(["/nonexistent/program"]), 5000, mut out, .bash, false, .None)?
+        assert awl.zig.starts_with(out.items(), "command not found\n[exit 127]")
+        assert a.tools.said_to == 17
+        out.reset()
+        assert !spawn(mut a, bash_argv("kill -9 $$$$"), 5000, mut out, .bash, false, .None)?
+        assert a.tools.last_exit == 137
+        assert awl.zig.starts_with(out.items(), "\n[exit 137]")
+        out.reset()
+        assert spawn(mut a, bash_argv("printf '%70000s' ''"), 5000, mut out, .find, false, .None)?
+        assert awl.zig.eql(out.items(), awl.zig.concat([awl.zigref.rep(" ", 32768), "\n[… 4464 bytes omitted …]\n", awl.zigref.rep(" ", 32768)]))
+        // agy: its stderr apart, all the room in `out`, no word about the exit
+        let m = awl.os.L.memfd_create(awl.sys.zs("t"), awl.os.MFD_CLOEXEC)
+        a.tools.agy_err_fd = m
+        out.reset()
+        assert !spawn(mut a, bash_argv("printf '%70000s' ''; echo err >&2; exit 2"), 5000, mut out, .agy, false, .None)?
+        a.tools.agy_err_fd = -1
+        let b: [u8; 8] = [0; 8]
+        let n = awl.os.L.pread(m, mut b, 0)
+        awl.sys.close(m)
+        assert out.len() == 70000 && a.tools.last_exit == 2
+        assert n == 4 && awl.zig.eql(b[0..4], "err\n")
+    }
+}
+
+/// A child in a session of its own, its stdout a pipe: what start_sub leaves.
+priv fn fake_sub(cmd: [u8]) -> Sub needs { awl.os.Os } fails { awl.err.Err } {
+    let p = awl.sys.pipe(awl.os.O_CLOEXEC)?
+    let av = bash_argv(cmd)
+    let pid = awl.os.L.fork()
+    if pid == 0 {
+        let _ = awl.os.L.setsid()
+        let _ = awl.os.L.dup2(p.w, 1)
+        let _ = awl.sys.execve("/bin/bash", av, awl.sys.Args.of(["PATH=/usr/bin:/bin"]))
+        awl.os.L.exit_now(127)
+    }
+    awl.sys.close(p.w)
+    Sub { args: b"{}".to_vec(), pid, fd: p.r, t0: awl.sys.now_ns(), file: [] }
+}
+
+test "spawn: a subagent's answer is read and waited for; children() sees it meanwhile only" {
+    provide { awl.os.Os } {
+        let a = awl.app.App.new()
+        let out = awl.buf.Buf.init(1 << 20)
+        let s = fake_sub("echo the answer")?
+        assert spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(s.clone()))?
+        assert awl.zig.eql(out.items(), "the answer\n")
+        assert !a.tools.have_sub_now && a.tools.sub_now.pid == 0
+        assert !proc_alive(s.pid)
+        out.reset()
+        let q = fake_sub("exit 1")?
+        assert !spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(q.clone()))?
+        assert awl.zig.eql(out.items(), "the subagent ended without an answer\n[exit 1]")
+        out.reset()
+        let w = fake_sub("printf '%70000s' ''")?
+        assert spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(w.clone()))?
+        assert awl.zig.index_of(out.items(), " \n[… 4464 bytes of the answer omitted; a follow-up (its session) can ask for that part …]\n ") == .Some(32767)
+        // past its 30 minutes: SIGINT first
+        out.reset()
+        let l = fake_sub("trap 'echo stopped; exit 0' INT; echo x; sleep 30 & wait")?
+        awl.sys.sleep_ns(200 * awl.sys.ns_per_ms)
+        l.t0 = awl.sys.now_ns().wrapping_sub(sub_ms * awl.sys.ns_per_ms) // (wraps on a machine up for less than that)
+        let t0 = awl.sys.now_ns()
+        assert !spawn(mut a, awl.sys.Args.new(), sub_ms, mut out, .agent, false, .Some(l.clone()))?
+        assert awl.sys.now_ns() - t0 < awl.sys.ns_per_s
+        assert awl.zig.eql(out.items(), "\n[timed out after 1800 s; process group killed]")
+        assert gone_soon(.group, l.pid)
+    }
+}
+
+// ---- against the real Zig code (scripts/zigref-tools-spawn.zig) ----
+
+/// One piece of a made-up output in style `st`; `n` counts the pieces.
+priv fn piece(mut r: awl.zigref.Lcg, mut w: awl.buf.Buf, keys: [Vec<u8>], words: [Vec<u8>], st: u64, n: u64) {
+    let x = r.rnd()
+    if x % 97 == 0 {
+        w.add(keys[r.rnd() % keys.len()])
+        return
+    }
+    if x % 389 == 1 { // a private key of many lines
+        w.add(awl.zig.concat(["-----BEGIN RSA ", "PRIVATE KEY-----\n"]))
+        for _i in 0..r.rnd() % 400 { w.add("MIIEowIBAAKCAQEAq7Bz/9f+aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5AbC7d\n") }
+        w.add(awl.zig.concat(["-----END RSA ", "PRIVATE KEY-----\n"]))
+        return
+    }
+    let word = r.rnd()
+    if st == 0 {
+        w.print("line {d} {s}\n", [.U(n), .S(words[word % words.len()])])
+    } else if st == 1 {
+        let ends: [[u8]; 6] = ["\r", "\r", "\r", "\r\n", "\n", "\r\r"]
+        w.print("p {d}{s}", [.U(n), .S(ends[word % 6])])
+    } else {
+        w.add(words[word % words.len()])
+        if st == 2 { return } // one long line
+        if x % 11 == 0 { w.add("\n") }
+        if x % 23 == 0 { w.add("\r") }
+        if x % 311 == 5 { for _i in 0..r.rnd() % 14000 { w.byte('.') } }
+    }
+}
+
+test "zig 0.16: the kept head and tail of 200 made-up outputs" {
+    provide { awl.os.Os } {
+        let dir = awl.testing.tmp_dir()
+        defer awl.testing.remove_tree(dir)
+        let file = awl.testing.join(dir, "in")
+        let a = awl.app.App.new()
+        let keys = test_keys()
+        let words: Vec<Vec<u8>> = []
+        for x in [" ", "word", "x = 1;", "\t", "é", "10→", "\x1b[32m", "\x1b[m\x1b[K", "-", "55% of it", "/a/b.c:12:", "sk-", "eyJ", "👍", "aws_secret_access_key="] { words.push(std.bytes.of_str(x)) }
+        words.push(b"\xa9".to_vec())
+        let r = awl.zigref.Lcg { x: 77 }
+        let w = awl.buf.Buf.init(1 << 20)
+        let o = awl.buf.Buf.init(1 << 20)
+        let all = awl.buf.Buf.init(16 << 20)
+        for i in 0..200u64 {
+            let st = r.rnd() % 4
+            let size = match r.rnd() % 6 {
+                0 => r.rnd() % 300,
+                1 => 8160 + r.rnd() % 64,
+                2 => 20448 + r.rnd() % 64,
+                3 => 20480 + r.rnd() % 4096,
+                4 => 65500 + r.rnd() % 72,
+                _ => r.rnd() % 100000,
+            }
+            let find = i % 5 == 4
+            let code: u64 = if r.rnd() % 8 == 0 { 3 } else { 0 }
+            a.redact.on = i % 7 != 0
+            w.reset()
+            let n: u64 = 0
+            while w.len() < size {
+                piece(mut r, mut w, keys, words, st, n)
+                n += 1
+            }
+            if w.len() > size && r.rnd() % 2 == 0 { w.set_len(size) } // often cut anywhere
+            awl.testing.write_file(file, w.items())
+            o.reset()
+            o.add("base:")
+            let ok = spawn(mut a, bash_argv(awl.buf.format("cat {s}; exit {d}", [.S(file), .U(code)])), 20000, mut o, if find { .find } else { .bash }, false, .None)?
+            all.print("== {d} {d} {d} {d} {s}\n", [.U(i), .U(st), .U(w.len()), .U(code), .S(if ok { "true" } else { "false" })])
+            // the log's name as LOG, and the log removed
+            let s = o.items()
+            if awl.zig.index_of(s, " is in /tmp/awl-") is .Some(k) {
+                let log = log_in(s[k..])
+                let p: u64 = 0
+                while awl.zig.index_of_pos(s, p, log) is .Some(q) {
+                    all.add(s[p..q])
+                    all.add("LOG")
+                    p = q + log.len()
+                }
+                all.add(s[p..])
+                drop_file(log)
+            } else {
+                all.add(s)
+            }
+            all.add("\n")
+        }
+        assert all.len() == 3103901
+        assert awl.zigref.fnv1a(all.items()) == 13812627772719983254
     }
 }
