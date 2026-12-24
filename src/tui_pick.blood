@@ -91,10 +91,17 @@ priv fn dash_wait(mut a: bawl.app.App, ms: i32) -> bool needs { bawl.os.Os } fai
     }
 }
 
+priv fn dash_pasted(mut a: bawl.app.App) -> bawl.dash.Key {
+    let t = a.tui.paste.b[a.tui.paste.i]
+    a.tui.paste.i += 1
+    if t == '\n' { .enter } else { .char(t) }
+}
+
 /// The dashboard reads keys through the editor's input buffer. This is the `next` of
 /// bawl.dash.run / loop_.
 priv fn dash_key(mut a: bawl.app.App, ms: i32) -> bawl.dash.Key needs { bawl.os.Os } {
     if !a.tui.have_editor { return .eof }
+    if a.tui.paste.i < a.tui.paste.n { return dash_pasted(mut a) }
     if a.tui.ed.in_i == a.tui.ed.in_n {
         let ready = if bawl.dash.wait_fd(a) < 0 { bawl.http.wait(mut a, bawl.sys.stdin, ms) ?? return .eof } else { dash_wait(mut a, ms) ?? return .eof }
         if !ready { return .none }
@@ -105,9 +112,9 @@ priv fn dash_key(mut a: bawl.app.App, ms: i32) -> bawl.dash.Key needs { bawl.os.
             a.tui.ed.pasting = false
             return .paste_end
         }
-        if n == 0 { return .none }
-        let t = a.tui.paste.b[0]
-        return if t == '\n' { .enter } else { .char(t) }
+        a.tui.paste.i = 0
+        a.tui.paste.n = n
+        return if n == 0 { .none } else { dash_pasted(mut a) }
     }
     match c {
         27 => {
