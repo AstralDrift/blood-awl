@@ -6,7 +6,8 @@ Three kinds of input, each made from a sound one by damaging it:
   session  a session file, read by `awl log` and continued by `awl -r`
   keys     keystrokes, pastes, mouse and window sizes in the TUI (never a `!`, which would run a command)
 
-Everything happens in a throwaway home. A finding is an exit by a signal or a panic, or no end after 20 s; its input
+Everything happens in a throwaway home. A finding is an exit by a signal or a panic, no end after 20 s, or a process
+still running 3 s after awl ended; its input
 goes to blood-out/fuzz/ and the line printed names the seed that makes it again. Exit 1 when there is one.
 """
 import fcntl
@@ -253,9 +254,34 @@ def fuzz_keys(r, d, env, log):
         s.close()
 
 
+def left(d):
+    """What still runs in this home, 3 s after awl ended."""
+    end = time.time() + 3
+    while True:
+        found = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit() or int(p) == os.getpid():
+                continue
+            try:
+                if os.readlink("/proc/%s/cwd" % p).startswith(d) or d.encode() in open("/proc/%s/environ" % p, "rb").read():
+                    found.append((int(p), open("/proc/%s/cmdline" % p, "rb").read().replace(b"\0", b" ")[:120].decode("utf-8", "replace")))
+            except OSError:
+                pass
+        if not found:
+            return None
+        if time.time() > end:
+            for p, _ in found:
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except OSError:
+                    pass
+            return "left running: " + "; ".join("%d %s" % x for x in found)
+        time.sleep(0.1)
+
+
 KINDS = [("reply", fuzz_reply), ("session", fuzz_session), ("keys", fuzz_keys)]
 os.makedirs(KEEP, exist_ok=True)
-t0, n, found, lock = time.time(), {k: 0 for k, _ in KINDS}, [], threading.Lock()
+t0, n, found, broken, lock = time.time(), {k: 0 for k, _ in KINDS}, [], [], threading.Lock()
 turn = iter(range(10**9))
 
 
@@ -269,7 +295,11 @@ def worker():
         name, f = KINDS[seed % 3]
         d, env = place()
         log = []
-        why = f(random.Random(seed), d, env, log)
+        try:
+            why = f(random.Random(seed), d, env, log) or left(d)
+        except Exception as e:  # the fuzzer's own: it must not go quiet
+            broken.append(repr(e))
+            return
         subprocess.run(["rm", "-rf", d])
         with lock:
             n[name] += 1
@@ -284,4 +314,6 @@ ts = [threading.Thread(target=worker) for _ in range(1 if once else 4)]
 [t.start() for t in ts]
 [t.join() for t in ts]
 print("fuzz: %s in %d s from seed %d, %d found" % (", ".join("%d %s" % (v, k) for k, v in n.items()), time.time() - t0, first, len(found)))
-sys.exit(1 if found else 0)
+if broken:
+    print("fuzz: BROKEN, the search ended early: " + "; ".join(broken))
+sys.exit(1 if found or broken else 0)

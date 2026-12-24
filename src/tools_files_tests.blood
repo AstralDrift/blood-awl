@@ -393,8 +393,9 @@ test "write, read, edit and the hints leave no descriptor open, whatever they an
 }
 
 /// One process swaps `p/dir` with a link (to `target`) and back while this one writes `p/dir/NAME`:
-/// how many writes said yes, and how many were refused.
-priv fn write_race(mut a: awl.app.App, d: [u8], link: [u8], name: [u8], rounds: u64) -> (u64, u64) needs { awl.os.Os } {
+/// how many writes said yes, and how many were refused. At least `rounds`, and on until both have happened
+/// (`both`), which on a machine with few processors can take a while.
+priv fn write_race(mut a: awl.app.App, d: [u8], link: [u8], name: [u8], rounds: u64, both: bool) -> (u64, u64) needs { awl.os.Os } {
     let x = awl.sys.zs(awl.testing.join(d, "p/dir"))
     let y = awl.sys.zs(awl.testing.join(d, link))
     let pid = awl.os.L.fork()
@@ -407,7 +408,8 @@ priv fn write_race(mut a: awl.app.App, d: [u8], link: [u8], name: [u8], rounds: 
     let f = awl.bytes.concat([d, "/p/dir", name])
     let yes: u64 = 0
     let no: u64 = 0
-    for _ in 0..rounds {
+    let t0 = awl.sys.now_ns()
+    while yes + no < rounds || both && (yes == 0 || no == 0) && awl.sys.now_ns() - t0 < 15 * awl.sys.ns_per_s {
         out.reset()
         if write(mut a, f, ["planted"], mut out) { yes += 1 } else { no += 1 }
     }
@@ -426,16 +428,16 @@ test "write: a link swapped in while it runs leads nowhere: not out of the proje
         a.sandbox.enforce = true
         a.sandbox.root = awl.testing.join(d, "p")
         a.sandbox.gitdir = awl.testing.join(d, "p/.git")
-        let (y1, n1) = write_race(mut a, d, "p/l1", "/config", 3000)
-        assert y1 + n1 == 3000 && y1 > 0 && n1 > 0
+        let (y1, n1) = write_race(mut a, d, "p/l1", "/config", 3000, true)
+        assert y1 + n1 >= 3000 && y1 > 0 && n1 > 0
         assert file_is(awl.testing.join(d, "out/config"), "o\n")
         step_sh(d, "[ -L p/dir ] && mv -T p/dir p/t && mv p/l1 p/dir && mv p/t p/l1; true")
-        let (y2, n2) = write_race(mut a, d, "p/l2", "/config", 3000)
-        assert y2 + n2 == 3000 && y2 > 0 && n2 > 0
+        let (y2, n2) = write_race(mut a, d, "p/l2", "/config", 3000, true)
+        assert y2 + n2 >= 3000 && y2 > 0 && n2 > 0
         assert file_is(awl.testing.join(d, "p/.git/config"), "g\n")
         // the file itself swapped for a link out: the link is replaced, never followed
         step_sh(d, "rm -rf p/dir p/l1 p/l2; echo x >p/dir")
-        let (y3, n3) = write_race(mut a, d, "p/l3", "", 3000)
+        let (y3, n3) = write_race(mut a, d, "p/l3", "", 3000, false)
         assert y3 + n3 == 3000 && y3 > 0
         assert file_is(awl.testing.join(d, "out/s"), "s\n")
         // no temp file is left, in the project or where the links led

@@ -12,8 +12,8 @@ if [ "${1:-}" != --inside ]; then
   if [ "${1:-}" = --release ]; then date=$RELEASE_DATE; shift; fi
   case "${1:-}" in ./dev | bash | sh | python3) ;; *) set -- ./dev "$@" ;; esac
   mkdir -p .blood blood-out
-  # privileged: awl's sandbox is made inside this one
-  exec docker run --rm --privileged --add-host awl-e2e.test:127.0.0.1 -e CI="${CI:-}" -e GH_TOKEN -e ARCH_DATE="$date" \
+  # privileged: awl's sandbox is made inside this one. init: something has to reap what outlives its parent
+  exec docker run --rm --init --privileged --add-host awl-e2e.test:127.0.0.1 -e CI="${CI:-}" -e GH_TOKEN -e ARCH_DATE="$date" \
     -v "$PWD":"$PWD" -w "$PWD" archlinux:latest bash tests/arch.sh --inside "$@"
 fi
 shift
