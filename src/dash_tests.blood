@@ -264,3 +264,71 @@ test "stopping a job: one that runs, one that ended, one whose group is not all 
         let _ = bawl.sys.wait_pid(pid)
     }
 }
+
+/// The status file of session 0, held as a running agent holds it, asking `ask`.
+priv fn asks(root: [u8], ask: [u8]) -> i32 needs { bawl.os.Os } {
+    let p = bawl.testing.join(root, "bawl/sessions/20260100-000000-7.live")
+    bawl.testing.write_file(p, bawl.buf.format("{{\"pid\":1,\"kind\":\"bg\",\"state\":\"waiting\",\"step\":1,\"doing\":\"\",\"ask\":\"{s}\"}}\n", [.S(ask)]))
+    let f = bawl.sys.open(p, bawl.os.O_RDWR | bawl.os.O_CLOEXEC, 0) ?? bawl.sys.panic_as("open")
+    let _ = bawl.os.L.flock(f, 2 | 4)
+    f
+}
+
+test "y does not answer a question that just appeared: half a second later it does, and a new one starts the wait again" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        sessions(mut a, root, 1)
+        let answer = bawl.testing.join(root, "bawl/sessions/20260100-000000-7.answer")
+        let b = bawl.buf.Buf.init(1 << 20)
+        for ask in ["bash: make", "bash: rm -rf /srv"] {
+            let f = asks(root, ask)
+            rescan(mut a)
+            a.dash.sel = 1
+            assert a.dash.rows.len() == 1 && a.dash.rows[0].live.state == .waiting
+            let r = a.dash.rows[0].clone()
+            preview(mut a, mut b, r, 0, 3, 80, 30)
+            let _ = feed(mut a, .char('y'))
+            assert a.dash.q_drawn != 0 && !bawl.sys.exists(answer)
+            a.dash.q_opened -= 600 * bawl.sys.ns_per_ms
+            preview(mut a, mut b, r, 0, 3, 80, 30)
+            let _ = feed(mut a, .char('y'))
+            assert bawl.bytes.eql(bawl.testing.read_file(answer), "y")
+            assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(answer), 0) == 0
+            bawl.sys.close(f)
+        }
+    }
+}
+
+test "what cannot be delivered stays in the input line; a full line says so" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        sessions(mut a, root, 1)
+        let live = asks(root, "bash: make")
+        rescan(mut a)
+        a.dash.sel = 1
+        let inbox = bawl.sys.open(bawl.testing.join(root, "bawl/sessions/20260100-000000-7.inbox"), bawl.os.O_RDWR | bawl.os.O_CREAT | bawl.os.O_CLOEXEC, 384)?
+        assert bawl.os.L.flock(inbox, 2) == 0
+        let _ = feed(mut a, .char('m'))
+        for c in b"look at a.c " { let _ = feed(mut a, .char(c)) }
+        let _ = feed(mut a, .enter)
+        assert a.dash.mode == .message && bawl.bytes.eql(a.dash.line, "look at a.c ") && bawl.bytes.eql(a.dash.flash, "could not reach the agent; not sent")
+        let b = bawl.buf.Buf.init(1 << 20)
+        draw_foot(a, mut b, 100, 30)
+        assert bawl.bytes.index_of(b.items(), "not sent") != .None && bawl.bytes.index_of(b.items(), "look at a.c") != .None
+        bawl.sys.close(inbox)
+        let _ = feed(mut a, .enter)
+        assert a.dash.mode == .list && bawl.bytes.starts_with(a.dash.flash, "sent")
+        a.dash.lines[1].header = 1
+        start_input(mut a, .message, bawl.golden.rep("x", line_max))
+        assert a.dash.flash.len() == 0
+        let _ = feed(mut a, .char('y'))
+        assert bawl.bytes.eql(a.dash.flash, "the line is full: the rest was not added")
+        let _ = feed(mut a, .enter)
+        assert a.dash.mode == .message && a.dash.line.len() == line_max && bawl.bytes.eql(a.dash.flash, "no session is selected; not sent")
+        bawl.sys.close(live)
+    }
+}

@@ -58,6 +58,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - What a server, a path or a setting says stays on its own row in what bawl prints before a session, in `bawl quota` and in
   `bawl log`'s errors; `--output-format json` and `bawl quota --json` hold no control characters.
 - `/undo` and `/rewind` give a file or folder that a command deleted its permissions back. If they are not known, only you can read the file, and `/undo` says so.
+- In the agents view, `y` within half a second of a question appearing does not allow it. A message or task that could not
+  be delivered stays in the input line, and a full line says so.
 
 ## v0.6.0 (2026-12-23)
 

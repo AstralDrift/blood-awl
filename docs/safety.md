@@ -221,7 +221,7 @@
   for a prefix the question can show in full. Enter answers nothing. A key pressed before the question stands is not its answer. In
   `--full` a view scrolled up comes down to the question, and the question is asked again when the window
   changes size. The agents view shows a background agent's question the same way; when it does not fit, `y`
-  opens it instead of allowing it (a `y` within half a second of that is no answer either), and PgUp/PgDn
+  opens it instead of allowing it (a `y` within half a second of that, or of the question appearing, is no answer either), and PgUp/PgDn
   move through it. What a
   file change writes is not always shown whole: a change of a file, or a new one, shows up to half a screen of its diff and says how many rows
   are not shown, a background agent's question only the path

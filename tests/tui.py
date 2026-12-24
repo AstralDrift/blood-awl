@@ -3624,6 +3624,7 @@ def tui_part(proj, base, quick_url, slow_url, sess, bg, session_of, live, wait_s
     check("← opens the agents view on the alternate screen", until("agents & sessions") and b"\x1b[?1049h" in out[0], plain()[-300:])
     check("view: groups, the waiting agent first, its question", until("NEEDS YOU") and until("wants to") and until("  run a command: bash sleep 1"), plain()[-600:])
     check("view: a killed agent shows as failed, not running", until("killed hard") and ("ended unexpectedly" in plain() or "✗ killed hard" in plain()), plain()[-800:])
+    time.sleep(0.6)  # half a second to read it: a y before that is no answer
     out[0] = b""
     os.write(f, b"y")
     check("y answers the waiting agent", until("allowed") and wait_state(b2, "running", 3), live(b2))
