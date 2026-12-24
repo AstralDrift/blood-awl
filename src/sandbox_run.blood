@@ -39,10 +39,20 @@ priv fn filter_bytes(f: [bawl.os.SockFilter]) -> Vec<u8> {
 
 // Start the session sandbox unless it is running. .None: ready; else why it failed.
 pub fn ready(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
-    a.sandbox.unstarted = false
-    let why = build(mut a) ?? return .None
-    // A socket or file to mask that went away after bawl listed it needs no mask: listed again, once.
-    if a.sandbox.unstarted { build(mut a) } else { .Some(why) }
+    let again = false
+    let moved: u64 = 0
+    loop {
+        a.sandbox.unstarted = false
+        a.sandbox.unsettled = false
+        let why = build(mut a) ?? return .None
+        if a.sandbox.unsettled && moved < 3 {
+            moved += 1
+            continue
+        }
+        // A socket or file to mask that went away after bawl listed it needs no mask: listed again, once.
+        if !a.sandbox.unstarted || again { return .Some(why) }
+        again = true
+    }
 }
 
 // The printed refusals are limited to 512 bytes.
@@ -310,6 +320,10 @@ priv fn read_table(table: i32, mut b: bawl.buf.Buf) needs { bawl.os.Os } {
         let n = bawl.os.L.pread(table, mut rb, b.len().to_i64())
         if n <= 0 { return }
         b.add(rb[0..n.to_u64()])
+        if b.full() { // more than bawl reads: unknown
+            b.reset()
+            return
+        }
     }
 }
 
@@ -470,7 +484,6 @@ priv fn bound_sum(a_: Args) -> u64 needs { bawl.os.Os } {
 
 /// The sandbox runs: remember its mounts. One lost before that would not be missed later, so a file replaced
 /// since `files` was taken means another start.
-// Calls build() again (at most 4 times: a.sandbox.settle_again).
 priv fn settle(mut a: bawl.app.App, a_: Args, files: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let ib: [u8; 1024] = [0; 1024]
     let k = bawl.sys.read_file(bawl.buf.format("/proc/self/fdinfo/{d}", [.I(a.sandbox.pidfd.to_i64())]), mut ib) ?? 0
@@ -492,14 +505,9 @@ priv fn settle(mut a: bawl.app.App, a_: Args, files: u64) -> Option<Vec<u8>> nee
         }
         if a.sandbox.shared == 0 { map_shared(mut a) }
     }
-    if a.sandbox.table >= 0 && a.sandbox.table_sum != 0 && files == bound_sum(a_) {
-        a.sandbox.settle_again = 0
-        return .None
-    }
+    if a.sandbox.table >= 0 && a.sandbox.table_sum != 0 && files == bound_sum(a_) { return .None }
     stop(mut a)
-    a.sandbox.settle_again += 1
-    if a.sandbox.settle_again < 4 { return build(mut a) }
-    a.sandbox.settle_again = 0
+    a.sandbox.unsettled = true
     refuse("the sandbox did not start: bawl cannot tell which of its files are read-only (/proc, or a file that changes all the time)")
 }
 

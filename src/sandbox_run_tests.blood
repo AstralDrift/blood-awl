@@ -88,6 +88,7 @@ priv fn t_fake(mut a: bawl.app.App, d: [u8]) needs { bawl.os.Os } {
     t_sh(d, r#"cd "$1"; echo hi > AGENTS.md; printf '21 1 8:1 / / rw - ext4 a rw\n23 21 8:1 /x %s/AGENTS.md ro - ext4 a rw\n' "$1" > table"#)
     a.sandbox.on = true
     a.sandbox.root = d.to_vec()
+    a.sandbox.term_cover[3] = true // a socket in this machine's /tmp/tmux-UID is none of the test's
     let pid = bawl.os.L.fork()
     if pid == 0 {
         let _ = bawl.os.L.setsid()
@@ -533,5 +534,94 @@ test "golden: BAWL_SANDBOX=docker: the container is started, waited for and remo
         }
         w.add(bawl.testing.read_file(bawl.testing.join(d, "log")))
         assert t_same(t_masked(w.items(), d), t_docker_want)
+    }
+}
+
+priv fn t_children(pid: i32) -> Vec<u8> needs { bawl.os.Os } {
+    let p = pid.to_i64()
+    bawl.testing.read_file(bawl.buf.format("/proc/{d}/task/{d}/children", [.I(p), .I(p)]))
+}
+priv fn t_fds() -> u64 needs { bawl.os.Os } {
+    let n: u64 = 0
+    for fd in 0..1024i32 { if bawl.os.L.fcntl(fd, bawl.os.F_GETFD, 0) >= 0 { n += 1 } }
+    n
+}
+/// Puts `d`/p/new in place of `d`/p/AGENTS.md while the next bubblewrap that process `parent` starts stands still.
+priv fn t_replace(d: [u8], parent: i32) needs { bawl.os.Os } {
+    let from = bawl.sys.zs(bawl.testing.join(d, "p/new"))
+    let to = bawl.sys.zs(bawl.testing.join(d, "p/AGENTS.md"))
+    while true {
+        let kids = t_children(parent)
+        let it = bawl.bytes.tokenize_scalar(' ')
+        while it.next(kids) is .Some(r) {
+            let k = kids[r.a..r.b]
+            if !bawl.bytes.eql(bawl.testing.read_file(bawl.buf.format("/proc/{s}/comm", [.S(k)])), "bwrap\n") { continue }
+            let pid = (bawl.bytes.parse_u64(k, 10) ?? bawl.sys.exit_as(9)).to_i32()
+            let _ = bawl.os.L.kill(pid, bawl.os.SIGSTOP)
+            let _ = bawl.os.L.renameat(bawl.os.AT_FDCWD, from, bawl.os.AT_FDCWD, to)
+            let _ = bawl.os.L.kill(pid, bawl.os.SIGCONT)
+            bawl.os.L.exit_now(0)
+        }
+    }
+}
+
+test "a guarded file replaced while the sandbox starts: started again with one watcher, and stop leaves no process and no descriptor" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        if !bawl.sys.exists(bwrap) || probe(mut a) is .Some(_) { return } // no user namespaces on this machine
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let w = bawl.buf.Buf.init(1 << 20)
+        t_sh(d, r#"cd "$1"; mkdir -p home p; echo a > p/AGENTS.md"#)
+        t_setup(mut a, mut w, d, "replaced", "p", [])
+        assert ready(mut a) is .None
+        stop(mut a)
+        let me = bawl.os.L.getpid()
+        let kids = bawl.bytes.count(t_children(me), " ")
+        let fds = t_fds()
+        let twice = false
+        for _ in 0..20 {
+            bawl.testing.write_file(bawl.testing.join(d, "p/new"), "b")
+            let helper = bawl.os.L.fork()
+            if helper == 0 { t_replace(d, me) }
+            let gen = a.sandbox.gen
+            let why = ready(mut a)
+            let _ = bawl.os.L.kill(helper, bawl.os.SIGKILL)
+            let _ = bawl.sys.wait_pid(helper)
+            twice = a.sandbox.gen - gen > 1
+            if twice {
+                assert why is .None
+                assert bawl.bytes.count(t_children(me), " ") == kids + 2
+            }
+            stop(mut a)
+            assert bawl.bytes.count(t_children(me), " ") == kids
+            assert t_fds() == fds
+            if twice { break }
+        }
+        assert twice
+    }
+}
+
+test "a table of mounts larger than bawl reads counts as unknown" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sandbox.table = bawl.os.L.memfd_create(bawl.sys.zs("mounts"), bawl.os.MFD_CLOEXEC)
+        assert bawl.os.L.ftruncate(a.sandbox.table, 17 << 20) == 0
+        a.sandbox.table_sum = 1
+        let pid = bawl.os.L.fork()
+        if pid == 0 {
+            let b = bawl.buf.Buf.init(table_cap)
+            read_table(a.sandbox.table, mut b)
+            bawl.os.L.exit_now(if b.len() == 0 && lost(mut a) { 0 } else { 1 })
+        }
+        let status: i32 = -1
+        let tries: u64 = 0
+        while bawl.os.L.wait4(pid, mut status, bawl.os.WNOHANG, 0) == 0 && tries < 1000 {
+            bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms)
+            tries += 1
+        }
+        if tries == 1000 { let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL) }
+        bawl.sys.close(a.sandbox.table)
+        assert status == 0
     }
 }
