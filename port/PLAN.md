@@ -8,12 +8,12 @@ repository hold one task each; this file holds what they share.
 
 | | |
 |---|---|
-| Zig reference | `src/*.zig`, 43,886 lines, untouched. It is the source of truth until the last gate passes. |
-| Blood tree | `package.blood`, `src/*.blood`: about 40,000 lines. `blood check` is clean and 191 tests pass. |
-| Ported for real | `os` (libc binding), `sys`, `buf`, `err`, `app`, `hooks`, `zig` (std stand-ins), `fmt`, `utf8`, `width`, `js`, `jint`, `lex`, `redact`, `summary`, `look`, and Blood's TLS package copied into `src/xtls_*.blood`. |
-| Skeleton only | every other module: its `State`, types and constants are real; its functions are stubs with final signatures. About 750 functions carry a `// STUB` mark and the Zig line range they port. |
-| Binary | `scripts/build-blood.sh` builds a static musl binary at `blood-out/awl`. It answers `--version`, `-h` and argument errors exactly as the Zig one; everything else prints "port in progress" and exits 70. |
-| Not started | function bodies of 68 units (39,209 Zig lines), the integration against the shell and Python suites, lint/CI/release for Blood, the rename. |
+| Zig reference | `src/*.zig`, 43,886 lines, untouched. The awl project fixes the defects listed in `port/ZIG-DEFECTS.md`; its changes come here first and are then ported. |
+| Blood tree | All 68 units are ported: every module has its real bodies. `blood check` is clean and 905 tests pass. One waits, undo's X4: it needs a user other than root. |
+| Compared with Zig | The `scripts/zigref-*.zig` programs run the real Zig code; the tests pin what they print. |
+| Binary | `scripts/build-blood.sh` builds the whole program: static musl, 3.1 MB, no unwind tables. |
+| Suites, first container, root | `sandbox.sh` 264 passed, 1 failed, 1 skipped, `nosandbox.sh` 13 passed, `embed.sh` 36 passed: as the Zig binary. `e2e.sh`: the Zig binary's failures and one check that failed once (issue #72). `tui_part.py`: only checks that fail for Zig too (issue #73). |
+| Not done | the launcher of `tests/check.sh` (#76), TLS review (#77), aarch64 (#78), lint, claims, CI and the push hook for Blood (#80), release (#81), the rename (#82), removing the Zig sources (#83). |
 
 ## Set-up on a new machine
 
