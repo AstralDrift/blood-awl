@@ -3792,6 +3792,26 @@ def bg_answer_latency():
 bg_answer_latency()
 
 
+def bg_prompt():
+    """A background agent gets its prompt on stdin: one longer than a command line may hold arrives whole."""
+    t = Tui([{"content": "over", "delay": 2}])
+    task = "read it all: " + "words of it " * 17000 + "THE-END"
+    text = ("/bg \x1b[200~%s\x1b[201~\r" % task).encode()
+    while text:
+        text = text[os.write(t.f, text):]
+    end = time.time() + 6
+    while not t.reqs() and time.time() < end:
+        time.sleep(0.02)
+    live = [json.load(open(f)) for f in glob.glob(os.path.join(t.sess, "*.live"))]
+    lines = [open("/proc/%d/cmdline" % x["pid"], "rb").read() for x in live if x["kind"] == "bg"]
+    check("/bg with a task of 200 KB: it reaches the model whole", len(t.reqs()) == 1 and t.reqs()[0]["messages"][-1]["content"].endswith(task), t.plain()[-300:])
+    check("/bg: the task is not in the agent's command line", len(lines) == 1 and b"words" not in lines[0], [x[:200] for x in lines])
+    t.close()
+
+
+bg_prompt()
+
+
 def shell_undo():
     """/undo puts back what a turn's commands did (a shadow git repository), and the project's own .git is untouched."""
     import hashlib

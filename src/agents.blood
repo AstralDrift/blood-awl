@@ -3,7 +3,7 @@
 /// Every running bawl (a TUI, or a background agent) keeps a small status file next to its session,
 /// `<session>.live`, and holds a lock on it while it runs. A reader that can take the lock knows the
 /// owner is gone, so "running" never outlives a crash and no pid is trusted. Background agents are
-/// detached `bawl --bg -p PROMPT` processes: they read steering messages from `<session>.inbox` and
+/// detached `bawl --bg` processes, their prompt on stdin: they read steering messages from `<session>.inbox` and
 /// approval answers from `<session>.answer`. Other sidecars: `<session>.title` (a name the user gave
 /// it), `<session>.log` (a background agent's own output). A subagent (`bawl --sub`, the agent tool's)
 /// keeps a status file while it runs, so its parent's status line and the ← view can show it; how it
@@ -400,9 +400,8 @@ pub fn child_env_at(a: bawl.app.App, model: [u8], mode: [u8], sub: bool, srv: Op
 }
 
 /// The command line of `spawn`. `.None`: the session's path does not fit.
-priv fn spawn_argv(a: bawl.app.App, prompt: [u8], resume_path: Option<[u8]>) -> Option<bawl.sys.Args> {
-    let argv = bawl.sys.Args.of(["bawl", "--bg", "-p"])
-    argv.add(prompt)
+priv fn spawn_argv(a: bawl.app.App, resume_path: Option<[u8]>) -> Option<bawl.sys.Args> {
+    let argv = bawl.sys.Args.of(["bawl", "--bg"])
     if resume_path is .Some(r) {
         if r.len() + 1 > 600 { return .None }
         argv.add("-r")
@@ -412,11 +411,24 @@ priv fn spawn_argv(a: bawl.app.App, prompt: [u8], resume_path: Option<[u8]>) -> 
     return .Some(move argv)
 }
 
+priv fn prompt_fd(prompt: [u8]) -> Option<i32> needs { bawl.os.Os } {
+    let fd = bawl.os.L.memfd_create(bawl.sys.zs("bawl-prompt"), bawl.os.MFD_CLOEXEC)
+    if fd < 0 { return .None }
+    let r = try bawl.sys.write_all(fd, prompt)
+    if r.is_err() || bawl.os.L.lseek(fd, 0, bawl.os.SEEK_SET) != 0 {
+        bawl.sys.close(fd)
+        return .None
+    }
+    .Some(fd)
+}
+
 /// Start a detached background agent in this folder on `prompt`; it continues the session
 /// at `resume_path` when given. It uses the current model and mode.
 pub fn spawn(a: bawl.app.App, prompt: [u8], resume_path: Option<[u8]>, model: [u8], mode: [u8]) -> bool needs { bawl.os.Os } {
-    let argv = spawn_argv(a, prompt, resume_path) ?? return false
+    let argv = spawn_argv(a, resume_path) ?? return false
     let env = child_env(a, model, mode, false) ?? return false
+    let input = prompt_fd(prompt) ?? return false
+    defer bawl.sys.close(input)
     let pid = bawl.os.L.fork()
     if pid < 0 { return false }
     if pid != 0 { // the middle child exits at once, so the agent is nobody's zombie
@@ -427,7 +439,7 @@ pub fn spawn(a: bawl.app.App, prompt: [u8], resume_path: Option<[u8]>, model: [u
     let _ = bawl.os.L.setsid() // no terminal: closing this one leaves the agent running
     if bawl.os.L.fork() != 0 { bawl.os.L.exit_now(0) }
     let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
-    let _ = bawl.os.L.dup2(devnull, 0)
+    let _ = bawl.os.L.dup2(input, 0)
     let _ = bawl.os.L.dup2(devnull, 1)
     let _ = bawl.os.L.dup2(devnull, 2)
     bawl.sys.unblock_all()
