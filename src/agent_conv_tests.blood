@@ -383,16 +383,16 @@ priv fn rc_run(to: u64, huge: bool) -> bawl.buf.Buf needs { bawl.os.Os } {
 test "golden: 20 conversations, their files and their resumes" {
     provide { bawl.os.Os } {
         let o = rc_run(20, false)
-        assert o.len() == 3477311
-        assert bawl.golden.fnv1a(o.items()) == 9379334139629438139
+        assert o.len() == 3477190
+        assert bawl.golden.fnv1a(o.items()) == 8009208271691736409
     }
 }
 
 test "golden: 20 conversations with token counts that wrap" {
     provide { bawl.os.Os } {
         let o = rc_run(20, true)
-        assert o.len() == 3718429
-        assert bawl.golden.fnv1a(o.items()) == 3554055051611401691
+        assert o.len() == 3718309
+        assert bawl.golden.fnv1a(o.items()) == 7558137028869824541
     }
 }
 
@@ -473,5 +473,36 @@ test "a conversation past the 16384 messages that are indexed goes on, whole" {
         assert a.agent.n_msgs == max_index + 3
         rewind(mut a, 5)
         assert a.agent.n_msgs == 5 && a.agent.msgs.len() == 5 * 30
+    }
+}
+
+test "a prompt is whole whatever waits before it: notices are cut, and say so" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let prompt = bawl.bytes.concat([bawl.golden.rep("p", 100 << 10), "END"])
+        a.agent.pending_note.add(bawl.bytes.concat(["first", bawl.golden.rep("n", 90 << 10), "last"]))
+        a.agent.mode_note = b"[mode]".to_vec()
+        add_user(mut a, prompt, "user")
+        assert bawl.bytes.starts_with(message(a.agent, 0), "{\"role\":\"user\",\"content\":\"[mode]\\nfirstn")
+        assert bawl.bytes.index_of(message(a.agent, 0), "nlast\\n\\npp") != .None
+        assert bawl.bytes.ends_with(message(a.agent, 0), bawl.bytes.concat([prompt[prompt.len() - 1000..], "\"}"]))
+        a.agent.pending_note.add(bawl.golden.rep("n", 300 << 10))
+        add_user(mut a, prompt, "user")
+        assert bawl.bytes.index_of(message(a.agent, 1), "nn\\n[bawl: there was more; these notices are cut here]\\n\\npp") != .None
+        assert bawl.bytes.ends_with(message(a.agent, 1), bawl.bytes.concat([prompt[prompt.len() - 1000..], "\"}"]))
+    }
+}
+
+test "a session line of over 1 MB does not hide the model switch after it" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let p = bawl.testing.join(d, "s.jsonl")
+        bawl.testing.write_file(p, bawl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"one\"}\n{\"role\":\"user\",\"content\":\"", bawl.golden.rep("a", 1500000), "\"}\n{\"awl\":\"model\"}\n{\"role\":\"assistant\",\"content\":\"two\"}\n"]))
+        let a = bawl.app.App.new()
+        for w in ["one", "two"] { add(mut a, bawl.bytes.concat(["{\"role\":\"assistant\",\"content\":\"", w, "\",\"reasoning_content\":\"plan\"}"]), no_rec()) }
+        drop_reasoning_before_last_switch(mut a.agent, p)
+        assert msg_is(a, 0, "{\"role\":\"assistant\",\"content\":\"one\"}")
+        assert bawl.bytes.index_of(message(a.agent, 1), "plan") != .None
     }
 }

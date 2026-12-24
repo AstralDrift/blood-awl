@@ -118,6 +118,19 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   comes first.
 - A server's refusal of a request as too long is what is shown when the summary asked for because of it fails too, and a
   `/compact` or reset that could drop no message leaves the conversation as it is.
+- A bawl that was killed in the middle of a turn shows as ended unexpectedly in the agents view, not as running. There, a job whose
+  command begins with hundreds of spaces has a title, and with `NO_COLOR` the details are dim again.
+- A title or a server's error cut at its limit no longer ends in half a character, and an emoji that a server writes as two
+  escapes shows as itself.
+- A long prompt is never cut for the notices that go to the model before it; notices that are cut say so.
+- A request that bawl puts right itself (a fresh token, a smaller reply limit, an image left out) spends no retry.
+- With `BAWL_SWITCH_REASONING=drop`, a resume finds the last model switch behind a session line of over 1 MB, such as an image's.
+- The table of `/usage` keeps its columns whatever a prompt holds.
+- A write that is refused or fails says why in every case (a folder in its place, a name over 255 bytes, a link that leads
+  nowhere) and leaves no new folder behind. File names of up to 255 bytes work.
+- `fetch` follows a redirect to `HTTP://…` in capitals, and refuses one to another scheme (`ftp:`, `mailto:`) by its name.
+- A call of fetch, advisor or agy without its required field is told which one; `read` with limit 0 says that it shows nothing.
+- After a command with a sandbox of its own (Plan mode, the network) the model is no longer told of a background job that is not there.
 
 ## v0.6.0 (2026-12-23)
 

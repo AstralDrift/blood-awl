@@ -187,8 +187,8 @@ test "golden: 400 /usage panels" {
             usage_panel(a.agent, mut o, r.rnd() % 140)
             o.print("\n= {d} {d}\n", [.U(a.agent.tokens_in), .U(a.agent.tokens_out)])
         }
-        assert o.len() == 399400
-        assert bawl.golden.fnv1a(o.items()) == 2679040449353240311
+        assert o.len() == 396458
+        assert bawl.golden.fnv1a(o.items()) == 10048778231013673242
     }
 }
 
@@ -209,5 +209,28 @@ test "counts that wrap: a subagent's and a server's" {
         let o = bawl.buf.Buf.init(4096)
         usage_panel(a.agent, mut o, 80)
         assert bawl.bytes.index_of(o.items(), "\n    2  ééééééééééééééé") != .None
+    }
+}
+
+test "/usage panel: a prompt that is not UTF-8, or wide, keeps the table's columns" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        for label in [bawl.bytes.concat([b"\xff", bawl.golden.rep("é", 23)]), bawl.golden.rep("漢", 16)] {
+            start_turn_use(mut a.agent, label)
+            a.agent.turn.reset()
+            a.agent.turn.prompt_tokens = 400
+            let _ = count_usage(mut a, 0)
+        }
+        let o = bawl.buf.Buf.init(1 << 16)
+        usage_panel(a.agent, mut o, 80)
+        let rows = bawl.bytes.split_scalar('\n')
+        let n: u64 = 0
+        while rows.next(o.items()) is .Some(r) {
+            let l = o.items()[r.a..r.b]
+            let at = bawl.bytes.index_of(l, "   1     400") ?? continue
+            assert bawl.fit.cols(l[0..at]) == 34
+            n += 1
+        }
+        assert n == 2
     }
 }

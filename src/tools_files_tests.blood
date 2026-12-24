@@ -604,3 +604,57 @@ test "undo's writes: a missing file and its folders get the permissions they had
         }
     }
 }
+
+priv fn put(s: [u8], from: [u8], to: [u8]) -> Vec<u8> {
+    let i = bawl.bytes.index_of(s, from) ?? return s.to_vec()
+    bawl.bytes.concat([s[0..i], to, s[i + from.len()..]])
+}
+
+test "a write that fails says why, and leaves no folder behind" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.ui.oneshot = true
+        let d = step_begin("why") // (not under /tmp, where commands may write)
+        defer bawl.testing.remove_tree(d)
+        step_sh(d, "echo a >p/f; mkdir p/dir; ln -s gone/x p/dead; ln -s loop p/loop")
+        let n = bawl.golden.rep("n", 300)
+        let long = "a name in it is over 255 bytes; use a shorter one"
+        let link = "write to the path it should lead to, or remove the link first"
+        let out = bawl.buf.Buf.init(1 << 16)
+        for enforce in [false, true] {
+            a.sandbox.enforce = enforce
+            a.sandbox.root = bawl.testing.join(d, "p")
+            for c in [["f/x", "write @: NOTDIR"], ["dir", "write @: is a directory"], ["new/@N/x", "not written: @: @L"], ["@N", "not written: @: @L"],
+                ["dead", "not written: @ is a link to a file that does not exist; @K"], ["loop", "not written: @ is a link that cannot be followed (LOOP); @K"]] {
+                let path = bawl.testing.join(d, bawl.bytes.concat(["p/", put(c[0], "@N", n)]))
+                let want = put(put(put(c[1], "@L", long), "@K", link), "@", path)
+                out.reset()
+                assert !write(mut a, path, ["1"], mut out)
+                assert bawl.bytes.eql(out.items(), want)
+            }
+            out.reset()
+            assert outside(mut a, bawl.testing.join(d, "p/dead"), mut out)
+            assert bawl.bytes.index_of(out.items(), " is a link to a file that does not exist; ") != .None
+            assert write(mut a, bawl.testing.join(d, bawl.bytes.concat(["p/", bawl.golden.rep("m", 255)])), ["1"], mut out)
+        }
+        out.reset()
+        assert !write(mut a, bawl.testing.join(d, "p/new/GEMINI.md"), ["1"], mut out)
+        assert bawl.bytes.ends_with(out.items(), "/new/GEMINI.md is guarded and this call was not approved for it")
+        step_sh(d, "rm p/m*; ls p >@D/list")
+        assert file_is(bawl.testing.join(d, "list"), "dead\ndir\nf\nloop\n")
+    }
+}
+
+test "read with limit 0 says that it shows nothing" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let f = bawl.testing.join(d, "f")
+        bawl.testing.write_file(f, "a\nb\n")
+        let out = bawl.buf.Buf.init(1 << 16)
+        assert read(mut a, f, 1, .Some(0), mut out, true)?
+        assert bawl.bytes.eql(out.items(), "[no lines shown: limit is 0; the file has 2 lines. Leave limit out, or give 1 or more]")
+    }
+}

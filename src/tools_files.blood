@@ -300,7 +300,9 @@ priv fn show_lines(mut a: bawl.app.App, b: [u8], offset: u64, limit: Option<u64>
         out.print("offset {d} is past the end ({d} lines)", [.U(start), .U(ln)])
         return false
     }
-    if last < ln && limit is .None {
+    if max == 0 {
+        tell(mut a, mut out, "[no lines shown: limit is 0; the file has {d} lines. Leave limit out, or give 1 or more]", [.U(ln)])
+    } else if last < ln && limit is .None {
         tell(mut a, mut out, "[lines {d}-{d} of {d} ({d} bytes); grep for what you need, or read on with offset={d} limit=2000]", [.U(start), .U(last), .U(ln), .U(b.len()), .U(last + 1)])
     } else if last < ln { tell(mut a, mut out, "[lines {d}-{d} of {d}; use offset={d} to continue]", [.U(start), .U(last), .U(ln), .U(last + 1)]) }
     true
@@ -514,10 +516,21 @@ priv fn write_as(mut a: bawl.app.App, path: [u8], parts: [[u8]], was: Option<baw
     let real = rb[0..rn]
     let slash = bawl.bytes.last_index_of_scalar(real, '/') ?? return err_msg(mut a, mut out, "write", path, .Sys)
     let leaf = real[slash + 1..]
-    if leaf.len() == 0 || leaf.len() > 255 { return err_msg(mut a, mut out, "write", path, .Sys) }
+    if leaf.len() == 0 { return err_msg(mut a, mut out, "write", path, .IsDir) }
+    let names = bawl.bytes.tokenize_scalar('/')
+    while names.next(real) is .Some(r) {
+        if r.len() > 255 {
+            out.print("not written: {s}: a name in it is over 255 bytes; use a shorter one", [.S(path)])
+            return false
+        }
+    }
     if bawl.sandbox.user_hidden(a, real) { return err_msg(mut a, mut out, "write", path, .Hidden) } // (undo's writes come here too)
+    if dead_link(path, mut out) { return false }
     if bawl.sandbox.unlockable(a) is .Some(why) { return not_locked(mut a, mut out, "written", why) }
     if !bawl.sandbox.writable(a, real) { return err_msg(mut a, mut out, "write", path, .Access) } // before any folder is made
+    if unapproved(mut a, real, mut out) { return false }
+    let rnd: [u8; 4] = [0; 4]
+    bawl.sys.random(mut rnd)
     mkdirs(real, if was is .Some(w) { w.folders | 0o700 } else { 0o755 })
     let dir: [u8] = if slash == 0 { "/" } else { real[0..slash] }
     let dr = try bawl.sys.open(dir, bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)
@@ -535,14 +548,8 @@ priv fn write_as(mut a: bawl.app.App, path: [u8], parts: [[u8]], was: Option<baw
     if !bawl.sandbox.writable(a, freal) { return err_msg(mut a, mut out, "write", path, .Access) }
     // the path was checked before the directory was opened: a link swapped in since then
     // must not turn an ordinary write into one to a guarded file
-    if bawl.sandbox.guarded_path(a, freal) && !a.tools.guard_ok {
-        out.print("not written: {s} is guarded and this call was not approved for it", [.S(freal)])
-        refuse(mut a, .sandbox)
-        return false
-    }
-    let rnd: [u8; 4] = [0; 4]
-    bawl.sys.random(mut rnd)
-    let tmp = bawl.buf.format("{s}.bawl-{x}", [.S(leaf), .U(std.bytes.load_u32_le(rnd, 0).to_u64())]) // (at most 268 bytes)
+    if unapproved(mut a, freal, mut out) { return false }
+    let tmp = bawl.buf.format("{s}.bawl-{x}", [.S(bawl.bytes.first(leaf, 200)), .U(std.bytes.load_u32_le(rnd, 0).to_u64())])
     let fmode: u32 = if was is .Some(w) { w.file } else { 0o644 }
     let zl = bawl.sys.zs(leaf)
     let zt = bawl.sys.zs(tmp)
@@ -553,19 +560,26 @@ priv fn write_as(mut a: bawl.app.App, path: [u8], parts: [[u8]], was: Option<baw
         .Ok(x) => x,
         .Err(x) => return err_msg(mut a, mut out, "write", path, x.e),
     }
-    let ok = true
-    for p in parts {
-        let w = try bawl.sys.write_all(fd, p)
-        if w.is_err() { ok = false }
-    }
-    bawl.sys.close(fd)
-    if ok { ok = bawl.os.L.renameat(dfd, zt, dfd, zl) == 0 }
-    if !ok {
+    let done = try fill_and_rename(fd, parts, dfd, zt, zl)
+    if done is .Err(x) {
         let _ = bawl.os.L.unlinkat(dfd, zt, 0)
-        return err_msg(mut a, mut out, "write", path, .Sys)
+        return err_msg(mut a, mut out, "write", path, if bawl.sys.last_errno() == bawl.os.EISDIR { .IsDir } else { x.e })
     }
     bawl.reads.wrote(mut a, freal, parts)
     true
+}
+
+priv fn unapproved(mut a: bawl.app.App, real: [u8], mut out: bawl.buf.Buf) -> bool needs { bawl.os.Os } {
+    if a.tools.guard_ok || !bawl.sandbox.guarded_path(a, real) { return false }
+    out.print("not written: {s} is guarded and this call was not approved for it", [.S(real)])
+    refuse(mut a, .sandbox)
+    true
+}
+
+priv fn fill_and_rename(fd: i32, parts: [[u8]], dfd: i32, from: [u8], to: [u8]) needs { bawl.os.Os } fails { bawl.err.Err } {
+    defer bawl.sys.close(fd)
+    for p in parts { bawl.sys.write_all(fd, p)? }
+    let _ = bawl.sys.check32(bawl.os.L.renameat(dfd, from, dfd, to))?
 }
 
 /// The todo tool: the checklist into `out`.

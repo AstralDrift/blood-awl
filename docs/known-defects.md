@@ -19,24 +19,7 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| agents | A bawl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) |
-| dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
 | tui | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read |
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
-| tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
-| session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
-| session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
-| agy | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read |
-| agent | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read |
-| agent | With a note waiting, note and prompt together are cut at 128 KB: the end of a long prompt of the user's is lost without a word. | read |
-| agent | With a mode note set, waiting notes over 64 KB are cut without a word. | read |
-| agent | A session line over 1 MB (an image) ends the search for a model switch: after a resume the old model's reasoning can be sent to the new one. | read |
-| tools | After a plan-mode or network command, "a process it started in the background still has this output open" can appear although the command started nothing. | run |
-| tools | `fetch`: a redirect to `HTTP://...` in capitals ends in "not an http:// or https:// URL"; one to another scheme (`ftp://x/`) is taken for a relative path. | run |
-| tools | A missing required field of fetch, advisor or agy is reported as "a field has the wrong type". | run |
-| tools | When the last step of a write fails, the message names the error of an earlier call: writing over a folder says `NOTDIR`. | run |
-| tools | With the sandbox off, a write through a link that leads nowhere says it worked, and makes the file `/nonexistent`. | run |
-| tools | Folders are made before the guarded check: a refused nested GEMINI.md leaves its new folder behind. | run |
-| tools | `read` with limit 0 prints `[lines 1-0 of 5; use offset=1 to continue]`. | run |

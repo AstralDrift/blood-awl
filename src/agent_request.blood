@@ -236,7 +236,7 @@ priv fn stream_retrying(mut a: bawl.app.App, with_msgs: bool, tail: [u8]) needs 
     let reauth = false
     fit_cap(mut a.agent, sent, with_msgs, tail)
     a.agent.retry_past_deadline = false
-    loop { // `attempt += 1` before every `continue`
+    loop {
         if a.agent.run_budget != 0 { // each attempt: the failed one before it may have used tokens
             let room = budget_room(a, sent) ?? fail bawl.err.Err { e: .Budget }
             if room < a.agent.cap_now { set_cap(mut a.agent, room) }
@@ -270,14 +270,12 @@ priv fn stream_retrying(mut a: bawl.app.App, with_msgs: bool, tail: [u8]) needs 
         if e == .Status && status == 401 && !reauth && bawl.auth.refreshable(a) {
             reauth = true // refused: the token expired early or was revoked; one fresh one
             refresh_key(mut a, true)
-            attempt = attempt.saturating_sub(1) + 1
             continue
         }
         // the Qwen4 template in llama.cpp raises on enable_thinking=false with an effort (HTTP 500): once without it
         if e == .Status && a.llm.template_err && no_think && with_effort && about_thinking(a) {
             a.agent.no_think_effort = true
             bawl.ui.note(mut a, "the server's template refused reasoning_effort without thinking: left out", [])
-            attempt = attempt.saturating_sub(1) + 1
             continue
         }
         let transient = match e {
@@ -297,19 +295,16 @@ priv fn stream_retrying(mut a: bawl.app.App, with_msgs: bool, tail: [u8]) needs 
         // llama.cpp without --mmproj answers 500 ("image input is not supported"), others 400 or 404
         if e == .Status && with_msgs && drop_images(mut a, mut img) {
             img.failed = false // the request changed: its next failure is judged afresh
-            attempt = attempt.saturating_sub(1) + 1
             continue
         }
         img.failed = e == .Status && with_msgs && a.agent.img_n > 0 && image_status(a.llm.last_status)
         if e == .Status && a.llm.last_status == 400 && with_effort && drop_reasoning(mut a) {
             img.failed = false // that was the trouble, not the images
-            attempt = attempt.saturating_sub(1) + 1
             continue
         }
         if e == .Status && a.llm.last_status == 400 && !shrunk && shrink_cap(mut a) {
             img.failed = false
             shrunk = true
-            attempt = attempt.saturating_sub(1) + 1
             continue
         }
         if !transient || attempt >= a.agent.max_retries { fail bawl.err.Err { e } }

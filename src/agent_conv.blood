@@ -176,7 +176,7 @@ priv fn elide(mut a: bawl.app.App) needs { bawl.os.Os } {
 
 pub fn user(mut a: bawl.app.App, text: [u8]) needs { bawl.os.Os } {
     // what finished since the last run (the TUI does not wait) goes with the prompt
-    let nb = bawl.buf.Buf.init(bawl.tools.out_cap + 4096)
+    let nb = bawl.buf.Buf.init(a.agent.pending_note.cap)
     bawl.tools.reap_jobs(mut a, mut nb, true)
     if nb.len() > 0 { a.agent.pending_note.add(nb.items()) }
     begin(mut a, text, "user")
@@ -265,32 +265,29 @@ pub fn rewind(mut a: bawl.app.App, i: u64) {
     recall(mut a.agent)
 }
 
+priv const notices_cut: str = "\n[bawl: there was more; these notices are cut here]"
+
 /// A user message, with a `prompt` record before it saying when and from whom (`by`): "user" (a
 /// prompt), "steer" (typed while the agent worked: same /undo group as the turn it joins) or "awl"
 /// (a note bawl wrote itself: a cut-off reply, the step limit, a summary of earlier work).
 priv fn add_user(mut a: bawl.app.App, text: [u8], by: [u8]) needs { bawl.os.Os } {
     let note = std.mem.replace(mut a.agent.pending_note, bawl.buf.Buf.init((64 << 10) + bawl.tools.out_cap))
+    let cut = note.full()
     withhold(mut a, mut note) // notices of what ended, from more than one place
-    let m = bawl.buf.Buf.init(text.len() * 6 + note.len() * 6 + 64 + bawl.image.parts_len(a))
+    let mode = std.mem.replace(mut a.agent.mode_note, [])
+    let said = bawl.buf.Buf.init(mode.len() + note.len() + notices_cut.len() + text.len() + 3)
+    said.add(mode)
+    if mode.len() > 0 && note.len() > 0 { said.byte('\n') }
+    said.add(note.items())
+    if cut { said.add(notices_cut) }
+    if said.len() > 0 { said.add("\n\n") }
+    said.add(text)
+    let m = bawl.buf.Buf.init(said.len() * 6 + 64 + bawl.image.parts_len(a))
     m.add("{\"role\":\"user\",\"content\":")
     // only what the user typed carries the held images: bawl's own notes leave them for that message
     let with_images = bawl.image.count(a) > 0 && !bawl.bytes.eql(by, "awl") && (!a.image.waiting || bawl.image.named(a, text))
     if with_images { m.add("[{\"type\":\"text\",\"text\":") }
-    if a.agent.mode_note.len() > 0 {
-        let keep = bawl.buf.Buf.init(64 << 10)
-        keep.add(note.items())
-        note.reset()
-        note.add(a.agent.mode_note)
-        if keep.len() > 0 { note.add("\n") }
-        note.add(keep.items())
-        a.agent.mode_note = []
-    }
-    let noted = note.len() > 0
-    if noted {
-        note.add("\n\n")
-        note.add(text)
-        bawl.buf.str_(mut m, note.items())
-    } else { bawl.buf.str_(mut m, text) }
+    bawl.buf.str_(mut m, said.items())
     if with_images {
         m.byte('}')
         let _ = bawl.image.write_parts(mut a, text, mut m)
@@ -298,9 +295,8 @@ priv fn add_user(mut a: bawl.app.App, text: [u8], by: [u8]) needs { bawl.os.Os }
     }
     m.byte('}')
     prompt_record(mut a, by)
-    let shown = if noted { note.items() } else { text }
     let none: Vec<bawl.session.Call> = []
-    let r = bawl.session.record(mut a, m.items(), bawl.session.Msg { role: bawl.bytes.b("user"), text: shown, calls: move none })
+    let r = bawl.session.record(mut a, m.items(), bawl.session.Msg { role: bawl.bytes.b("user"), text: said.items(), calls: move none })
     r.bawl = bawl.bytes.eql(by, "awl")
     add(mut a, m.items(), r)
     a.agent.pending_note.reset()
@@ -382,11 +378,11 @@ priv fn drop_reasoning_on_first_assistants(mut s: State, n: u64) {
 
 /// Resume: the file still holds the reasoning a drop stripped in memory. Count assistant
 /// messages before the last `model` record in the file and strip those, so a resumed drop-switch does
-/// not send the old model's reasoning again. A line over the buffer's 1 MiB ends the count.
+/// not send the old model's reasoning again.
 priv fn drop_reasoning_before_last_switch(mut s: State, path: [u8]) needs { bawl.os.Os } {
     let fd = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? return
     defer bawl.sys.close(fd)
-    let buf = bawl.buf.Buf.init(1 << 20)
+    let buf = bawl.buf.Buf.init(1 << 30)
     let asst: u64 = 0
     let before: Option<u64> = .None
     loop {

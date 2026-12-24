@@ -621,6 +621,19 @@ assert sys.argv[2] == "fine", sys.argv[2]
 EOF2
 stop
 
+# What bawl puts right in a request itself (a refreshed token, a smaller reply limit, an image left out) spends none of
+# the retries: the wait after it is the first one
+echo '[{"status":401,"content":"expired"},{"status":503,"content":"busy"},{"content":"fine"}]' >"$W/kr1.json"
+echo '[{"status":400,"content":"maximum context length of 49152 tokens. You requested a total of 50186 tokens: 1034 tokens from the input messages and 49152 tokens for the completion."},{"status":503,"content":"busy"},{"content":"fine"}]' >"$W/kr2.json"
+got=
+for k in 1 2; do
+  serve "$W/kr$k.json"
+  out=$(cd "$W" && BAWL_CTX=49152 BAWL_MAX_TOKENS=49152 BAWL_KEY_CMD="echo t" "$BAWL" -p hi 2>"$W/rerr")
+  got="$got$out $(wc -l <"$LOG") $(grep -o 'retry [0-9]/5 in [0-9.]* s' "$W/rerr"); "
+  stop
+done
+[ "$got" = "fine 3 retry 1/5 in 1.0 s; fine 3 retry 1/5 in 1.0 s; " ] && ok "a fresh token or a smaller reply limit spends no retry" || bad "a repaired request's retries" "$got"
+
 # 2c5. the agy tool: Antigravity's CLI run headless (a fake agy here), its JSON result back to the
 # model, a follow-up by conversation on another model the user listed, a flag-like model refused, plan
 # mode for agy in bawl's plan mode; never offered to a subagent
@@ -3008,6 +3021,14 @@ assert len(json.dumps(ask["messages"])) < len(json.dumps(too_long["messages"])),
 EOF
 stop
 
+# the summary request that a "too long" refusal leads to fails as well: the error shown is the refusal's
+echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"seq 1 40"}}]},{"tool_calls":[{"name":"bash","arguments":{"command":"seq 2 40"}}]},{"tool_calls":[{"name":"bash","arguments":{"command":"seq 3 40"}}]},{"status":400,"content":"Input is too long for the model"},{"status":403,"content":"no summaries here"}]' >"$W/c400b.json"
+serve "$W/c400b.json"
+(cd "$W" && BAWL_CTX_MODE=compact "$BAWL" -p go >/dev/null 2>"$W/o")
+rc=$?
+[ $rc -eq 1 ] && [ "$(wc -l <"$LOG")" -eq 5 ] && grep -q "summary request failed" "$W/o" && grep -q "model error: HTTP 400: Input is too long for the model" "$W/o" && ok "too long, and no summary either: the error is the refusal's" || bad "error after a failed summary" "rc=$rc requests=$(wc -l <"$LOG") $(tail -4 "$W/o")"
+stop
+
 # 8e. retrieval (BAWL_CTX_MODE=fresh): over 80% after elision -> no model request; the history becomes the
 # first user message + one note naming the session view + checklist + files, then the newest messages
 python3 - "$W/rr.json" <<'EOF'
@@ -4237,6 +4258,73 @@ assert json.loads(sent.splitlines()[0])["messages"][3]["content"].startswith("AW
 EOF
 stop
 
+# What a refused or failed write says, and that it leaves no folder behind. As any user: the links' targets are in
+# folders that are not there.
+mkdir -p "$W/wr/dir"
+printf 'a\nb\n' >"$W/wr/f"
+(cd "$W/wr" && ln -s gone/x dead && ln -s loop loop)
+python3 - "$W/wr.json" <<'EOF'
+import json, sys
+call = lambda name, **a: {"tool_calls": [{"name": name, "arguments": a}]}
+json.dump([call("write", path="f/x", content="1"), call("write", path="dir", content="1"),
+           call("write", path="new/" + "n" * 300 + "/x", content="1"), call("write", path="n" * 300, content="1"),
+           call("write", path="m" * 255, content="1"),
+           call("write", path="dead", content="1"), call("write", path="loop", content="1"),
+           call("edit", path="dead", old_string="a", new_string="b"), {"content": "ok"}], open(sys.argv[1], "w"))
+EOF
+for sb in on off; do
+  serve "$W/wr.json"
+  (cd "$W/wr" && BAWL_SANDBOX=$sb "$BAWL" -p go >/dev/null 2>"$W/wr.err")
+  python3 - "$LOG" <<'EOF' && [ "$(cd "$W/wr" && echo [!m]*)" = "dead dir f loop" ] && ok "a write that fails says why and leaves no folder (sandbox $sb)" || bad "failed writes (sandbox $sb)" "$(ls "$W/wr") $(tail -3 "$W/wr.err")"
+import json, sys
+m = [json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
+got = [x["content"].split("\n")[0] for x in m if x["role"] == "tool"]
+long, link = "a name in it is over 255 bytes; use a shorter one", "write to the path it should lead to, or remove the link first"
+want = ["write f/x: NOTDIR", "write dir: is a directory", "not written: new/" + "n" * 300 + "/x: " + long, "not written: " + "n" * 300 + ": " + long,
+        "wrote 1 bytes to " + "m" * 255,
+        "not written: dead is a link to a file that does not exist; " + link, "not written: loop is a link that cannot be followed (LOOP); " + link,
+        "not written: dead is a link to a file that does not exist; " + link]
+assert got == want, [g for g, w in zip(got, want) if g != w]
+EOF
+  stop
+done
+
+# a call without its required field is told which one; read with limit 0 says what it did
+echo '[{"tool_calls":[{"name":"fetch","arguments":{"uri":"x"}}]},{"tool_calls":[{"name":"advisor","arguments":{}}]},{"tool_calls":[{"name":"agy","arguments":{"model":"m"}}]},{"tool_calls":[{"name":"read","arguments":{"path":"f","limit":0}}]},{"content":"ok"}]' >"$W/args.json"
+serve "$W/args.json"
+(cd "$W/wr" && BAWL_SANDBOX=off BAWL_ADVISOR=m BAWL_AGY=$W/agybin/agy "$BAWL" -p go >/dev/null 2>"$W/wr.err")
+python3 - "$LOG" <<'EOF' && ok "a missing field of fetch, advisor or agy is named; read with limit 0 names no range" || bad "missing fields, limit 0" "$(tail -3 "$W/wr.err")"
+import json, sys
+m = [json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
+got = [x["content"].split("\n")[0] for x in m if x["role"] == "tool"]
+assert got[0].startswith("invalid arguments for fetch: missing url. fetch takes url (required); this call also had uri"), got
+assert got[1].startswith("invalid arguments for advisor: missing question. "), got
+assert got[2].startswith("invalid arguments for agy: missing prompt. "), got
+assert got[3] == "[no lines shown: limit is 0; the file has 2 lines. Leave limit out, or give 1 or more]", got
+EOF
+stop
+
+# A plan-mode command has a sandbox of its own, and what it left running ends with it. That can take the kernel a
+# moment (here 900 mappings to take down), in which the output is still open: no background job is told of
+python3 - "$W/ownsb.json" <<'EOF'
+import json, sys
+slow = """import mmap,os,time
+f=os.open("m",66); os.ftruncate(f,64<<20)
+m=[mmap.mmap(f,64<<20,flags=mmap.MAP_SHARED|mmap.MAP_POPULATE) for _ in range(900)]
+os.unlink("m"); open("held","w"); time.sleep(20)"""
+cmd = "cd $(mktemp -d) && { python3 -c '%s' & until [ -e held ]; do sleep 0.05; done; rm held; echo done; }" % slow
+json.dump([{"tool_calls": [{"name": "bash", "arguments": {"command": cmd}}]}, {"content": "ok"}], open(sys.argv[1], "w"))
+EOF
+serve "$W/ownsb.json"
+(cd "$W/wr" && BAWL_MODE=plan "$BAWL" -p go >/dev/null 2>"$W/wr.err")
+python3 - "$LOG" <<'EOF' && ok "a plan-mode command leaves no background job behind, and none is told of" || bad "a plan-mode command's leftovers" "$(tail -3 "$W/wr.err")"
+import json, sys
+m = [json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
+got = [x["content"] for x in m if x["role"] == "tool"][0]
+assert got.startswith("done\n") and "background" not in got, got
+EOF
+stop
+
 # 8z. fetch: a redirect is followed, HTML comes back as text, the text is saved in the named file;
 # BAWL_NETWORK=off refuses it before any connection
 mkdir -p "$W/web"
@@ -4251,6 +4339,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         if self.path == "/away":
             port = self.server.server_port
             self.send_response(301); self.send_header("Location", "http://bawl-e2e.invalid:%d/spec.html" % port); self.send_header("Content-Length", "0"); self.end_headers(); return
+        to = {"/capitals": "HTTP://127.0.0.1:%d/spec.html" % self.server.server_port, "/ftp": "ftp://127.0.0.1/x", "/mailto": "mailto:a@b", "/AWAY": "HTTP://bawl-e2e.invalid/"}.get(self.path)
+        if to:
+            self.send_response(301); self.send_header("Location", to); self.send_header("Content-Length", "0"); self.end_headers(); return
         open("hits", "a").write(self.path + "\n")
         super().do_GET()
     def log_message(self, *a): pass
@@ -4284,6 +4375,28 @@ m = [json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
 out = [x["content"] for x in m if x["role"] == "tool"][0]
 assert out.startswith("not fetched: http://127.0.0.1:") and "/away redirects (HTTP 301) to another site: http://bawl-e2e.invalid:" in out, out
 EOF
+# the scheme of a redirect: in capitals it is the same one; another one is refused, by its own name, also where the
+# network runs without asking. In capitals the rule on another site holds as well.
+rm -f "$W/web/hits"
+python3 - "$(cat "$W/web.port")" "$W/fetchscheme.json" <<'EOF'
+import json, sys
+site = "http://127.0.0.1:%s/" % sys.argv[1]
+json.dump([{"tool_calls": [{"name": "fetch", "arguments": {"url": site + p}}]} for p in ("capitals", "ftp", "mailto", "AWAY")] + [{"content": "ok"}], open(sys.argv[2], "w"))
+EOF
+for mode in full plan; do
+  serve "$W/fetchscheme.json"
+  (cd "$W" && BAWL_SANDBOX=off BAWL_MODE=$mode "$BAWL" -p "read the spec" >/dev/null 2>"$W/fetch.err")
+  python3 - "$LOG" $mode <<'EOF' && ok "fetch: a redirect to HTTP:// is followed, one to ftp: or mailto: is refused (BAWL_MODE=$mode)" || bad "fetch redirect schemes ($mode)" "$(cat "$W/web/hits") $(tail -3 "$W/fetch.err")"
+import json, sys
+m = [json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
+got = [x["content"] for x in m if x["role"] == "tool"]
+assert got[0].startswith("[HTTP 200 from HTTP://127.0.0.1:"), got
+assert "/ftp redirects (HTTP 301) to ftp://127.0.0.1/x, which is not an http:// or https:// URL" in got[1], got
+assert "/mailto redirects (HTTP 301) to mailto:a@b, which is not an http:// or https:// URL" in got[2], got
+assert sys.argv[2] == "full" or "to another site: HTTP://bawl-e2e.invalid/" in got[3], got
+EOF
+done
+stop
 # an image fetched goes to the model as read shows an image file (the saved file is read)
 printf 'GIF89a\001\000\001\000\000\000\000;' >"$W/web/dot.gif"
 printf '[{"tool_calls":[{"name":"fetch","arguments":{"url":"http://127.0.0.1:%s/dot.gif"}}]},{"content":"ok"}]' "$(cat "$W/web.port")" >"$W/fetchimg.json"

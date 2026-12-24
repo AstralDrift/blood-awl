@@ -596,3 +596,31 @@ test "a session is found by its folder however long the path is" {
         bawl.session.close(mut a)
     }
 }
+
+test "a text that ends inside a character loses that character, a whole one stays" {
+    provide { bawl.os.Os } {
+        let b: [u8; 4] = [0; 4]
+        assert bawl.bytes.eql(b[0..unquote(b"ab\xe2\x9c", mut b)], "ab")
+        assert bawl.bytes.eql(b[0..unquote("a✓b\"", mut b)], "a✓")
+        assert bawl.bytes.eql(b[0..unquote("ab✓\"", mut b)], "ab")
+        assert bawl.bytes.eql(b[0..unquote("ab\\u00e9\"", mut b)], "abé")
+        let wide: [u8; 16] = [0; 16]
+        assert bawl.bytes.eql(wide[0..unquote("a\\ud83e\\udd89b\"", mut wide)], "a🦉b")
+        assert bawl.bytes.eql(wide[0..unquote("a\\ud83eb\"", mut wide)], "a\u{FFFD}b")
+        assert bawl.bytes.eql(wide[0..unquote("a\\ud83e\\u00e9\"", mut wide)], "a\u{FFFD}é")
+        assert bawl.bytes.eql(wide[0..unquote("a\\ud83e\\udd8", mut wide)], "a\u{FFFD}?")
+        let a = bawl.app.App.new()
+        let d = status_dir(mut a)
+        defer bawl.testing.remove_tree(d)
+        a.agents.enabled = true
+        begin(mut a)
+        activity(mut a, "read", "café")
+        assert bawl.bytes.eql(a.agents.now_doing, "read café")
+        activity(mut a, "read", bawl.bytes.concat([bawl.golden.rep("x", 153), "✓"]))
+        assert bawl.bytes.eql(a.agents.now_doing, bawl.bytes.concat(["read ", bawl.golden.rep("x", 153)]))
+        activity(mut a, bawl.golden.rep("n", 400), "what it does")
+        assert bawl.bytes.eql(a.agents.now_doing, bawl.golden.rep("n", 160))
+        end(mut a)
+        bawl.session.close(mut a)
+    }
+}
