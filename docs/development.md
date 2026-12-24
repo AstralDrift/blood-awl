@@ -116,4 +116,4 @@ it. Spend bytes on what earns them; do not waste them.
 - One identity: commits carry the repository's configured author and no co-author,
   generated-by or session line (`tests/attribution.sh`, in lint and two hooks).
 
-Measuring a change on real tasks: [benchmarks.md](benchmarks.md). Releases: [releasing.md](releasing.md).
+What is looked after every week: [weekly.md](weekly.md). Measuring a change on real tasks: [benchmarks.md](benchmarks.md). Releases: [releasing.md](releasing.md).

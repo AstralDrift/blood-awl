@@ -116,7 +116,7 @@ These are small samples, run by awl's author, and awl had been tuned on the firs
 - **More than one model:** [ask a stronger one](docs/advisor.md), [hand tasks to Antigravity](docs/agy.md),
   [see your quota](docs/quota.md)
 - **Build on it:** [run awl from a program](docs/embedding.md), [develop awl](docs/development.md),
-  [benchmark a change](docs/benchmarks.md), [cut a release](docs/releasing.md)
+  [benchmark a change](docs/benchmarks.md), [size and speed](docs/metrics.md), [cut a release](docs/releasing.md)
 - **Follow it:** [changelog](CHANGELOG.md), [plan](PLAN.md)
 
 ## License

@@ -1,0 +1,38 @@
+name: Weekly
+
+# The facts for the weekly round (docs/weekly.md): dead code, 20 minutes of fuzzing, flaky tests, CI times, size.
+# Red only when the fuzzer found something; its inputs are in the artifact.
+on:
+  schedule:
+    - cron: "23 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the runs of the last 7 days
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  weekly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # how old the docs are
+      - name: The sandbox inside the container needs user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./dev arch weekly 1200 2>&1 | tee "$RUNNER_TEMP/weekly.md"
+      - if: always()
+        run: cat "$RUNNER_TEMP/weekly.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz
+          path: blood-out/fuzz/
