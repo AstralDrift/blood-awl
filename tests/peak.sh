@@ -24,5 +24,5 @@ PY
 serve "$W/s.json" --split 0
 cd "$W"
 AWL_RSS=1 XDG_STATE_HOME=$W/state AWL_MAX_STEPS=60 \
-  "$AWL" -p "go" 2>"$W/err" >/dev/null
+  "$AWL" -p "go" 2>"$W/err" >/dev/null || { echo "peak.sh: awl ended with $?:" >&2; tail -5 "$W/err" >&2; exit 1; }
 grep -o 'peak_rss_kb [0-9]*' "$W/err" | awk '{print $2}'
