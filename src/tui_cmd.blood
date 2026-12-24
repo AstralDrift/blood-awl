@@ -15,7 +15,7 @@ priv fn show_diff(mut a: bawl.app.App) needs { bawl.os.Os } {
     let path = pb[0..pn].to_vec()
     let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(path), 0)
     let w = bawl.sys.open(path, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW, 0o600) ?? return // not CLOEXEC: the command writes to it
-    let cmd = bawl.buf.format("{{ git rev-parse --git-dir >/dev/null || exit 0; git --no-pager diff --ignore-submodules=all HEAD 2>/dev/null || git --no-pager diff --ignore-submodules=all; git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git --no-pager diff --no-index -- /dev/null; }} >&{d} 2>&1", [.I(w.to_i64())])
+    let cmd = bawl.buf.format("{{ git rev-parse --git-dir >/dev/null || exit 0; git --no-pager diff --ignore-submodules=all $$(git rev-parse -q --verify HEAD || git hash-object -t tree /dev/null); git ls-files --others --exclude-standard -z | xargs -0 -r -n1 git --no-pager diff --no-index -- /dev/null; }} >&{d} 2>&1", [.I(w.to_i64())])
     let o = bawl.buf.Buf.init(64 << 10)
     let _ = try bawl.tools.own_git(mut a, cmd, mut o)
     bawl.sys.close(w)
@@ -204,7 +204,7 @@ priv fn shell(mut a: bawl.app.App, cmd: [u8]) needs { bawl.os.Os } {
     bawl.agent.withhold(mut a, mut o)
     bawl.ui.tool_output(mut a, o.items(), ok, (bawl.sys.now_ns() - t0) / bawl.sys.ns_per_ms)
     if a.agent.pending_note.len() > 0 { a.agent.pending_note.add("\n") }
-    a.agent.pending_note.print("[The user ran `{s}` in the shell:\n{s}\n]", [.S(c), .S(bawl.bytes.trim_right(bawl.text.cut(o.items(), 16 << 10), "\n"))])
+    a.agent.pending_note.print("[The user ran `{s}` in the shell:\n{s}\n]", [.S(c), .S(bawl.bytes.trim_right(o.items(), "\n"))])
     a.sys.tick = .None
     bawl.ui.end_turn(mut a)
 }

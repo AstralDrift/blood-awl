@@ -19,7 +19,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
 | tui | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read |
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
