@@ -24,7 +24,7 @@ for c in A B C; do
   [ $c = C ] || cp arena/ablation/2026-12-12/AGENTS.full.md AGENTS.md # as it was before this branch pruned it
   rm -rf arena/ablation # the pre-registration, the tasks and the hidden probes
   if [ $c = A ]; then
-    mkdir -p .claude && cp -r skills .claude/skills
+    mkdir -p .claude && cp -R skills .claude/skills
   else
     rm -rf skills arena/notes
     python3 - <<'PY'

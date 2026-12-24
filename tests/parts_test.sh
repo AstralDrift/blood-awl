@@ -138,7 +138,7 @@ ci=.github/workflows/ci.yml
 rejects "no job for the embedder contract" $ci '/embed\.sh/d' "runs tests/embed.sh"
 rejects "no unit tests" $ci 's/arch test$/arch lint/' "runs ./dev arch test"
 rejects "no budgets" $ci 's/dev arch check/true/' "runs ./dev arch check"
-rejects "no arena tests" $ci '/run: .*arena\.sh/d' "runs tests/arena.sh"
+rejects "no arena tests" $ci '/arena\.sh/d' "runs tests/arena.sh"
 rejects "no lint" $ci 's/^        run: .*arch lint/& --help/' "runs tests/lint_test.sh"
 rejects "a step in a part that does not exist" $ci "s/if: matrix.part == 'core' .*/if: matrix.part == 'cor'/" "that no part runs"
 rejects "continue-on-error on a step" $ci 's/^        run: .*arch lint/        continue-on-error: true\n&/' "a failure is let through"

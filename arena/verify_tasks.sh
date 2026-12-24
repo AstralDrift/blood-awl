@@ -14,7 +14,7 @@ for t in "$@"; do
     echo "FAIL $t: expected.json is not {\"turns\": N, \"tool_calls\": M}"; rc=1
   fi
   w=$(mktemp -d -p /tmp/awl-arena verify.XXXX)
-  cp -r "$t/setup/." "$w/"
+  cp -R "$t/setup/." "$w/"
   export SETUP="$T/$t/setup" TASK="$T/$t"
   [ -f "$t/setup.sh" ] && (cd "$w" && sh "$TASK/setup.sh" >/dev/null 2>&1)
   if (cd "$w" && sh "$TASK/check.sh" >/dev/null 2>&1); then echo "FAIL $t: passes unsolved"; rc=1; fi

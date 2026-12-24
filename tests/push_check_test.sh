@@ -180,7 +180,7 @@ left=$(find "$HOME" "$T/r/.git" -name 'pwned*')
 if [ -z "$left" ]; then yes "no filter, hook or monitor of the user's settings ran on them"; else no "the user's settings ran a program" "$left"; fi
 
 # without bubblewrap: the commit is read, not run
-cp -rs /usr/bin "$T/nobwrap" && rm "$T/nobwrap/bwrap"
+cp -Rs /usr/bin "$T/nobwrap" && rm "$T/nobwrap/bwrap"
 echo ok >src/a.blood
 save "hostile"
 PATH=$T/bin:$T/nobwrap push "without bubblewrap nothing of the commit runs, and the push says so" pass 0 "bubblewrap is not installed, so nothing of commit" origin hostile

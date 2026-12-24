@@ -2,7 +2,7 @@
 # Runs a command on Arch Linux as an ordinary user, in a container: what Omarchy is built on, and what CI runs.
 # Usage: tests/arch.sh [--release] ./dev COMMAND [ARGS]      needs docker, on x86_64
 #        ./dev arch test                                     the same, shorter
-# --release: with the packages of RELEASE_DATE and not today's, so that a release can be rebuilt.
+# --release: with the compiler of RELEASE_DATE and not today's, so that a release can be rebuilt; only to build.
 # The tree is used in place (blood-out/ and .blood/ hold the results), by a user with your user id.
 set -eu
 RELEASE_DATE=2026/12/20
@@ -20,12 +20,15 @@ shift
 
 if [ -n "${ARCH_DATE:-}" ]; then echo "Server=https://archive.archlinux.org/repos/$ARCH_DATE/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist; fi
 sed -i 's/^#*ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
-# to build; to run awl; what its tests drive; the toolchains the sandbox suite builds with; the linters
-pacman -Syyuu --noconfirm --needed clang musl git which file binutils \
-  bubblewrap ripgrep fd poppler \
-  python python-pip openssl util-linux iproute2 procps-ng tmux diffutils curl hyperfine jq \
-  rust go nodejs npm zig \
-  shellcheck ruff actionlint >/var/log/pacman-setup.log 2>&1 || { tail -30 /var/log/pacman-setup.log; exit 1; }
+packages=(clang musl git which file binutils python hyperfine) # to build, and tests/check.sh
+if [ -z "${ARCH_DATE:-}" ]; then
+  # to run awl; what its tests drive; the toolchains the sandbox suite builds with; the linters
+  packages+=(bubblewrap ripgrep fd poppler
+    python-pip openssl util-linux iproute2 procps-ng tmux diffutils curl jq
+    rust go nodejs npm zig
+    shellcheck ruff actionlint)
+fi
+pacman -Syyuu --noconfirm --needed --disable-download-timeout "${packages[@]}" >/var/log/pacman-setup.log 2>&1 || { tail -30 /var/log/pacman-setup.log; exit 1; }
 uid=$(stat -c %u .)
 if [ "$uid" = 0 ]; then uid=1000; chown -R 1000 .; fi # a tree of root's: the container's user gets it
 useradd -m -u "$uid" tester
