@@ -60,6 +60,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `/undo` and `/rewind` give a file or folder that a command deleted its permissions back. If they are not known, only you can read the file, and `/undo` says so.
 - In the agents view, `y` within half a second of a question appearing does not allow it. A message or task that could not
   be delivered stays in the input line, and a full line says so.
+- The first command of a session starts sooner in a large folder: the list of files that `/undo` keeps is taken over from the session before.
+- `/undo`'s list gives each file one row, whatever its name holds.
 
 ## v0.6.0 (2026-12-23)
 

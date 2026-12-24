@@ -318,7 +318,7 @@ test "shell_init: no state folder, the home folder, bawl's own state; then git's
         assert env.n == 11
         assert bawl.bytes.eql(env.get(0), bawl.bytes.concat(["GIT_DIR=", sh]))
         assert bawl.bytes.eql(env.get(1), bawl.bytes.concat(["GIT_WORK_TREE=", cwd]))
-        assert bawl.bytes.eql(env.get(2), bawl.bytes.concat(["GIT_INDEX_FILE=", own_, "exclu"])) // see setup
+        assert bawl.bytes.eql(env.get(2), bawl.bytes.concat(["GIT_INDEX_FILE=", own_, "index"]))
         assert bawl.bytes.eql(env.get(3), bawl.bytes.concat(["GIT_EXEC_PATH=", sh, "/empty"]))
         assert bawl.bytes.eql(env.get(4), bawl.bytes.concat(["PATH=", sh, "/empty"]))
         assert bawl.bytes.eql(env.get(5), bawl.bytes.concat(["GIT_CONFIG_VALUE_0=", own_, "exclude"]))
@@ -465,5 +465,48 @@ test "permissions: a saved file's folders count together, the ones above the pro
         assert folders_mode(a.undo, "gone/f") == 0o700 && folders_mode(a.undo, f.path("a/b/c/f")) == 0o755 && folders_mode(a.undo, "/f") & 0o700 == 0o700
         a.undo.work.clear()
         assert folders_mode(a.undo, "src/f") == perm_of("src") // before a command: from where bawl runs
+    }
+}
+
+test "a session hands its index to the next one, and leftovers of a session that is gone are removed" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "handover")? { return }
+        defer f.deinit(mut a)
+        f.sh("echo one >a.txt; echo two >b.txt")
+        let tb: [u8; 40] = [0; 40]
+        assert tree(mut a, mut tb)
+        let mine = bawl.buf.format("s-{d}-index", [.I(bawl.os.L.getpid().to_i64())])
+        let sh = a.undo.shadow.clone()
+        assert bawl.sys.exists(bawl.testing.join(sh, "index")) && bawl.sys.exists(bawl.testing.join(sh, mine))
+        for n in ["s-1-exclu", "s-1-index"] { assert write_file(bawl.testing.join(sh, n), "x", false) }
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(sh, mine)), 0) == 0
+        bawl.sys.close(a.undo.lock_fd)
+        setup(mut a, bawl.buf.format("{s}.state", [.S(f.d)]))
+        assert a.undo.shell == .on && !bawl.sys.exists(bawl.testing.join(sh, "s-1-exclu")) && !bawl.sys.exists(bawl.testing.join(sh, "s-1-index"))
+        let o = bawl.buf.Buf.init(4096)
+        assert run_git(mut a, ["ls-files", "-z"], .None, mut o, true, bawl.sys.now_ns() + 20 * bawl.sys.ns_per_s) == .Some(0)
+        assert bawl.bytes.eql(o.items(), "a.txt\x00b.txt\x00")
+    }
+}
+
+test "with the undo log full a file is not saved, and no record is cut short" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        a.undo.work = d.clone()
+        bawl.testing.write_file(bawl.testing.join(d, "there"), "one\n")
+        for n in ["there", "none"] {
+            let p = bawl.testing.join(d, n)
+            for room in [1u64, 5, hdr_len, hdr_len + 1, hdr_len + p.len() - 1, hdr_len + p.len()] {
+                a.undo.log = bawl.buf.Buf.init(room)
+                a.undo.log.cap = room
+                let fits = room == hdr_len + p.len() && bawl.bytes.eql(n, "none")
+                assert snapshot(mut a, p) == fits
+                assert a.undo.log.len() == (if fits { room } else { 0 })
+            }
+        }
     }
 }

@@ -604,3 +604,18 @@ test "permissions: when they were not recorded, a deleted file comes back for it
         assert bawl.bytes.eql(out.items(), bawl.bytes.concat(["restored again", says, "restored d/gone", says, "restored tool", says]))
     }
 }
+
+test "a file's name takes one row in undo's list: it cannot forge another" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let f = Fix.new()
+        if !f.init(mut a, "names")? { return }
+        defer f.deinit(mut a)
+        let out = bawl.buf.Buf.init(4096)
+        assert f.turn_undo(mut a, r#"echo x >"$(printf 'new\nrestored x\033[2J')""#, mut out) == 1
+        let p = f.path("saved\nrestored y")
+        new_turn(mut a)
+        assert snapshot(mut a, p) && undo(mut a, fake_write, mut out) == 1
+        assert bawl.bytes.count(out.items(), "\n") == 2 && !said(out, "\nrestored") && !said(out, "\x1b")
+    }
+}

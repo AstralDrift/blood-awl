@@ -17,14 +17,12 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | ui `rowEnd` `askWords` | A question in a window of about 3 columns with a wide character in its text never ends. | run |
 | ui | A window of one row prints `ESC[18446744073709551615A`. | run |
 | ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
-| undo | With the 512 MB undo log full, a record can be cut short; later reads run past the end. | read |
 | agent | `elide` divides by zero on an empty conversation. No caller found that does it. | run |
 
 ## Wrong results
 
 | Where | What happens | How sure |
 |---|---|---|
-| undo | Two names are formatted into one buffer: git's index is written under a wrong name, is never handed to the next session, and each first snapshot reads everything again. | run |
 | agents | A bawl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) |
 | dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |

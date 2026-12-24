@@ -261,6 +261,7 @@ pub fn snapshot(mut a: bawl.app.App, path: [u8]) -> bool needs { bawl.os.Os } {
         off = r.end
     }
     let start = a.undo.log.len()
+    if a.undo.log.cap - start < hdr_len + path.len() { return false }
     let hdr: [u8; 15] = [0; 15]
     bawl.bytes.put_u32_le(mut hdr, 0, a.undo.turn)
     bawl.bytes.put_u16_le(mut hdr, 5, path.len().to_u16())
@@ -310,7 +311,7 @@ pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], Option<
     if a.undo.skipped.len() > a.undo.skipped_said {
         let s = a.undo.skipped.items()[a.undo.skipped_said..a.undo.skipped.len() - 1]
         let it = bawl.bytes.split_scalar(0)
-        while it.next(s) is .Some(p) { out.print("not tracked (over 16 MB): {s}\n", [.S(s[p.a..p.b])]) }
+        while it.next(s) is .Some(p) { out.print("not tracked (over 16 MB): {s}\n", [.S(shown(s[p.a..p.b]))]) }
         a.undo.skipped_said = a.undo.skipped.len()
     }
     let last = newest(a)
@@ -349,21 +350,21 @@ pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], Option<
         if r.existed {
             tmp.reset()
             if write(mut a, r.path, [r.bytes], .Some(r.was), mut tmp) {
-                out.print("restored {s}\n", [.S(r.path)])
+                out.print("restored {s}\n", [.S(shown(r.path))])
                 n += 1
             } else {
-                out.print("could not restore {s}: {s}\n", [.S(r.path), .S(tmp.items())])
+                out.print("could not restore {s}: {s}\n", [.S(shown(r.path)), .S(shown(tmp.items()))])
             }
         } else {
             let e = bawl.os.e32(bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(r.path), 0))
             if e == 0 {
-                out.print("removed {s} (created by that turn)\n", [.S(r.path)])
+                out.print("removed {s} (created by that turn)\n", [.S(shown(r.path))])
                 n += 1
             } else if e == bawl.os.ENOENT {
-                out.print("{s} (created by that turn) was already gone\n", [.S(r.path)])
+                out.print("{s} (created by that turn) was already gone\n", [.S(shown(r.path))])
                 n += 1
             } else {
-                out.print("could not remove {s}\n", [.S(r.path)])
+                out.print("could not remove {s}\n", [.S(shown(r.path))])
             }
         }
     }
@@ -384,6 +385,9 @@ pub fn undo(mut a: bawl.app.App, write: (mut bawl.app.App, [u8], [[u8]], Option<
     a.undo.log = move log
     n
 }
+
+/// A name in the list undo prints: one row, no control characters, so none can forge a line of it.
+priv fn shown(s: [u8]) -> Vec<u8> { bawl.fit.row(s, std.u64.MAX) }
 
 // ---- shell commands: trees in a shadow git repository ----
 
@@ -460,15 +464,14 @@ priv fn setup(mut a: bawl.app.App, state: [u8]) needs { bawl.os.Os } {
     // git finds no other git to run, so it never runs one in a nested repository (with that
     // repository's config: an fsmonitor or a filter there would run outside the sandbox);
     // the user's and the system's config stay out; one index and one excludes file per session.
-    // Both names are formatted into ONE buffer before either is used, so the
-    // index's is the first bytes of the excludes' ("s-<pid>-exclu").
     let env = bawl.sys.Args.new()
     pn = in_shadow(a.undo, mut pb, "empty")
     let index_n = own(a.undo, mut qb, "index")
-    let ex_n = own(a.undo, mut qb, "exclude")
+    let xb: [u8; 700] = [0; 700]
+    let ex_n = own(a.undo, mut xb, "exclude")
     if !env_add(mut env, "GIT_DIR", a.undo.shadow) || !env_add(mut env, "GIT_WORK_TREE", a.undo.work) { return }
     if !env_add(mut env, "GIT_INDEX_FILE", qb[0..index_n]) || !env_add(mut env, "GIT_EXEC_PATH", pb[0..pn]) { return }
-    if !env_add(mut env, "PATH", pb[0..pn]) || !env_add(mut env, "GIT_CONFIG_VALUE_0", qb[0..ex_n]) { return }
+    if !env_add(mut env, "PATH", pb[0..pn]) || !env_add(mut env, "GIT_CONFIG_VALUE_0", xb[0..ex_n]) { return }
     for f in ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.excludesFile", "LC_ALL=C"] { env.add(f) }
     a.undo.env = move env
     let none = bawl.buf.Buf.init(0)
