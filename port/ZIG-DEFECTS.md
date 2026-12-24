@@ -39,6 +39,9 @@ only, so check it first.
 | image.zig:333-335 | A clipboard tool that closes its output and keeps running blocks awl past the time limit; Ctrl-C is not watched meanwhile. | read | same |
 | auth.zig:162 | Ctrl-C before the key command has called `setsid` finds no group to kill; awl waits for the command. | read | same |
 | undo.zig:98-103 | With the 512 MB undo log full, a record can be cut short; later reads run past the end. | read | same |
+| agent.zig:2592 | A model name that is not UTF-8 and stays over 26 bytes after the cut makes a loop run backwards: `/usage` hangs. | read | no padding |
+| agent.zig:869, 880 | With more than 16384 messages, `offs[i + 1]` is read one entry past the array. | read | ends at the buffer's end |
+| agent.zig:758-819 | `elide` divides by zero on an empty conversation. No caller found that does it. | run | same |
 | sandbox.zig:2816-2825 | A mount table over 16 MB is read for ever. | read | same |
 | mcp `J.item`, llm `Says` | A JSON list closed by the wrong bracket reaches `unreachable`. | read | an error |
 
@@ -61,6 +64,16 @@ only, so check it first.
 | agents.zig:982 | A folder path over 300 bytes is cut: its sessions are never found by folder. | run | same |
 | agents.zig:361, 1059, 1091 | An inbox over 4 MB loses the rest; past 256 agents, finished ones can be announced twice; a failed write leaves a `.tmp` file. | read | same |
 | agy.zig:52-55 | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read | same |
+| agent.zig:3097-3193 | A forced compaction can replace 0 messages and still add its note: the conversation grows, it says "compacted: 0 older messages replaced", and the run then fails. | run | same |
+| agent.zig:2347, 2354, 2373, 2379, 2385 | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read | same |
+| agent.zig:1257, 1276 | When a "too long" refusal leads to a summary request that fails too, the error shown is the summary's. | read | same |
+| agent.zig:2081, 2857, 3032 | Sums and products of a server's token counts wrap: about 2^64 input tokens pass the "prompt too long" check, and huge counts or windows give a wrong answer. | run | same |
+| agent.zig:951-954 | With a note waiting, note and prompt together are cut at 128 KB: the end of a long prompt of the user's is lost without a word. | read | same |
+| agent.zig:940-948 | With a mode note set, waiting notes over 64 KB are cut without a word. | read | same |
+| agent.zig:3300-3322 | A session line over 1 MB (an image) ends the search for a model switch: after a resume the old model's reasoning can be sent to the new one. | read | same |
+| tools.zig:3834 | After a plan-mode or network command, "a process it started in the background still has this output open" can appear although the command started nothing. | run | same |
+| tools.zig:1636, 1642 | `fetch`: a redirect to `HTTP://...` in capitals ends in "not an http:// or https:// URL"; one to another scheme (`ftp://x/`) is taken for a relative path. | run | same |
+| tools.zig:1867 | A missing required field of fetch, advisor or agy is reported as "a field has the wrong type". | run | same |
 | tools.zig:2519-2522, 2480-2482 | When the last step of a write fails, the message names the error of an earlier call: writing over a folder says `NOTDIR`. | run | same |
 | tools.zig:2479 | With the sandbox off, a write through a link that leads nowhere says it worked, and makes the file `/nonexistent`. | run | same |
 | tools.zig:2486 | Folders are made before the guarded check: a refused nested GEMINI.md leaves its new folder behind. | run | same |
