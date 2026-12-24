@@ -54,7 +54,7 @@ pub fn content(mut a: bawl.app.App, s0: [u8]) needs { bawl.os.Os } {
         // On a terminal the reply is filtered as the TUI filters it, so text from a file the model
         // read cannot drive the terminal (OSC 52, titles); a pipe or a file gets the bytes as sent.
         if !a.ui.quiet && !a.ui.json_out {
-            if stdout_tty(mut a) { write_safe(mut a, bawl.sys.stdout, s) } else { bawl.sys.give(bawl.sys.stdout, s) }
+            bawl.sys.give(bawl.sys.stdout, if stdout_tty(mut a) { a.ui.reply_text.feed(s) } else { s.to_vec() })
         }
         a.ui.bol = s[s.len() - 1] == '\n'
         return
@@ -63,48 +63,25 @@ pub fn content(mut a: bawl.app.App, s0: [u8]) needs { bawl.os.Os } {
     paint(mut a)
 }
 
-// `s` must not be a view of `a`: settle_said / expand copy `reply` / `kept` out
+// Text from the model (or a file it read) is never a terminal command: OSC 52 could write the clipboard or, with a
+// permissive terminal, read it back into the prompt.
 priv fn plain_md(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
     if s.len() == 0 { return }
+    let t = a.ui.reply_text.feed(s)
     if !a.ui.color {
-        put_safe(mut a, s)
+        put(mut a, t)
         a.ui.bol = s[s.len() - 1] == '\n'
         return
     }
-    for c in s {
-        // Text from the model (or a file it read) is never a terminal command: ESC, other C0 bytes
-        // and C1 controls (U+0080-U+009F, which some terminals read as CSI/OSC) are dropped. OSC 52
-        // could write the clipboard or, with a permissive terminal, read it back into the prompt.
-        if a.ui.held_c2 {
-            a.ui.held_c2 = false
-            if c >= 0x80 && c <= 0x9F { continue }
-            md(mut a, 0xC2)
-        }
-        if c == 0xC2 {
-            a.ui.held_c2 = true
-            continue
-        }
-        if (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f { continue }
-        md(mut a, c)
-    }
+    for c in t { md(mut a, c) }
 }
 
 /// put() for text the model or a tool produced: control bytes (except newline and tab), DEL and
 /// C1 controls are left out, so a README or a command's output cannot drive the terminal.
 priv fn put_safe(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
-    let i: u64 = 0
-    let start: u64 = 0
-    while i < s.len() {
-        let c = s[i]
-        let c1 = c == 0xC2 && i + 1 < s.len() && s[i + 1] >= 0x80 && s[i + 1] <= 0x9F
-        if (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f || c1 {
-            put(mut a, s[start..i])
-            if c1 { i += 1 }
-            start = i + 1
-        }
-        i += 1
-    }
-    put(mut a, s[start..])
+    let x = bawl.text.Stream {}
+    put(mut a, x.feed(s))
+    if x.n > 0 { put(mut a, "?") }
 }
 
 /// `s` as plain text into `out`. Returns the length.
@@ -117,36 +94,6 @@ priv fn stdout_tty(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     let x = bawl.sys.isatty(bawl.sys.stdout)
     a.ui.stdout_tty = .Some(x)
     x
-}
-
-/// bawl.sys.write_all for model text: what put_safe leaves out (control bytes but newline and tab, DEL,
-/// C1 controls, also split across pieces) is left out here too.
-priv fn write_safe(mut a: bawl.app.App, fd: i32, s: [u8]) needs { bawl.os.Os } {
-    let i: u64 = 0
-    let start: u64 = 0
-    if a.ui.raw_c2 {
-        a.ui.raw_c2 = false
-        if s.len() > 0 && s[0] >= 0x80 && s[0] <= 0x9F {
-            i = 1
-            start = 1
-        } else { bawl.sys.give(fd, b"\xc2") }
-    }
-    while i < s.len() {
-        let c = s[i]
-        if c == 0xC2 && i + 1 == s.len() {
-            bawl.sys.give(fd, s[start..i])
-            a.ui.raw_c2 = true
-            return
-        }
-        let c1 = c == 0xC2 && s[i + 1] >= 0x80 && s[i + 1] <= 0x9F
-        if (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f || c1 {
-            bawl.sys.give(fd, s[start..i])
-            if c1 { i += 1 }
-            start = i + 1
-        }
-        i += 1
-    }
-    bawl.sys.give(fd, s[start..])
 }
 
 // Markdown-lite, one byte at a time so replies still stream: headings, **bold**,
@@ -747,7 +694,7 @@ priv fn close_message(mut a: bawl.app.App) needs { bawl.os.Os } {
         put(mut a, reset(a))
     }
     a.ui.answer = false
-    a.ui.raw_c2 = false // a lone 0xC2 at the reply's end is dropped, not carried into the next one
+    a.ui.reply_text = bawl.text.Stream {}
     if !a.ui.bol {
         if a.ui.oneshot {
             if !a.ui.quiet && !a.ui.json_out { bawl.sys.give(bawl.sys.stdout, "\n") }

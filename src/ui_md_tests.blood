@@ -23,10 +23,47 @@ test "bawl -p on a terminal: the reply's control bytes and C1 controls are left 
         defer bawl.testing.remove_tree(dir)
         let path = bawl.testing.join(dir, "out.txt")
         let fd = bawl.sys.open(path, bawl.os.O_RDWR | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_CLOEXEC, 0o600)?
-        write_safe(mut a, fd, b"a\x1b]52;c;eA==\x07b\xc2")
-        write_safe(mut a, fd, b"\x9bc \xc2\xa9\t\n")
-        bawl.sys.close(fd)
-        assert bawl.bytes.eql(bawl.testing.read_file(path), b"a]52;c;eA==bc \xc2\xa9\t\n")
+        let old = bawl.os.L.fcntl(1, bawl.os.F_DUPFD_CLOEXEC, 10)
+        let _ = bawl.os.L.dup2(fd, 1)
+        a.ui.oneshot = true
+        a.ui.stdout_tty = .Some(true)
+        content(mut a, b"a\x1b]52;c;eA==\x07b\xc2")
+        content(mut a, b"\x9bc \xc2\xa9\t\xff\n")
+        let _ = bawl.os.L.dup2(old, 1)
+        for x in [fd, old] { bawl.sys.close(x) }
+        assert bawl.bytes.eql(bawl.testing.read_file(path), b"a]52;c;eA==bc \xc2\xa9\t?\n")
+    }
+}
+
+test "bytes that are no UTF-8 print as ?, from a reply in any pieces, a thought and an output" {
+    provide { bawl.os.Os } {
+        let s = b"a \xffb \xc2\xc2\x9b2J \x9b31m \xe6\xbc| c\xf0\x9f\x98\x80\xe6"
+        let want = "a ?b ?2J ?31m ?| c😀"
+        for piece in 1..9 {
+            let a = bawl.app.App.new()
+            a.ui.color = true
+            render_begin(mut a)
+            let i: u64 = 0
+            while i < s.len() {
+                content(mut a, s[i..std.num.min(i + piece, s.len())])
+                i += piece
+            }
+            end_message(mut a)
+            assert bawl.bytes.eql(strip_sgr(render_end(mut a))?, " ● ${want}\n")
+        }
+        let a = bawl.app.App.new()
+        a.ui.color = true
+        render_begin(mut a)
+        print_thought(mut a, s)
+        assert bawl.bytes.eql(strip_sgr(render_end(mut a))?, "   ${want}")
+        a.ui.prose_line.on = false
+        render_begin(mut a)
+        put_safe(mut a, s)
+        assert bawl.bytes.eql(render_end(mut a), "${want}?")
+        let g = Gist.init()
+        g.feed(bawl.bytes.concat([bawl.golden.rep(b"\x80", 700), s, " and so on to the end.\n"]))
+        assert g.step(1) && bawl.utf8.validate_slice(g.newest())
+        expect_md("   a   b\n   ─────\n   ?x  ?\n   ??  y\n", b"| a | b |\n|---|---|\n| \xe6**x** | \xf0`*` |\n| \xe6\xf0** | y |\n")?
     }
 }
 

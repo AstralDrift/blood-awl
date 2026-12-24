@@ -13,7 +13,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| ui | Broken UTF-8 that swallows a `*` in a table cell makes a width wrap below zero; the loop then runs about 2^64 times. | run |
 | ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
 
 ## Wrong results

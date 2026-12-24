@@ -4,13 +4,14 @@
 namespace bawl.ui
 
 pub fn Gist.start(mut g: Gist) {
+    g.text = bawl.text.Stream {}
     g.part.n = 0
     g.next.n = 0
     g.said_n = 0
 }
 
 pub fn Gist.feed(mut g: Gist, s: [u8]) {
-    for c in s { g.char(c) }
+    for c in g.text.feed(s) { g.char(c) }
 }
 
 pub fn Gist.char(mut g: Gist, c0: u8) {
@@ -18,11 +19,7 @@ pub fn Gist.char(mut g: Gist, c0: u8) {
         g.end(g.part.n)
         return
     }
-    let c: u8 = if c0 < 0x20 || c0 == 0x7f { ' ' } else { c0 } // no control codes on the live rows
-    if c >= 0x80 && c <= 0x9F && g.part.n > 0 && g.part.b[g.part.n - 1] == 0xC2 { // nor C1 controls
-        g.part.n -= 1
-        c = ' '
-    }
+    let c: u8 = if c0 == '\t' { ' ' } else { c0 }
     if c == ' ' {
         if g.part.n == 0 || g.part.b[g.part.n - 1] == ' ' { return }
         if sentence_end(g.part.b[0..g.part.n]) {
@@ -40,7 +37,6 @@ pub fn Gist.char(mut g: Gist, c0: u8) {
             k = k.saturating_sub(1)
         }
         g.end(k)
-        if g.part.n == cap { return } // nothing but continuation bytes: see the header
     }
     g.part.b[g.part.n] = c
     g.part.n += 1
@@ -190,41 +186,23 @@ pub fn reasoning(mut a: bawl.app.App, s0: [u8]) needs { bawl.os.Os } {
 
 // `s` must not be a view of `a`: set_think copies `thoughts[thought_shown..]` out
 /// `full`: reasoning goes into the scrollback, dim, as it streams.
-/// Control bytes, DEL and C1 controls (even one split across two chunks) are left out; a tab is a space.
 priv fn print_thought(mut a: bawl.app.App, s: [u8]) needs { bawl.os.Os } {
     a.ui.thought_shown = a.ui.thoughts.len()
     if s.len() == 0 { return }
     put(mut a, thought_style(a))
-    let b: [u8; 256] = [0; 256]
-    let n: u64 = 0
-    for c in s {
-        if a.ui.bol && c != '\n' {
-            put(mut a, b[0..n])
-            n = 0
+    let t = a.ui.think_text.feed(s)
+    for i in 0..t.len() { if t[i] == '\t' { t[i] = ' ' } }
+    let i: u64 = 0
+    while i < t.len() {
+        if a.ui.bol && t[i] != '\n' {
             prose(mut a, "   ")
             put(mut a, thought_style(a))
-            a.ui.bol = false
         }
-        if n + 2 > b.len() { // each byte below writes at most two
-            put(mut a, b[0..n])
-            n = 0
-        }
-        if a.ui.think_c2 {
-            a.ui.think_c2 = false
-            if c >= 0x80 && c <= 0x9F { continue }
-            b[n] = 0xC2
-            n += 1
-        }
-        if c == 0xC2 {
-            a.ui.think_c2 = true
-            continue
-        }
-        if (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f { continue }
-        b[n] = if c == '\t' { ' ' } else { c }
-        n += 1
-        a.ui.bol = c == '\n'
+        let end = (bawl.bytes.index_of_scalar_pos(t, i, '\n') ?? t.len() - 1) + 1
+        put(mut a, t[i..end])
+        a.ui.bol = t[end - 1] == '\n'
+        i = end
     }
-    put(mut a, b[0..n])
     put(mut a, reset(a))
     paint(mut a)
 }
@@ -387,7 +365,7 @@ priv fn end_thinking(mut a: bawl.app.App) needs { bawl.os.Os } {
     let ms = (bawl.sys.now_ns() - a.ui.think_start) / bawl.sys.ns_per_ms
     if a.ui.think_view == .full && !a.ui.bol { put(mut a, "\n") }
     a.ui.bol = true
-    a.ui.think_c2 = false
+    a.ui.think_text = bawl.text.Stream {}
     if a.ui.view == .compact && a.ui.think_view == .off { return } // the timer line showed that it thinks
     if ms < 1000 && a.ui.think_view != .full { return }
     let hint = a.ui.think_view != .full && !a.ui.thought_hinted && !a.ui.think_chosen
