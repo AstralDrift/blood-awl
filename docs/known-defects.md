@@ -63,6 +63,4 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tools | With the sandbox off, a write through a link that leads nowhere says it worked, and makes the file `/nonexistent`. | run |
 | tools | Folders are made before the guarded check: a refused nested GEMINI.md leaves its new folder behind. | run |
 | tools | `read` with limit 0 prints `[lines 1-0 of 5; use offset=1 to continue]`. | run |
-| tools | When `fork` fails, a pipe stays open. | read |
-| tools | A subagent that fails to start leaves its new, empty session file. | read |
 | mcp | A server stopped before its child has called `setsid` gets no SIGTERM, only the SIGKILL a second later. | read |

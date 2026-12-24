@@ -517,3 +517,36 @@ test "golden: the kept head and tail of 200 made-up outputs" {
         assert bawl.golden.fnv1a(all.items()) == 13812627772719983254
     }
 }
+
+test "fork fails: a command and a background job leave no pipe open, a subagent no session file" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.quiet = true
+        a.sandbox.on = true
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
+        a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", dir])]
+        a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
+        let given = bawl.session.new_child(mut a, "/s/parent.jsonl") ?? bawl.bytes.never()
+        let out = bawl.buf.Buf.init(1 << 16)
+        let pid = bawl.os.L.fork()
+        if pid == 0 {
+            bawl.testing.no_forks()
+            let fds = bawl.testing.open_fds()
+            let ran = spawn(mut a, bash_argv("true"), 5000, mut out, .bash, true, .None) ?? true
+            let kept = bawl.testing.open_fds() != fds
+            let job = start_job(mut a, "true", mut out)
+            for i in 1..a.tools.job_seq + 1 { drop_file(bawl.buf.format("/tmp/bawl-{d}-job{d}.log", [.I(bawl.os.L.getpid().to_i64()), .U(i)])) }
+            kept = kept || bawl.testing.open_fds() != fds
+            let sub = start_sub(mut a, "{}", "p", .Some(given), mut out, false, 1)
+            let gone = !bawl.sys.exists(given)
+            sub = start_sub(mut a, "{}", "p", .None, mut out, false, 1)
+            let said = bawl.bytes.ends_with(out.items(), "not run: fork failednot run: fork failed")
+            bawl.os.L.exit_now(if ran || job { 1 } else if kept || bawl.testing.open_fds() != fds { 2 } else if gone || !said || sub.is_some() { 3 } else { 0 })
+        }
+        assert bawl.sys.wait_pid(pid) == 0
+        let folder = bawl.bytes.dirname(given) ?? bawl.bytes.never()
+        bawl.testing.remove_tree(given)
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(folder), bawl.os.AT_REMOVEDIR) == 0 // empty
+    }
+}

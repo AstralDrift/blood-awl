@@ -18,6 +18,24 @@ pub fn tmp_dir() -> Vec<u8> needs { bawl.os.Os } {
     path
 }
 
+/// From now on this process (a child made for the test) cannot fork: EAGAIN, as where a user has too many processes.
+pub fn no_forks() needs { bawl.os.Os } {
+    assert bawl.os.L.prctl(bawl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
+    let f: Vec<bawl.os.SockFilter> = [bawl.os.SockFilter { code: 0x20, jt: 0, jf: 0, k: 0 }] // the call's number
+    let calls: [u32; 4] = [56, 57, 58, 435] // clone, fork, vfork, clone3
+    for i in 0..4u8 { f.push(bawl.os.SockFilter { code: 0x15, jt: 4 - i, jf: 0, k: calls[i.to_u64()] }) }
+    f.push(bawl.os.SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x7fff0000 }) // allow
+    f.push(bawl.os.SockFilter { code: 0x06, jt: 0, jf: 0, k: 0x00050000 | bawl.os.EAGAIN.to_u32() })
+    assert bawl.os.L.seccomp(f) == 0
+}
+
+/// How many descriptors are open.
+pub fn open_fds() -> u64 needs { bawl.os.Os } {
+    let n: u64 = 0
+    for fd in 0..1024i32 { if bawl.os.L.fcntl(fd, bawl.os.F_GETFD, 0) >= 0 { n += 1 } }
+    n
+}
+
 /// `rm -rf path`: symlinks are removed, not followed. Errors are ignored.
 pub fn remove_tree(path: [u8]) needs { bawl.os.Os } {
     let zp = bawl.sys.zs(path)
