@@ -18,20 +18,20 @@ test "parse: agy's JSON result, after any line before it" {
     assert parse(bawl.bytes.concat(["update available\n", json, "\n"])) is .Some(_)
     assert parse("Error: authentication required") is .None
     let o = bawl.buf.Buf.init(4096)
-    assert report(.Some(move r), "", "", "", 0, mut o)
+    assert report(true, .Some(move r), "", "", "", 0, mut o)
     assert o.items().eq(b"done: 3 files\n[agy: 2 turns, 120 tokens in, 35 out; conversation (pass it as conversation for a follow-up): c-1]")
 }
 
 test "report: signed out, quota, and a failed run say what to do" {
     let o = bawl.buf.Buf.init(4096)
-    assert !report(.None, "", "", "Error: authentication required\n", 1, mut o)
+    assert !report(true, .None, "", "", "Error: authentication required\n", 1, mut o)
     assert bawl.bytes.index_of(o.items(), "signs in") != .None
     o.reset()
-    assert !report(.None, "", "", "", 3, mut o)
+    assert !report(true, .None, "", "", "", 3, mut o)
     assert bawl.bytes.index_of(o.items(), "quota") != .None
     o.reset()
     let r = Result { status: s_("ERROR"), error: s_("tool failed"), conversation_id: s_("c-2") }
-    assert !report(.Some(move r), "", "", "", 1, mut o)
+    assert !report(true, .Some(move r), "", "", "", 1, mut o)
     assert bawl.bytes.starts_with(o.items(), "agy ended with ERROR: tool failed")
     assert bawl.bytes.index_of(o.items(), "c-2") != .None
 }
@@ -39,7 +39,7 @@ test "report: signed out, quota, and a failed run say what to do" {
 test "report: SUCCESS with no answer (headless agy declined a tool call) is not a success" {
     let o = bawl.buf.Buf.init(4096)
     let r = Result { status: s_("SUCCESS"), response: s_(" \n"), conversation_id: s_("c-3"), num_turns: i_(2) }
-    assert !report(.Some(move r), "", "", "", 0, mut o)
+    assert !report(true, .Some(move r), "", "", "", 0, mut o)
     assert o.items().eq(b"agy ended without an answer. Headless agy declines a tool call its permissions do not allow (permissions.allow in ~/.gemini/antigravity-cli/settings.json) and can end that way: follow up in its conversation saying what to do instead, or do that step yourself.\n[agy: 2 turns; conversation (pass it as conversation for a follow-up): c-3]")
 }
 
@@ -145,7 +145,7 @@ test "setModel: /agy model is the session's default until reset; a bad name chan
 test "report: names the model a call ran on" {
     let o = bawl.buf.Buf.init(4096)
     let r = Result { status: s_("SUCCESS"), response: s_("ok"), num_turns: i_(1) }
-    assert report(.Some(move r), "gemini-4-flash", "", "", 0, mut o)
+    assert report(true, .Some(move r), "gemini-4-flash", "", "", 0, mut o)
     assert o.items().eq(b"ok\n[agy on gemini-4-flash: 1 turns]")
 }
 
@@ -268,12 +268,12 @@ test "golden: parse and report on made-up results; the model rules under six env
         let m = one(mut g, models)
         let e = one(mut g, said)
         let c = codes[g.rnd() % 6]
-        let ok = report(parse(s.items()), m, s.items(), e, c, mut o)
+        let ok = report(true, parse(s.items()), m, s.items(), e, c, mut o)
         o.print("\n{d}\n", [bit(ok)])
     }
     s.reset()
     while s.len() < 2500 { s.add("0123456789abcdef") }
-    let cut = report(.None, "", s.items(), "", 0, mut o)
+    let cut = report(true, .None, "", s.items(), "", 0, mut o)
     o.print("\n{d}\n", [bit(cut)])
     let a = bawl.app.App.new()
     a.agy.path = b"/opt/agy".to_vec()
@@ -304,14 +304,23 @@ test "golden: parse and report on made-up results; the model rules under six env
         }
         let _ = set_model(mut a, .None)
     }
-    assert o.len() == 894908
-    assert bawl.golden.fnv1a(o.items()) == 16150899329617997436
+    assert o.len() == 893884
+    assert bawl.golden.fnv1a(o.items()) == 13299713931082248316
 }
 
 // a sum past u64 wraps; it must not end bawl
 test "report: token counts past u64 wrap" {
     let s: [u8] = "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"response\":\"ok\",\"num_turns\":1,\"usage\":{\"input_tokens\":18446744073709551615,\"output_tokens\":18446744073709551615,\"thinking_tokens\":7}}"
     let out = bawl.buf.Buf.init(4096)
-    let _ = report(parse(s), "m", s, "", 0, mut out)
+    let _ = report(true, parse(s), "m", s, "", 0, mut out)
     assert bawl.bytes.index_of(out.items(), "18446744073709551615 tokens in, 6 out").is_some()
+}
+
+test "report: an error cut at 2000 bytes keeps no part of a key" {
+    let key = bawl.bytes.concat(["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"])
+    let err = bawl.bytes.concat([bawl.golden.rep("x", 1980), " ", key, " ", bawl.golden.rep("y", 200)])
+    let out = bawl.buf.Buf.init(4096)
+    assert !report(true, .None, "", "", err, 1, mut out)
+    assert bawl.bytes.index_of(out.items(), "ghp_").is_none()
+    assert bawl.bytes.ends_with(out.items(), "xxx \n[exit 1]")
 }

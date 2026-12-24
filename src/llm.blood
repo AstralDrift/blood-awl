@@ -190,29 +190,20 @@ pub fn said(a: bawl.app.App) -> Vec<u8> {
     let mn = bawl.agents.unquote(d[i + 1..], mut m)
     let text = bawl.bytes.trim(m[0..mn], " \r\n")
     if text.len() == 0 { return d.to_vec() }
+    let shown = bawl.buf.Buf.init(4096)
+    let _ = bawl.fit.add_row(mut shown, d[0..body], std.u64.MAX)
+    let _ = bawl.fit.add_row(mut shown, text, std.u64.MAX)
     let b = bawl.buf.Buf.init(4096)
-    let _ = bawl.fit.add_row(mut b, d[0..body], std.u64.MAX)
-    let _ = bawl.fit.add_row(mut b, text, std.u64.MAX)
-    bawl.redact.scan_buf(mut b, a.redact.on)
+    bawl.redact.add_withheld(a.redact.on, mut b, shown.items(), a.llm.key, false)
     return b.items().to_vec()
 }
 
 /// Keep `s`, what the server said, for the screen and the session's records. Servers quote the
-/// key they refuse: it is withheld whatever its shape (8 bytes or more: a stand-in such as "none"
-/// is no secret), and so are the shapes bawl.redact knows, before the text is cut (at detail_cap).
-priv fn set_detail(mut a: bawl.app.App, s: [u8]) {
+/// key they refuse: it is withheld before the text is cut (at detail_cap). `cut`: the server's text went on.
+priv fn set_detail(mut a: bawl.app.App, s: [u8], cut: bool) {
     let b = bawl.buf.Buf.init(s.len() * 2)
-    let rest: [u8] = s
-    if a.llm.key.len() >= 8 {
-        while bawl.bytes.index_of(rest, a.llm.key) is .Some(i) {
-            b.add(rest[0..i])
-            b.add(bawl.redact.marker)
-            rest = rest[i + a.llm.key.len()..]
-        }
-    }
-    b.add(rest)
-    bawl.redact.scan_buf(mut b, a.redact.on)
-    a.llm.detail = bawl.text.cut(b.items(), detail_cap).to_vec()
+    bawl.redact.add_withheld(a.redact.on, mut b, s, a.llm.key, cut)
+    a.llm.detail = bawl.redact.whole_markers(b.items(), detail_cap).to_vec()
 }
 
 /// A connection idle longer is not reused: one a NAT, a network change or a suspend killed
@@ -337,7 +328,7 @@ priv fn stream_reply(mut a: bawl.app.App, mut r: bawl.http.Response, mut t: Turn
             eb.add(b)
             if eb.full() { break }
         }
-        set_detail(mut a, eb.items())
+        set_detail(mut a, eb.items(), eb.full())
         a.llm.last_status = r.status
         a.llm.retry_ms = if r.retry_ms is .Some(ms) { .Some(ms) } else { hint_ms(eb.items()) }
         a.llm.spent = quota_gone(eb.items()) // the whole body read: detail keeps 512 bytes, the code may come after
@@ -346,8 +337,12 @@ priv fn stream_reply(mut a: bawl.app.App, mut r: bawl.http.Response, mut t: Turn
     }
     let events: u64 = 0
     let first: Vec<u8> = [] // the first line's start
+    let first_cut = false
     while r.next_line(mut a)? is .Some(line) {
-        if first.len() == 0 && line.len() > 0 { first = bawl.bytes.first(line, 8192).to_vec() }
+        if first.len() == 0 && line.len() > 0 {
+            first = bawl.bytes.first(line, 8192).to_vec()
+            first_cut = line.len() > first.len()
+        }
         if !bawl.bytes.starts_with(line, "data:") { continue }
         events += 1
         let data: Vec<u8> = bawl.bytes.trim(line[5..], " ").to_vec() // no view of `r` across the calls below
@@ -369,8 +364,8 @@ priv fn stream_reply(mut a: bawl.app.App, mut r: bawl.http.Response, mut t: Turn
         if t.overflow || t.think_cut || t.repeat != .none { break } // closing the connection makes the server stop generating
     }
     if events == 0 { // a 200 that is not an event stream (stream: true ignored, a proxy's page): not an empty reply
-        set_detail(mut a, first) // bawl's own key and the known shapes withheld
-        let said = bawl.text.cut(a.llm.detail, 200).to_vec()
+        set_detail(mut a, first, first_cut)
+        let said = bawl.redact.whole_markers(a.llm.detail, 200).to_vec()
         a.llm.detail = bawl.buf.format("the server sent no event stream (not SSE): {s}", [.S(said)])
         fail bawl.err.Err { e: .Server }
     }
@@ -622,11 +617,11 @@ priv fn has_text(x: Option<Vec<u8>>) -> bool {
 priv fn event(mut a: bawl.app.App, data: [u8], mut t: Turn) needs { bawl.os.Os } fails { bawl.err.Err } {
     bawl.agents.beat(mut a)
     let c = parse_chunk(data) ?? {
-        set_detail(mut a, data)
+        set_detail(mut a, data, bawl.bytes.starts_with(data, "{") && !bawl.bytes.ends_with(data, "}"))
         fail bawl.err.Err { e: .Server }
     }
     if c.has_error {
-        if c.message is .Some(x) { set_detail(mut a, x) } else { set_detail(mut a, data) }
+        if c.message is .Some(x) { set_detail(mut a, x, false) } else { set_detail(mut a, data, false) }
         a.llm.err_event = true
         a.llm.retry_ms = hint_ms(data)
         a.llm.spent = quota_gone(data)
@@ -701,7 +696,7 @@ priv fn choice(mut a: bawl.app.App, ch: Choice, mut t: Turn) needs { bawl.os.Os 
             bawl.ui.forming(mut a, t.calls[i].name.get(), t.calls[i].args.len())
         }
         if !fits { // nothing a tool call needs is this long: a broken or hostile server
-            set_detail(mut a, "a tool call id or name longer than 1 MB")
+            set_detail(mut a, "a tool call id or name longer than 1 MB", false)
             a.llm.lasting = true
             fail bawl.err.Err { e: .Server }
         }

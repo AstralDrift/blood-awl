@@ -455,6 +455,60 @@ pub fn edge(on: bool, s: [u8]) -> u64 {
     let h = held(s, key_byte)
     if h.n > 1024 { 1024 } else { s.len() - h.at }
 }
+priv const escapes_max: u64 = 16
+/// Past the byte `c` of a secret at `i`, as it is or as JSON writes it, escaped more than once too.
+priv fn escaped_byte(s: [u8], i: u64, c: u8) -> Option<u64> {
+    let j = i
+    while j < s.len() && s[j] == '\\' && j - i < escapes_max { j += 1 }
+    let slashes = j - i
+    if slashes > 0 && j < s.len() && s[j] == 'u' {
+        if j + 5 > s.len() { return .Some(s.len()) }
+        if (bawl.bytes.parse_uint(s[j + 1..j + 5], 16, 0xffff) ?? 0) == c.to_u64() { return .Some(j + 5) }
+    }
+    if c == '\\' { return if slashes > 0 { .Some(j) } else { .None } }
+    if j == s.len() { return .Some(j) }
+    if s[j] == c && (slashes == 0 || !bawl.bytes.is_alphanumeric(c)) { .Some(j + 1) } else { .None }
+}
+priv fn secret_end(s: [u8], i: u64, secret: [u8]) -> Option<u64> {
+    if bawl.bytes.starts_with(s[i..], secret) { return .Some(i + secret.len()) }
+    let j = i
+    for n in 0..secret.len() {
+        if j == s.len() { return if n >= 4 { .Some(j) } else { .None } }
+        j = escaped_byte(s, j, secret[n]) ?? return .None
+    }
+    .Some(j)
+}
+/// Append `s` without `secret` (8 bytes or more: a stand-in such as "none" is no secret), whatever its shape and
+/// also when `on` is false; without the shapes too when `on`. `cut`: more of the text was cut off after `s`.
+pub fn add_withheld(on: bool, mut out: bawl.buf.Buf, s: [u8], secret: [u8], cut: bool) {
+    let at = out.len()
+    let from: u64 = 0
+    let i: u64 = 0
+    while secret.len() >= 8 && i < s.len() {
+        if secret_end(s, i, secret) is .Some(end) {
+            out.add(s[from..i])
+            out.add(marker)
+            from = end
+            i = end
+        } else { i += 1 }
+    }
+    out.add(s[from..])
+    if on {
+        let all = out.items_mut()
+        let r = scan(mut all[at..])
+        out.truncate(at + r.len)
+    }
+    if cut {
+        let h = edge(on, out.items()[at..])
+        out.truncate(out.len() - h)
+    }
+}
+/// At most `max` bytes of `s`, never ending inside a marker or a character.
+pub fn whole_markers(s: [u8], max: u64) -> [u8] {
+    if s.len() <= max { return s }
+    let i = bawl.bytes.last_index_of(bawl.bytes.first(s, max + marker.len() - 1), marker) ?? return bawl.text.cut(s, max)
+    bawl.text.cut(s, if i + marker.len() > max { i } else { max })
+}
 /// The same for what is kept after a cut: the bytes at the start of `s` that may be the rest of a key.
 pub fn lead(on: bool, s: [u8]) -> u64 {
     let i = code_rest(s)

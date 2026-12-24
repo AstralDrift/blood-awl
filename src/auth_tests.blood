@@ -179,8 +179,8 @@ priv fn try_cmd(cmd: [u8], tok: [u8], detail: [u8]) needs { bawl.os.Os } {
 
 test "golden: from_cmd: the token and the message of each kind of command" {
     provide { bawl.os.Os } {
-        // what it printed on stdout is not in the message
-        try_cmd("echo tok-secret; echo ' why ' >&2; echo >&2; exit 3", "", "`echo tok-secret; echo ' why ' >&2; echo >&2; exit 3` failed: why")
+        // what it printed on stdout is not in the message, nor in the command it quotes
+        try_cmd("echo tok-secret; echo ' why ' >&2; echo >&2; exit 3", "", "`echo [REDACTED]; echo ' why ' >&2; echo >&2; exit 3` failed: why")
         try_cmd("echo; echo later; echo no >&2", "", "`echo; echo later; echo no >&2` printed no token: no")
         try_cmd("true", "", "`true` printed no token: ")
         try_cmd(r#"printf ' \t two words \r\n'"#, "two words", "")
@@ -193,9 +193,9 @@ test "golden: from_cmd: the token and the message of each kind of command" {
         let long = bawl.golden.rep("0123456789abcde", 547)
         try_cmd(r#"yes 0123456789abcde | tr -d '\n' | head -c 20000"#, long[0..8192], "")
         let es = bawl.golden.rep("e\n", 200)
-        try_cmd("yes e | head -c 5000 >&2; exit 1", "", bawl.bytes.concat(["`yes e | head -c 5000 >&2; exit 1` failed: ", es[0..399]]))
-        try_cmd(bawl.bytes.concat(["exit 1 # ", bawl.golden.rep("c", 600)]), "", "could not get a token")
-        try_cmd(bawl.bytes.concat([": ", bawl.golden.rep("d", 4200), "; echo cut"]), "", "could not get a token")
+        try_cmd("yes e | head -c 5000 >&2; exit 1", "", bawl.bytes.concat(["`yes e | head -c 5000 >&2; exit 1` failed: ", es[0..398]])) // the last "e" may be a cut key
+        try_cmd(bawl.bytes.concat(["exit 1 # ", bawl.golden.rep("c", 600)]), "", bawl.bytes.concat(["`exit 1 # ", bawl.golden.rep("c", 590)]))
+        try_cmd(bawl.bytes.concat([": ", bawl.golden.rep("d", 4200), "; echo cut"]), "", bawl.bytes.concat(["`: ", bawl.golden.rep("d", 597)]))
     }
 }
 
@@ -280,5 +280,41 @@ test "run: Ctrl-C stops the command and all it started" {
         assert gone(pid)
         // drained: the next command runs
         assert run(mut a, "echo ok", mut out, mut err, mut en) == .Some(3)
+    }
+}
+
+test "BAWL_KEY_CMD: a refetch that prints and then fails leaves the key in use as it was" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["BAWL_KEY_CMD=echo first-token", "PATH=/usr/bin:/bin"])
+        let key: Option<Vec<u8>> = .None
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
+        for c in ["BAWL_KEY_CMD=echo damaged; exit 1", "BAWL_KEY_CMD=echo; echo damaged"] {
+            a.sys.envp = [std.bytes.of_str(c), b"PATH=/usr/bin:/bin".to_vec()]
+            assert !fresh(mut a, mut key, true)
+            assert key_is(key, "first-token") && bawl.bytes.eql(a.auth.tok, "first-token")
+        }
+    }
+}
+
+test "what a key command writes to stderr is shown without the key in use or any other key" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["BAWL_KEY_CMD=echo key-in-use-now", "PATH=/usr/bin:/bin"])
+        let key: Option<Vec<u8>> = .None
+        assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
+        let cases: [[str; 2]; 6] = [
+            ["K=new/key-7; echo $$K$$K | tee /dev/stderr; false", "failed: [REDACTED]"],
+            ["K=new/key-7; echo; echo $$K$$K; echo \"got $$K$$K\" >&2", "printed no token: got [REDACTED]"],
+            ["K=new/key-7; echo $$K$$K; printf '%380s%s %s' x $$K$$K $$K$$K >&2; false", "failed: x[REDACTED] "],
+            ["K=new-key-7; echo $$K/$$K; echo \"not $$K\\/$$K\" >&2; kill -9 $$$$", "failed: not [REDACTED]"],
+            ["echo \"key-in-use-now is old\" >&2; false", "failed: [REDACTED] is old"],
+            ["echo permission denied >&2; false", "failed: permission denied"],
+        ]
+        for c in cases {
+            a.sys.envp = [bawl.bytes.concat(["BAWL_KEY_CMD=", c[0]]), b"PATH=/usr/bin:/bin".to_vec()]
+            assert !fresh(mut a, mut key, true)
+            assert bawl.bytes.ends_with(a.auth.detail, c[1])
+        }
     }
 }

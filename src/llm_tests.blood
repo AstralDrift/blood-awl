@@ -22,8 +22,30 @@ test "said: the message out of the server's JSON; other text as it is; a key an 
         ["HTTP 401: {\"message\": \"bad key ghp\\u005fabcdefghijklmnopqrstuvwxyz0123456789\"}", "HTTP 401: bad key [REDACTED]"],
     ]
     for c in cases {
-        set_detail(mut a, c[0])
+        set_detail(mut a, c[0], false)
         assert bawl.bytes.eql(said(a), c[1])
+    }
+}
+
+test "the key of the request: no part of it in the detail, cut by the server, by the limit or split by an escape" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.redact.on = true
+        a.llm.key = b"plain/key-of-no-shape".to_vec()
+        let t = Turn.init()
+        assert event_error(mut a, "{\"error\":{\"message\":\"bad key plain/key-of", mut t) == .Server
+        assert bawl.bytes.eql(a.llm.detail, "{\"error\":{\"message\":\"bad key [REDACTED]")
+        assert event_error(mut a, bawl.bytes.concat(["{\"error\":{\"message\":\"bad key sk", "-proj-Q7d9KfL2"]), mut t) == .Server
+        assert bawl.bytes.eql(a.llm.detail, "{\"error\":{\"message\":\"bad key ")
+        assert event_error(mut a, "oops", mut t) == .Server
+        assert bawl.bytes.eql(a.llm.detail, "oops")
+        set_detail(mut a, "HTTP 401: {\"message\":\"bad key plain\\/key-of-no-shape, plain\\/key", false)
+        assert bawl.bytes.eql(said(a), "HTTP 401: bad key [REDACTED], [REDACTED]")
+        set_detail(mut a, "HTTP 401: {\"message\":\"bad key plain\\u002fkey-of-no-shape.", false)
+        assert bawl.bytes.eql(said(a), "HTTP 401: bad key [REDACTED].")
+        let pad = bawl.golden.rep("x", detail_cap - 3)
+        set_detail(mut a, bawl.bytes.concat([pad, "plain/key-of-no-shape refused"]), false)
+        assert bawl.bytes.eql(a.llm.detail, pad)
     }
 }
 
@@ -767,8 +789,8 @@ priv fn stream_out() -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
 test "golden: 2500 replies, whole and broken, end as pinned" {
     provide { bawl.os.Os } {
         let w = stream_out()?
-        assert w.len() == 2538325
-        assert bawl.golden.fnv1a(w) == 16239363482282073417
+        assert w.len() == 2538193
+        assert bawl.golden.fnv1a(w) == 13255970959310521773
     }
 }
 

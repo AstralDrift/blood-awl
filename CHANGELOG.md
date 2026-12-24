@@ -40,6 +40,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - A question about a new file or an overwrite shows the file's diff, not only its number of lines.
   So does one about a guarded file (`AGENTS.md`, git hooks), in every mode, and one yes is enough for it. An edit
   whose text is not in the file goes back to the model without a question.
+- A key that a model server, Google, agy or a key command quotes in its error no longer shows, in whole or in part:
+  also when the text was cut inside it or writes it with JSON escapes.
 
 ## v0.6.0 (2026-12-23)
 

@@ -296,7 +296,9 @@ priv fn token(mut a: bawl.app.App, c: Gcp) -> Option<Vec<u8>> needs { bawl.os.Os
     let r = bawl.auth.run(mut a, c.token_cmd, mut tok_b, mut eb, mut en)
     let why_b: [u8; 500] = [0; 500] // tok_why_cap
     if r.is_none() {
-        let k = try bawl.buf.buf_print(mut why_b, "`{s}` failed: {s}", [.S(c.token_cmd), .S(bawl.bytes.trim(eb[0..en], " \r\n"))])
+        let said = bawl.buf.Buf.init(4096)
+        bawl.redact.add_withheld(true, mut said, bawl.bytes.trim(eb[0..en], " \r\n"), bawl.auth.first_text(tok_b), en == eb.len())
+        let k = try bawl.buf.buf_print(mut why_b, "`{s}` failed: {s}", [.S(c.token_cmd), .S(said.items())])
         a.quota.tok_why = if k is .Ok(n) { why_b[0..n].to_vec() } else { std.bytes.of_str("token_cmd failed") }
         return .None
     }
@@ -386,15 +388,15 @@ priv fn api_call(mut a: bawl.app.App, u: bawl.http.Url, method: [u8], tok: [u8],
             },
         }
     }
-    if r.status == 401 { a.quota.tok = [] } // fetched again next time
+    if r.status == 401 { a.quota.tok_at = 0 } // fetched again next time
     return r.status
 }
 
-/// Why a request failed, one line: Google's error message, with what to do for the common ones.
-priv fn failure(what: [u8], status: u16, body: [u8], mut out: bawl.buf.Buf) {
+/// Why a request failed, one line: Google's error message without the token `tok`, with what to do for the common ones.
+priv fn failure(what: [u8], status: u16, body: [u8], tok: [u8], mut out: bawl.buf.Buf) {
     out.print("{s}: ", [.S(what)])
     if status == 0 {
-        out.add(body)
+        bawl.redact.add_withheld(true, mut out, body, tok, false)
         return
     }
     let msg = jstr_or(jget(jget(.Some(body), "error"), "message"), "")
@@ -402,8 +404,10 @@ priv fn failure(what: [u8], status: u16, body: [u8], mut out: bawl.buf.Buf) {
         out.add("refused by VPC Service Controls: your organization's perimeter decides this (an access level or an ingress rule for you), not your IAM role")
         return
     }
-    let b = bawl.text.brief(true, msg, 400)
-    let m = bawl.bytes.trim(b, " \r\n")
+    let near = bawl.bytes.first(msg, 16384)
+    let b = bawl.buf.Buf.init(2 * near.len())
+    bawl.redact.add_withheld(true, mut b, near, tok, near.len() < msg.len())
+    let m = bawl.bytes.trim(bawl.redact.whole_markers(b.items(), 400), " \r\n")
     out.print("HTTP {d}{s}{s}", [.U(status.to_u64()), .S(if m.len() > 0 { ": " } else { "" }), .S(m)])
     if status == 401 { out.add(" (the token was refused: sign in again, for example `gcloud auth login`)") }
     if status == 403 && bawl.bytes.index_of(msg, "quota project").is_none() { out.add(" (your account needs read access in the project: docs/quota.md lists the roles)") }
@@ -422,9 +426,8 @@ pub fn Row.add(mut r: Row, o: Row) {
 
 priv fn kept(s: [u8]) -> Vec<u8> { bawl.bytes.first(s, 120).to_vec() }
 
-// `fail` is a name Blood refuses.
-pub fn Report.fail_(mut r: Report, what: [u8], status: u16) {
-    failure(what, status, r.reply.items(), mut r.errs)
+pub fn Report.fail_(mut r: Report, what: [u8], status: u16, tok: [u8]) {
+    failure(what, status, r.reply.items(), tok, mut r.errs)
     r.errs.byte('\n')
 }
 
@@ -472,7 +475,7 @@ priv fn read_usage(mut a: bawl.app.App, c: Gcp, w: Window, user: [u8], mut r: Re
     let n = bawl.buf.buf_print(mut tb, "/bigquery/v2/projects/{s}/queries", [.S(c.project)]) ?? return
     let st = api(mut a, c, .bigquery, "POST", tb[0..n], req.items(), mut r.reply)?
     if st != 200 {
-        r.fail_("BigQuery", st)
+        r.fail_("BigQuery", st, a.quota.tok)
         return
     }
     let reply = std.mem.replace(mut r.reply, bawl.buf.Buf.init(0))
@@ -538,7 +541,7 @@ priv fn read_quotas(mut a: bawl.app.App, c: Gcp, mut r: Report) needs { bawl.os.
         let n = bawl.buf.buf_print(mut tb, "/v1beta1/projects/{s}/services/aiplatform.googleapis.com/consumerQuotaMetrics?view=FULL&pageSize=100{s}{s}", [.S(c.project), .S(if page_tok.len() > 0 { "&pageToken=" } else { "" }), .S(page_tok)]) ?? return
         let st = api(mut a, c, .serviceusage, "GET", tb[0..n], "", mut r.reply)?
         if st != 200 {
-            r.fail_("Service Usage (quota limits)", st)
+            r.fail_("Service Usage (quota limits)", st, a.quota.tok)
             return
         }
         let reply = std.mem.replace(mut r.reply, bawl.buf.Buf.init(0))
@@ -628,7 +631,7 @@ priv fn pct(mut out: bawl.buf.Buf, s: [u8]) {
 priv fn time_series(mut a: bawl.app.App, c: Gcp, target: [u8], mut r: Report, each: (mut Report, [u8], u64, u64) -> ()) -> bool needs { bawl.os.Os } fails { bawl.err.Err } {
     let st = api(mut a, c, .monitoring, "GET", target, "", mut r.reply)?
     if st != 200 {
-        r.fail_("Cloud Monitoring", st)
+        r.fail_("Cloud Monitoring", st, a.quota.tok)
         return false
     }
     let reply = std.mem.replace(mut r.reply, bawl.buf.Buf.init(0))
@@ -916,9 +919,9 @@ priv fn doctor_step(mut o: bawl.buf.Buf, mut ok: bool, pass: bool, what: [u8], f
     ok = ok && pass
 }
 /// `failure` without what failed: the text after its ": ".
-priv fn why_failed(status: u16, body: [u8]) -> Vec<u8> {
+priv fn why_failed(status: u16, body: [u8], tok: [u8]) -> Vec<u8> {
     let e = bawl.buf.Buf.init(4096)
-    failure("", status, body, mut e)
+    failure("", status, body, tok, mut e)
     e.items()[2..].to_vec()
 }
 
@@ -948,7 +951,7 @@ pub fn doctor(mut a: bawl.app.App, mut out: bawl.buf.Buf) -> bool needs { bawl.o
         let n = bawl.buf.buf_print(mut tb, "/bigquery/v2/projects/{s}/queries", [.S(c.project)]) ?? 0
         let st = api(mut a, c, .bigquery, "POST", tb[0..n], req.items(), mut r.reply)?
         if st == 200 { doctor_step(mut out, mut good, true, "BigQuery", "{s}.{s} can be queried (a dry run)", [.S(c.project), .S(c.usage_table)]) } else {
-            doctor_step(mut out, mut good, false, "BigQuery", "{s}", [.S(why_failed(st, r.reply.items()))])
+            doctor_step(mut out, mut good, false, "BigQuery", "{s}", [.S(why_failed(st, r.reply.items(), a.quota.tok))])
         }
     }
     {
@@ -957,7 +960,7 @@ pub fn doctor(mut a: bawl.app.App, mut out: bawl.buf.Buf) -> bool needs { bawl.o
         let n = ts_target(c, filter, 3600, 3600, false, mut tsb) ?? 0
         let st = api(mut a, c, .monitoring, "GET", tsb[0..n], "", mut r.reply)?
         if st == 200 { doctor_step(mut out, mut good, true, "Cloud Monitoring", "the project's Vertex AI metrics can be read", []) } else {
-            doctor_step(mut out, mut good, false, "Cloud Monitoring", "{s}", [.S(why_failed(st, r.reply.items()))])
+            doctor_step(mut out, mut good, false, "Cloud Monitoring", "{s}", [.S(why_failed(st, r.reply.items(), a.quota.tok))])
         }
     }
     {
@@ -965,7 +968,7 @@ pub fn doctor(mut a: bawl.app.App, mut out: bawl.buf.Buf) -> bool needs { bawl.o
         let st = api(mut a, c, .serviceusage, "GET", tb[0..n], "", mut r.reply)?
         let enabled = st == 200 && bawl.bytes.index_of(r.reply.items(), "\"ENABLED\"").is_some()
         if enabled { doctor_step(mut out, mut good, true, "Service Usage", "Vertex AI is enabled in {s} and its quotas can be read", [.S(c.project)]) } else if st == 200 { doctor_step(mut out, mut good, false, "Service Usage", "Vertex AI (aiplatform.googleapis.com) is not enabled in {s}", [.S(c.project)]) } else {
-            doctor_step(mut out, mut good, false, "Service Usage", "{s}", [.S(why_failed(st, r.reply.items()))])
+            doctor_step(mut out, mut good, false, "Service Usage", "{s}", [.S(why_failed(st, r.reply.items(), a.quota.tok))])
         }
     }
     if a.agy.path.len() == 0 { bawl.agy.find(mut a) }

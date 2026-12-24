@@ -682,6 +682,7 @@ A file, a command's output, a server or the model can hold control codes that mo
 change the window's title. What prints a line for you takes them out itself, so no caller can forget to: of all escape
 sequences only color and weight are left, and only where bawl chose them. Credentials are withheld before a text is
 cut to fit, so no half of a key shows.
+A key that a server or a key command quotes in its error is withheld whatever its shape, also cut or with JSON escapes.
 
 ## The connection to the model
 

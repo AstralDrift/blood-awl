@@ -40,10 +40,10 @@ test "the usage query: the table quoted once, parameters named, a dry run asks f
 
 test "a Google error: VPC Service Controls named, the message otherwise" {
     let b = bawl.buf.Buf.init(4096)
-    failure("BigQuery", 403, "{\"error\":{\"code\":403,\"message\":\"Request is prohibited\",\"details\":[{\"violations\":[{\"type\":\"VPC_SERVICE_CONTROLS\"}]}]}}", mut b)
+    failure("BigQuery", 403, "{\"error\":{\"code\":403,\"message\":\"Request is prohibited\",\"details\":[{\"violations\":[{\"type\":\"VPC_SERVICE_CONTROLS\"}]}]}}", "", mut b)
     assert bawl.bytes.index_of(b.items(), "VPC Service Controls").is_some()
     b.reset()
-    failure("BigQuery", 404, "{\"error\":{\"code\":404,\"message\":\"Not found: Table p:ds.v\"}}", mut b)
+    failure("BigQuery", 404, "{\"error\":{\"code\":404,\"message\":\"Not found: Table p:ds.v\"}}", "", mut b)
     assert bawl.bytes.eql(b.items(), "BigQuery: HTTP 404: Not found: Table p:ds.v")
 }
 
@@ -176,7 +176,7 @@ priv fn text_out() -> Vec<u8> needs { bawl.os.Os } fails { bawl.err.Err } {
         let s = st[g.rnd() % 7]
         let what = one(mut g, whats)
         let body = one(mut g, bodies)
-        failure(what, s, body, mut out)
+        failure(what, s, body, "", mut out)
         line(mut w, "{s}\n", [.S(out.items())])
     }
     w
@@ -580,5 +580,32 @@ test "load: what is wrong with the file; a failed token command, a request that 
         assert api(mut a, c, .bigquery, "GET", "/x", "", mut body)? == 0
         assert bawl.bytes.eql(body.items(), "cannot connect to 127.0.0.1")
         assert bawl.bytes.eql(svc_name(.monitoring), "monitoring") && bawl.bytes.eql(svc_name(.serviceusage), "serviceusage")
+    }
+}
+
+test "an error of Google's or of token_cmd is quoted without the token: whole, cut, escaped" {
+    let tok: [u8] = "plain/token+of=no~shape"
+    let out = bawl.buf.Buf.init(4096)
+    let pad = bawl.golden.rep("x", 390)
+    let cases: [[Vec<u8>; 2]; 3] = [
+        [bawl.bytes.concat(["bad ", tok, "."]), b"Q: HTTP 404: bad [REDACTED].".to_vec()],
+        [bawl.bytes.concat(["bad plain\\/token\\u002bof=no~shape."]), b"Q: HTTP 404: bad [REDACTED].".to_vec()],
+        [bawl.bytes.concat([pad, tok, " refused"]), bawl.bytes.concat(["Q: HTTP 404: ", pad, "[REDACTED]"])],
+    ]
+    for c in cases {
+        out.reset()
+        failure("Q", 404, bawl.bytes.concat(["{\"error\":{\"message\":\"", c[0], "\"}}"]), tok, mut out)
+        assert bawl.bytes.eql(out.items(), c[1])
+    }
+    out.reset()
+    failure("Q", 0, bawl.bytes.concat(["it said ", tok]), tok, mut out)
+    assert bawl.bytes.eql(out.items(), "Q: it said [REDACTED]")
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        bawl.sys.set_envp(mut a, ["PATH=/usr/bin:/bin"])
+        let c = Gcp.init()
+        c.token_cmd = b"T=new/key-7; echo $$T$$T | tee /dev/stderr; false".to_vec()
+        assert token(mut a, c).is_none()
+        assert bawl.bytes.ends_with(a.quota.tok_why, "` failed: [REDACTED]")
     }
 }

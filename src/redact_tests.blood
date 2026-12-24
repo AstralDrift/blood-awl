@@ -631,3 +631,48 @@ test "scan_buf: a Buf redacted in place, a state Buf too, nothing when off" {
     scan_buf(mut cap, on)
     assert cap.items().eq(b"[REDACTED]")
 }
+
+priv fn withheld(s: [u8], secret: [u8], cut: bool) -> Vec<u8> {
+    let out = bawl.buf.Buf.init(4096)
+    add_withheld(true, mut out, s, secret, cut)
+    out.items().to_vec()
+}
+
+test "a secret in a text that was cut: no part of it stays, by its bytes or by its shape" {
+    let own: [u8] = "plain/key+of=no~shape"
+    let text = bawl.bytes.concat(["bad key ", own])
+    for n in 4..own.len() { assert bawl.bytes.eql(withheld(text[0..8 + n], own, false), "bad key [REDACTED]") }
+    let shaped = bawl.bytes.concat(["bad key ", ghp()])
+    for n in 9..shaped.len() {
+        let w = withheld(shaped[0..n], "", true)
+        assert bawl.bytes.eql(w, "bad key ") || bawl.bytes.eql(w, "bad key [REDACTED]")
+    }
+    assert bawl.bytes.eql(withheld(bawl.bytes.concat([own, " and ", own, ", none left"]), own, false), "[REDACTED] and [REDACTED], none left")
+    assert bawl.bytes.eql(withheld("the pla", own, false), "the pla")
+    assert bawl.bytes.eql(withheld("a key none", "none", false), "a key none")
+    let off = bawl.buf.Buf.init(4096)
+    off.add("kept ")
+    add_withheld(false, mut off, bawl.bytes.concat([own, " ", ghp()]), own, false)
+    assert bawl.bytes.eql(off.items(), bawl.bytes.concat(["kept [REDACTED] ", ghp()]))
+}
+
+test "a secret that JSON escapes: whole and cut, also escaped twice" {
+    let own: [u8] = "ab/cd+plain\\key\"77"
+    let texts: [str; 4] = ["ab\\/cd+plain\\\\key\\\"77", "ab\\u002fcd\\u002Bplain\\u005Ckey\\u002277", "\\u0061b\\\\/cd\\\\u002bplain\\\\\\\\key\\\\\\\"77", "ab/cd\\u002bplain\\\\key\\\"77"]
+    for t in texts {
+        assert bawl.bytes.eql(withheld(bawl.bytes.concat(["bad key ", t, ", or ", t, "."]), own, false), "bad key [REDACTED], or [REDACTED].")
+        let one = bawl.bytes.concat(["bad key ", t])
+        for n in 26..one.len() { assert bawl.bytes.eql(withheld(one[0..n], own, false), "bad key [REDACTED]") }
+    }
+    let same = bawl.bytes.concat(["a path ab\\/ce, a line\\nab and ", bawl.golden.rep("\\", 40)])
+    assert bawl.bytes.eql(withheld(same, own, false), same)
+}
+
+test "whole_markers: a cut never goes through a marker or a character" {
+    let s: [u8] = "abcde[REDACTED]fg"
+    for n in 0..s.len() + 2 {
+        let want = if n > 5 && n < 15 { 5u64 } else { std.num.min(n, s.len()) }
+        assert bawl.bytes.eql(whole_markers(s, n), s[0..want])
+    }
+    assert bawl.bytes.eql(whole_markers("aé", 2), "a")
+}
