@@ -37,7 +37,7 @@ answers with the keys that paste text. bawl asks for
   text with control codes (`paste_actions confirm`, its default).
 - **Text without markers in a picker or the agents view** is keys there, as if typed (only its
   newlines are held back, all but the last).
-- **Input from before bawl's first prompt.** For a moment at startup the terminal is not yet raw,
+- **Input from before bawl asks its server for the models.** For a moment at startup the terminal is not yet raw,
   and the kernel turns an Enter typed then into a newline.
 - **Esc arriving more than 30 ms before the `[200~` of its own marker** (a stalled connection):
   the Esc is taken as the key, and `[200~` shows up as text.

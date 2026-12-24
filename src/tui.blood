@@ -542,21 +542,27 @@ priv fn selected_now(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     true
 }
 
-/// The interactive loop; the exit code. Piped stdin or stdout: `plain`.
-pub fn repl(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
-    if !bawl.sys.isatty(bawl.sys.stdin) || !bawl.sys.isatty(bawl.sys.stdout) { return plain(mut a) }
+/// Raw keys from before the first request on: until then the kernel turns a typed Enter into LF.
+pub fn take_keys(mut a: bawl.app.App) needs { bawl.os.Os } {
+    if !bawl.sys.isatty(bawl.sys.stdin) || !bawl.sys.isatty(bawl.sys.stdout) { return }
     let t = bawl.os.Termios.zero()
     a.tui.have_orig = bawl.os.L.ioctl_termios(bawl.sys.stdin, bawl.os.TCGETS, mut t) == 0
     a.tui.orig = t
-    if a.tui.have_orig {
-        let _ = bawl.sys.term_guard(inverse) // before raw mode: it keeps the modes the terminal has now
-        // The guard also handles Ctrl-Z: it writes the inverse, and when bawl goes on it writes again every
-        // mode ever set, those left since too (the alternate screen after /full or the agents view). bawl
-        // just stops, and the shell sees to the terminal.
-        let _ = bawl.os.L.signal_default(bawl.os.SIGTSTP)
-        let _ = bawl.os.L.signal_default(bawl.os.SIGCONT)
-        bawl.sys.catch_quit(mut a, .TuiRestore)
-    }
+    if !a.tui.have_orig { return }
+    let _ = bawl.sys.term_guard(inverse) // before raw mode: it keeps the modes the terminal has now
+    // The guard also handles Ctrl-Z: it writes the inverse, and when bawl goes on it writes again every
+    // mode ever set, those left since too (the alternate screen after /full or the agents view). bawl
+    // just stops, and the shell sees to the terminal.
+    let _ = bawl.os.L.signal_default(bawl.os.SIGTSTP)
+    let _ = bawl.os.L.signal_default(bawl.os.SIGCONT)
+    bawl.sys.catch_quit(mut a, .TuiRestore)
+    set_mode(mut a, true)
+}
+
+/// The interactive loop; the exit code. Piped stdin or stdout: `plain`.
+pub fn repl(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
+    if !bawl.sys.isatty(bawl.sys.stdin) || !bawl.sys.isatty(bawl.sys.stdout) { return plain(mut a) }
+    if !a.tui.have_orig { take_keys(mut a) }
     let code = repl_loop(mut a)
     restore(mut a)
     code
@@ -568,7 +574,7 @@ priv fn repl_loop(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
     a.sys.event = .TuiSelected
     a.tui.title_on = if bawl.sys.getenv_in(a.sys.envp, "BAWL_TITLE") is .Some(v) { !bawl.bytes.eql(v, "off") } else { true }
     if a.tui.title_on { out_undo(mut a, "\x1b[22;2t", "\x1b[23;2t") } // keep the terminal's title to put back
-    set_mode(mut a, false) // before anything is drawn: until then the kernel turns a typed Enter into LF
+    set_mode(mut a, false)
     bawl.ui.ask_colors(mut a)
     if a.tui.start_full { enter_full(mut a) }
     welcome(mut a)

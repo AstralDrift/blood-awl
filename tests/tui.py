@@ -6329,6 +6329,71 @@ def large_paste():
     t.close()
 
 
+def typed_before():
+    """A server that lists its models late: what is typed meanwhile, Enter included, counts as typed at the prompt."""
+    import http.server
+    import threading
+    got, d, asked = [], tempfile.mkdtemp(), threading.Event()
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def answer(self, kind, body):
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            asked.set()
+            time.sleep(1)
+            self.answer("application/json", b'{"data":[{"id":"fake-model"}]}')
+
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"])
+            self.answer("text/event-stream", b'data: {"choices":[{"delta":{"content":"late reply"}}]}\n\ndata: [DONE]\n\n')
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    srv.handle_error = lambda *a: None  # bawl was ended in the middle of a request
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def run(early, want, t=5):
+        asked.clear()
+        pid, f = pty.fork()
+        if pid == 0:
+            os.chdir(d)
+            os.execve(BAWL, [BAWL], dict(env, BAWL_URL="http://127.0.0.1:%d" % srv.server_port, XDG_STATE_HOME=os.path.join(d, "state")))
+        out, end = b"", time.time() + t
+        os_read = lambda: select.select([f], [], [], 0.05)[0] and os.read(f, 1 << 20)
+        try:
+            asked.wait(3)
+            early(pid, f)
+            while want not in out and time.time() < end:
+                out += os_read() or b""
+        except OSError:
+            pass
+        p, code = os.waitpid(pid, os.WNOHANG)
+        if not p:
+            time.sleep(0.2)
+            p, code = os.waitpid(pid, os.WNOHANG)
+        if not p:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        return out, os.waitstatus_to_exitcode(code) if p else None
+
+    run(lambda p, f: os.write(f, "go \u00e9\r".encode()), b"late reply")
+    check("before the prompt: text and Enter typed while the server is asked are sent", got == ["go \u00e9"], got)
+    got.clear()
+    out, _ = run(lambda p, f: os.write(f, b"\x1b[200~one\rthree\r\x1b[201~"), b"three")
+    check("before the prompt: a paste that ends in a line break waits for Enter", b"three" in out and got == [], (got, out[-300:]))
+    for name, early, want in (("SIGTERM", lambda p, f: os.kill(p, signal.SIGTERM), 128 + signal.SIGTERM), ("Ctrl-C", lambda p, f: os.write(f, b"\x03"), 2)):
+        out, code = run(early, b"\0never\0", 3)
+        check("before the prompt: %s ends bawl and puts the terminal back" % name, code == want and b"\x1b[?2004l" in out, (code, out))
+    srv.shutdown()
+
+
 def typed_rewind():
     t = Tui([{"content": "one ok"}, {"content": "two ok"}], rows=40, cols=100)
     t.send("the first prompt\r")
@@ -6764,6 +6829,7 @@ resized_rows()
 others_text()
 plain_words()
 typed_while_busy()
+typed_before()
 typed_rewind()
 esc_as_a_reply_ends()
 large_paste()
