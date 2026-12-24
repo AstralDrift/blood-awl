@@ -621,6 +621,19 @@ assert sys.argv[2] == "fine", sys.argv[2]
 EOF2
 stop
 
+# What bawl puts right in a request itself (a refreshed token, a smaller reply limit, an image left out) spends none of
+# the retries: the wait after it is the first one
+echo '[{"status":401,"content":"expired"},{"status":503,"content":"busy"},{"content":"fine"}]' >"$W/kr1.json"
+echo '[{"status":400,"content":"maximum context length of 49152 tokens. You requested a total of 50186 tokens: 1034 tokens from the input messages and 49152 tokens for the completion."},{"status":503,"content":"busy"},{"content":"fine"}]' >"$W/kr2.json"
+got=
+for k in 1 2; do
+  serve "$W/kr$k.json"
+  out=$(cd "$W" && BAWL_CTX=49152 BAWL_MAX_TOKENS=49152 BAWL_KEY_CMD="echo t" "$BAWL" -p hi 2>"$W/rerr")
+  got="$got$out $(wc -l <"$LOG") $(grep -o 'retry [0-9]/5 in [0-9.]* s' "$W/rerr"); "
+  stop
+done
+[ "$got" = "fine 3 retry 1/5 in 1.0 s; fine 3 retry 1/5 in 1.0 s; " ] && ok "a fresh token or a smaller reply limit spends no retry" || bad "a repaired request's retries" "$got"
+
 # 2c5. the agy tool: Antigravity's CLI run headless (a fake agy here), its JSON result back to the
 # model, a follow-up by conversation on another model the user listed, a flag-like model refused, plan
 # mode for agy in bawl's plan mode; never offered to a subagent
@@ -3006,6 +3019,14 @@ reqs = [json.loads(l) for l in open(sys.argv[1])]
 too_long, ask = reqs[3], reqs[4]
 assert len(json.dumps(ask["messages"])) < len(json.dumps(too_long["messages"])), (len(json.dumps(ask["messages"])), len(json.dumps(too_long["messages"])))
 EOF
+stop
+
+# the summary request that a "too long" refusal leads to fails as well: the error shown is the refusal's
+echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"seq 1 40"}}]},{"tool_calls":[{"name":"bash","arguments":{"command":"seq 2 40"}}]},{"tool_calls":[{"name":"bash","arguments":{"command":"seq 3 40"}}]},{"status":400,"content":"Input is too long for the model"},{"status":403,"content":"no summaries here"}]' >"$W/c400b.json"
+serve "$W/c400b.json"
+(cd "$W" && BAWL_CTX_MODE=compact "$BAWL" -p go >/dev/null 2>"$W/o")
+rc=$?
+[ $rc -eq 1 ] && [ "$(wc -l <"$LOG")" -eq 5 ] && grep -q "summary request failed" "$W/o" && grep -q "model error: HTTP 400: Input is too long for the model" "$W/o" && ok "too long, and no summary either: the error is the refusal's" || bad "error after a failed summary" "rc=$rc requests=$(wc -l <"$LOG") $(tail -4 "$W/o")"
 stop
 
 # 8e. retrieval (BAWL_CTX_MODE=fresh): over 80% after elision -> no model request; the history becomes the

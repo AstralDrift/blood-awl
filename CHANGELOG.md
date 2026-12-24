@@ -106,6 +106,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   command begins with hundreds of spaces has a title, and with `NO_COLOR` the details are dim again.
 - A title or a server's error cut at its limit no longer ends in half a character, and an emoji that a server writes as two
   escapes shows as itself.
+- A long prompt is never cut for the notices that go to the model before it; notices that are cut say so.
+- A request that bawl puts right itself (a fresh token, a smaller reply limit, an image left out) spends no retry.
+- With `BAWL_SWITCH_REASONING=drop`, a resume finds the last model switch behind a session line of over 1 MB, such as an image's.
+- The table of `/usage` keeps its columns whatever a prompt holds.
 
 ## v0.6.0 (2026-12-23)
 

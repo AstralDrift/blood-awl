@@ -4,8 +4,7 @@
 /// src/agent.blood; `count_usage`, which fills them per request, is in src/agent_request.blood.
 /// Tests: src/agent_usage_tests.blood.
 ///
-/// Token counts come from servers and session files: sums and products of them wrap. A label that
-/// is longer than its column (`used_cols` over 26 in usage_panel) gets empty padding.
+/// Token counts come from servers and session files: sums and products of them wrap.
 namespace bawl.agent
 
 /// A subagent's run (its session file's requests): its tokens are this run's too.
@@ -147,12 +146,9 @@ pub fn usage_panel(s: State, mut o: bawl.buf.Buf, cols: u64) {
         let u = t.use_
         o.print("\n  {d: >3}  ", [.U(i + 1)])
         let label: Vec<u8> = if t.label_n == 0 { b"(before the first prompt)".to_vec() } else { t.label_b[0..t.label_n.to_u64()].to_vec() }
-        let lw: u64 = 26
-        let cut = cut_cols(label, lw)
-        o.add(cut)
-        let used_cols = bawl.utf8.count_or_len(cut)
-        if cut.len() < label.len() { o.add("…") } else { o.byte(' ') }
-        for _ in used_cols..lw { o.byte(' ') }
+        let shown_label = bawl.fit.row(label, 27)
+        o.add(shown_label)
+        for _ in bawl.fit.cols(shown_label)..27 { o.byte(' ') }
         o.print(" {d: >3}  ", [.U(u.requests)])
         k = fmt_tokens(u.input, mut b)
         padded(mut o, b[0..k], 6)
@@ -162,17 +158,6 @@ pub fn usage_panel(s: State, mut o: bawl.buf.Buf, cols: u64) {
         if u.input > 0 { o.print("  {d: >5}%  ", [.U(u.cached.wrapping_mul(100) / u.input)]) } else { o.add("          ") }
         bar(mut o, u.input, u.cached, top, 16)
     }
-}
-
-/// `s` cut to at most `w` code points (each taken as one column).
-priv fn cut_cols(s: [u8], w: u64) -> [u8] {
-    let cols: u64 = 0
-    let i: u64 = 0
-    while i < s.len() && cols < w {
-        i += bawl.utf8.seq_len_or(s[i], 1)
-        cols += 1
-    }
-    s[0..std.num.min(i, s.len())]
 }
 
 priv fn padded(mut o: bawl.buf.Buf, s: [u8], w: u64) {

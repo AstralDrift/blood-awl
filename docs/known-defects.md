@@ -30,10 +30,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
-| agent | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read |
-| agent | With a note waiting, note and prompt together are cut at 128 KB: the end of a long prompt of the user's is lost without a word. | read |
-| agent | With a mode note set, waiting notes over 64 KB are cut without a word. | read |
-| agent | A session line over 1 MB (an image) ends the search for a model switch: after a resume the old model's reasoning can be sent to the new one. | read |
 | tools | After a plan-mode or network command, "a process it started in the background still has this output open" can appear although the command started nothing. | run |
 | tools | `fetch`: a redirect to `HTTP://...` in capitals ends in "not an http:// or https:// URL"; one to another scheme (`ftp://x/`) is taken for a relative path. | run |
 | tools | A missing required field of fetch, advisor or agy is reported as "a field has the wrong type". | run |
