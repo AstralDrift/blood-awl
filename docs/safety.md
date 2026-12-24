@@ -676,6 +676,13 @@ stops before it starts, as above), and the message names that page.
 
 On WSL the code still masks the Windows drives (`/mnt/c`), `/run/WSL` and `/mnt/wslg`; see [wsl.md](wsl.md).
 
+## What reaches your terminal
+
+A file, a command's output, a server or the model can hold control codes that move the cursor, write your clipboard or
+change the window's title. What prints a line for you takes them out itself, so no caller can forget to: of all escape
+sequences only color and weight are left, and only where awl chose them. Credentials are withheld before a text is
+cut to fit, so no half of a key shows.
+
 ## The connection to the model
 
 awl brings its own TLS: Blood's `tls` package, copied into `src/`. **Its authors call it early and unaudited, and so

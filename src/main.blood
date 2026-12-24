@@ -136,7 +136,7 @@ priv fn take_arg(argv: [Vec<u8>], i: u64) -> Vec<u8> needs { awl.os.Os } {
 }
 
 priv fn usage_error() -> u8 needs { awl.os.Os } {
-    awl.sys.show(awl.sys.stderr, usage)
+    awl.sys.show(.err, usage)
     2
 }
 
@@ -171,9 +171,9 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
         let arg: [u8] = argv[i]
         let value = i + 1 < argv.len()
         if arg.eq(b"--version") {
-            awl.sys.show(awl.sys.stdout, "awl ")
-            awl.sys.show(awl.sys.stdout, version_line)
-            awl.sys.show(awl.sys.stdout, "\n")
+            awl.sys.show(.out, "awl ")
+            awl.sys.show(.out, version_line)
+            awl.sys.show(.out, "\n")
             return 0
         } else if (arg.eq(b"-p") || arg.eq(b"--print") || arg.eq(b"--prompt")) && value {
             i += 1
@@ -199,7 +199,7 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
             if f.eq(b"json") {
                 x.json = true
             } else if !f.eq(b"text") {
-                awl.sys.show(awl.sys.stderr, "awl: --output-format takes text or json (stream-json is not supported; AWL_SUMMARY=FILE writes a JSON summary of a run)\n")
+                awl.sys.show(.err, "awl: --output-format takes text or json (stream-json is not supported; AWL_SUMMARY=FILE writes a JSON summary of a run)\n")
                 return 2
             }
         } else if arg.eq(b"--dangerously-skip-permissions") {
@@ -217,8 +217,8 @@ pub fn real_main(mut a: awl.app.App) -> u8 needs { awl.os.Os } {
         } else if arg.eq(b"--idle-rss") {
             x.idle = true
         } else if arg.eq(b"-h") || arg.eq(b"--help") {
-            awl.sys.show(awl.sys.stdout, about)
-            awl.sys.show(awl.sys.stdout, usage)
+            awl.sys.show(.out, about)
+            awl.sys.show(.out, usage)
             return 0
         } else {
             return usage_error()
@@ -330,7 +330,7 @@ priv fn run(mut a: awl.app.App, move x: Args) -> u8 needs { awl.os.Os } {
     if x.idle { // budget probe: full startup minus the network
         a.agent.cfg.model = b"idle".to_vec()
         awl.agent.init(mut a, cwd)
-        awl.sys.show(awl.sys.stdout, awl.buf.format("{d}\n", [.U(awl.sys.peak_rss_kb())]))
+        awl.sys.show(.out, awl.buf.format("{d}\n", [.U(awl.sys.peak_rss_kb())]))
         return 0
     }
     pick(mut a, want)
@@ -511,10 +511,10 @@ priv fn run_prompt(mut a: awl.app.App, x: Args, root: [u8]) -> u8 needs { awl.os
             let on = awl.skills.off_text(mut ob, us, up, ua)
             let nb: [u8; 192] = [0; 192]
             let nn = awl.buf.buf_print(mut nb, "awl: {s} of this repository not loaded: the folder is not trusted (--trust loads them)\n", [.S(ob[0..on])]) ?? 0
-            awl.sys.show(awl.sys.stderr, nb[0..nn])
+            awl.sys.show(.err, nb[0..nn])
         }
         let notes = awl.skills.notes(a)
-        if notes.len() > 0 { awl.sys.show(awl.sys.stderr, notes) }
+        if notes.len() > 0 { awl.sys.show(.err, notes) }
     }
     // `-p "/review"` or `-p "/skill:NAME args"` expands as at the TUI's prompt, in a background
     // agent too; other text, /etc/hosts included, goes as typed. An unknown skill is exit 2 with
@@ -556,7 +556,7 @@ priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.o
     if json { json_result(a, o, t0) }
     if a.tools.subagent && !json { // the parent's tool result
         let last: Vec<u8> = awl.agent.last_text(a.agent).to_vec()
-        awl.sys.show(awl.sys.stdout, match o {
+        awl.sys.give(awl.sys.stdout, match o {
             .done => last[0..], // empty: the parent says it ended without an answer
             .max_steps => awl.bytes.b("the subagent reached its step limit (AWL_MAX_STEPS) before it answered"),
             .deadline => if last.len() > 0 { last[0..] } else { awl.bytes.b("the subagent stopped at its deadline (AWL_DEADLINE) before it answered") },
@@ -576,7 +576,7 @@ priv fn one_shot(mut a: awl.app.App, json: bool, sent: [u8]) -> u8 needs { awl.o
     }
     awl.summary.write(a, status, rc, a.session.path, a.tools.files_changed.items, version_line)
     if awl.sys.getenv(a, "AWL_RSS").is_some() { // budget probe: peak RSS of this process
-        awl.sys.show(awl.sys.stderr, awl.buf.format("peak_rss_kb {d}\n", [.U(awl.sys.peak_rss_kb())]))
+        awl.sys.show(.err, awl.buf.format("peak_rss_kb {d}\n", [.U(awl.sys.peak_rss_kb())]))
     }
     rc
 }
@@ -698,7 +698,7 @@ priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> boo
     let always: [u8] = if keep { "a: always for " } else { "a: this time only, a path with a line break is not kept" }
     let which: [u8] = if keep { c1[0..cn] } else { awl.bytes.b("") }
     let qn = awl.buf.buf_print(mut qb, "{s} has {s} written by this repository's authors; loaded, they reach the model.\nLoad them? y: this time · {s}{s} · n: no (Enter) ", [.S(c1[0..cn]), .S(ob[0..on]), .S(always), .S(which)]) ?? return false
-    awl.sys.show(awl.sys.stdout, qb[0..qn])
+    awl.sys.show(.out, qb[0..qn])
     let ab: [u8; 64] = [0; 64]
     let got = awl.sys.read(awl.sys.stdin, mut ab) ?? 0
     let said = awl.bytes.trim(ab[0..got], " \t\r\n")
@@ -718,7 +718,7 @@ priv fn ask_trust(root: [u8], n: u64, np: u64, na: u64, trust_path: [u8]) -> boo
         let lb: [u8; 4200] = [0; 4200]
         let nl: [u8] = if last[0] == '\n' { "" } else { "\n" }
         let ln = awl.buf.buf_print(mut lb, "{s}{s}\n", [.S(nl), .S(root)]) ?? return true
-        awl.sys.show(fd, lb[0..ln])
+        awl.sys.give(fd, lb[0..ln])
     }
     true
 }
@@ -771,7 +771,7 @@ priv fn json_result(a: awl.app.App, o: awl.agent.Outcome, t0: u64) needs { awl.o
     ])
     if a.agent.budget_tokens > 0 { w.print(",\"budget\":{{\"limit_tokens\":{d},\"used_tokens\":{d}}}", [.U(a.agent.budget_tokens), .U(awl.agent.budget_used(a))]) }
     w.add("}\n")
-    awl.sys.show(awl.sys.stdout, w.items())
+    awl.sys.give(awl.sys.stdout, w.items())
 }
 
 /// awl -p, AWL_SANDBOX unset, in a mode that runs commands: where the sandbox cannot run them, stop
@@ -835,7 +835,7 @@ pub fn not_saved(mut a: awl.app.App) needs { awl.os.Os } {
 // (awl.hooks.Settle.MainSlowServer).
 pub fn slow_server(mut a: awl.app.App) needs { awl.os.Os } {
     a.sys.settle_at = 0
-    awl.sys.show(awl.sys.stderr, "waiting for the model server at ")
-    awl.sys.show(awl.sys.stderr, a.agent.cfg.url.host)
-    awl.sys.show(awl.sys.stderr, " (Ctrl-C stops)\n")
+    awl.sys.show(.err, "waiting for the model server at ")
+    awl.sys.show(.err, a.agent.cfg.url.host)
+    awl.sys.show(.err, " (Ctrl-C stops)\n")
 }

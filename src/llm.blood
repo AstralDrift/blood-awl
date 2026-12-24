@@ -212,7 +212,7 @@ priv fn set_detail(mut a: awl.app.App, s: [u8]) {
     }
     b.add(rest)
     awl.redact.scan_buf(mut b, a.redact.on)
-    a.llm.detail = b.items()[0..std.num.min(b.len(), detail_cap)].to_vec()
+    a.llm.detail = awl.text.cut(b.items(), detail_cap).to_vec()
 }
 
 /// A connection idle longer is not reused: one a NAT, a network change or a suspend killed
@@ -246,7 +246,7 @@ priv fn open(mut a: awl.app.App, u: awl.http.Url) -> Opened needs { awl.os.Os } 
     a.llm.kept_epoch = a.tls.epoch
     a.llm.kept_tls = u.tls
     a.llm.kept_port = u.port
-    a.llm.kept_host = u.host[0..std.num.min(u.host.len(), 256)].to_vec()
+    a.llm.kept_host = awl.bytes.first(u.host, 256).to_vec()
     return Opened { fd, reused: false }
 }
 
@@ -345,9 +345,9 @@ priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) 
         fail awl.err.Err { e: .Status }
     }
     let events: u64 = 0
-    let first: Vec<u8> = [] // the first line's start, at most 200 bytes
+    let first: Vec<u8> = [] // the first line's start
     while r.next_line(mut a)? is .Some(line) {
-        if first.len() == 0 && line.len() > 0 { first = line[0..std.num.min(line.len(), 200)].to_vec() }
+        if first.len() == 0 && line.len() > 0 { first = awl.bytes.first(line, 8192).to_vec() }
         if !awl.bytes.starts_with(line, "data:") { continue }
         events += 1
         let data: Vec<u8> = awl.bytes.trim(line[5..], " ").to_vec() // no view of `r` across the calls below
@@ -369,12 +369,9 @@ priv fn stream_reply(mut a: awl.app.App, mut r: awl.http.Response, mut t: Turn) 
         if t.overflow || t.think_cut || t.repeat != .none { break } // closing the connection makes the server stop generating
     }
     if events == 0 { // a 200 that is not an event stream (stream: true ignored, a proxy's page): not an empty reply
-        let tmp: [u8; 300] = [0; 300]
-        let r_ = try awl.buf.buf_print(mut tmp, "the server sent no event stream (not SSE): {s}", [.S(first)])
-        match r_ {
-            .Ok(n) => set_detail(mut a, tmp[0..n]),
-            .Err(_) => set_detail(mut a, "no event stream"),
-        }
+        set_detail(mut a, first) // awl's own key and the known shapes withheld
+        let said = awl.text.cut(a.llm.detail, 200).to_vec()
+        a.llm.detail = awl.buf.format("the server sent no event stream (not SSE): {s}", [.S(said)])
         fail awl.err.Err { e: .Server }
     }
 }

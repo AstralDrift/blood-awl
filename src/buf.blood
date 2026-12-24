@@ -64,6 +64,12 @@ pub fn Buf.print(mut b: Buf, fmt: [u8], args: [Arg]) {
     if b.data.len() > b.cap { b.data.truncate(b.cap) }
 }
 
+/// `print` for a person's terminal: no argument can drive it, whatever it holds.
+pub fn Buf.print_shown(mut b: Buf, fmt: [u8], args: [Arg]) {
+    fmt_with(mut b.data, fmt, args, true)
+    if b.data.len() > b.cap { b.data.truncate(b.cap) }
+}
+
 /// Give the memory back; the capacity stays and the buffer can be used again.
 pub fn Buf.free(mut b: Buf) {
     b.data = std.bytes.Bytes.new()
@@ -98,13 +104,14 @@ pub fn Buf.set_len(mut b: Buf, n: u64) {
 /// One argument of a format: the list is `[.S(a), .U(b)]`.
 ///   S: bytes ({s}; a `str` literal or any `[u8]`)     U: an unsigned integer (`x.to_u64()`)
 ///   I: a signed integer (`x.to_i64()`)                C: one byte for {c}
-///   F: a float for {d}, {d:.2}
+///   F: a float for {d}, {d:.2}                       Sgr: a color or weight awl chose ({s}); see `print_shown`
 pub enum Arg {
     S([u8])
     U(u64)
     I(i64)
     C(u8)
     F(f64)
+    Sgr([u8])
 }
 
 priv struct Spec {
@@ -127,7 +134,10 @@ priv struct Spec {
 /// src/fmt_tests.blood.
 /// Text from an argument is never read as a format. More placeholders than arguments, or fewer,
 /// is a bug in the caller: it trips an assert.
-pub fn fmt_into(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg]) {
+pub fn fmt_into(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg]) { fmt_with(mut out, fmt, args, false) }
+
+/// `shown`: for a person's terminal. Every `.S` is cleaned (awl.text), and of `.Sgr` colors are left.
+priv fn fmt_with(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg], shown: bool) {
     let k: u64 = 0
     let i: u64 = 0
     let n = fmt.len()
@@ -145,7 +155,7 @@ pub fn fmt_into(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg]) {
         assert end < n
         assert k < args.len()
         let sp = parse_spec(fmt[at + 1..end])
-        put_arg(mut out, sp, args[k])
+        put_arg(mut out, sp, args[k], shown)
         k += 1
         i = end + 1
     }
@@ -188,14 +198,14 @@ priv fn parse_spec(s: [u8]) -> Spec {
     sp
 }
 
-priv fn put_arg(mut out: std.bytes.Bytes, sp: Spec, a: Arg) {
+priv fn put_arg(mut out: std.bytes.Bytes, sp: Spec, a: Arg, shown: bool) {
     // {u} takes no padding
     if sp.width == 0 || sp.kind == 'u' {
-        put_plain(mut out, sp, a)
+        put_plain(mut out, sp, a, shown)
         return
     }
     let tmp = std.bytes.Bytes.new()
-    put_plain(mut tmp, sp, a)
+    put_plain(mut tmp, sp, a, shown)
     // Pads to BYTES: "é" counts 2 toward the width
     let w = tmp.len()
     let pad = if sp.width > w { sp.width - w } else { 0 }
@@ -205,9 +215,10 @@ priv fn put_arg(mut out: std.bytes.Bytes, sp: Spec, a: Arg) {
     for _ in 0..(pad - left) { out.push_byte(sp.fill) }
 }
 
-priv fn put_plain(mut out: std.bytes.Bytes, sp: Spec, a: Arg) {
+priv fn put_plain(mut out: std.bytes.Bytes, sp: Spec, a: Arg, shown: bool) {
     match a {
-        .S(s) => out.push_bytes(s)
+        .S(s) => { if shown { awl.text.put(mut out, s, false) } else { out.push_bytes(s) } }
+        .Sgr(s) => awl.text.put(mut out, s, true)
         .C(c) => {
             if sp.kind == 'c' || sp.kind == 's' { out.push_byte(c) } else { put_uint(mut out, sp.kind, c.to_u64()) }
         }

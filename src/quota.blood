@@ -31,7 +31,6 @@ pub struct Gcp {
     pub token_cmd: Vec<u8>
     pub endpoint: Vec<u8>
 }
-/// The defaults.
 pub fn Gcp.init() -> Gcp {
     Gcp {
         project: []
@@ -403,7 +402,8 @@ priv fn failure(what: [u8], status: u16, body: [u8], mut out: awl.buf.Buf) {
         out.add("refused by VPC Service Controls: your organization's perimeter decides this (an access level or an ingress rule for you), not your IAM role")
         return
     }
-    let m = awl.bytes.trim(msg[0..std.num.min(msg.len(), 400)], " \r\n")
+    let b = awl.text.brief(true, msg, 400)
+    let m = awl.bytes.trim(b, " \r\n")
     out.print("HTTP {d}{s}{s}", [.U(status.to_u64()), .S(if m.len() > 0 { ": " } else { "" }), .S(m)])
     if status == 401 { out.add(" (the token was refused: sign in again, for example `gcloud auth login`)") }
     if status == 403 && awl.bytes.index_of(msg, "quota project").is_none() { out.add(" (your account needs read access in the project: docs/quota.md lists the roles)") }
@@ -420,7 +420,7 @@ pub fn Row.add(mut r: Row, o: Row) {
     r.total = r.total.wrapping_add(o.total)
 }
 
-priv fn kept(s: [u8]) -> Vec<u8> { s[0..std.num.min(s.len(), 120)].to_vec() }
+priv fn kept(s: [u8]) -> Vec<u8> { awl.bytes.first(s, 120).to_vec() }
 
 // `fail` is a name Blood refuses.
 pub fn Report.fail_(mut r: Report, what: [u8], status: u16) {
@@ -1005,7 +1005,7 @@ pub fn main_(mut a: awl.app.App, args: [Vec<u8>]) -> u8 needs { awl.os.Os } {
             i += 1
             user = args[i].clone()
         } else if awl.bytes.eql(args[i], "-h") || awl.bytes.eql(args[i], "--help") {
-            let _ = try awl.sys.write_all(awl.sys.stdout, usage_text)
+            awl.sys.show(.out, usage_text)
             return 0
         } else { return bad() }
         i += 1
@@ -1021,23 +1021,28 @@ pub fn main_(mut a: awl.app.App, args: [Vec<u8>]) -> u8 needs { awl.os.Os } {
     if !a.quota.have_gcp {
         setup_hint(a, mut out)
         out.byte('\n')
-        let _ = try awl.sys.write_all(awl.sys.stderr, out.items())
+        awl.sys.show(.err, out.items())
         return 2
     }
     let c = a.quota.gcp.clone()
     if doc {
         let good = doctor(mut a, mut out) ?? return 130
-        let _ = try awl.sys.write_all(awl.sys.stdout, out.items())
+        awl.sys.show(.out, out.items())
         return if good { 0 } else { 1 }
     }
     let r = Report.init()
     read(mut a, c, w, user, false, mut r) ?? return 130
-    if as_json { json(c, r, mut out) } else { render(c, r, mut out) }
-    let _ = try awl.sys.write_all(awl.sys.stdout, out.items())
+    if as_json {
+        json(c, r, mut out)
+        awl.sys.give(awl.sys.stdout, out.items())
+    } else {
+        render(c, r, mut out)
+        awl.sys.show(.out, out.items())
+    }
     return if r.errs.len() == 0 { 0 } else { 1 }
 }
 
 priv fn bad() -> u8 needs { awl.os.Os } {
-    let _ = try awl.sys.write_all(awl.sys.stderr, usage_text)
+    awl.sys.show(.err, usage_text)
     return 2
 }

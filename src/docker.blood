@@ -187,12 +187,12 @@ pub fn prepare(mut a: awl.app.App, state: [u8]) -> Option<Vec<u8>> needs { awl.o
         let av = awl.sys.Args.new()
         av.add(a.docker.cli)
         for s in ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"] { av.add(s) }
-        if ctx.len() > 0 { av.add(ctx[0..std.num.min(ctx.len(), 255)]) }
+        if ctx.len() > 0 { av.add(awl.bytes.first(ctx, 255)) }
         let n = run(a, av, true, mut ob) ?? return why("the sandbox did not start: `docker context inspect` failed (is Docker installed and are you in the docker group?)")
         ep = awl.bytes.trim(ob[0..n], " \r\n\"").to_vec()
     }
     if !awl.bytes.starts_with(ep, "unix:///") || ep.len() >= endpoint_cap || awl.bytes.index_of_any(ep, "\r\n\0").is_some() {
-        return .Some(print_in(1024, "the sandbox did not start: the Docker endpoint must be a local unix:// socket, not {s}", [.S(ep[0..std.num.min(ep.len(), 200)])]) ?? std.bytes.of_str("the sandbox did not start: the Docker endpoint must be a local unix:// socket"))
+        return .Some(print_in(1024, "the sandbox did not start: the Docker endpoint must be a local unix:// socket, not {s}", [.S(awl.text.cut(ep, 200))]) ?? std.bytes.of_str("the sandbox did not start: the Docker endpoint must be a local unix:// socket"))
     }
     // "DOCKER_HOST=<endpoint>\0", as the docker CLI's environment has it, must fit endpoint_cap bytes
     if 12 + ep.len() + 1 > endpoint_cap { return why("the sandbox did not start: the Docker endpoint is too long") }
@@ -250,7 +250,7 @@ priv fn ask_image(mut a: awl.app.App) -> Option<Vec<u8>> needs { awl.os.Os } {
     let av = awl.sys.Args.new()
     av.add(a.docker.cli)
     for s in ["image", "inspect", "--format", "{{.Os}} {{.Id}} {{.Architecture}}", "--"] { av.add(s) }
-    av.add(image[0..std.num.min(image.len(), 319)])
+    av.add(awl.bytes.first(image, 319))
     let n = run(a, av, false, mut ob) ?? {
         return .Some(print_in(1024, "the sandbox did not start: the image {s} is not installed (awl never pulls one: `docker pull {s}`, or set AWL_SANDBOX_IMAGE)", [.S(image), .S(image)]) ?? std.bytes.of_str("the sandbox did not start: the image is not installed"))
     }
@@ -407,7 +407,7 @@ priv fn prune_copies(dfd: i32) needs { awl.os.Os } {
     }
 }
 
-priv fn cut63(name: [u8]) -> [u8] { name[0..std.num.min(name.len(), 63)] }
+priv fn cut63(name: [u8]) -> [u8] { awl.bytes.first(name, 63) }
 
 // A pidfd of the container's first process, or -1.
 // Docker's init: killing it ends the container at once, where killing the `docker run` client leaves
@@ -932,7 +932,7 @@ priv fn pass_on(from: i32, pid_fd: i32) needs { awl.os.Os } {
                 let _ = try awl.sys.write_all(pid_fd, b[0..nl])
                 awl.sys.close(pid_fd)
                 sent = true
-                let _ = try awl.sys.write_all(1, b[nl + 1..n])
+                awl.sys.give(1, b[nl + 1..n])
                 n = 0
                 continue
             }
@@ -940,7 +940,7 @@ priv fn pass_on(from: i32, pid_fd: i32) needs { awl.os.Os } {
             sent = true // no pid line: pass it all on
             awl.sys.close(pid_fd)
         }
-        let _ = try awl.sys.write_all(1, b[0..n])
+        awl.sys.give(1, b[0..n])
         n = 0
     }
     if !sent { awl.sys.close(pid_fd) }
@@ -948,9 +948,9 @@ priv fn pass_on(from: i32, pid_fd: i32) needs { awl.os.Os } {
 
 // Never returns. (`fail` cannot be called in Blood: `fail_`.)
 priv fn fail_(msg: [u8]) needs { awl.os.Os } {
-    let _ = try awl.sys.write_all(2, "awl: ")
-    let _ = try awl.sys.write_all(2, msg)
-    let _ = try awl.sys.write_all(2, "\n")
+    awl.sys.show(.err, "awl: ")
+    awl.sys.show(.err, msg)
+    awl.sys.show(.err, "\n")
     awl.os.L.exit_now(126)
 }
 
@@ -1066,7 +1066,7 @@ priv fn forward(out_fd: i32) needs { awl.os.Os } {
 // command's status.
 pub fn exec_main(args: [Vec<u8>], envp: awl.sys.Args) -> u8 needs { awl.os.Os } {
     if args.len() < 3 || !awl.bytes.eql(args[1], "--") {
-        let _ = try awl.sys.write_all(2, "usage: awl sandbox-exec FLAGS -- COMMAND...\n")
+        awl.sys.show(.err, "usage: awl sandbox-exec FLAGS -- COMMAND...\n")
         return 2
     }
     let life = awl.bytes.index_of_scalar(args[0], 'l').is_some()
@@ -1122,13 +1122,13 @@ pub fn exec_main(args: [Vec<u8>], envp: awl.sys.Args) -> u8 needs { awl.os.Os } 
         }
         let _ = awl.os.L.execve(path, argv.blob, envp.blob)
         let cut = args[2][0..std.num.min(args[2].len(), 400)]
-        let _ = try awl.sys.write_all(2, awl.buf.format("awl: {s}: not found in the sandbox image\n", [.S(cut)]))
+        awl.sys.show(.err, awl.buf.format("awl: {s}: not found in the sandbox image\n", [.S(cut)]))
         awl.os.L.exit_now(127)
     }
     if data.r >= 0 { awl.sys.close(data.r) }
     if show {
         awl.sys.close(sync.r)
-        let _ = try awl.sys.write_all(1, awl.buf.format("{d}\n", [.U(child.to_u64())]))
+        awl.sys.give(1, awl.buf.format("{d}\n", [.U(child.to_u64())]))
         let _ = try awl.sys.write_all(sync.w, "x")
         awl.sys.close(sync.w)
     }

@@ -54,7 +54,7 @@ pub fn content(mut a: awl.app.App, s0: [u8]) needs { awl.os.Os } {
         // On a terminal the reply is filtered as the TUI filters it, so text from a file the model
         // read cannot drive the terminal (OSC 52, titles); a pipe or a file gets the bytes as sent.
         if !a.ui.quiet && !a.ui.json_out {
-            if stdout_tty(mut a) { write_safe(mut a, awl.sys.stdout, s) } else { let _ = try awl.sys.write_all(awl.sys.stdout, s) }
+            if stdout_tty(mut a) { write_safe(mut a, awl.sys.stdout, s) } else { awl.sys.give(awl.sys.stdout, s) }
         }
         a.ui.bol = s[s.len() - 1] == '\n'
         return
@@ -129,24 +129,24 @@ priv fn write_safe(mut a: awl.app.App, fd: i32, s: [u8]) needs { awl.os.Os } {
         if s.len() > 0 && s[0] >= 0x80 && s[0] <= 0x9F {
             i = 1
             start = 1
-        } else { let _ = try awl.sys.write_all(fd, b"\xc2") }
+        } else { awl.sys.give(fd, b"\xc2") }
     }
     while i < s.len() {
         let c = s[i]
         if c == 0xC2 && i + 1 == s.len() {
-            let _ = try awl.sys.write_all(fd, s[start..i])
+            awl.sys.give(fd, s[start..i])
             a.ui.raw_c2 = true
             return
         }
         let c1 = c == 0xC2 && s[i + 1] >= 0x80 && s[i + 1] <= 0x9F
         if (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f || c1 {
-            let _ = try awl.sys.write_all(fd, s[start..i])
+            awl.sys.give(fd, s[start..i])
             if c1 { i += 1 }
             start = i + 1
         }
         i += 1
     }
-    let _ = try awl.sys.write_all(fd, s[start..])
+    awl.sys.give(fd, s[start..])
 }
 
 // Markdown-lite, one byte at a time so replies still stream: headings, **bold**,
@@ -709,7 +709,7 @@ pub fn forming(mut a: awl.app.App, name: [u8], bytes: u64) needs { awl.os.Os } {
     }
     if !a.ui.bol { put(mut a, "\n") }
     a.ui.bol = true
-    a.ui.form_name = name[0..std.num.min(name.len(), form_name_cap)].to_vec()
+    a.ui.form_name = awl.bytes.first(name, form_name_cap).to_vec()
     a.ui.form_bytes = bytes
     paint(mut a)
 }
@@ -748,7 +748,7 @@ priv fn close_message(mut a: awl.app.App) needs { awl.os.Os } {
     a.ui.raw_c2 = false // a lone 0xC2 at the reply's end is dropped, not carried into the next one
     if !a.ui.bol {
         if a.ui.oneshot {
-            if !a.ui.quiet && !a.ui.json_out { let _ = try awl.sys.write_all(awl.sys.stdout, "\n") }
+            if !a.ui.quiet && !a.ui.json_out { awl.sys.give(awl.sys.stdout, "\n") }
         } else { put(mut a, "\n") }
         a.ui.bol = true
     }

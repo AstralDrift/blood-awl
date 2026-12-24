@@ -1837,7 +1837,9 @@ def todo_hidden():
     until("hidden done")
     plain = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out[0])
     check("hidden: a todo call prints one line, not the list", re.search(r" · plan +add a test +2 of 3 done · Ctrl-T", plain.decode()) and "► add a test".encode() not in plain, plain[-400:])
-    until("› ")
+    time.sleep(0.5)  # the prompt shows while it works too: past the end of the turn
+    while select.select([fx], [], [], 0.3)[0]:
+        out[0] += os.read(fx, 65536)
     out[0] = b""
     os.write(fx, b"\x14")
     plain_ok = until("add a test")

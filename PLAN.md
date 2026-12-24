@@ -4,14 +4,12 @@ v1 (the first build order, 2026-10) is done and lives in the code, its tests and
 What the code does is in README.md and docs/; what it promises is in `tests/claims.txt` and `./dev check`.
 This file holds only what is not built yet and why.
 
-## The rewrite in Blood (2026-12)
+## Now (2026-12)
 
-Done: the program, its tests, lint, CI and the release run on Blood alone. Open, in this order:
-
-- Bring over the fixes the awl project makes for [docs/known-defects.md](docs/known-defects.md), each with its test.
-- The name: whether this stays `awl` or becomes `bradawl` (binary, `AWL_*` settings, folders), and one change that
-  does it.
-- `blood lint --dead` lists definitions nothing uses; take them out module by module.
+- [docs/known-defects.md](docs/known-defects.md), one kind of mistake at a time, each made impossible and not only
+  fixed. Done: text on its way to the terminal (`src/text.blood`). Next: numbers that go below zero and loops that
+  do not end; then processes left behind and the states of `/undo` and the sandbox, checked with a model.
+- The name. Until it is chosen everything is called `awl`.
 - Blood's TLS package is unaudited ([docs/safety.md](docs/safety.md)): follow its releases.
 
 ## North star (2026-10-27)

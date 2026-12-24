@@ -84,12 +84,12 @@ priv fn ins(code: u16, k: u32, jt: u64, jf: u64) -> awl.os.SockFilter {
 /// of the bubblewrap sandbox: no_new_privs and the keyring/io_uring/vsock filter. False: it said why.
 pub fn restrict() -> bool needs { awl.os.Os } {
     if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
-        awl.sys.show(2, "awl: could not set no_new_privs in the sandbox\n")
+        awl.sys.show(.err, "awl: could not set no_new_privs in the sandbox\n")
         return false
     }
     let f = key_filter(awl.os.is_x86_64())
     if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
-        awl.sys.show(2, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+        awl.sys.show(.err, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
         return false
     }
     true
@@ -105,7 +105,7 @@ pub fn exec_in(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8],
     let _ = awl.os.L.prctl(awl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // nothing in the sandbox may ptrace us while we hold its capabilities
     let e = awl.os.e32(awl.os.L.setns(a.sandbox.pidfd, join_ns(a)))
     if e != 0 {
-        awl.sys.show(2, awl.buf.format("awl: could not enter the sandbox ({s})\n", [.S(awl.os.errno_name(e))]))
+        awl.sys.show(.err, awl.buf.format("awl: could not enter the sandbox ({s})\n", [.S(awl.os.errno_name(e))]))
         awl.os.L.exit_now(126)
     }
     let pid = awl.os.L.fork()
@@ -113,18 +113,18 @@ pub fn exec_in(a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd: [u8],
     if pid == 0 {
         if own_group { let _ = awl.os.L.setpgid(0, 0) } // a job the model stops with kill -- -pid from inside the sandbox
         if pid_fd >= 0 {
-            awl.sys.show(pid_fd, awl.buf.format("{d}", [.I(awl.os.L.getpid().to_i64())]))
+            awl.sys.give(pid_fd, awl.buf.format("{d}", [.I(awl.os.L.getpid().to_i64())]))
             awl.sys.close(pid_fd)
         }
         let _ = awl.os.L.prctl(awl.os.PR_SET_PDEATHSIG, awl.os.SIGKILL.to_u64(), 0, 0, 0)
         // no setuid binary may hand the command privileges back: without this, nothing runs
         if awl.os.e32(awl.os.L.prctl(awl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
-            awl.sys.show(2, "awl: could not set no_new_privs in the sandbox\n")
+            awl.sys.show(.err, "awl: could not set no_new_privs in the sandbox\n")
             awl.os.L.exit_now(126)
         }
         let f = key_filter(awl.os.is_x86_64())
         if awl.os.e32(awl.os.L.seccomp(f)) != 0 {
-            awl.sys.show(2, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
+            awl.sys.show(.err, "awl: could not shut the kernel keyring off in the sandbox (seccomp)\n")
             awl.os.L.exit_now(126)
         }
         if awl.os.e32(awl.os.L.chdir(awl.sys.zs(cwd))) != 0 { let _ = awl.os.L.chdir(awl.sys.zs(root_z(a))) }
@@ -161,9 +161,9 @@ pub fn exec_once(mut a: awl.app.App, argv: awl.sys.Args, env: awl.sys.Args, cwd:
     a.sandbox.net = with_net
     a.sandbox.ro_root = read_only
     if ready(mut a) is .Some(why) {
-        awl.sys.show(2, "awl: ")
-        awl.sys.show(2, why)
-        awl.sys.show(2, "\n")
+        awl.sys.show(.err, "awl: ")
+        awl.sys.show(.err, why)
+        awl.sys.show(.err, "\n")
         awl.os.L.exit_now(126)
     }
     a.sandbox.own_holder = a.sandbox.holder_in // Docker: the container ends when this waiter does

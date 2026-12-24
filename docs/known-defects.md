@@ -1,21 +1,16 @@
 # Known defects
 
-Mistakes that came over with the port from Zig and are not fixed here yet, found while porting. The awl project
-has the same list and fixes them there; a fix is brought over with its test, and its row goes. *run*: reproduced;
-*read*: found by reading only, so check it first.
-
+What is wrong and not fixed yet. A fix takes its row away and brings a test, and where the same mistake was made in
+several places it changes the code so that it cannot be made again (as `src/text.blood` did for text that reaches the
+terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 ## Safety and secrets
 
 | Where | What happens | How sure |
 |---|---|---|
-| ui | `note`, `warn`, `err` and `raw` print their text with its control bytes. A path the model chose reaches them, for one in "... is too large for /undo", so the model can send escape sequences to the user's terminal. | run |
 | undo | /undo puts a file that a command deleted back as 0644 or 0755: a deleted 0600 file becomes readable by others. | read |
-| llm | "the server sent no event stream (not SSE): ..." is cut at 200 bytes before the key is masked: a key quoted across the cut is partly shown. | read |
-| quota `failure` | Google's error text is printed without masking keys. | read |
 | mcp | The 48 KB limit on a tool server's result covers its text only: an error message, a resource's or a link's address reaches the model at any length. | read |
 | sandbox | After a sandbox start that was retried, the first watcher keeps running and `stop()` never ends it. | read |
-| tools | A notice about a job or an agent cuts the command or prompt at 60 bytes without masking the cut: a key there shows its first half. | read |
 | dns | Of a reply only the 16-bit id is checked, not the sender or the question. | read |
 
 ## Crashes, hangs and memory errors
@@ -37,7 +32,6 @@ has the same list and fixes them there; a fix is brought over with its test, and
 | Where | What happens | How sure |
 |---|---|---|
 | undo | Two names are formatted into one buffer: git's index is written under a wrong name, is never handed to the next session, and each first snapshot reads everything again. | run |
-| dash | A NUL in the model's text splits the preview's entry and the next byte becomes its style: text of the model's can be shown as the user's words. | run |
 | agents | An awl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) |
 | dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
@@ -57,7 +51,6 @@ has the same list and fixes them there; a fix is brought over with its test, and
 | session | A first line over 8192 bytes is cut and is no longer JSON; `newChild` can then leave an empty file behind. | run |
 | session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
 | agents | A title from a prompt with leading spaces keeps them and loses as many characters at its end. | run |
-| agents | A text cut at its limit can end in half a character. | run |
 | agents | A folder path over 300 bytes is cut: its sessions are never found by folder. | run |
 | agents | An inbox over 4 MB loses the rest; past 256 agents, finished ones can be announced twice; a failed write leaves a `.tmp` file. | read |
 | agy | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read |

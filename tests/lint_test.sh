@@ -89,6 +89,15 @@ fires "a comment that leans on the Zig program" "by the old Zig program"
 echo 'priv fn planted(mut b: [u8]) needs { awl.os.Os } { let _ = awl.os.L.getrandom(mut b, 0) }' >>src/dns.blood
 fires "random bytes nobody checked" "getrandom outside src/sys.blood"
 
+echo 'priv fn planted(s: [u8]) needs { awl.os.Os } { let _ = try awl.sys.write_all(awl.sys.stdout, s) }' >>src/plan.blood
+fires "text straight to the terminal" "bytes written straight to the terminal"
+
+echo 'priv fn planted(s: [u8]) needs { awl.os.Os } { awl.sys.give(awl.sys.stderr, s) }' >>src/ui.blood
+fires "text for a person given as it is" "bytes written straight to the terminal"
+
+echo 'priv fn planted(s: [u8]) -> [u8] { s[0..std.num.min(s.len(), 60)] }' >>src/plan.blood
+fires "a text cut by hand" "a text cut by hand"
+
 fires_newcode() { fires "$1" "more comments or dropped errors in src"; }
 echo '// the test is flaky' >>src/jint.blood
 fires_newcode "one more comment"

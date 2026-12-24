@@ -300,14 +300,8 @@ pub fn progress(mut a: awl.app.App, n: u64) needs { awl.os.Os } {
 /// A tool call started (from ui.tool).
 pub fn activity(mut a: awl.app.App, name: [u8], summary: [u8]) needs { awl.os.Os } {
     if a.agents.live_fd < 0 { return }
-    let db: [u8; 160] = [0; 160]
-    // a name longer than 159 bytes: the subtraction wraps, the print does not fit, the name alone is shown
-    let k = std.num.min(summary.len(), 160u64.wrapping_sub(name.len()).wrapping_sub(1))
-    let r = try awl.buf.buf_print(mut db, "{s} {s}", [.S(name), .S(summary[0..k])])
-    let d: Vec<u8> = match r { .Ok(n) => db[0..n].to_vec(), .Err(_) => name.to_vec() }
-    // only the continuation bytes go, so a text that ends in a whole character keeps its lead byte
-    while d.len() > 0 && (d[d.len() - 1] & 0xC0) == 0x80 { d.truncate(d.len() - 1) }
-    a.agents.now_doing = move d
+    let line = awl.buf.format("{s} {s}", [.S(name), .S(summary)])
+    a.agents.now_doing = awl.text.brief(a.redact.on, line, 160)
     write_soon(mut a)
 }
 
@@ -608,7 +602,7 @@ pub fn desktop(a: awl.app.App, title: [u8], body: [u8]) needs { awl.os.Os } {
 priv fn one_line(s: [u8], mut buf: [u8]) -> u64 {
     let ell = "…"
     let fits = s.len() < buf.len()
-    let t = if fits { s } else { cut_utf8(s, buf.len() - 1 - 3) }
+    let t = if fits { s } else { awl.text.cut(s, buf.len() - 1 - 3) }
     for i in 0..t.len() {
         let c = t[i]
         buf[i] = if c < 32 || c == 127 { ' ' } else { c }
@@ -622,18 +616,10 @@ priv fn one_line(s: [u8], mut buf: [u8]) -> u64 {
     n
 }
 
-/// At most `max` bytes of `s`, never ending inside a UTF-8 character.
-pub fn cut_utf8(s: [u8], max: u64) -> [u8] {
-    if s.len() <= max { return s }
-    let n = max
-    while n > 0 && (s[n] & 0xC0) == 0x80 { n -= 1 }
-    s[0..n]
-}
-
 /// "<reason>: <tool> <command>" for a notification, into `buf`; the length.
 pub fn ask_line(a: awl.app.App, mut buf: [u8]) -> u64 {
-    let t = cut_utf8(a.tools.ask_text, 160)
-    awl.buf.buf_print(mut buf, "{s}: {s} {s}{s}", [.S(cut_utf8(a.tools.ask_reason, 80)), .S(cut_utf8(a.tools.ask_tool, 40)), .S(t), .S(if t.len() < a.tools.ask_text.len() { "…" } else { "" })]) ?? 0
+    let t = awl.text.cut(a.tools.ask_text, 160)
+    awl.buf.buf_print(mut buf, "{s}: {s} {s}{s}", [.S(awl.text.cut(a.tools.ask_reason, 80)), .S(awl.text.cut(a.tools.ask_tool, 40)), .S(t), .S(if t.len() < a.tools.ask_text.len() { "…" } else { "" })]) ?? 0
 }
 
 pub fn set_focused(mut a: awl.app.App, f: bool) needs { awl.os.Os } {
@@ -679,7 +665,7 @@ priv fn bg_notify(a: awl.app.App, title: [u8], what: [u8]) needs { awl.os.Os } {
     let title_b: [u8; 120] = [0; 120]
     let r = title_of(a.redact.on, a.session.path, mut title_b, mut tb)
     let mb: [u8; 600] = [0; 600]
-    let n = awl.buf.buf_print(mut mb, "“{s}” {s}", [.S(cut_utf8(title_b[r.a..r.b], 120)), .S(what)]) ?? return
+    let n = awl.buf.buf_print(mut mb, "“{s}” {s}", [.S(awl.text.cut(title_b[r.a..r.b], 120)), .S(what)]) ?? return
     desktop(a, title, mb[0..n])
 }
 
@@ -826,7 +812,7 @@ priv fn title_file(on: bool, jsonl: [u8], mut out: [u8]) -> u64 needs { awl.os.O
     let len = awl.bytes.trim(whole[0..n], " \r\n\t").len()
     if len == 0 { return 0 }
     len = withheld(on, mut whole, at, len)
-    let k = cut_utf8(whole[at..at + len], out.len()).len()
+    let k = awl.text.cut(whole[at..at + len], out.len()).len()
     awl.bytes.copy(mut out[0..k], whole[at..at + k])
     k
 }
@@ -857,7 +843,7 @@ pub fn first_prompt(on: bool, text: [u8], mut out: [u8]) -> awl.bytes.Span {
         let whole: [u8; 1024] = [0; 1024] // more than a title holds: a key that the title's end cuts is seen too
         let wn = unquote(body, mut whole)
         wn = withheld(on, mut whole, 0, wn)
-        let n = cut_utf8(whole[0..wn], out.len()).len()
+        let n = awl.text.cut(whole[0..wn], out.len()).len()
         awl.bytes.copy(mut out[0..n], whole[0..n])
         for i in 0..n {
             if out[i] == '\n' || out[i] == '\t' || out[i] == '\r' { out[i] = ' ' }
@@ -893,7 +879,7 @@ pub fn final_of(on: bool, jsonl: [u8], started: bool) -> Final needs { awl.os.Os
     let eb: [u8; 1200] = [0; 1200]
     let en = field(line, "error", mut eb)
     en = withheld(on, mut eb, 0, en)
-    out.why = cut_utf8(eb[0..en], final_why_max).to_vec()
+    out.why = awl.text.cut(eb[0..en], final_why_max).to_vec()
     let ob: [u8; 16] = [0; 16]
     let on_ = field(line, "outcome", mut ob)
     let o = ob[0..on_]

@@ -312,7 +312,7 @@ priv fn start_sub(mut a: awl.app.App, args: [u8], prompt: [u8], sess: Option<[u8
         awl.sys.die_with(me, awl.os.SIGINT)
         awl.sys.unblock_all()
         if env is .Some(e) { let _ = awl.sys.execve(av.get(0), av, e) }
-        let _ = try awl.sys.write_all(1, if has_cmd { "AWL_ADVISOR_CMD could not start: /bin/sh is missing" } else { "the subagent could not start (its environment or the model name is too large)" })
+        awl.sys.give(1, if has_cmd { "AWL_ADVISOR_CMD could not start: /bin/sh is missing" } else { "the subagent could not start (its environment or the model name is too large)" })
         awl.os.L.exit_now(127)
     }
     awl.sys.close(p.w)
@@ -450,7 +450,7 @@ priv fn keep_bg(mut a: awl.app.App, mut s: Sub, prompt: [u8], mut out: awl.buf.B
     }
     a.tools.job_seq += 1
     s.args = [] // the call's arguments are gone after the call; take_sub must never match it
-    let what = prompt[0..std.num.min(prompt.len(), 60)].to_vec()
+    let what = awl.text.brief(a.redact.on, prompt, 60)
     for c in mut what { if c == '\n' { c = ' ' } }
     awl.bytes.put_at(mut a.tools.bg, slot, Bg { sub: s.clone(), id: a.tools.job_seq, what }, Bg.init())
     out.print("started background agent {d}; its answer comes as a message when it is done: do not wait or poll for it. Stop it with agent stop={d}.", [.U(a.tools.job_seq), .U(a.tools.job_seq)])
@@ -503,10 +503,8 @@ priv fn finish_bg(mut a: awl.app.App, bi: u64, mut out: awl.buf.Buf) needs { awl
         let all = out.items_mut()
         awl.bytes.copy(mut all[at..at + failed.len()], failed)
     }
-    let n = what.len() - (if what.len() < 60 { 0 } else { awl.redact.edge(a.redact.on, what) })
-    if a.redact.on { n = awl.redact.scan(mut what[0..n]).len }
     let how: EndHow = if ok { .done } else { .failed }
-    add_end(mut a, End { id, agent: true, how }, what[0..n])
+    add_end(mut a, End { id, agent: true, how }, what)
     end_sub(mut a, mut s, mut out, true)
     out.add("\n")
     a.tools.bg[bi].id = 0

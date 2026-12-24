@@ -1,0 +1,78 @@
+/// awl.text: text that may be shown. Everything awl prints for a person goes through here, whoever wrote it:
+/// the model, a file, a server, a folder's name.
+///
+/// - `clean`: no escape sequence and no control character but newline and tab, no broken UTF-8.
+/// - `styled`: the same, but color and weight stay (SGR sequences). What a printer of awl's own rows sends.
+/// - `brief`: a text's start for one line. Credentials are withheld before it is cut, so no half of a key
+///   is left, and it ends in a whole character.
+/// - `cut`: whole characters, at most so many bytes.
+namespace awl.text
+
+pub fn clean(s: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    put(mut out, s, false)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn styled(s: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    put(mut out, s, true)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// `clean` (or with `colors`, `styled`) appended to `out`.
+pub fn put(mut out: std.bytes.Bytes, s: [u8], colors: bool) {
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if c >= 0x20 && c < 0x7f || c == '\n' || c == '\t' {
+            let from = i
+            while i < s.len() && (s[i] >= 0x20 && s[i] < 0x7f || s[i] == '\n' || s[i] == '\t') { i += 1 }
+            out.push_bytes(s[from..i])
+            continue
+        }
+        if c == 0x1b {
+            let end = awl.width.escape_end(s, i)
+            if colors && is_sgr(s[i..end]) { out.push_bytes(s[i..end]) }
+            i = end
+            continue
+        }
+        if c < 0x80 { // the other control characters
+            i += 1
+            continue
+        }
+        let n = awl.utf8.seq_len_or(c, 1)
+        let cp: Option<u32> = if n > 1 && i + n <= s.len() { awl.utf8.decode_opt(s[i..i + n]) } else { .None }
+        if cp is .Some(x) {
+            if x >= 0xa0 { out.push_bytes(s[i..i + n]) } // below: C1 controls, which some terminals obey
+            i += n
+        } else {
+            out.push_byte('?')
+            i += 1
+        }
+    }
+}
+
+/// One sequence that sets color or weight: ESC [ digits ; : m.
+priv fn is_sgr(s: [u8]) -> bool {
+    if s.len() < 3 || s[0] != 0x1b || s[1] != '[' || s[s.len() - 1] != 'm' { return false }
+    for c in s[2..s.len() - 1] { if !(c >= '0' && c <= '9' || c == ';' || c == ':') { return false } }
+    true
+}
+
+/// At most `max` bytes of `s`, never ending inside a UTF-8 character.
+pub fn cut(s: [u8], max: u64) -> [u8] {
+    if s.len() <= max { return s }
+    let n = max
+    while n > 0 && (s[n] & 0xC0) == 0x80 { n -= 1 }
+    s[0..n]
+}
+
+/// `on`: a.redact.on.
+pub fn brief(on: bool, s: [u8], max: u64) -> Vec<u8> {
+    // a key is at most a few hundred bytes; what lies far past the cut cannot change what is before it
+    let near = cut(s, max + 8192)
+    let b = near.to_vec()
+    let n = if on { awl.redact.scan(mut b).len } else { b.len() }
+    cut(b[0..n], max).to_vec()
+}

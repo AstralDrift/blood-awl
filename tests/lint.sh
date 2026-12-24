@@ -56,6 +56,23 @@ fi
 if grep -n 'getrandom(' src/*.blood | grep -v '^src/\(sys\|os\|os_tests\)\.blood:\|^src/xtls_'; then fail "getrandom outside src/sys.blood: call awl.sys.random"
 else ok "random bytes come from awl.sys.random only"; fi
 
+# Text for a person is cleaned by what prints it (awl.text): awl.ui.note, warn, err, raw, and awl.sys.show. Bytes go
+# out as they are only from what draws frames, and as data for a program.
+s=0
+src=$(find src -name '*.blood' ! -name '*_tests.blood' ! -name 'xtls_*' | sort)
+# shellcheck disable=SC2086
+if grep -nE 'write_all\((awl\.sys\.)?(stdout|stderr|1|2),' $src | grep -vE '^src/(docker|log_cli)\.blood:[0-9]+: +(let r = try )?awl\.sys\.write_all\('; then s=1; fi
+# shellcheck disable=SC2086
+if grep -nE 'give\((awl\.sys\.)?(stderr|2),' $src | grep -v '^src/sys\.blood:'; then s=1; fi
+# shellcheck disable=SC2086
+if grep -nE 'give\((awl\.sys\.)?(stdout|1),' $src | grep -vE '^src/(sys|ui|tui|dash|screen|docker|main|quota|tools_agents)(_[a-z]+)?\.blood:'; then s=1; fi
+if [ $s = 1 ]; then fail "bytes written straight to the terminal: awl.sys.show or awl.ui.note clean them"; else ok "what a person sees is cleaned by what prints it"; fi
+# Cut first and masked after, half of a key shows; cut anywhere, half of a character does.
+# shellcheck disable=SC2086
+if grep -nE '\[0?\.\.std\.num\.min\([a-z_.]+\.len\(\), ' $src | grep -vE '^src/(bytes|text|redact)\.blood:'; then
+  fail "a text cut by hand: awl.text.brief (masks, then cuts), awl.text.cut (whole characters), awl.bytes.first (bytes)"
+else ok "texts are cut by awl.text and awl.bytes.first only"; fi
+
 # One way to start the fake model server: serve in tests/lib.sh. Each script had its own copy,
 # and a log named by $RANDOM (two servers sharing one log) was fixed in one copy at a time.
 if grep -n 'fake_sse\.py"\|\$RANDOM' tests/*.sh | grep -v '^tests/lib\.sh:\|^tests/lint\.sh:'; then
