@@ -94,7 +94,8 @@ test "the queue: messages join, a command waits for the turn's end, what does no
 }
 
 /// Asks about a command on a pty of its own, answers with the keys of `keys` one after the other, each
-/// 200 ms after the last; the answer's code (`yes` 0, `no` 1, `always` 2, `cancel` 3), and what was drawn.
+/// 100 ms after the last, "" a pause long enough to have read the question; the answer's code (`yes` 0, `no` 1,
+/// `always` 2, `cancel` 3), and what was drawn.
 priv struct Asked { pub code: i32, pub shown: bawl.buf.Buf }
 priv fn asked_on_pty(mode: bawl.tools.Mode, keys: [[u8]], want: (bawl.app.App) -> bool) -> Option<Asked> needs { bawl.os.Os } {
     let pty = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/ptmx"), bawl.os.O_RDWR | bawl.os.O_NOCTTY | bawl.os.O_CLOEXEC, 0)
@@ -126,7 +127,7 @@ priv fn asked_on_pty(mode: bawl.tools.Mode, keys: [[u8]], want: (bawl.app.App) -
         if (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) == 0 { break }
     }
     for k in keys {
-        bawl.sys.sleep_ns(200 * bawl.sys.ns_per_ms)
+        bawl.sys.sleep_ns(if k.len() == 0 { read_ns } else { 100 * bawl.sys.ns_per_ms })
         let _ = try bawl.sys.write_all(pty, k)
     }
     while (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) > 0 {}
@@ -137,24 +138,54 @@ priv fn asked_on_pty(mode: bawl.tools.Mode, keys: [[u8]], want: (bawl.app.App) -
 
 test "a question: one key answers, more than one at once is text for the prompt" {
     provide { bawl.os.Os } {
-        let one: [[u8]; 1] = ["y"]
+        let one: [[u8]; 2] = ["", "y"]
         let r = asked_on_pty(.ask, one, { x => x.tui.draft_mem.len() == 0 }) ?? return
         assert r.code == 0 && bawl.bytes.index_of(r.shown.items(), "allow every `cargo build` command in this session").is_some()
-        one = ["N"]
+        one = ["", "N"]
         r = asked_on_pty(.ask, one, { _ => true }) ?? return
         assert r.code == 1
-        one = ["\x1b"]
+        one = ["\x1b", ""] // at once
         r = asked_on_pty(.ask, one, { _ => true }) ?? return
         assert r.code == 3
-        one = ["a"]
+        one = ["", "a"]
         r = asked_on_pty(.edits, one, { _ => true }) ?? return
         assert r.code == 2 && bawl.bytes.index_of(r.shown.items(), "mode is now Auto: nothing in the project asks from here on").is_some()
-        one = ["p"]
+        one = ["", "p"]
         r = asked_on_pty(.auto, one, { x => x.tools.prefixes.len() == 1 && bawl.bytes.eql(x.tools.prefixes[0], "cargo build") }) ?? return
         assert r.code == 0 && bawl.bytes.index_of(r.shown.items(), "`cargo build` runs without asking from now on").is_some()
         // a paste, whole or not bracketed, an arrow and a letter that is no answer: none of them answers
-        let five: [[u8]; 5] = ["\x1b[200~y\ny\x1b[201~", "yes", "\x1b[D", "x", "n"]
-        r = asked_on_pty(.ask, five, { x => bawl.bytes.eql(x.tui.draft_mem.items(), "y\nyyes") && !x.tui.want_dash }) ?? return
+        let many: [[u8]; 9] = ["\x1b[200~y\ny\x1b[201~", "", "yes", "", "\x1b[D", "x", "y", "", "n"]
+        r = asked_on_pty(.ask, many, { x => bawl.bytes.eql(x.tui.draft_mem.items(), "y\nyyes") && !x.tui.want_dash }) ?? return
         assert r.code == 1 && bawl.bytes.index_of(r.shown.items(), "text kept for the prompt · answer with one key").is_some()
+    }
+}
+
+test "a question: a key too early to have read it does not answer it, and starts the wait again" {
+    provide { bawl.os.Os } {
+        for early in [b"y", b"p", b"x"] {
+            let keys: [[u8]; 5] = [early, "a", "y", "", "n"]
+            let r = asked_on_pty(.ask, keys, { x => x.tools.prefixes.len() == 0 }) ?? return
+            assert r.code == 1 && bawl.bytes.index_of(r.shown.items(), "too soon, ignored · read it, then answer").is_some()
+        }
+        let paused: [[u8]; 4] = ["", "x", "y", "\x1b"] // no answer, and what follows it is not one either
+        let r = asked_on_pty(.ask, paused, { _ => true }) ?? return
+        assert r.code == 3
+    }
+}
+
+test "a paste that is open when keys are dropped goes on as text" {
+    provide { bawl.os.Os } {
+        let p = bawl.os.Pipe.none()
+        let old = bawl.os.L.fcntl(0, bawl.os.F_DUPFD_CLOEXEC, 10)
+        assert bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) == 0 && bawl.os.L.dup2(p.r, 0) == 0
+        let a = bawl.app.App.new()
+        let typed = false
+        assert !drop_keys(mut a, mut typed)
+        let _ = try bawl.sys.write_all(p.w, "y\x1b[20y\x1b[200~one\x1b[20")
+        assert drop_keys(mut a, mut typed) && typed && a.tui.ta_paste
+        type_keys(mut a, "1~k")
+        assert !a.tui.ta_paste && bawl.bytes.eql(a.tui.draft_mem.items(), "k")
+        let _ = bawl.os.L.dup2(old, 0)
+        for fd in [old, p.r, p.w] { bawl.sys.close(fd) }
     }
 }
