@@ -126,3 +126,55 @@ test "tones: which colours are the same text" {
     a.ui.color = false
     assert same_tone(a, .accent, .muted) && tone_sgr(a, .bold).len() == 0
 }
+
+test "a session killed in the middle of a turn ended unexpectedly; one killed at its prompt is saved" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let r = bawl.agents.Row.init()
+        r.name = b"s.jsonl".to_vec()
+        r.has_live = true
+        for s in [bawl.agents.RunState.running, .waiting] {
+            r.live = bawl.agents.Info { alive: false, kind: .tui, state: s, doing: b"make".to_vec(), ask: [] }
+            assert bawl.bytes.eql(look(a, r).detail, "ended unexpectedly") && look(a, r).color == .red
+        }
+        r.live.state = .idle
+        assert bawl.bytes.eql(look(a, r).word, "saved")
+        r.live.kind = .bg
+        assert bawl.bytes.eql(look(a, r).word, "failed")
+    }
+}
+
+test "a job whose command begins with hundreds of spaces has a title row of its own" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.dash.jobs = [bawl.tools.JobView { id: 1, cmd: bawl.golden.rep(" ", 300), log: b"/nonexistent/log".to_vec(), t0: 0, end: 5, code: 0, stopped: false, held: false }]
+        let b = bawl.buf.Buf.init(1 << 20)
+        preview_job(mut a, mut b, 0, 1, 1, 60, 10)
+        let s: [u8] = bawl.text.clean(b.items())
+        let title = bawl.bytes.index_of(s, "…") ?? bawl.bytes.never()
+        assert (bawl.bytes.index_of(s, "✓ exit 0") ?? 0) > title
+    }
+}
+
+test "under NO_COLOR the details in the list stay dim" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.ui.color = true
+        let r = bawl.agents.Row.init()
+        r.name = b"s.jsonl".to_vec()
+        r.final = bawl.agents.Final { state: .done, why: [] }
+        a.dash.rows = [r.clone(), r]
+        a.dash.rows[1].final.state = .stopped
+        a.dash.lines[1] = Line { row: 1 }
+        for no_color in [false, true] {
+            a.ui.no_color = no_color
+            for li in 0..2 {
+                let b = bawl.buf.Buf.init(4096)
+                let o = Out {}
+                list_line(a, mut o, mut b, li, 100, 40)
+                let want: [u8] = if li == 0 { bawl.ui.muted(a) } else { bawl.ui.yellow(a) }
+                assert bawl.bytes.index_of(b.items(), bawl.bytes.concat([want, if li == 0 { "done in 0s" } else { "stopped after 0s" }])) != .None
+            }
+        }
+    }
+}

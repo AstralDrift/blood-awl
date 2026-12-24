@@ -102,6 +102,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   comes first.
 - A server's refusal of a request as too long is what is shown when the summary asked for because of it fails too, and a
   `/compact` or reset that could drop no message leaves the conversation as it is.
+- A bawl that was killed in the middle of a turn shows as ended unexpectedly in the agents view, not as running. There, a job whose
+  command begins with hundreds of spaces has a title, and with `NO_COLOR` the details are dim again.
+- A title or a server's error cut at its limit no longer ends in half a character, and an emoji that a server writes as two
+  escapes shows as itself.
 
 ## v0.6.0 (2026-12-23)
 

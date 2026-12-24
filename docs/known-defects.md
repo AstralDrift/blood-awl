@@ -22,8 +22,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| agents | A bawl killed in the middle of a turn shows as running, with a moving spinner, until its status file goes. | run (cause: read) |
-| dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
 | tui | The status line counts characters, not columns: wide ones push it past the row. | read |
 | tui | Escape pressed twice so fast that both arrive in one read is swallowed: the turn is not interrupted. | read |
@@ -32,10 +30,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
-| tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
-| session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
-| session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
-| agy | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read |
 | agent | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read |
 | agent | With a note waiting, note and prompt together are cut at 128 KB: the end of a long prompt of the user's is lost without a word. | read |
 | agent | With a mode note set, waiting notes over 64 KB are cut without a word. | read |
