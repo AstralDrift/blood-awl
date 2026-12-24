@@ -1,0 +1,209 @@
+/// Every order in which keys, pastes, Esc, resizes, the terminal's reports, time and bawl's own turns can come at an
+/// approval question, with bawl held up for as long as it likes. The model is what stands around the rule; the rule in
+/// it is src/gate.blood itself, as the question's loop runs it. Time goes in steps of a quarter of a second.
+namespace bawl.gate
+
+priv const tick: u64 = 250000000
+priv const t_now: u64 = 1000000000000
+priv const KEYS: [u8; 6] = ['y', 'n', 's', 'p', 'a', 'x']
+
+@derive(Copy, Eq, Hash)
+priv enum Waiting { none, key(u8), text, esc, report }
+
+@derive(Copy, Eq, Hash)
+priv enum Move { time, press(u8), paste, esc, report, resize, look }
+
+/// `fair` and the lines above it are what really happened; the rule never sees them.
+@derive(Copy, Eq, Hash)
+priv struct World {
+    drawn: u8 = 0       // ticks since the question was drawn, 2 at most
+    still: u8 = 0       // ticks since the last key, 4 at most
+    calm: bool = true   // the agents view closed and a second passed without a key
+    big: bool = true    // the window's size, one of two
+    waiting: Waiting = .none
+    fair: bool = false  // the key that waits was pressed half a second after the drawing and after the key before it
+    winch: bool = false
+    hushed: bool = false // the rule's state, its times counted from now
+    quiet: u64 = 0
+    ready: u64 = 2
+    open: bool = false
+    big_drawn: bool = true
+    wrong: bool = false
+    done: bool = false
+}
+
+/// A mistake put into the rule, or none.
+@derive(Copy, Eq)
+priv enum Planted { none, by_the_clock, other_keys, resize, size, dropped }
+
+priv fn size_of(big: bool) -> [u16; 2] { if big { [30, 100] } else { [9, 40] } }
+priv fn offer_of(big: bool) -> Offer { Offer { yes: true, whole: !big, prefix: big, all: big } }
+
+priv fn rule_of(w: World) -> Gate { Gate { quiet_until: if w.hushed { t_now + w.quiet * tick } else { 0 }, ready_at: t_now + w.ready * tick, open: w.open, size: size_of(w.big_drawn) } }
+priv fn put_rule(mut w: World, g: Gate) {
+    w.hushed = g.hushed()
+    w.quiet = g.quiet_until.saturating_sub(t_now) / tick
+    w.ready = g.ready_at.saturating_sub(t_now) / tick
+    w.open = g.open
+    w.big_drawn = g.size == size_of(true)
+}
+
+priv fn draw(mut w: World, mut g: Gate, typed: bool) {
+    g.drawn(t_now, size_of(w.big), typed)
+    w.drawn = 0
+}
+
+/// One round of the question's loop.
+priv fn look(w0: World, bug: Planted) -> World {
+    let w = w0
+    let g = rule_of(w)
+    if w.big != w.big_drawn && bug != .size {
+        let typed = w.waiting != .none && bug != .dropped
+        w.waiting = .none
+        w.winch = false
+        draw(mut w, mut g, typed)
+        put_rule(mut w, g)
+        return w
+    }
+    if w.waiting == .none { g.empty(t_now) }
+    if bug == .by_the_clock { g.open = t_now >= g.ready_at && t_now >= g.quiet_until }
+    if w.winch {
+        w.winch = false
+        if bug != .resize { g.again(t_now) }
+    } else if w.waiting != .none {
+        let before = g
+        let h: Heard = match w.waiting { .key(k) => .key(k), .text => .text, .esc => .esc, _ => .report }
+        let act = g.heard(t_now, h, if bug == .size { g.size } else { size_of(w.big) }, offer_of(w.big_drawn))
+        if bug == .other_keys && (act == .nothing || act == .text) { g = before }
+        match act {
+            .yes | .no | .prefix | .all => {
+                w.done = true
+                w.wrong = !w.fair
+            },
+            .whole => {
+                w.wrong = !w.fair
+                draw(mut w, mut g, false)
+            },
+            .stop => { w.done = true },
+            _ => { w.wrong = w.waiting == .esc && !before.hushed() }, // Esc stops, always
+        }
+        w.waiting = .none
+    }
+    put_rule(mut w, g)
+    w
+}
+
+priv fn step(w0: World, m: Move, bug: Planted) -> World {
+    let w = w0
+    let lone = w.waiting == .none
+    match m {
+        .time => {
+            w.drawn = std.num.min(w.drawn + 1, 2)
+            w.still = std.num.min(w.still + 1, 4)
+            if w.still == 4 { w.calm = true }
+            w.quiet = w.quiet.saturating_sub(1)
+            w.ready = w.ready.saturating_sub(1)
+        },
+        .press(k) => {
+            w.fair = lone && w.drawn == 2 && w.still >= 2 && w.calm && w.big == w.big_drawn
+            w.waiting = if lone { .key(k) } else { .text }
+            w.still = 0
+        },
+        .paste => {
+            w.waiting = .text
+            w.still = 0
+        },
+        .esc => {
+            w.waiting = if lone { .esc } else { .text }
+            w.still = 0
+        },
+        .report => { w.waiting = if lone { .report } else { .text } },
+        .resize => {
+            w.big = !w.big
+            w.winch = true
+        },
+        .look => { return look(w, bug) },
+    }
+    w
+}
+
+priv struct Seen { worlds: Vec<World>, wrong: Option<Vec<Move>> }
+
+/// Every world that can come about, or the shortest way to a wrong one.
+priv fn all_worlds(bug: Planted) -> Seen {
+    let moves: Vec<Move> = [.time, .paste, .esc, .report, .resize, .look]
+    for k in KEYS { moves.push(.press(k)) }
+    let known: Set<World> = Set.new()
+    let worlds: Vec<World> = []
+    let from: Vec<(u64, Move)> = []
+    // drawn just now, at an open prompt or as the agents view closed; a key pressed before may still wait
+    for w in [World {}, World { waiting: .key('y') }, World { calm: false, hushed: true, quiet: 4 }, World { calm: false, hushed: true, quiet: 4, waiting: .key('y') }] {
+        if known.insert(w) {
+            worlds.push(w)
+            from.push((std.u64.MAX, .look))
+        }
+    }
+    let at: u64 = 0
+    while at < worlds.len() {
+        let w = worlds[at]
+        at += 1
+        if w.done { continue }
+        for m in moves {
+            let x = step(w, m, bug)
+            if x.wrong {
+                let way: Vec<Move> = [m]
+                let i = at - 1
+                while from[i].0 != std.u64.MAX {
+                    way.push(from[i].1)
+                    i = from[i].0
+                }
+                way.reverse()
+                return Seen { worlds: move worlds, wrong: .Some(move way) }
+            }
+            if known.insert(x) {
+                worlds.push(x)
+                from.push((at - 1, m))
+            }
+        }
+    }
+    Seen { worlds: move worlds, wrong: .None }
+}
+
+priv fn told(way: [Move]) -> Vec<u8> {
+    let b = bawl.buf.Buf.init(1024)
+    for m in way {
+        match m {
+            .press(k) => b.print("press {s}, ", [.S([k])]),
+            .time => b.add("a quarter second, "),
+            .paste => b.add("paste, "),
+            .esc => b.add("Esc, "),
+            .report => b.add("report, "),
+            .resize => b.add("resize, "),
+            .look => b.add("bawl looks, "),
+        }
+    }
+    b.items().to_vec()
+}
+
+test "proof: no order of keys, pastes, resizes and delays answers a question with a key pressed too early" {
+    let s = all_worlds(.none)
+    if s.wrong is .Some(way) { provide { bawl.os.Os } { bawl.sys.panic(told(way)) } }
+    assert s.worlds.len() > 1000
+    // and none of them locks you out: a second without a key, then y, allows it
+    for w0 in s.worlds {
+        if w0.done { continue }
+        let w = w0
+        for _ in 0..3 { w = step(w, .look, .none) }
+        if w.done { continue }
+        for _ in 0..5 {
+            w = step(w, .time, .none)
+            w = step(w, .look, .none)
+        }
+        w = step(step(w, .press('Y'), .none), .look, .none)
+        assert w.done && !w.wrong
+    }
+}
+
+test "the proof finds each mistake planted in the rule" {
+    for bug in [Planted.by_the_clock, .other_keys, .resize, .size, .dropped] { assert all_worlds(bug).wrong is .Some(_) }
+}

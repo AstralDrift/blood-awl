@@ -135,10 +135,10 @@ pub fn ask_user(mut a: bawl.app.App) -> bawl.tools.Answer needs { bawl.os.Os } {
     a.tui.asking = true
     // The agents view was up: take it down, so no key meant for it answers this. Keys are
     // dropped (Esc too) until a second passes with none, and Enter does not answer here.
-    let quiet_until: u64 = 0
+    let g = bawl.gate.Gate {}
     if a.tui.dash_busy {
         close_busy_dash(mut a)
-        quiet_until = bawl.sys.now_ns() + quiet_ns
+        g.hush(bawl.sys.now_ns())
         bawl.ui.note(mut a, "{s}the agents view closed: this session needs an answer · keys paused, press y/n when ready{s}", [.Sgr(bawl.ui.yellow(a)), .Sgr(bawl.ui.plain(a))])
     }
     let first = if a.tools.asking_once { Vec.new() } else { bawl.tools.session_prefix(a.tools.ask_command).to_vec() }
@@ -155,7 +155,7 @@ pub fn ask_user(mut a: bawl.app.App) -> bawl.tools.Answer needs { bawl.os.Os } {
         q.wider.push(bawl.ui.Key.of("a", "allow everything from now on (Auto mode)", "allow every command and change from now on without asking (Auto mode)"))
     }
     set_title(mut a, "?")
-    let r = ask_loop(mut a, q, pre, offers_all, quiet_until)
+    let r = ask_loop(mut a, q, pre, offers_all, g)
     // cleanup, the last set up first
     set_title(mut a, "⋯")
     bawl.ui.answered(mut a)
@@ -163,23 +163,21 @@ pub fn ask_user(mut a: bawl.app.App) -> bawl.tools.Answer needs { bawl.os.Os } {
     r
 }
 
-priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], offers_all: bool, quiet0: u64) -> bawl.tools.Answer needs { bawl.os.Os } {
-    let quiet_until = quiet0
+priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], offers_all: bool, g0: bawl.gate.Gate) -> bawl.tools.Answer needs { bawl.os.Os } {
+    let g = g0
     // One notification per question: at once when the terminal said it lost the focus, else after
     // 30 s unanswered unless it said it has the focus (a terminal that sends no reports, tmux).
     let told = false
     let asked_at = bawl.sys.now_ns()
     let has_size = false
-    let size: [u16; 2] = [0, 0] // the window's size when it was asked
-    let ready_at: u64 = 0
     loop {
         let now: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
-        if !has_size || now != size {
+        if !has_size || now != g.size {
+            let typed = false
             if has_size && !a.screen.on {
                 let w: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(a.sys.winch_fd)]
                 while bawl.os.L.poll(mut w, 300) > 0 { bawl.sys.drain_resize(mut a) }
                 bawl.ui.ask_cursor(mut a)
-                let typed = false
                 while bawl.ui.cursor_due(a) {
                     if key_waits(20) && !drop_keys(mut a, mut typed) { break }
                 }
@@ -187,21 +185,21 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
                 if typed { bawl.ui.ask_hint(mut a, too_soon) }
                 now = [bawl.sys.term_rows(), bawl.sys.term_cols()]
             }
-            size = now
             has_size = true
             bawl.screen.to_end(mut a.screen) // a view scrolled up would hide it
             let again = bawl.ui.asking(a)
             bawl.ui.ask(mut a, question.clone())
             if again {
-            } else if bawl.sys.now_ns() < quiet_until {
-                let typed = false
-                if drop_keys(mut a, mut typed) { quiet_until = bawl.sys.now_ns() + quiet_ns }
+            } else if g.hushed() {
+                let _ = drop_keys(mut a, mut typed)
             } else {
                 tick(mut a)
             }
             bawl.ui.ask_keys(mut a)
-            ready_at = bawl.sys.now_ns() + read_ns
+            g.drawn(bawl.sys.now_ns(), now, typed)
         }
+        let at = bawl.sys.now_ns()
+        if !g.open && !key_waits(0) { g.empty(at) }
         if !told && (a.agents.focus == .out || (a.agents.focus == .unknown && bawl.sys.now_ns() - asked_at >= 30 * bawl.sys.ns_per_s)) {
             told = true
             let lb: [u8; 300] = [0; 300]
@@ -209,7 +207,9 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
             bawl.agents.desktop(a, "bawl asks", bawl.buf.format("allow? {s}", [.S(lb[0..n])]))
         }
         let p: [bawl.os.PollFd; 3] = [bawl.os.PollFd.in_(bawl.sys.stdin), bawl.os.PollFd.in_(a.sys.sigfd), bawl.os.PollFd.in_(a.sys.winch_fd)]
-        if bawl.os.L.poll(mut p, if a.screen.on { 250 } else { 1000 }) <= 0 {
+        let ms: u64 = if a.screen.on { 250 } else { 1000 }
+        if g.due() is .Some(t) { ms = std.num.min(ms, t.saturating_sub(at) / bawl.sys.ns_per_ms + 1) }
+        if bawl.os.L.poll(mut p, ms.to_i32()) <= 0 {
             bawl.ui.tick(mut a)
             continue
         }
@@ -219,12 +219,13 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
         }
         if p[2].revents != 0 {
             bawl.sys.drain_resize(mut a)
+            g.again(bawl.sys.now_ns())
             continue
         }
-        if bawl.sys.now_ns() < quiet_until { // still keys aimed at the view
+        if g.hushed() {
             let typed = false
             if !drop_keys(mut a, mut typed) { return .cancel }
-            quiet_until = bawl.sys.now_ns() + quiet_ns
+            g.hush(bawl.sys.now_ns())
             continue
         }
         let b: [u8; 1024] = [0; 1024]
@@ -238,49 +239,38 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
         // an arrow): pasted text is type-ahead for the draft, and no letter or newline in it allows anything.
         if n > 1 || b[0] == 27 || a.tui.ta_paste || a.tui.esc != .none {
             let had = a.tui.draft_mem.len()
+            let report = b[0..n].eq(b"\x1b[I") || b[0..n].eq(b"\x1b[O") || bawl.bytes.starts_with(b[0..n], "\x1b[<")
             while n > 0 {
-                for i in 0..n { key(mut a, b[i], " ") } // no Enter in here sends
+                for i in 0..n { key(mut a, b[i], " ") }
                 if !in_burst("", 60) { break }
+                report = false
                 n = read_keys(mut a, mut b) ?? 0
                 keylog(mut a, b[0..n])
             }
+            if !report { g.again(bawl.sys.now_ns()) }
             if a.tui.draft_mem.len() > had { // say where the text went: the draft is not drawn at a question
                 a.ui.draft = a.tui.draft_mem.items().to_vec()
                 bawl.ui.ask_hint(mut a, "text kept for the prompt · answer with one key")
-                ready_at = bawl.sys.now_ns() + read_ns
             }
             continue
         }
         if b[0] == 0 { continue }
-        let early = bawl.sys.now_ns() < ready_at
-        let c = bawl.bytes.to_lower(b[0])
-        let meant = match c {
-            'y' | 'n' | 's' => true,
-            'p' => pre.len() > 0,
-            'a' => offers_all,
-            _ => false,
-        }
-        if early || !meant || !bawl.ui.offers(a, c) {
-            if early { bawl.ui.ask_hint(mut a, too_soon) }
-            ready_at = bawl.sys.now_ns() + read_ns
-            continue
-        }
-        let now2: [u16; 2] = [bawl.sys.term_rows(), bawl.sys.term_cols()]
-        if now2 != size { continue }
-        match c {
-            's' => {
+        let offer = bawl.gate.Offer { yes: bawl.ui.offers(a, 'y'), whole: bawl.ui.offers(a, 's'), prefix: pre.len() > 0 && bawl.ui.offers(a, 'p'), all: offers_all && bawl.ui.offers(a, 'a') }
+        match g.heard(bawl.sys.now_ns(), .key(b[0]), [bawl.sys.term_rows(), bawl.sys.term_cols()], offer) {
+            .too_soon => bawl.ui.ask_hint(mut a, too_soon),
+            .whole => {
                 bawl.ui.ask_whole(mut a)
                 has_size = false
             },
-            'y' => { return .yes },
-            'n' => { return .no },
-            'p' => {
+            .yes => { return .yes },
+            .no => { return .no },
+            .prefix => {
                 bawl.tools.allow_prefix(mut a, pre)
                 bawl.ui.answered(mut a)
                 bawl.ui.note(mut a, "`{s}` runs without asking from now on", [.S(pre)])
                 return .yes
             },
-            'a' => {
+            .all => {
                 bawl.ui.answered(mut a)
                 if a.tools.mode == .ask || a.tools.mode == .edits { bawl.ui.note(mut a, "mode is now Auto: nothing in the project asks from here on", []) }
                 return .always

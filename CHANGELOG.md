@@ -11,6 +11,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the
   owl made of characters, `still` shows the new one without motion.
 - A key pressed within half a second of a question being drawn does not answer it, and the question says so. Esc and Ctrl-C stop at once.
+  This holds when bawl itself was held up between the key and reading it, for arrow keys too, and while the window changes size.
 - Everything typed while bawl works is kept and happens in the order typed. A second command no longer replaces the first, and
   text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
   the message that names it. What `/quit` leaves unsent is named and kept in the history. `/bg` takes a task of any length, and a

@@ -1,0 +1,82 @@
+/// When a key pressed at an approval question answers it. No clock and no terminal in here: the question's loop
+/// (src/tui_turn.blood) says what it saw and when, and src/gate_tests.blood goes through every order of it.
+namespace bawl.gate
+
+pub const read_ns: u64 = 500000000
+pub const quiet_ns: u64 = 1000000000
+
+@derive(Copy, Eq)
+pub enum Act { nothing, too_soon, text, stop, whole, yes, no, prefix, all }
+
+@derive(Copy, Eq)
+pub enum Heard { key(u8), text, esc, report }
+
+@derive(Copy, Eq)
+pub struct Offer { pub yes: bool, pub whole: bool, pub prefix: bool, pub all: bool }
+
+@derive(Copy, Eq)
+pub struct Gate {
+    /// The agents view has just closed: until this passes with no key, keys are still meant for the view. 0: over.
+    pub quiet_until: u64 = 0
+    pub ready_at: u64 = 0
+    /// Nothing was waiting to be read at a time after both: a key read from now on was pressed after them.
+    pub open: bool = false
+    pub size: [u16; 2] = [0, 0]
+}
+
+pub fn Gate.hushed(g: Gate) -> bool { g.quiet_until != 0 }
+
+pub fn Gate.hush(mut g: Gate, now: u64) {
+    g.quiet_until = now + quiet_ns
+    g.open = false
+}
+
+pub fn Gate.again(mut g: Gate, now: u64) {
+    g.ready_at = now + read_ns
+    g.open = false
+}
+
+/// `typed`: keys were dropped to draw it.
+pub fn Gate.drawn(mut g: Gate, now: u64, size: [u16; 2], typed: bool) {
+    if typed && g.hushed() { g.hush(now) }
+    g.size = size
+    g.again(now)
+}
+
+/// `now` was taken before looking for input, and there was none.
+pub fn Gate.empty(mut g: Gate, now: u64) {
+    if now >= g.quiet_until { g.quiet_until = 0 }
+    if now >= g.ready_at && !g.hushed() { g.open = true }
+}
+
+pub fn Gate.due(g: Gate) -> Option<u64> { if g.open { .None } else { .Some(std.num.max(g.ready_at, g.quiet_until)) } }
+
+pub fn Gate.heard(mut g: Gate, now: u64, h: Heard, size: [u16; 2], o: Offer) -> Act {
+    if g.hushed() {
+        g.hush(now)
+        return .nothing
+    }
+    let c = match h {
+        .esc => { return .stop },
+        .report => { return .nothing },
+        .text => {
+            g.again(now)
+            return .text
+        },
+        .key(k) => bawl.bytes.to_lower(k),
+    }
+    let act: Act = match c {
+        'y' => if o.yes { .yes } else { .nothing },
+        'n' => .no,
+        's' => if o.whole { .whole } else { .nothing },
+        'p' => if o.prefix { .prefix } else { .nothing },
+        'a' => if o.all { .all } else { .nothing },
+        _ => .nothing,
+    }
+    if !g.open || act == .nothing {
+        act = if g.open { .nothing } else { .too_soon }
+        g.again(now)
+        return act
+    }
+    if size == g.size { act } else { .nothing }
+}

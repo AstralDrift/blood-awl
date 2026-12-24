@@ -98,6 +98,9 @@ fires "text for a person given as it is" "bytes written straight to the terminal
 echo 'priv fn planted(s: [u8]) -> [u8] { s[0..std.num.min(s.len(), 60)] }' >>src/plan.blood
 fires "a text cut by hand" "a text cut by hand"
 
+echo 'priv fn planted_line(mut o: bawl.buf.Buf, n: u64) { for _ in 0..n.wrapping_sub(4) { o.byte(1) } }' >>src/diff.blood
+fires "a line drawn without an end" "drawn again and again"
+
 fires_newcode() { fires "$1" "more comments or dropped errors in src"; }
 echo '// the test is flaky' >>src/jint.blood
 fires_newcode "one more comment"

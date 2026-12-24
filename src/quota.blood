@@ -105,7 +105,7 @@ pub struct Row {
 /// An empty row.
 pub fn Row.init() -> Row { Row { key: [] } }
 
-pub struct Quota { pub kind: Vec<u8>, pub model: Vec<u8>, pub limit: u64, pub peak: Option<u64> = .None }
+pub struct Quota { pub kind: Vec<u8>, pub model: Vec<u8>, pub limit: bawl.num.Positive, pub peak: Option<u64> = .None }
 
 pub const max_rows: u64 = 64
 
@@ -590,7 +590,7 @@ priv fn walk_quotas(c: Gcp, body: [u8], mut r: Report) -> Option<Vec<u8>> {
                 if jstr(jget(d, "region")) is .Some(reg) { if !bawl.bytes.eql(reg, c.region_) { continue } }
                 let lim = bawl.bytes.parse_i64(jstr_or(bawl.mcp.get(b, "effectiveLimit"), "-1"), 10) ?? -1
                 if lim <= 0 { continue } // -1: unlimited
-                add_quota(mut r, kind, jstr_or(jget(d, "base_model"), "all models"), lim.to_u64())
+                add_quota(mut r, kind, jstr_or(jget(d, "base_model"), "all models"), bawl.num.Positive(lim.to_u64()))
             }
         }
     }
@@ -598,11 +598,11 @@ priv fn walk_quotas(c: Gcp, body: [u8], mut r: Report) -> Option<Vec<u8>> {
 }
 
 /// One limit per kind and model: the smallest is the one that binds.
-priv fn add_quota(mut r: Report, kind: [u8], base_model: [u8], lim: u64) {
+priv fn add_quota(mut r: Report, kind: [u8], base_model: [u8], lim: bawl.num.Positive) {
     let model = short(base_model)
     for i in 0..r.quotas.len() {
         if bawl.bytes.eql(r.quotas[i].kind, kind) && bawl.bytes.eql(r.quotas[i].model, model) {
-            r.quotas[i].limit = std.num.min(r.quotas[i].limit, lim)
+            if lim < r.quotas[i].limit { r.quotas[i].limit = lim }
             return
         }
     }
@@ -769,9 +769,9 @@ pub fn render(c: Gcp, r: Report, mut out: bawl.buf.Buf) {
                 pad(mut out, q.model, 22, false)
                 out.byte(' ')
                 if q.peak is .Some(p) {
-                    pad(mut out, bawl.buf.format("{s} of {s}", [.S(tk_text(p)), .S(tk_text(q.limit))]), 16, true) // two of at most 16 fit 40 bytes
+                    pad(mut out, bawl.buf.format("{s} of {s}", [.S(tk_text(p)), .S(tk_text(q.limit))]), 16, true)
                     let lb: [u8; 16] = [0; 16]
-                    let n = bawl.buf.buf_print(mut lb, "{d}%", [.U(p.wrapping_mul(100) / q.limit)]) ?? 0
+                    let n = bawl.buf.buf_print(mut lb, "{d}%", [.U(bawl.num.percent(p, q.limit))]) ?? 0
                     pad(mut out, lb[0..n], 5, true)
                 } else {
                     out.add("limit ")
@@ -809,7 +809,7 @@ priv fn pad(mut out: bawl.buf.Buf, text: [u8], w: u64, right: bool) {
     let s = bawl.fit.row(text, std.u64.MAX)
     let n = bawl.utf8.count_or_len(s)
     if !right { out.add(s) }
-    for _ in n..std.num.max(n, w) { out.byte(' ') }
+    out.times(" ", bawl.num.cols(w.saturating_sub(n)))
     if right { out.add(s) }
 }
 
@@ -845,7 +845,7 @@ priv fn brief_text(c: Gcp, r: Report, mut out: bawl.buf.Buf) {
     out.print("project {s} ({s}):", [.S(c.project), .S(c.region_)])
     if top is .Some(t) {
         let p = r.quotas[t].peak ?? 0
-        out.print(" busiest limit {s} per minute for {s}, peak {s} of {s} ({d}%) in the last 24h;", [.S(r.quotas[t].kind), .S(bawl.fit.row(r.quotas[t].model, 200)), .S(tk_text(p)), .S(tk_text(r.quotas[t].limit)), .U(p.wrapping_mul(100) / r.quotas[t].limit)])
+        out.print(" busiest limit {s} per minute for {s}, peak {s} of {s} ({d}%) in the last 24h;", [.S(r.quotas[t].kind), .S(bawl.fit.row(r.quotas[t].model, 200)), .S(tk_text(p)), .S(tk_text(r.quotas[t].limit)), .U(bawl.num.percent(p, r.quotas[t].limit))])
     }
     if r.thr[0] is .Some(n) { out.print(" throttled (HTTP 429) {d} times in 24h", [.U(n)]) }
     if r.thr[1] is .Some(n) { out.print(", {d} in 7d", [.U(n)]) }

@@ -72,6 +72,11 @@ if [ $s = 1 ]; then fail "bytes written straight to the terminal: bawl.sys.show 
 if grep -nE '\[0?\.\.std\.num\.min\([a-z_.]+\.len\(\), ' $src | grep -vE '^src/(bytes|text|redact)\.blood:'; then
   fail "a text cut by hand: bawl.text.brief (masks, then cuts), bawl.text.cut (whole characters), bawl.bytes.first (bytes)"
 else ok "texts are cut by bawl.text and bawl.bytes.first only"; fi
+# A subtraction that wrapped made such a loop endless, and a zero in such a division ended bawl.
+# shellcheck disable=SC2086
+if grep -nE 'for _[a-z]* in .*\{ ([a-z]+\.(byte|add)|put)\(|mul\(100\) / ' $src | grep -vE '^src/(buf|ui)\.blood:'; then
+  fail "drawn again and again, or a percent by hand: Buf.times and put_times take bawl.num.Columns, bawl.num.percent a Positive"
+else ok "what is drawn many times has an end, and no percent is of nothing"; fi
 
 # One way to start the fake model server: serve in tests/lib.sh. Each script had its own copy,
 # and a log named by $RANDOM (two servers sharing one log) was fixed in one copy at a time.

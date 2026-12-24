@@ -125,7 +125,6 @@ pub struct State {
     pub pasting: bool = false
     pub flash: Vec<u8>
     pub flash_bad: bool = false
-    /// the preview takes the whole screen
     pub zoom: bool = false
     /// preview lines scrolled up from the end (zoom)
     pub scroll: u64 = 0
@@ -133,8 +132,8 @@ pub struct State {
     pub q_mem: bawl.buf.Buf
     /// a hash of the question the preview shows: y answers no other (0: none, or cut)
     pub q_drawn: u64 = 0
-    /// when a question last came to the screen or y opened it
-    pub q_opened: u64 = 0
+    /// a question that has just come to the screen, or that y opened, takes no y yet
+    pub gate: bawl.gate.Gate = bawl.gate.Gate { open: true }
     pub q_last: u64 = 0
     /// it is taller than the zoomed preview: PgUp and PgDn move through it
     pub q_over: bool = false
@@ -308,6 +307,7 @@ pub fn loop_(mut a: bawl.app.App, next: (mut bawl.app.App, i32) -> Key) -> Actio
     loop {
         draw(mut a)
         let ms = wait_ms(a)
+        if a.dash.gate.due() is .Some(t) { ms = std.num.min(ms, (t.saturating_sub(bawl.sys.now_ns()) / bawl.sys.ns_per_ms + 1).to_i32()) }
         let k = next(mut a, ms)
         if feed(mut a, k) is .Some(x) { return x }
         refresh(mut a)
@@ -707,7 +707,7 @@ priv fn key_char(mut a: bawl.app.App, c: u8, r: Option<u64>) -> Option<Action> n
             let p = row_path(a, x)
             if c != 'd' && !question_seen(mut a, p) {
                 a.dash.zoom = true // nobody allows what was not on the screen, nor with a double press or a held key
-                a.dash.q_opened = bawl.sys.now_ns()
+                a.dash.gate.again(bawl.sys.now_ns())
                 a.dash.q_top = 0
                 flash(mut a, true, "read the question first: y then allows it", [])
                 return .None
@@ -723,7 +723,7 @@ priv fn key_char(mut a: bawl.app.App, c: u8, r: Option<u64>) -> Option<Action> n
 }
 /// The question the session at `p` waits on is the one the preview shows, and it did not come up just now.
 priv fn question_seen(mut a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
-    if bawl.sys.now_ns().saturating_sub(a.dash.q_opened) < 500 * bawl.sys.ns_per_ms || a.dash.q_drawn == 0 { return false }
+    if !a.dash.gate.open || a.dash.q_drawn == 0 { return false }
     bawl.agents.read_question(p, mut a.dash.q_mem)
     a.dash.q_drawn == bawl.bytes.wyhash(1, a.dash.q_mem.items())
 }

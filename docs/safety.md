@@ -213,7 +213,8 @@
   without asking. Shift-Tab goes Supervised → Auto-accept edits → Auto → Plan → Supervised.
 - **A key too early for you to have read the question does not answer it.** Until half a second after a question is
   drawn (first, at a new window size, or whole after `s`), a key is ignored and the question says so; each such key, and any
-  that is no answer, starts the half second again, so typing on into a question answers nothing. Esc and Ctrl-C stop the task at once.
+  that is no answer, starts the half second again, so typing on into a question answers nothing. What counts is when the key was pressed, not when bawl got to read it:
+  a test goes through every order of keys, pastes, window changes and delays (`src/gate_tests.blood`). Esc and Ctrl-C stop the task at once.
 - **A question shows all of what it asks about.** Under its title stands the whole command (or the
   file's path). One too long for its row breaks at words and before `&&`, `||`, `;` and `|`, and `↳` at the edge says
   that a row goes on with the one above; a row without it starts a line of the command. What you could not see is written out: control and invisible characters and direction

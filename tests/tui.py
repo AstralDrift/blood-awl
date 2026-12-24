@@ -6099,6 +6099,7 @@ def approvals():
             for _ in range(12):
                 t.send(b"\x1b[5~", 0.1)
             check(tag + "PgUp at the question shows its start", any("cat >f.py" in l for l in t.screen()) and not os.path.exists(os.path.join(t.d, "hidden-tail")), t.screen()[:6])
+        time.sleep(READ)
         t.send(b"y", 0.8)
         check(tag + "y runs it", os.path.exists(os.path.join(t.d, "hidden-tail")), t.screen()[-6:])
         t.close()
@@ -7121,6 +7122,28 @@ def early_answers():
             t.send("y")
             check(tag + name + ": a y after that allows it", t.until("over", 3) and os.path.exists(os.path.join(t.d, "ran-it")), t.plain()[-300:])
             t.close()
+
+    for name, before, k in (("y pressed too early while bawl is held up", "", "y"), ("y right behind an arrow key", "\x1b[C", "y")):
+        t = Tui([bash("touch ran-it"), {"content": "over"}], rows=24, cols=100, BAWL_MODE="ask", BAWL_SANDBOX="off")
+        t.send("go\r")
+        t.until(ASKS)
+        if before:
+            time.sleep(0.8)
+            t.send(before)
+            time.sleep(0.2)
+            t.send(k)
+        else:
+            time.sleep(0.1)
+            os.kill(t.pid, signal.SIGSTOP)
+            t.send(k)
+            time.sleep(1)
+            os.kill(t.pid, signal.SIGCONT)
+        time.sleep(0.4)
+        check("a question: " + name + " does not answer it", len(t.reqs()) == 1 and not os.path.exists(os.path.join(t.d, "ran-it")) and "too soon, ignored" in t.plain(), t.plain()[-300:])
+        time.sleep(0.6)
+        t.send("y")
+        check("a question: " + name + ": a y after that allows it", t.until("over", 3) and os.path.exists(os.path.join(t.d, "ran-it")), t.plain()[-300:])
+        t.close()
 
     t = Tui([bash("touch ran-it"), {"content": "over"}], rows=24, cols=100, BAWL_MODE="ask", BAWL_SANDBOX="off")
     t.send("go\r")

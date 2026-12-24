@@ -21,8 +21,6 @@ pub const owl_ns: u64 = 40000000
 pub const input_cap: u64 = 4194304
 pub const in_cap: u64 = 4096
 pub const branch_max: u64 = 128
-pub const quiet_ns: u64 = 1000000000
-pub const read_ns: u64 = 500000000
 priv const too_soon: str = "too soon, ignored · read it, then answer"
 pub const burst_ms: i32 = 8
 /// Ctrl-V reaches bawl as a key with no text: the terminal pastes on other keys (Omarchy's Super-V presses Ctrl-Shift-V).
@@ -899,7 +897,7 @@ priv fn owl_make_room(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     let b = bawl.buf.Buf.init(1024)
     b.add("\x1b[?2026h")
     if below > 0 { b.print("\x1b[{d}B", [.U(below)]) }
-    for _ in 0..a.tui.play.rows { b.add("\r\n") }
+    b.times("\r\n", bawl.num.cols(a.tui.play.rows))
     b.print("\x1b[{d}A\x1b[{d}L\x1b[{d}B\r\x1b[{d}C\x1b[?2026l", [.U(below + up), .U(a.tui.play.rows), .U(up), .U(a.tui.ed.at_col)])
     bawl.sys.give(bawl.sys.stdout, b.items())
     a.tui.play.t0 = bawl.sys.now_ns()
@@ -997,8 +995,8 @@ priv fn footer_item(mut a: bawl.app.App, name: [u8]) -> Item needs { bawl.os.Os 
     if bawl.bytes.eql(name, "ctx") {
         let used = bawl.agent.ctx_tokens(a.agent)
         let k = used.to_f64() / 1000.0
-        if a.agent.ctx_limit == 0 { return Item { text: if used == 0 { Vec.new() } else { bawl.buf.format("context {d:.1}k, limit unknown", [.F(k)]) }, color: move m } }
-        let pct = used.saturating_mul(100) / a.agent.ctx_limit
+        let limit = bawl.num.Positive.check(a.agent.ctx_limit) ?? return Item { text: if used == 0 { Vec.new() } else { bawl.buf.format("context {d:.1}k, limit unknown", [.F(k)]) }, color: move m }
+        let pct = bawl.num.percent(used, limit)
         // amber once old tool output starts being trimmed (60%), red near compaction (80%)
         let color = if pct >= 80 { bawl.ui.sty(a, .bad) } else if pct >= 60 { bawl.ui.sty(a, .you) } else { move m }
         return Item { text: bawl.buf.format("context {d}% of {d}k", [.U(pct), .U(a.agent.ctx_limit / 1000)]), color: move color }
@@ -1033,7 +1031,7 @@ priv fn footer(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) needs { bawl.os
         let tw = bawl.fit.cols(x.text)
         if cols + sep + tw > w { continue }
         if bawl.bytes.eql(name, "ctx") && it.peek(items).is_none() && cols + 3 + tw <= right {
-            for _ in 0..right - tw - cols { b.byte(' ') }
+            b.times(" ", bawl.num.cols(right - tw - cols))
             b.print("{s}{s}", [.S(x.color), .S(bawl.fit.row(x.text, tw))])
             break
         }
@@ -1059,10 +1057,10 @@ priv fn bg_usage(a: bawl.app.App, mut o: bawl.buf.Buf) needs { bawl.os.Os } {
         if n_bg == 0 { o.add("\n\nbackground agents in this folder") }
         let st = r.live.state.tag_name()
         o.print("\n  {s}", [.S(st)])
-        for _ in 0..9u64.saturating_sub(st.len()) { o.byte(' ') }
+        o.times(" ", bawl.num.cols(9u64.saturating_sub(st.len())))
         let t = bawl.fit.row(r.title(), 34)
         o.add(t)
-        for _ in 0..34u64.saturating_sub(bawl.fit.cols(t)) { o.byte(' ') }
+        o.times(" ", bawl.num.cols(34u64.saturating_sub(bawl.fit.cols(t))))
         let i = bawl.agent.fmt_tokens(r.live.tin, mut ib)
         let k = bawl.agent.fmt_tokens(r.live.tout, mut ob)
         o.print("  ↑{s} ↓{s}", [.S(ib[0..i]), .S(ob[0..k])])
