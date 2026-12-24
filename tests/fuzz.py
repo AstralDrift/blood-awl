@@ -148,6 +148,14 @@ def serve(r, log):
     return s, s.getsockname()[1]
 
 
+def hang_up(s):
+    try:
+        s.shutdown(socket.SHUT_RDWR)  # wakes the thread that waits in accept; close alone leaves it there
+    except OSError:
+        pass
+    s.close()
+
+
 def place():
     d = tempfile.mkdtemp(prefix="awl-fuzz-", dir="/var/tmp")
     os.makedirs(d + "/p")
@@ -176,7 +184,7 @@ def fuzz_reply(r, d, env, log):
     try:
         return run([AWL, "-p", "go"], d, dict(env, AWL_URL="http://127.0.0.1:%d" % port))
     finally:
-        s.close()
+        hang_up(s)
 
 
 def fuzz_session(r, d, env, log):
@@ -199,7 +207,7 @@ def fuzz_session(r, d, env, log):
     try:
         return run([AWL, "-r", f, "-p", "go on"], d, dict(env, AWL_URL="http://127.0.0.1:%d" % port))
     finally:
-        s.close()
+        hang_up(s)
 
 
 KEYS = [b"\r", b"\x1b", b"\x1b\x1b", b"\x03", b"\x02", b"\x0f", b"\x14", b"\x10", b"\x0c", b"\x15", b"\x17", b"\x0b", b"\x7f", b"\t", b"\x1b[Z", b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D",
@@ -251,7 +259,7 @@ def fuzz_keys(r, d, env, log):
         return "exit %d: %r" % (rc, out[-300:]) if bad(rc, out) else None
     finally:
         os.close(fd)
-        s.close()
+        hang_up(s)
 
 
 def left(d):
