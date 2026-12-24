@@ -1,0 +1,73 @@
+/// Tests of src/owl_picture.blood.
+namespace bawl.owl
+
+test "the pictures in the program are the supplied files, byte for byte" {
+    provide { bawl.os.Os } {
+        for light in 0..2i32 {
+            for i in 0..18i32 {
+                let file = bawl.testing.read_file(bawl.buf.format("src/owl/{s}/{d:0>2}.png", [.S(if light == 1 { "light" } else { "dark" }), .U((i + 1).to_u64())]))
+                let b: Vec<u8> = Vec.filled(16384, 0)
+                let n = bawl.os.L.owl_png(light, i, mut b).to_u64()
+                assert n > 900 && b[0..n].eq(file) && bawl.bytes.starts_with(file[1..], "PNG\r\n\x1a\n")
+            }
+        }
+        let small: [u8; 4] = [7; 4]
+        assert bawl.os.L.owl_png(0, 0, mut small) == 980 && small == [7; 4] && bawl.os.L.owl_png(0, 18, mut small) == -1
+    }
+}
+
+test "a picture goes out whole, in pieces a terminal takes, and the cursor stays" {
+    provide { bawl.os.Os } {
+        for t in 1..19u64 {
+            let b = bawl.buf.Buf.init(1 << 16)
+            paint_picture(mut b, t % 2 == 0, t, 9, Shape { rows: 7, cols: t % 3 * 10 })
+            let s = b.items()
+            assert bawl.bytes.starts_with(s, "\x1b[?2026h\x1b7\x1b[9A\r\x1b_Ga=T,f=100,q=0,i=") && bawl.bytes.ends_with(s, "\x1b\\\x1b8\x1b[?2026l")
+            let text: Vec<u8> = []
+            let it = bawl.bytes.split_seq("\x1b_G")
+            let _ = it.next(s)
+            while it.next(s) is .Some(p) {
+                let part = s[p.a..p.b]
+                let from = (bawl.bytes.index_of_scalar(part, ';') ?? bawl.bytes.never()) + 1
+                let to = bawl.bytes.index_of_scalar(part, 0x1b) ?? bawl.bytes.never()
+                assert to - from <= 4096 && (to - from) % 4 == 0 && (part[from - 2] == '1') == (p.b < s.len())
+                bawl.bytes.append(mut text, part[from..to])
+            }
+            let png: Vec<u8> = Vec.filled(16384, 0)
+            let n = bawl.os.L.owl_png(if t % 2 == 0 { 1 } else { 0 }, t.to_i32() - 1, mut png).to_u64()
+            let want: Vec<u8> = []
+            bawl.bytes.base64_encode(mut want, png[0..n])
+            assert text.eq(want)
+        }
+    }
+}
+
+test "pictures are asked for only where they can show" {
+    let a = bawl.app.App.new()
+    let cases: [([str], bool)] = [
+        (["TERM=xterm-ghostty"], true), (["TERM=xterm-kitty", "BAWL_WELCOME=on"], true), (["TERM=tmux-256color"], false), (["TERM=xterm-kitty", "TMUX=x"], false),
+        (["TERM=xterm-kitty", "STY=x"], false), (["TERM=linux"], false), (["TERM=dumb"], false), (["TERM=xterm-kitty", "SSH_CONNECTION=x"], false),
+        (["TERM=xterm-kitty", "SSH_CONNECTION=x", "BAWL_WELCOME=vector"], true), (["TERM=xterm-kitty", "BAWL_WELCOME=text"], false),
+        (["TERM=xterm-kitty", "BAWL_WELCOME=ascii"], false), (["TERM=xterm-kitty", "BAWL_WELCOME=off"], false),
+    ]
+    for c in cases {
+        bawl.sys.set_envp(mut a, c.0)
+        assert wanted(a) == c.1
+    }
+    a.look.mono = true
+    bawl.sys.set_envp(mut a, ["TERM=xterm-kitty"])
+    assert !wanted(a)
+}
+
+test "a picture is shown as it is, or scaled to the rows and columns nearest to its shape" {
+    let ws = bawl.os.Winsize { row: 50, col: 100, xpixel: 900, ypixel: 900 } // 9 by 18 pixels
+    assert shape(ws) == Shape { rows: 8, cols: 0 }
+    ws = bawl.os.Winsize { row: 50, col: 100, xpixel: 1200, ypixel: 1300 }
+    assert shape(ws) == Shape { rows: 6, cols: 0 }
+    for (w, h) in [(18u16, 36u16), (20, 42), (17, 40), (24, 55), (6, 13), (30, 61)] { // dense screens and small fonts
+        let s = shape(bawl.os.Winsize { row: 50, col: 100, xpixel: w * 100, ypixel: h * 50 })
+        let is = (s.cols * w.to_u64() * 1000) / (s.rows * h.to_u64())
+        assert s.rows >= 6 && s.rows <= 8 && is >= 1441 && is <= 1500
+    }
+    for x in [bawl.os.Winsize.zero(), bawl.os.Winsize { row: 50, col: 100, xpixel: 0, ypixel: 0 }] { assert shape(x) == Shape { rows: 7, cols: 21 } }
+}

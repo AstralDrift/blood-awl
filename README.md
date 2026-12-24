@@ -1,4 +1,7 @@
-<img src="docs/img/owl.svg" alt="A red owl whose beak is an awl" width="120" align="right">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/blood-owl-dark.svg">
+  <img src="docs/img/blood-owl-light.svg" alt="" width="200" align="right">
+</picture>
 
 # Blood Awl
 

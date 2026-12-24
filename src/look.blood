@@ -49,13 +49,18 @@ pub struct State {
     pub asked_at: u64 = 0
     /// An answer may come now: an Esc at the end of a read can be its first byte.
     pub due: bool = false
-    pub part: [u8; 96] = [0; 96]
+    pub graphics: bool = false
+    pub graphics_waits: u64 = 0
+    pub graphics_said: bool = false
+    pub part: [u8; 256] = [0; 256]
     pub part_n: u64 = 0
     pub lone_esc: bool = false
 }
 /// A terminal that has not answered within a second never will.
-pub fn awaited(s: State) -> bool needs { bawl.os.Os } { (s.waiting || s.cursor_asks > 0) && bawl.sys.now_ns().saturating_sub(s.asked_at) < bawl.sys.ns_per_s }
+pub fn awaited(s: State) -> bool needs { bawl.os.Os } { (s.waiting || s.graphics_waits > 0 || s.cursor_asks > 0) && bawl.sys.now_ns().saturating_sub(s.asked_at) < bawl.sys.ns_per_s }
 pub fn new_state() -> State { State {} }
+
+pub fn light(s: State) -> Option<bool> { if s.bg is .Some(_) { .Some(!dark(s)) } else { .None } }
 
 priv fn depth(s: State) -> Depth {
     if s.mono {
@@ -274,21 +279,24 @@ pub fn tinted(a: bawl.app.App, t: Tint) -> bool {
     t != .none && depth(a.look) == .full
 }
 
-priv const ask: str = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\\x1b[c"
+priv const ask: str = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\"
+priv const ask_end: str = "\x1b[c"
 
 priv const TRUE_TERMS: [str; 6] = ["ghostty", "kitty", "alacritty", "foot", "wezterm", "direct"]
 
-pub fn question(mut a: bawl.app.App) -> str {
+pub fn question(mut a: bawl.app.App) -> Vec<u8> {
     let ct: [u8] = bawl.sys.getenv_in(a.sys.envp, "COLORTERM") ?? bawl.bytes.b("")
     let term: [u8] = bawl.sys.getenv_in(a.sys.envp, "TERM") ?? bawl.bytes.b("")
     a.look.truecolor = bawl.bytes.eql(ct, "truecolor") || bawl.bytes.eql(ct, "24bit")
     for x in TRUE_TERMS {
         if bawl.bytes.index_of(term, x) is .Some(_) { a.look.truecolor = true }
     }
-    if a.look.mono || !a.look.truecolor || bawl.bytes.eql(term, "dumb") { return "" }
+    if a.look.mono || !a.look.truecolor || bawl.bytes.eql(term, "dumb") { return [] }
+    let pictures = !a.look.asked && bawl.owl.wanted(a)
+    if pictures { a.look.graphics_waits = 1 }
     a.look.waiting = true
     a.look.asked = true
-    ask
+    bawl.bytes.concat([ask, if pictures { bawl.owl.asks_for_pictures } else { "" }, ask_end])
 }
 
 pub fn cursor_question(mut a: bawl.app.App) -> str {
@@ -322,7 +330,7 @@ priv fn cursor_answer(mut st: State, s: [u8]) -> Option<u64> {
 pub fn take(mut st: State, mut b: [u8], n0: u64) -> u64 {
     if !st.asked && st.cursor_asks == 0 { return n0 }
     let s = b[0..n0]
-    if st.lone_esc && st.due && (bawl.bytes.starts_with(s, "]1") || bawl.bytes.starts_with(s, "]4;") || bawl.bytes.starts_with(s, "[?")) {
+    if st.lone_esc && st.due && (bawl.bytes.starts_with(s, "]1") || bawl.bytes.starts_with(s, "]4;") || bawl.bytes.starts_with(s, "[?") || bawl.bytes.starts_with(s, "_G")) {
         st.part[0] = 0x1b // the Esc given out was an answer's first byte after all
         st.part_n = 1
     }
@@ -378,11 +386,22 @@ priv fn answer(mut st: State, s: [u8]) -> Option<u64> {
             let c = s[i]
             if c == 'c' {
                 st.waiting = false
+                if !st.graphics { st.graphics_waits = 0 }
                 return .Some(i + 1)
             }
             if !bawl.bytes.is_digit(c) && c != ';' { return .Some(0) }
         }
         return .None
+    }
+    if s[1] == '_' {
+        if st.graphics_waits == 0 { return .Some(0) }
+        if s.len() == 2 { return .None }
+        if s[2] != 'G' { return .Some(0) }
+        let end = bawl.bytes.index_of(s, "\x1b\\") ?? return if s.len() < st.part.len() { .None } else { .Some(0) }
+        st.graphics_waits -= 1
+        st.graphics = bawl.bytes.ends_with(s[0..end], ";OK")
+        st.graphics_said = true
+        return .Some(end + 2)
     }
     if s[1] != ']' { return .Some(0) }
     if s.len() > 2 && s[2] != '1' && s[2] != '4' { return .Some(0) }

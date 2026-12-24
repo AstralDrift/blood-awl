@@ -151,8 +151,8 @@ does not show live, nor do lines that hold only a hash until another kind of lin
 
 - On start bawl shows its version, the model, and the last conversation held in this folder or two
   hints. It adds a line when the project's AGENTS.md was loaded or commands are not sandboxed. In a
-  terminal of at least 28 rows an owl comes first; a key press ends its animation (`BAWL_WELCOME=off`
-  leaves it out).
+  terminal that shows pictures (Ghostty, Kitty) an owl stands above it; a key press ends its motion
+  (`BAWL_WELCOME`: see [settings](settings.md); `text` leaves it out).
 - A status line under the prompt shows the model, context use (amber from 60%; red from 80%, near
   the context reset), the mode, “network on” after `/network on`, and the git branch (`BAWL_STATUS`).
 - Each turn ends with one row: done, stopped or failed, the number of calls, the files and lines

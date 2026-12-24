@@ -1,0 +1,76 @@
+/// The approved Blood Owl: src/owl's 18 PNGs, sent as supplied (Kitty graphics) to a terminal that shows pictures.
+namespace bawl.owl
+
+pub const pictures: u64 = 18
+pub const picture_ns: u64 = 50000000
+pub const answer_ns: u64 = 250000000
+
+pub const asks_for_pictures: str = "\x1b_Gi=6387564,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+
+@derive(Copy, Eq)
+pub enum Welcome { auto, vector, still, ascii, text, off }
+
+pub fn mode(a: bawl.app.App) -> Welcome {
+    let v = bawl.sys.getenv_in(a.sys.envp, "BAWL_WELCOME") ?? bawl.bytes.b("")
+    if v.eq(b"vector") { .vector } else if v.eq(b"still") { .still } else if v.eq(b"ascii") { .ascii } else if v.eq(b"text") { .text } else if v.eq(b"off") { .off } else { .auto }
+}
+
+pub fn wanted(a: bawl.app.App) -> bool {
+    let m = mode(a)
+    if m == .ascii || m == .text || m == .off || a.look.mono { return false }
+    let term = bawl.sys.getenv_in(a.sys.envp, "TERM") ?? bawl.bytes.b("")
+    for x in ["tmux", "screen", "linux", "dumb"] { if bawl.bytes.starts_with(term, x) { return false } }
+    if bawl.sys.getenv_in(a.sys.envp, "TMUX").is_some() || bawl.sys.getenv_in(a.sys.envp, "STY").is_some() { return false }
+    m == .vector || bawl.sys.getenv_in(a.sys.envp, "SSH_CONNECTION").is_none()
+}
+
+/// The rows a picture takes, and the columns it is scaled to; 0: it is shown as it is, pixel for pixel.
+@derive(Copy, Eq)
+pub struct Shape { pub rows: u64, pub cols: u64 }
+
+pub fn shape(ws: bawl.os.Winsize) -> Shape {
+    let known = ws.col > 0 && ws.row > 0 && ws.xpixel >= ws.col && ws.ypixel >= ws.row
+    let w: u64 = if known { (ws.xpixel / ws.col).to_u64() } else { 1 }
+    let h: u64 = if known { (ws.ypixel / ws.row).to_u64() } else { 2 }
+    let own = bawl.bytes.div_ceil(136, h)
+    if known && own >= 5 && own <= 8 { return Shape { rows: own, cols: 0 } }
+    let best = Shape { rows: 7, cols: 0 }
+    let off = std.u64.MAX
+    for rows in [7u64, 8, 6] {
+        let high = rows * h * 200
+        let cols = std.num.max((high + w * 68) / (w * 136), 1)
+        let wide = cols * w * 136
+        let d = (if wide > high { wide - high } else { high - wide }) * 1000 / high
+        if d < off {
+            best = Shape { rows, cols }
+            off = d
+        }
+    }
+    best
+}
+
+pub fn shape_now() -> Shape needs { bawl.os.Os } {
+    let ws = bawl.os.Winsize.zero()
+    let _ = bawl.os.L.ioctl_winsize(bawl.sys.stdout, bawl.os.TIOCGWINSZ, mut ws)
+    shape(ws)
+}
+
+/// Picture `t` (1 to 18), `up` rows above the cursor, which stays.
+pub fn paint_picture(mut b: bawl.buf.Buf, light: bool, t: u64, up: u64, as_: Shape) needs { bawl.os.Os } {
+    b.print("\x1b[?2026h\x1b7\x1b[{d}A\r\x1b_Ga=T,f=100,q=0,i={d},p=1,C=1,", [.U(up), .U(0x61000000 + bawl.os.L.getpid().to_u64())])
+    if as_.cols > 0 { b.print("c={d},r={d},", [.U(as_.cols), .U(as_.rows)]) }
+    let png: Vec<u8> = Vec.filled(16384, 0)
+    let n = bawl.os.L.owl_png(if light { 1 } else { 0 }, t.to_i32() - 1, mut png).to_u64()
+    let text: Vec<u8> = []
+    bawl.bytes.base64_encode(mut text, png[0..n])
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + 4096, text.len())
+        if at > 0 { b.add("\x1b_G") }
+        b.print("m={d};", [.U(if end < text.len() { 1 } else { 0 })])
+        b.add(text[at..end])
+        b.add("\x1b\\")
+        at = end
+    }
+    b.add("\x1b8\x1b[?2026l")
+}

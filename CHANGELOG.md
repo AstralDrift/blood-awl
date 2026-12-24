@@ -6,6 +6,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
+  ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
+  last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the
+  owl made of characters, `still` shows the new one without motion.
 - A key pressed within half a second of a question being drawn does not answer it, and the question says so. Esc and Ctrl-C stop at once.
 - Everything typed while bawl works is kept and happens in the order typed. A second command no longer replaces the first, and
   text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
@@ -29,7 +33,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Arrow and other keys pressed while bawl works are all kept for the prompt; past 256 bytes they were lost, and the last
   one could be cut in the middle.
 - An editor (Ctrl-G) that a signal ended leaves the prompt as it was, and bawl says so when it could not start one.
-- awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
+- awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`. The first start copies awl's
   settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
   model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep
   their format, and with it the `"awl"` key that programs look for. What was undoable in an old session is not

@@ -33,14 +33,19 @@ pub const max_items: u64 = 4096
 pub const paste_end: str = "\x1b[201~"
 pub const status_default: str = "model,mode,branch,net,agents,ctx"
 
-/// The welcome's owl while it plays. `under`: the rows printed under the emblem (a copy of
-/// bawl.ui's log, see the header).
+/// The welcome's owl while it plays. `under`: the rows printed under it (a copy of bawl.ui's log, see the header).
 @derive(Copy)
 pub struct Play {
     pub t0: u64 = 0
     pub was: u64 = 0
     pub under: bawl.ui.RowLog = bawl.ui.RowLog {}
     pub low: u64 = 0
+    pub rows: u64 = bawl.owl.h
+    pub picture: bool = false
+    pub shape: bawl.owl.Shape = bawl.owl.Shape { rows: 0, cols: 0 }
+    pub light: bool = false
+    pub flying: bool = false
+    pub still: bool = false
 }
 
 /// Text inside a bracketed paste (ESC[200~ … ESC[201~) is data, never keys: a pasted Ctrl-C, Ctrl-D,
@@ -732,15 +737,14 @@ priv fn git_branch(a: bawl.app.App) -> Vec<u8> needs { bawl.os.Os } {
 /// (bawl.owl), then the name, version and model, and one hint. BAWL_WELCOME=off: one line.
 priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
     let b = bawl.buf.Buf.init(16 << 10)
-    if bawl.sys.getenv_in(a.sys.envp, "BAWL_WELCOME") is .Some(v) {
-        if bawl.bytes.eql(v, "off") {
-            b.print("bawl · {s} · /help", [.S(bawl.fit.row(a.agent.cfg.model, 512))])
-            bawl.ui.raw(mut a, b.items())
-            return
-        }
+    let art = bawl.owl.mode(a)
+    if art == .off {
+        b.print("bawl · {s} · /help", [.S(bawl.fit.row(a.agent.cfg.model, 512))])
+        bawl.ui.raw(mut a, b.items())
+        return
     }
     let fresh = !a.agent.resumed && a.agent.n_msgs <= 1
-    let ind = if fresh && bawl.owl.fits(bawl.sys.term_rows().to_u64(), bawl.sys.term_cols().to_u64()) { "  " } else { "" }
+    let ind = if art == .ascii && fresh && bawl.owl.fits(bawl.sys.term_rows().to_u64(), bawl.sys.term_cols().to_u64()) { "  " } else { "" }
     if ind.len() > 0 {
         if a.screen.on || a.ui.no_color {
             bawl.owl.print(mut a)
@@ -752,6 +756,11 @@ priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
             a.ui.row_log_on = true
         }
         bawl.ui.raw(mut a, "")
+    } else if fresh && a.look.graphics_waits > 0 && !a.screen.on {
+        a.tui.play = Play { rows: 0, picture: true }
+        a.tui.have_play = true
+        a.ui.row_log = bawl.ui.RowLog {}
+        a.ui.row_log_on = true
     }
     b.print("{s}{s}\x1b[1mbawl{s} ${bawl.build_options.version} · {s}{s}", [.S(ind), .S(bawl.ui.red(a)), .S(bawl.ui.plain(a)), .S(if bawl.sys.term_cols().to_u64() >= 32 + cols_of(a.agent.cfg.model) { "coding agent · " } else { "" }), .S(bawl.fit.row(a.agent.cfg.model, 512))])
     bawl.ui.raw(mut a, b.items())
@@ -819,7 +828,7 @@ priv fn welcome(mut a: bawl.app.App) needs { bawl.os.Os } {
 priv fn play_up(mut a: bawl.app.App, prompt_rows: u64) -> Option<u64> needs { bawl.os.Os } {
     let w = bawl.sys.term_cols().to_u64()
     if w < bawl.owl.w + 2 || a.tui.play.under.n > a.tui.play.under.cols.len() { return .None }
-    let n = bawl.owl.h
+    let n = a.tui.play.rows
     for i in 0..a.tui.play.under.n {
         let c = a.tui.play.under.cols[i]
         n += bawl.ui.rows_now(mut a, c, w)
@@ -830,31 +839,87 @@ priv fn play_up(mut a: bawl.app.App, prompt_rows: u64) -> Option<u64> needs { ba
 }
 
 priv fn owl_paint(mut a: bawl.app.App, t: u64) needs { bawl.os.Os } {
-    if !a.tui.have_play || !a.tui.have_editor { return }
-    let b = bawl.buf.Buf.init(16 << 10)
+    if !a.tui.have_editor || a.tui.play.rows == 0 { return }
+    let b = bawl.buf.Buf.init(32 << 10)
     let low = a.tui.play.low
-    if play_up(mut a, low) is .Some(up) { bawl.owl.paint(a, mut b, t, a.tui.play.was, up) }
+    if play_up(mut a, low) is .Some(up) {
+        if a.tui.play.picture {
+            a.tui.play.light = bawl.look.light(a.look) ?? a.tui.play.light
+            bawl.owl.paint_picture(mut b, a.tui.play.light, t, up, a.tui.play.shape)
+            a.tui.play.flying = true
+            a.look.graphics_waits += 1
+            a.look.asked_at = bawl.sys.now_ns()
+        } else {
+            bawl.owl.paint(a, mut b, t, a.tui.play.was, up)
+        }
+    }
     a.tui.play.was = t
     if b.len() > 0 { bawl.sys.give(bawl.sys.stdout, b.items()) }
 }
 
 /// Hook target (.TuiOwlEnd).
 pub fn owl_end(mut a: bawl.app.App) needs { bawl.os.Os } {
-    owl_paint(mut a, bawl.owl.frames)
+    if a.tui.have_play && !(a.tui.play.picture && a.tui.play.was == bawl.owl.pictures) { owl_paint(mut a, if a.tui.play.picture { bawl.owl.pictures } else { bawl.owl.frames }) }
     a.tui.have_play = false
+    a.tui.play.still = false
+}
+
+priv fn owl_settle(mut a: bawl.app.App) needs { bawl.os.Os } {
+    bawl.ui.scene_end(mut a)
+    if !a.tui.play.picture || a.tui.play.was == 0 { return }
+    a.tui.play.still = true
+    a.ui.scene = .TuiOwlEnd
+}
+
+priv fn owl_read(mut a: bawl.app.App, keys: bool) needs { bawl.os.Os } {
+    if a.tui.play.still && !a.look.waiting {
+        if bawl.look.light(a.look) is .Some(l) { if l != a.tui.play.light { owl_paint(mut a, bawl.owl.pictures) } }
+    }
+    if a.look.graphics_said && !a.look.waiting {
+        a.look.graphics_said = false
+        a.tui.play.flying = false
+        if a.tui.have_play && a.tui.play.picture && (a.tui.play.rows == 0 || !a.look.graphics) {
+            let shown = a.look.graphics && a.tui.play.t0 != 0 && bawl.sys.now_ns().saturating_sub(a.tui.play.t0) < bawl.owl.answer_ns && owl_make_room(mut a)
+            if !shown {
+                a.tui.have_play = false
+                a.ui.scene = .None
+            }
+        }
+    }
+    if keys && a.tui.have_play && a.tui.play.picture && a.tui.play.rows > 0 { owl_settle(mut a) }
+}
+
+priv fn owl_make_room(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    if a.tui.modal || a.ui.busy || !a.tui.ed.up || bawl.sys.term_rows() < 18 || bawl.look.light(a.look) == .None { return false }
+    a.tui.play.shape = bawl.owl.shape_now()
+    a.tui.play.rows = a.tui.play.shape.rows + 1
+    let low = a.tui.play.low
+    let up = play_up(mut a, low) ?? return false
+    let below = a.ui.floor.saturating_sub(1 + a.tui.ed.row)
+    let b = bawl.buf.Buf.init(1024)
+    b.add("\x1b[?2026h")
+    if below > 0 { b.print("\x1b[{d}B", [.U(below)]) }
+    for _ in 0..a.tui.play.rows { b.add("\r\n") }
+    b.print("\x1b[{d}A\x1b[{d}L\x1b[{d}B\r\x1b[{d}C\x1b[?2026l", [.U(below + up), .U(a.tui.play.rows), .U(up), .U(a.tui.ed.at_col)])
+    bawl.sys.give(bawl.sys.stdout, b.items())
+    a.tui.play.t0 = bawl.sys.now_ns()
+    true
 }
 
 priv fn owl_due(a: bawl.app.App) -> Option<i32> needs { bawl.os.Os } {
-    if !a.tui.have_play { return .None }
+    if !a.tui.have_play || a.tui.play.rows == 0 || a.tui.play.flying { return .None }
+    let pace = owl_pace(a)
     let gone = bawl.sys.now_ns().saturating_sub(a.tui.play.t0)
-    return .Some(((owl_ns - gone % owl_ns) / bawl.sys.ns_per_ms + 1).to_i32())
+    return .Some(((pace - gone % pace) / bawl.sys.ns_per_ms + 1).to_i32())
 }
+
+priv fn owl_pace(a: bawl.app.App) -> u64 { if a.tui.play.picture { bawl.owl.picture_ns } else { owl_ns } }
 
 priv fn owl_tick(mut a: bawl.app.App) needs { bawl.os.Os } {
     if !a.tui.have_play { return }
-    let t = bawl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns
-    if t >= bawl.owl.frames {
-        bawl.ui.scene_end(mut a)
+    let t = bawl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_pace(a)
+    if t >= (if a.tui.play.picture { bawl.owl.pictures } else { bawl.owl.frames }) || bawl.owl.mode(a) == .still {
+        owl_settle(mut a)
         return
     }
     let waiting: i32 = 0

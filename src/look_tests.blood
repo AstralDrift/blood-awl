@@ -98,15 +98,15 @@ test "theme: accent sets blue, a hue's name sets it, blue by its own name and un
 test "question: asked of a 24-bit terminal only; the text of both questions" {
     let a = bawl.app.App.new()
     bawl.sys.set_envp(mut a, ["TERM=xterm-256color"])
-    assert question(mut a) == "" && !a.look.waiting && !a.look.asked
+    assert question(mut a).len() == 0 && !a.look.waiting && !a.look.asked
     bawl.sys.set_envp(mut a, ["COLORTERM=truecolor", "TERM=dumb"])
-    assert question(mut a) == "" && !a.look.asked
+    assert question(mut a).len() == 0 && !a.look.asked
     bawl.sys.set_envp(mut a, ["TERM=xterm-kitty"])
     a.look.mono = true
-    assert question(mut a) == ""
+    assert question(mut a).len() == 0
     a.look.mono = false
     let q = question(mut a)
-    assert q == "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\\x1b[c"
+    assert bawl.bytes.eql(q, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\\x1b_Gi=6387564,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c") && a.look.graphics_waits == 1
     assert a.look.waiting && a.look.asked && a.look.truecolor
     assert depth(a.look) == .sixteen && !tinted(a, .add)
     assert cursor_question(mut a) == "\x1b[6n"
@@ -187,7 +187,7 @@ pub fn diff_out() -> Vec<u8> {
     a.look.mono = true
     all(mut w, a)
     a.look.mono = false
-    bawl.sys.set_envp(mut a, ["COLORTERM=truecolor", "TERM=xterm"])
+    bawl.sys.set_envp(mut a, ["COLORTERM=truecolor", "TERM=xterm", "BAWL_WELCOME=text"])
     bawl.bytes.append(mut w, question(mut a))
     let b: [u8; 256] = [0; 256]
     for _ in 0..3000 {
@@ -220,12 +220,33 @@ pub fn diff_out() -> Vec<u8> {
 
 test "golden: the sequences of 40 themes and 3000 rounds of terminal answers" {
     let w = diff_out()
-    assert w.len() == 1194705
-    assert bawl.golden.fnv1a(w) == 17326479229604772430
+    assert w.len() == 1159737
+    assert bawl.golden.fnv1a(w) == 6577529706600933805
 }
 
 pub fn pretend(mut a: bawl.app.App, b: Option<[u8; 3]>, f: [u8; 3]) {
     a.look.truecolor = b is .Some(_)
     a.look.bg = b
     a.look.fg = f
+}
+
+test "take: an answer about pictures, whole and cut anywhere, is no key" {
+    for ok in [true, false] {
+        let said = if ok { "\x1b_Gi=6387564;OK\x1b\\" } else { "\x1b_Gi=6387564;ENOTSUPPORTED:no pictures here\x1b\\" }
+        for cut in 0..said.len() + 1 {
+            let st = State { asked: true, waiting: true, due: true, graphics_waits: 1 }
+            let b: [u8; 300] = [0; 300]
+            let got: Vec<u8> = []
+            for part in [bawl.bytes.concat(["a", bawl.bytes.b(said)[0..cut]]), bawl.bytes.concat([bawl.bytes.b(said)[cut..], "b"])] {
+                bawl.bytes.copy(mut b[0..part.len()], part)
+                let n = take(mut st, mut b, part.len())
+                bawl.bytes.append(mut got, b[0..n])
+            }
+            assert got.eq(b"ab") && st.graphics == ok && st.graphics_said && st.graphics_waits == 0
+        }
+    }
+    let st = State { asked: true }
+    let b: [u8; 300] = [0; 300]
+    bawl.bytes.copy(mut b[0..6], "\x1b_Gx\x1b\\")
+    assert take(mut st, mut b, 6) == 6 // nothing was asked: keys
 }

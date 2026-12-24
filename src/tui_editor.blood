@@ -62,11 +62,15 @@ priv fn ed_byte(mut a: bawl.app.App) -> Option<u8> needs { bawl.os.Os } {
                 ed_render(mut a)
             }
         }
-        if owl_due(a) != .None && !a.tui.modal && bawl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_ns > a.tui.play.was { owl_tick(mut a) }
+        if owl_due(a) != .None && !a.tui.modal && bawl.sys.now_ns().saturating_sub(a.tui.play.t0) / owl_pace(a) > a.tui.play.was { owl_tick(mut a) }
         let b = std.mem.take(mut a.tui.ed.in_)
         bawl.bytes.bytes_at_least(mut b, in_cap)
         let n = read_keys(mut a, mut b[0..in_cap]) ?? 0
         if n > 0 { keylog(mut a, b[0..n]) }
+        let typed = b[0..n]
+        let keys = n > 1 || (n == 1 && b[0] != 0)
+        let report = typed.eq(b"\x1b[I") || typed.eq(b"\x1b[O")
+        owl_read(mut a, keys && !report)
         a.tui.ed.in_ = move b
         if n == 0 { return .None }
         a.tui.ed.in_n = n
@@ -102,11 +106,15 @@ priv fn ed_woken(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
 
 /// See in_burst: more input is right behind the byte just read.
 priv fn ed_burst(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
-    if a.tui.ed.in_i == a.tui.ed.in_n && in_burst("", burst_ms) {
-        let _ = ed_byte(mut a) ?? return false
-        a.tui.ed.in_i -= 1
+    loop {
+        if a.tui.ed.in_i == a.tui.ed.in_n {
+            if !in_burst("", burst_ms) { return false }
+            let _ = ed_byte(mut a) ?? return false
+            a.tui.ed.in_i -= 1
+        }
+        while a.tui.ed.in_i < a.tui.ed.in_n && a.tui.ed.in_[a.tui.ed.in_i] == 0 { a.tui.ed.in_i += 1 }
+        if a.tui.ed.in_i < a.tui.ed.in_n { return in_burst(a.tui.ed.in_[a.tui.ed.in_i..a.tui.ed.in_n], 0) }
     }
-    in_burst(a.tui.ed.in_[a.tui.ed.in_i..a.tui.ed.in_n], 0)
 }
 
 /// Next byte if one is already buffered or arrives within 30 ms (to split ESC from Alt-x).
@@ -323,6 +331,7 @@ priv fn ed_escape(mut a: bawl.app.App) needs { bawl.os.Os } {
         a.tui.ed.delete()
     } else if bawl.bytes.eql(s, "I") {
         bawl.agents.set_focused(mut a, true)
+        if a.tui.play.still { bawl.ui.theme_tick(mut a) }
     } else if bawl.bytes.eql(s, "O") {
         bawl.agents.set_focused(mut a, false)
     } else if bawl.bytes.eql(s, "Z") {
@@ -876,7 +885,7 @@ priv fn ed_render(mut a: bawl.app.App) needs { bawl.os.Os } {
     }
     let top: u64 = if lo > 0 { 1 } else { 0 } // the header row
     let drawn = hi - lo + top + foot_n
-    if a.tui.have_play {
+    if a.tui.have_play || a.tui.play.still {
         let low = std.num.max(a.tui.play.low, drawn)
         if a.tui.play.t0 != 0 && play_up(mut a, low) == .None { bawl.ui.scene_end(mut a) } else { a.tui.play.low = low }
     }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the bawl TUI through a pseudo-terminal against fake_sse.py.
 Usage: tui.py path/to/bawl"""
+import base64
 import concurrent.futures
 import ctypes
 import glob
@@ -69,7 +70,7 @@ def screen(data, rows, cols):
     while i < len(s):
         c = s[i]
         if c == "\x1b":
-            m = re.match(r"\x1b\[([?>0-9;]*)([A-Za-z])", s[i:]) or re.match(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)()?", s[i:])
+            m = re.match(r"\x1b\[([?>0-9;]*)([A-Za-z])", s[i:]) or re.match(r"\x1b[\]_][^\x07\x1b]*(?:\x07|\x1b\\)()?", s[i:])
             i += len(m.group(0)) if m else 2
             if not m:
                 if s[i - 1] == "7":
@@ -77,9 +78,9 @@ def screen(data, rows, cols):
                 elif s[i - 1] == "8":
                     y, x = saved
                 continue
-            if m.group(0)[1] == "]" or m.group(1)[:1] in ("?", ">"):
+            if m.group(0)[1] in "]_" or m.group(1)[:1] in ("?", ">"):
                 continue
-            op, n = m.group(2), int(m.group(1).split(";")[0] or 1) if m.group(2) in "ABCDG" else 0
+            op, n = m.group(2), int(m.group(1).split(";")[0] or 1) if m.group(2) in "ABCDGL" else 0
             if op == "A":
                 y = max(y - n, 0)
             elif op == "B":
@@ -93,6 +94,10 @@ def screen(data, rows, cols):
             elif op == "H":
                 p = [int(v or 1) for v in m.group(1).split(";")]
                 y, x = min(p[0], rows) - 1, (p[1] if len(p) > 1 else 1) - 1
+            elif op == "L":
+                for _ in range(n):
+                    g.insert(top + y, [" "] * cols)
+                    g.pop()
             elif op in "JK":
                 row = g[top + y]
                 row[x:] = [" "] * (cols - min(x, cols))
@@ -343,7 +348,6 @@ check("tall paste sent whole", got == rows + "tail", repr(got[:80]) + " ... " + 
 
 # /copy sends the last reply to the terminal clipboard (OSC 52); /expand prints the last
 # tool output in full
-import base64
 buf = b""
 send("/copy\r")
 check("/copy emits OSC 52", read_until("copied 1 line", 2) and b"\x1b]52;c;" + base64.b64encode(b"pasted ok") + b"\x07" in buf, buf[-200:])
@@ -1633,7 +1637,7 @@ def welcome_owl():
         if pid == 0:
             os.chdir(d)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-            os.execve(BAWL, [BAWL, *args], dict(env, HOME=os.path.join(d, "home"), XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, **extra))
+            os.execve(BAWL, [BAWL, *args], dict(dict(env, BAWL_WELCOME="ascii"), HOME=os.path.join(d, "home"), XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, **extra))
         out = [b""]
 
         def until(pat, t=4.0):
@@ -1857,8 +1861,419 @@ def polish():
         srv_p.kill()
 
 
+class Glass:
+    """bawl in a terminal that may draw pictures: it answers what bawl asks as Ghostty and Kitty do, and can stop
+    reading in the middle of anything. `held` bytes into picture number `pic` it reads no more until go()."""
+
+    COLORS = b"\x1b]10;rgb:a9a9/b1b1/d6d6\x1b\\\x1b]11;rgb:1a1a/1b1b/2626\x1b\\"
+    PIC = b"\x1b_Ga=T"
+
+    def __init__(self, d, url, rows=40, cols=100, args=(), pictures=True, answers=True, cut=0, pic=0, held=None, late=0.0, early=b"", most=None, gap=0.005, colors_cut=0, run=(), **extra):
+        self.most, self.gap, self.colors_cut = most, gap, colors_cut  # most: pictures it answers, the rest never
+        self.out, self.pictures, self.answers, self.late = b"", pictures, answers, late
+        self.pic, self.held, self.seen, self.closed, self.cut = pic, held, 0, False, cut
+        self.size = (rows, cols)
+        self.pid, self.f = pty.fork()
+        if self.pid == 0:
+            os.chdir(d)
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, cols * 9, rows * 18))
+            e = dict(env, HOME=os.path.join(d, "home"), XDG_STATE_HOME=os.path.join(d, "state"), BAWL_URL=url, TERM="xterm-ghostty", COLORTERM="truecolor")
+            for k in ("TMUX", "STY", "SSH_CONNECTION", "NO_COLOR"):
+                e.pop(k, None)
+            os.execvpe((run or (BAWL,))[0], run or [BAWL, *args], dict(e, **extra))
+        if early:
+            time.sleep(0.5)
+            os.write(self.f, early)
+
+    def stopped(self):
+        if self.held is None:
+            return False
+        at = -1
+        for _ in range(self.pic + 1):
+            at = self.out.find(self.PIC, at + 1)
+            if at < 0:
+                return False
+        return len(self.out) >= at + self.held
+
+    def step(self, t):
+        """Read once, a byte at a time while a stop is near, and answer what was asked."""
+        if self.stopped():
+            time.sleep(t)
+            return
+        if not select.select([self.f], [], [], t)[0]:
+            return
+        try:
+            self.out += os.read(self.f, 1 if self.held is not None else 1 << 16)
+        except OSError:
+            self.closed = True
+            return
+        end = self.seen
+        for m in re.finditer(rb"\x1b_G([^;\x1b]*)[^\x1b]*\x1b\\|\x1b\[c", self.out[self.seen:]):
+            k = dict(x.split(b"=", 1) for x in (m.group(1) or b"").split(b",") if x)
+            if b"m" in k:  # a picture comes in pieces: the answer is to the last one
+                if b"a" in k:
+                    self.head = k
+                if k[b"m"] == b"1":
+                    end = self.seen + m.end()
+                    continue
+                k = self.head
+            if not m.group(1):
+                a = self.COLORS + b"\x1b[?62c"
+            elif self.pictures and k.get(b"a") in (b"q", b"T") and k.get(b"q", b"0") == b"0":
+                a = b"\x1b_Gi=%s;OK\x1b\\" % k[b"i"]
+                if k[b"a"] == b"T" and self.most is not None:
+                    self.most -= 1
+                    a = a if self.most >= 0 else b""
+            else:
+                a = b""
+            end = self.seen + m.end()
+            if self.answers and a:
+                time.sleep(self.late)
+                cut = self.cut if a[1:2] == b"_" else self.colors_cut
+                if cut:  # an answer cut in two on its way
+                    os.write(self.f, a[:cut])
+                    time.sleep(self.gap)
+                    a = a[cut:]
+                os.write(self.f, a)
+        self.seen = end
+
+    def until(self, pat, t=4.0):
+        end = time.time() + t
+        found = lambda: pat() if callable(pat) else pat in self.out
+        while not found() and not self.closed and time.time() < end:
+            self.step(0.01)
+        return found()
+
+    def wait(self, t):
+        self.until(lambda: False, t)
+
+    def pics(self):
+        return self.out.count(self.PIC)
+
+    def keys(self, s):
+        os.write(self.f, s)
+
+    def unread(self):
+        """Bytes typed that bawl has not taken yet."""
+        fd = os.open("/proc/%d/fd/0" % self.pid, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            return struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0" * 4))[0]
+        finally:
+            os.close(fd)
+
+    def go(self):
+        self.held = None
+
+    def as_found(self):
+        """The terminal's own modes are those of a new one again (line mode, echo, Enter is a newline)."""
+        a, b = pty.openpty()
+        try:
+            return termios.tcgetattr(self.f)[:4] == termios.tcgetattr(b)[:4]
+        finally:
+            os.close(a)
+            os.close(b)
+
+    def rows(self):
+        return screen(self.out, *self.size)
+
+    def whole(self):
+        """No picture, title or other string sequence was left open or cut by anything else."""
+        rest = re.sub(rb"\x1b_G[A-Za-z0-9=,;+/]*\x1b\\|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", b"", self.out)
+        return b"\x1b_" not in rest and b"\x1b]" not in rest
+
+    def close(self):
+        os.kill(self.pid, signal.SIGKILL)
+        os.waitpid(self.pid, 0)
+        os.close(self.f)
+
+
+def welcome_vector():
+    """The drawn owl: only where the terminal says it can, above a prompt that is ready first, one picture at a
+    time, and nothing a terminal does with it (slow, stopped, resized, closed) reaches the keys or the text."""
+    d = tempfile.mkdtemp()
+    sp, lg = os.path.join(d, "s.json"), os.path.join(d, "req.jsonl")
+    json.dump([{"content": "owl reply"}], open(sp, "w"))
+    srv_o = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), sp, "--log", lg], stdout=subprocess.PIPE)
+    url = "http://127.0.0.1:" + srv_o.stdout.readline().decode().strip()
+    P = " \u203a"
+    dark, light = ([open(os.path.join(HERE, "..", "src", "owl", v, "%02d.png" % i), "rb").read() for i in range(1, 19)] for v in ("dark", "light"))
+
+    def sent_pics(g):
+        """The pictures drawn, put together again."""
+        return [base64.b64decode(b"".join(re.findall(rb"m=[01];([^\x1b]*)", p.split(b"\x1b8")[0]))) for p in g.out.split(g.PIC)[1:]]
+
+    def sent():
+        got = [json.loads(l) for l in log_lines(lg)] if os.path.exists(lg) else []
+        return got[-1]["messages"][-1]["content"] if got else None
+
+    def text_only(g):
+        """The welcome as plain rows: no picture, and no row kept free for one."""
+        rows, cur = g.rows()
+        return g.pics() == 0 and rows[0].startswith("bawl " + VERSION.decode()) and rows[cur[0]].startswith(P) and cur[1] == 3 and cur[0] < 6
+
+    try:
+        g = Glass(d, url)
+        g.until(lambda: g.pics() >= 1)
+        first = g.out.index(P.encode())
+        check("vector: the prompt is drawn before the first picture", first < g.out.index(g.PIC), g.out[:400])
+        g.wait(1.5)
+        rows, cur = g.rows()
+        n = g.pics()
+        check("vector: 10 to 18 pictures, each a supplied file byte for byte, the last the settled one", 10 <= n <= 18 and g.whole() and all(p in dark for p in sent_pics(g)) and sent_pics(g)[-1] == dark[17], n)
+        check("vector: nine rows above the text, the cursor at the prompt", rows[:9] == [""] * 9 and rows[9].startswith("bawl ") and rows[cur[0]].startswith(P) and cur[1] == 3, (cur, rows))
+        check("vector: always the same picture number, so none pile up", len(set(re.findall(rb"\x1b_Ga=T[^;]*,i=(\d+)", g.out))) == 1)
+        wakes = lambda: re.search(r"\nvoluntary_ctxt_switches:\s*(\d+)", open("/proc/%d/status" % g.pid).read()).group(1)
+        a = (wakes(), len(g.out))
+        g.wait(1)
+        check("vector: still at the end: nothing is written and bawl does not wake", (wakes(), len(g.out)) == a, a)
+        g.keys(b"\x04")
+        g.until(lambda: g.closed, 2)
+        check("vector: after exit the terminal has its modes back", g.closed and g.as_found() and g.out.rstrip().endswith(b"\x1b[23;2t") and b"\x1b[?2004l" in g.out[-60:], g.out[-80:])
+        os.waitpid(g.pid, 0)
+
+        for name, kw in (("a terminal without pictures", dict(pictures=False)), ("a terminal that answers nothing", dict(answers=False)),
+                         ("an answer after 400 ms", dict(late=0.4)), ("tmux", dict(TMUX="/tmp/x,1,0")), ("TERM=screen-256color", dict(TERM="screen-256color")), ("SSH, auto", dict(SSH_CONNECTION="a b c d")), ("NO_COLOR", dict(NO_COLOR="1")),
+                         ("BAWL_WELCOME=text", dict(BAWL_WELCOME="text")), ("16 rows", dict(rows=16))):
+            g = Glass(d, url, **kw)
+            g.until(P.encode())
+            g.wait(1)
+            asked = b"a=q" in g.out
+            check("vector: plain text and no empty rows: " + name, text_only(g) and asked == (name in ("a terminal without pictures", "a terminal that answers nothing", "an answer after 400 ms", "16 rows")), (asked, g.rows()))
+            g.close()
+        g = Glass(d, url, SSH_CONNECTION="a b c d", BAWL_WELCOME="vector")
+        check("vector: BAWL_WELCOME=vector draws over SSH", g.until(lambda: g.pics() > 2))
+        g.close()
+
+        typed = "typed early, \u4e2d\u6587 and \u00e9"
+        for frame in range(0, 18, 3):
+            g = Glass(d, url)
+            g.until(lambda: g.pics() >= frame, 1.5) if frame else g.until(P.encode())
+            for ch in typed:
+                g.keys(ch.encode())
+                g.wait(0.004)
+            g.keys(b"\x1b[I\x1b[200~ + pasted\x1b[201~\x1b[D\x1b[C\x1b\r2nd")
+            g.wait(1.2)
+            rows, cur = g.rows()
+            ok = P + " " + typed + " + pasted" in rows and rows[cur[0]] == "   2nd" and cur[1] == 6 and rows[:9] == [""] * 9
+            g.keys(b"\r")
+            ok2 = g.until(b"owl reply") and sent() == typed + " + pasted\n2nd"
+            check("vector: keys from picture %d on: exact text, exact cursor, sent once" % frame, ok and ok2 and g.whole(), (cur, rows, sent()))
+            g.close()
+        for frame in (1, 5, 12):
+            g = Glass(d, url)
+            g.until(lambda: g.pics() >= frame)
+            g.keys(b"at once %d\r" % frame)
+            ok = g.until(b"owl reply")
+            check("vector: Enter at picture %d sends" % frame, ok and sent() == "at once %d" % frame and g.whole(), sent())
+            g.close()
+
+        for held in (1, 3, 9, 40, 300, 5000, 9000):
+            g = Glass(d, url, pic=4, held=held)
+            g.until(g.stopped)
+            for ch in "still here":
+                g.keys(ch.encode())
+                time.sleep(0.01)
+            time.sleep(0.3)
+            left = g.unread()
+            g.go()
+            g.wait(1.5)
+            rows, cur = g.rows()
+            check("vector: a terminal that stops %d bytes into a picture: every key was taken, and shows after" % held,
+                  left == 0 and rows[cur[0]] == P + " still here" and g.whole(), (left, rows))
+            g.close()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            g = Glass(d, url, pic=4, held=200)
+            g.until(g.stopped)
+            os.kill(g.pid, sig)
+            time.sleep(0.6)
+            done = os.waitpid(g.pid, os.WNOHANG)
+            g.go()
+            g.until(lambda: g.closed, 1)
+            check("vector: %s while the terminal stands still inside a picture: bawl ends, the terminal is clean" % sig.name,
+                  done[0] == g.pid and os.waitstatus_to_exitcode(done[1]) == 128 + sig and g.as_found() and g.whole() and b"\x1b[?2004l" in g.out[-80:], (done, g.out[-120:]))
+            os.close(g.f)
+
+        for cut in (2, 3, 9, 14):
+            g = Glass(d, url, cut=cut)
+            g.until(lambda: g.pics() >= 2)
+            for ch in "a\0 cut b":
+                g.keys(ch.encode())
+                g.wait(0.02)
+            g.wait(1.2)
+            rows, cur = g.rows()
+            check("vector: answers cut after %d bytes: none of it is typed, nor a NUL" % cut, rows[cur[0]] == P + " a cut b", (g.pics(), rows))
+            g.close()
+
+        # the cut is right after the Esc, and a key comes within the time an Alt-key would
+        for name, kw in (("a picture's answer", dict(cut=1)), ("a picture's answer, slowly", dict(cut=1, gap=0.02)), ("a color's answer", dict(colors_cut=1, gap=0.02))):
+            g = Glass(d, url, **kw)
+            step, keys = g.step, list("abcdefgh")
+
+            def typing(t):
+                n = g.seen
+                step(t)
+                if g.seen > n and keys and (g.pics() or "color" in name):
+                    g.keys(keys.pop(0).encode())
+            g.step = typing
+            g.wait(1.5)
+            g.step = step
+            typed = "abcdefgh"[:8 - len(keys)]
+            g.keys(b"\r")
+            ok = g.until(b"owl reply")
+            check("vector: " + name + " cut after its Esc: the next key is itself, Enter sends", len(typed) >= 1 and ok and sent() == typed, (typed, sent(), g.rows()))
+            g.close()
+        g = Glass(d, url, cut=1)
+        g.until(lambda: g.pics() >= 2)
+        g.keys(b"now")
+        n = g.pics()
+        g.until(lambda: g.pics() > n)
+        g.keys(b"\r")
+        check("vector: Enter right behind such an answer sends", g.until(b"owl reply") and sent() == "now", sent())
+        g.close()
+
+        g = Glass(d, url, most=3)
+        g.wait(1.3)
+        n = g.pics()
+        g.keys(b"on\r")
+        check("vector: one picture on its way at a time: no answer to the fourth, no fifth", n == 4 and g.until(b"owl reply") and sent() == "on", (n, sent()))
+        g.close()
+
+        ed = os.path.join(d, "ed.py")
+        open(ed, "w").write("""import os, select, sys, termios, time, tty
+old = termios.tcgetattr(0)
+tty.setraw(0, termios.TCSANOW)
+end, got = time.time() + 0.5, b""
+while time.time() < end:
+    if select.select([0], [], [], 0.05)[0]:
+        got += os.read(0, 999)
+termios.tcsetattr(0, termios.TCSANOW, old)
+open(sys.argv[1], "a").write(" edited" + repr(got))
+""")
+        for name, kw in (("inline", dict()), ("answers cut", dict(cut=1))):
+            g = Glass(d, url, late=0.1, EDITOR=sys.executable + " " + ed, VISUAL="", **kw)
+            g.until(lambda: g.pics() >= 2)
+            g.keys(name.encode() + b"\x07")
+            time.sleep(0.03)
+            g.keys(b"!")
+            g.until(name.encode() + b" edited")
+            g.wait(0.3)
+            g.keys(b"\r")
+            ok = g.until(b"owl reply")
+            check("vector: Ctrl-G while a picture is on its way, " + name + ": the editor gets no answer, a key typed meanwhile is kept", ok and sent() == name + " editedb''!", (sent(), g.rows()))
+            g.close()
+
+        g = Glass(d, url, answers=False, EDITOR=sys.executable + " " + ed, VISUAL="")
+        g.wait(1.3)
+        g.keys(b"silent\x07")
+        time.sleep(0.03)
+        g.keys(b"!")
+        g.until(b"silent edited")
+        g.wait(0.3)
+        g.keys(b"\r")
+        check("vector: a terminal that never answers is waited for no more after a second", g.until(b"owl reply") and sent() == "silent editedb'!'", (sent(), g.rows()))
+        g.close()
+
+        slow = os.path.join(d, "slow.json")
+        json.dump([{"content": "slow reply", "delay": 2}], open(slow, "w"))
+        srv_z = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_sse.py"), slow], stdout=subprocess.PIPE)
+        for name, keys in (("exit", b"\x04"), ("Ctrl-Z in the turn", b"go\r")):
+            g = Glass(d, "http://127.0.0.1:" + srv_z.stdout.readline().decode().strip() if name != "exit" else url, late=0.1, run=("bash", "--norc", "--noprofile", "-i"), PS1="SHELL> ", BAWL=BAWL)
+            g.until(b"SHELL> ")
+            g.keys(b'"$BAWL"\r')
+            g.until(lambda: g.pics() >= 3)
+            g.keys(keys)
+            if name != "exit":
+                g.until(b"WORKING")
+                g.keys(b"\x1a")
+            back = g.until(lambda: g.out.count(b"SHELL> ") == 2, 3)
+            g.wait(0.4)
+            tail = g.out[g.out.rfind(b"SHELL> "):]
+            check("vector: " + name + " while a picture is on its way: the shell gets no answer", back and b"OK" not in tail and b"_G" not in tail and b"i=" not in tail, (back, g.out[-300:]))
+            g.close()
+        srv_z.kill()
+
+        ids = []
+        for _ in range(2):
+            g = Glass(d, url)
+            g.until(g.PIC)
+            g.wait(0.1)
+            ids += re.findall(rb"\x1b_Ga=T[^;]*,i=(\d+)", g.out)[:1]
+            g.close()
+        check("vector: each bawl has a picture of its own, so a second one leaves the first owl", len(set(ids)) == 2, ids)
+
+        g = Glass(d, url)
+        g.until(lambda: g.pics() >= 5)
+        fcntl.ioctl(g.f, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 90, 0, 0))
+        g.wait(0.3)
+        n = g.pics()
+        g.wait(1)
+        rows, cur = g.rows()
+        check("vector: a resize ends it on the last picture", g.pics() == n and n <= 8 and rows[:9] == [""] * 9 and rows[cur[0]].startswith(P), (n, rows))
+        g.close()
+        g = Glass(d, url, rows=24)
+        g.until(lambda: g.pics() >= 3)
+        g.keys(b"\x1b[200~" + b"\n".join(b"line %d" % i for i in range(16)) + b"\x1b[201~")
+        g.wait(1.5)
+        n = g.pics()
+        rows, _ = g.rows()
+        check("vector: a prompt that needs the room stops the pictures", n < 8 and "   line 15" in rows and g.whole(), (n, rows))
+        g.close()
+
+
+        # typing ends the motion on the settled picture
+        g = Glass(d, url)
+        g.until(lambda: g.pics() >= 4)
+        n = g.pics()
+        g.keys(b"x")
+        g.wait(1)
+        check("vector: a key ends the motion on the settled picture", g.pics() <= n + 2 and sent_pics(g)[-1] == dark[17], (n, g.pics()))
+        g.close()
+        g = Glass(d, url, BAWL_WELCOME="still")
+        g.wait(1)
+        check("vector: BAWL_WELCOME=still shows the settled picture alone", sent_pics(g) == [dark[17]], g.pics())
+        g.close()
+
+        on_light = b"\x1b]10;rgb:3434/3232/3030\x1b\\\x1b]11;rgb:fafa/f9f9/f7f7\x1b\\"
+        on_dark = Glass.COLORS
+        toml = os.path.join(d, "home", ".local/state/omarchy/current/theme/colors.toml")
+        os.makedirs(os.path.dirname(toml))
+        open(toml, "w").write('accent = "#7aa2f7"\n')
+        g = Glass(d, url)
+        g.wait(1.4)
+        n, before = g.pics(), g.rows()
+        Glass.COLORS = on_light
+        time.sleep(0.02)
+        open(toml, "w").write('accent = "#a63d40"\n')
+        g.keys(b"\x1b[O\x1b[I")
+        g.wait(0.6)
+        check("vector: another theme: the settled picture is replaced by the light one, once, without the motion", g.pics() == n + 1 and sent_pics(g)[-1] == light[17] and g.rows() == before, (n, g.pics()))
+        g.keys(b"hi\r")
+        g.until(b"owl reply")
+        Glass.COLORS = on_dark
+        open(toml, "w").write('accent = "#7aa2f7"\n')
+        n = g.pics()
+        g.keys(b"\x1b[O\x1b[I")
+        g.wait(0.5)
+        check("vector: once something was printed under it, it stays as it is", g.pics() == n and g.whole(), (n, g.pics()))
+        g.close()
+        Glass.COLORS = on_light
+        g = Glass(d, url)
+        g.wait(1.4)
+        check("vector: on a light ground the light pictures", len(sent_pics(g)) >= 10 and all(p in light for p in sent_pics(g)) and sent_pics(g)[-1] == light[17], g.pics())
+        g.close()
+        Glass.COLORS = on_dark
+        g = Glass(d, url, args=("--full",))
+        g.wait(1)
+        check("vector: full screen has text alone", g.pics() == 0, g.pics())
+        g.close()
+    finally:
+        srv_o.kill()
+        shutil.rmtree(d, ignore_errors=True)
+
+
 polish()
 welcome_owl()
+welcome_vector()
 
 
 def todo_panel():
