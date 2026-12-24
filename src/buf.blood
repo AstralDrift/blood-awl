@@ -105,6 +105,7 @@ pub fn Buf.set_len(mut b: Buf, n: u64) {
 ///   S: bytes ({s}; a `str` literal or any `[u8]`)     U: an unsigned integer (`x.to_u64()`)
 ///   I: a signed integer (`x.to_i64()`)                C: one byte for {c}
 ///   F: a float for {d}, {d:.2}                       Sgr: a color or weight bawl chose ({s}); see `print_shown`
+///   Lines: a list bawl made ({s}): in `print_shown` it keeps its rows, where an `S` takes one
 pub enum Arg {
     S([u8])
     U(u64)
@@ -112,6 +113,7 @@ pub enum Arg {
     C(u8)
     F(f64)
     Sgr([u8])
+    Lines([u8])
 }
 
 priv struct Spec {
@@ -136,7 +138,8 @@ priv struct Spec {
 /// is a bug in the caller: it trips an assert.
 pub fn fmt_into(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg]) { fmt_with(mut out, fmt, args, false) }
 
-/// `shown`: for a person's terminal. Every `.S` is cleaned (bawl.text), and of `.Sgr` colors are left.
+/// `shown`: for a person's terminal. Every `.S` is cleaned (bawl.text) and on one row, so that no name in it makes a
+/// row that looks like bawl's own; of `.Sgr` colors are left.
 priv fn fmt_with(mut out: std.bytes.Bytes, fmt: [u8], args: [Arg], shown: bool) {
     let k: u64 = 0
     let i: u64 = 0
@@ -217,7 +220,16 @@ priv fn put_arg(mut out: std.bytes.Bytes, sp: Spec, a: Arg, shown: bool) {
 
 priv fn put_plain(mut out: std.bytes.Bytes, sp: Spec, a: Arg, shown: bool) {
     match a {
-        .S(s) => { if shown { bawl.text.put(mut out, s, false) } else { out.push_bytes(s) } }
+        .S(s) => {
+            if !shown {
+                out.push_bytes(s)
+                return
+            }
+            let row = bawl.text.clean(s)
+            for c in mut row { if c == '\n' { c = ' ' } }
+            out.push_bytes(row)
+        }
+        .Lines(s) => { if shown { bawl.text.put(mut out, s, false) } else { out.push_bytes(s) } }
         .Sgr(s) => bawl.text.put(mut out, s, true)
         .C(c) => {
             if sp.kind == 'c' || sp.kind == 's' { out.push_byte(c) } else { put_uint(mut out, sp.kind, c.to_u64()) }

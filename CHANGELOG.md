@@ -14,6 +14,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - A question in a window one to three columns wide no longer ends or hangs bawl, and a window of one row gets no wild cursor move.
 - The prompt, the draft, a picker's query and the status line show control characters and broken bytes as `?`; what is sent does not
   change. A branch or model name cannot drive the terminal, and wide ones are counted right.
+- A file or server that puts a line break into a name or a message can no longer make a second row that looks like bawl's own.
 - Bytes that are no UTF-8 show as `?` in replies, thoughts, outputs and `/diff`; beside a `*` in a table they no longer hang bawl.
 - A long change is no longer said to differ "only in spaces" from an earlier one; `*[a]` in a reply keeps its star.
 - Text and Enter typed while the model server is still being asked for its models are sent, as if typed at the prompt.
