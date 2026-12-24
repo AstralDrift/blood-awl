@@ -68,6 +68,23 @@ test "a key behind an Esc, a cut sequence or a cut letter is read as the key it 
     }
 }
 
+priv fn t_stray_byte(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    let w = stdin_pipe()
+    let _ = try bawl.sys.write_all(w, b"\xe9")
+    let pid = bawl.os.L.fork()
+    if pid == 0 {
+        bawl.sys.sleep_ns(400 * bawl.sys.ns_per_ms)
+        let _ = try bawl.sys.write_all(w, "x")
+        bawl.os.L.exit_now(0)
+    }
+    let ok = ed_step(mut a) is .go && a.tui.ed.in_i == a.tui.ed.in_n && bawl.bytes.eql(a.tui.ed.typed(), b"\xe9")
+    let _ = bawl.sys.wait_pid(pid)
+    ok
+}
+test "a stray first byte of a character does not wait for the next key" {
+    provide { bawl.os.Os } { assert in_child(t_stray_byte) == 0 }
+}
+
 test "Editor.history: older, newer, past the newest; a buffer that does not end in 0" {
     let ed = Editor.init()
     ed.history(-1)

@@ -276,7 +276,7 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
                 // take the rest of a UTF-8 sequence in one go
                 let n = bawl.utf8.seq_len_or(c, 1)
                 for _ in 1..n {
-                    let x = ed_byte(mut a) ?? break
+                    let x = ed_peek_soon(mut a) ?? break
                     if (x & 0xC0) != 0x80 { // cut short: this is the next key
                         a.tui.ed.in_i -= 1
                         break
@@ -452,10 +452,10 @@ priv fn ed_run_editor(mut a: bawl.app.App, path: [u8]) needs { bawl.os.Os } {
     }
     if pid > 0 { let _ = bawl.os.L.wait4(pid, mut st, 0, 0) }
     set_mode(mut a, false)
-    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
-    let k = std.num.min(keys.len(), in_cap - a.tui.ed.in_n)
-    bawl.bytes.copy(mut a.tui.ed.in_[a.tui.ed.in_n..a.tui.ed.in_n + k], keys[0..k])
-    a.tui.ed.in_n += k
+    let end = a.tui.ed.in_n + keys.len()
+    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, std.num.max(in_cap, end))
+    bawl.bytes.copy(mut a.tui.ed.in_[a.tui.ed.in_n..end], keys)
+    a.tui.ed.in_n = end
     out(mut a, "\x1b[?1004h")
     if a.screen.on { out(mut a, "\x1b[?1049h${mouse_on}") } // the editor may have left the alternate screen
     let code = (st.to_u32() >> 8) & 0xff

@@ -2410,6 +2410,88 @@ def view_paste():
 view_paste()
 
 
+def esc_esc():
+    """Escape pressed twice so fast that bawl reads both at once stops the turn, and at a question too."""
+    x = Tui([{"delay": 6, "content": "too late"}])
+    x.send("go\r", 0.6)
+    x.send("\x1b\x1b")
+    check("Esc Esc in one read interrupts the turn", x.until("STOPPED", 3), x.plain()[-300:])
+    x.close()
+    x = Tui([{"tool_calls": [{"name": "bash", "arguments": {"command": "touch ran-it"}}]}, {"content": "went on"}], BAWL_MODE="ask")
+    x.send("go\r")
+    x.until(ASKS)
+    time.sleep(READ)
+    x.send("\x1b\x1b")
+    check("Esc Esc in one read at a question stops the task", x.until("STOPPED", 3) and not os.path.exists(os.path.join(x.d, "ran-it")), x.plain()[-300:])
+    x.close()
+
+
+esc_esc()
+
+
+def many_keys_ahead():
+    """Keys typed ahead that only the prompt uses reach it, however many, and none is cut in the middle."""
+    x = Tui([{"delay": 2.5, "content": "first over"}, {"content": "second over"}])
+    x.send("go\r", 0.5)
+    text = "".join(chr(97 + i % 26) for i in range(120))
+    x.send(text, 0.3)
+    for _ in range(11):
+        x.send("\x1b[D" * 10, 0.03)
+    x.until("first over", 6)
+    x.until(" done ", 3)
+    time.sleep(0.4)
+    x.send("XY\r")
+    x.until("second over", 4)
+    last = x.reqs()[-1]["messages"][-1]["content"]
+    check("110 \u2190 typed ahead in a turn all move the cursor, and the next keys are text", last == text[:10] + "XY" + text[10:], last)
+    x.close()
+    x = Tui([{"delay": 1.5, "content": "first over"}, {"content": "second over"}])
+    x.send("go\r", 0.4)
+    x.send("ab", 0.2)
+    x.send("\x1b[1;2;3;4;5;6;7;8;9;10n", 0.2)  # longer than any key: a terminal's late answer, say
+    x.until("first over", 6)
+    x.until(" done ", 3)
+    time.sleep(0.4)
+    x.send("cd\r")
+    x.until("second over", 4)
+    last = x.reqs()[-1]["messages"][-1]["content"]
+    check("a long escape sequence in a turn does not take the next key with it", last == "abcd", last)
+    x.close()
+
+
+many_keys_ahead()
+
+
+def stray_first_byte():
+    """A first byte of a character with no more behind it (another encoding's e with an accent) is one byte of text: the keys after
+    it are keys. A character that comes in two reads is still one."""
+    x = Tui([{"content": "one"}, {"content": "two"}, {"content": "three"}])
+
+    def raw(b, wait=0.3):
+        os.write(x.f, b)
+        time.sleep(wait)
+
+    raw(b"wrong \xf0")
+    raw(b"\x15")  # Ctrl-U
+    raw(b"right\r")
+    x.until("one", 3)
+    raw(b"caf\xe9\x7f\x7f")  # in one read: both Backspaces
+    raw(b"r\r")
+    x.until("two", 3)
+    raw(b"caf\xc3")
+    raw(b"\xa9 \xe2", 0.1)
+    raw(b"\x82", 0.1)
+    raw(b"\xac\r")
+    x.until("three", 3)
+    got = [m["content"] for m in x.reqs()[-1]["messages"] if m["role"] == "user"]
+    check("a stray first byte of a character does not eat Ctrl-U or Backspace", got[:2] == ["right", "car"], got)
+    check("a character that arrives in two or three reads is put together", got[2:] == ["caf\u00e9 \u20ac"], got)
+    x.close()
+
+
+stray_first_byte()
+
+
 def cuts():
     """A line longer than its row ends in \u2026 at every width; tabs, wide characters and colour codes are counted as the terminal draws them."""
     def bash(c):

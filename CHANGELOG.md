@@ -25,6 +25,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - The output of a `!command` reaches the model with its end; past 16 KB the last lines were dropped without a word.
 - `/diff` shows what is staged in a repository with no commit yet.
 - Text pasted into the agents view keeps every character of what looks like the start of a paste's end.
+- Escape pressed twice very fast at a question stops the task, as one Escape does.
+- Arrow and other keys pressed while bawl works are all kept for the prompt; past 256 bytes they were lost, and the last
+  one could be cut in the middle.
 - awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
   settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
   model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep

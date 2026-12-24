@@ -36,9 +36,9 @@ test "type-ahead: text, pastes, escapes and what is left for the editor" {
         type_keys(mut a, "\x15\x1b[200~p\x03q\x1b[A\r\x1b[201~z\x1b\r")
         assert bawl.bytes.eql(a.tui.draft_mem.items(), "pq[A\nz\n") && !a.tui.ta_paste && a.tui.esc == .none
         type_keys(mut a, "\x1b[A\x1bOH\x1b[3")
-        assert bawl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H") && a.tui.esc == .seq && a.tui.seq_n == 1
+        assert bawl.bytes.eql(a.tui.replay, "\x1b[A\x1b[H") && a.tui.esc == .seq && a.tui.seq_n == 1
         type_keys(mut a, "~\x1b[I")
-        assert bawl.bytes.eql(a.tui.replay[0..a.tui.replay_n], "\x1b[A\x1b[H\x1b[3~") && a.agents.focus == .in_
+        assert bawl.bytes.eql(a.tui.replay, "\x1b[A\x1b[H\x1b[3~") && a.agents.focus == .in_
         type_keys(mut a, "\x1b[O\x1b[D")
         assert a.agents.focus == .out && !a.tui.want_dash // a draft: ← is the editor's
         a.tui.have_editor = true
@@ -48,10 +48,11 @@ test "type-ahead: text, pastes, escapes and what is left for the editor" {
         a.tui.asking = true
         type_keys(mut a, "\x1b[D")
         assert !a.tui.want_dash
-        for _ in 0..100 { replay_add(mut a, "\x1b[C") }
-        assert a.tui.replay_n == 256
+        a.tui.replay.clear()
+        for _ in 0..110 { type_keys(mut a, "\x1b[C") }
+        assert a.tui.replay.len() == 330 && bawl.bytes.ends_with(a.tui.replay, "\x1b[C\x1b[C")
         type_keys(mut a, "\x1b[12345678901234567890m") // longer than the 16 bytes kept
-        assert a.tui.seq_n == 21 && bawl.bytes.eql(a.tui.ta_seq, "1234567890123456")
+        assert a.tui.seq_n == 21 && bawl.bytes.eql(a.tui.ta_seq, "1234567890123456") && a.tui.replay.len() == 330
         a.tui.draft_mem.truncate(0)
         let cut: [str; 3] = ["\x1b", "\x1b[", "\x1b[20"] // an Esc starts afresh: the paste behind it stays text
         for c in cut { type_keys(mut a, "${c}\x1b[200~a\rb\r\x1b[201~") }
@@ -245,6 +246,9 @@ test "a question: one key answers, more than one at once is text for the prompt"
         r = asked_on_pty(.ask, one, { _ => true }) ?? return
         assert r.code == 1
         one = ["\x1b", ""] // at once
+        r = asked_on_pty(.ask, one, { _ => true }) ?? return
+        assert r.code == 3
+        one = ["\x1b\x1b", ""] // pressed twice in one read
         r = asked_on_pty(.ask, one, { _ => true }) ?? return
         assert r.code == 3
         one = ["", "a"]

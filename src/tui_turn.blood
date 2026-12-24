@@ -64,7 +64,7 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
     a.tui.ed.preset = back.len()
     a.dash.busy = false
     if a.tui.dash_busy { // the agents view is up and reads ed.in_: its keys and paste state stay
-        a.tui.replay_n = 0
+        a.tui.replay.clear()
         a.tui.draft_mem.truncate(0)
         a.tui.esc = .none
         a.tui.ta_paste = false
@@ -73,21 +73,19 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
     // Keys the type-ahead does not use (arrows, Home, ...) and a half-read escape
     // sequence go to the editor as if typed now.
     if a.tui.esc != .none {
-        replay_add(mut a, "\x1b")
+        bawl.bytes.append(mut a.tui.replay, "\x1b")
         if a.tui.esc == .seq {
-            replay_add(mut a, "[")
+            bawl.bytes.append(mut a.tui.replay, "[")
             let s = a.tui.ta_seq
-            replay_add(mut a, s[0..std.num.min(a.tui.seq_n, 16)])
+            bawl.bytes.append(mut a.tui.replay, s[0..std.num.min(a.tui.seq_n, 16)])
         }
     }
     a.tui.ed.pasting = a.tui.ta_paste && o != .cancelled // Ctrl-C makes the kernel drop the rest of a paste, end marker included
-    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
-    let rn = a.tui.replay_n
-    bawl.bytes.copy(mut a.tui.ed.in_[0..rn], a.tui.replay[0..rn])
-    a.tui.ed.in_n = if a.tui.ed.pasting { 0 } else { rn } // keys from before the paste would be read as part of it
+    a.tui.ed.in_n = if a.tui.ed.pasting { 0 } else { a.tui.replay.len() } // keys from before the paste would be read as part of it
     a.tui.ed.in_i = 0
     if !a.tui.ed.pasting { a.tui.paste = Paste {} }
-    a.tui.replay_n = 0
+    a.tui.ed.in_ = std.mem.take(mut a.tui.replay)
+    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
     a.tui.draft_mem.truncate(0)
     a.tui.esc = .none
     a.tui.ta_paste = false
@@ -118,13 +116,6 @@ pub fn Paste.feed(mut p: Paste, c: u8) -> Option<u64> {
         n += 1
     }
     return .Some(n)
-}
-
-priv fn replay_add(mut a: bawl.app.App, s: [u8]) {
-    let at = a.tui.replay_n
-    let k = std.num.min(s.len(), replay_max - at)
-    bawl.bytes.copy(mut a.tui.replay[at..at + k], s[0..k])
-    a.tui.replay_n = at + k
 }
 
 /// A long turn finished while the terminal reported it was not focused: a desktop notification
@@ -240,7 +231,7 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
         let n = read_keys(mut a, mut b) ?? 0
         if n == 0 { return .cancel }
         keylog(mut a, b[0..n])
-        if b[0] == 27 && n == 1 && !a.tui.ta_paste && !in_burst("", 30) { // more behind it: a marker cut after its Esc
+        if bawl.bytes.all_equal(b[0..n], 27) && !a.tui.ta_paste && !in_burst("", 30) { // more behind it: a marker cut after its Esc
             return .cancel
         }
         // Only a key pressed on its own answers. More than one byte is a paste (or a focus report,
@@ -472,7 +463,7 @@ priv fn feed_keys(mut a: bawl.app.App, b: [u8]) needs { bawl.os.Os } {
 priv fn open_busy_dash(mut a: bawl.app.App, rest: [u8]) needs { bawl.os.Os } {
     a.tui.want_dash = false
     if !a.tui.have_editor { return }
-    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, in_cap)
+    bawl.bytes.bytes_at_least(mut a.tui.ed.in_, std.num.max(in_cap, rest.len()))
     bawl.bytes.copy(mut a.tui.ed.in_[0..rest.len()], rest) // what followed ← in the same read is for the view
     a.tui.ed.in_n = rest.len()
     a.tui.ed.in_i = 0
@@ -564,9 +555,9 @@ priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
                     // scrolled (or a mouse click): not for the editor
                 } else if bawl.bytes.eql(s, "D") && a.tui.draft_mem.len() == 0 && !a.tui.asking && a.tui.have_editor {
                     a.tui.want_dash = true // ← as at an empty prompt
-                } else {
-                    replay_add(mut a, "\x1b[")
-                    replay_add(mut a, s)
+                } else if a.tui.seq_n <= 16 { // cut, a longer one would take the next key with it
+                    bawl.bytes.append(mut a.tui.replay, "\x1b[")
+                    bawl.bytes.append(mut a.tui.replay, s)
                 }
             }
             return
@@ -586,7 +577,7 @@ priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
         } else {
             queue_draft(mut a)
         },
-        '\t' => if in_burst(rest, burst_ms) { add_draft(mut a, "\t") } else { replay_add(mut a, "\t") }, // completion runs in the editor
+        '\t' => if in_burst(rest, burst_ms) { add_draft(mut a, "\t") } else { bawl.bytes.append(mut a.tui.replay, "\t") }, // completion runs in the editor
         '\n' => if !after_cr { add_draft(mut a, "\n") },
         127 | 8 => {
             while a.tui.draft_mem.len() > 0 {
