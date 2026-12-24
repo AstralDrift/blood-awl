@@ -203,11 +203,18 @@ test "new_file: names go on within a second; a file that cannot be made keeps it
     }
 }
 
-test "set_meta: the caps of the line and of the folder" {
+test "set_meta: the first line stays whole JSON for any folder and any model name" {
     let a = bawl.app.App.new()
     assert bawl.bytes.eql(a.session.start_cwd, ".")
     set_meta(mut a, "m", bawl.golden.rep("d", 9000))
-    assert a.session.start_cwd.len() == cwd_cap && a.session.start_meta.len() == meta_cap
+    assert a.session.start_cwd.len() == cwd_cap && bawl.bytes.ends_with(a.session.start_meta, "d\"}")
+    let cwd = bawl.bytes.concat(["/", bawl.golden.rep("\x01", 4000)])
+    for model in [b"m".to_vec(), bawl.golden.rep("m", 40000)] {
+        set_meta(mut a, model, cwd)
+        let b: Vec<u8> = Vec.filled(50000, 0)
+        assert bawl.bytes.eql(b[0..bawl.agents.field(a.session.start_meta, "cwd", mut b)], cwd) && bawl.bytes.ends_with(a.session.start_meta, "\"}")
+        assert bawl.bytes.eql(b[0..bawl.agents.field(a.session.start_meta, "model", mut b)], if model.len() == 1 { "m" } else { "" })
+    }
     set_meta(mut a, "m", "/w")
     assert bawl.bytes.eql(a.session.start_cwd, "/w")
     assert bawl.bytes.ends_with(a.session.start_meta, "\",\"model\":\"m\",\"cwd\":\"/w\"}")
@@ -237,5 +244,27 @@ test "the view: views of dead bawls go, a live one's stays; dropped at exit" {
         drop_view(mut a)
         assert !bawl.sys.exists(path) && a.session.view_fd == -1 && a.session.view_path.len() == 0
         drop_view(mut a)
+    }
+}
+
+test "new_child: without a first line to copy no file is made" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(root)])]
+        a.session.start_meta = b"{\"awl\":\"0.6.0\"}".to_vec()
+        assert new_child(mut a, "/p.jsonl") == .None && !bawl.sys.exists(bawl.testing.join(root, "bawl"))
+    }
+}
+
+test "usage_since: a count too large for any model adds up to more, never to less" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        let p = bawl.testing.join(d, "s.jsonl")
+        bawl.testing.write_file(p, "{\"awl\":\"request\",\"in\":18446744073709551615,\"out\":99999999999999999999999}\n{\"awl\":\"request\",\"in\":5,\"out\":7}\n")
+        let u = usage_since(p, 0)
+        assert u.in_ == 4294967300 && u.out == 4294967302 && u.requests == 2 && u.cached == 0
     }
 }

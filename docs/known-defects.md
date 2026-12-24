@@ -33,14 +33,9 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
-| log | Approvals without a key are stored under "?" and looked up under the empty key: the report repeats `? 1` rows. | run |
 | tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
 | session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
-| session | A first line over 8192 bytes is cut and is no longer JSON; `newChild` can then leave an empty file behind. | run |
 | session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
-| agents | A title from a prompt with leading spaces keeps them and loses as many characters at its end. | run |
-| agents | A folder path over 300 bytes is cut: its sessions are never found by folder. | run |
-| agents | An inbox over 4 MB loses the rest; past 256 agents, finished ones can be announced twice; a failed write leaves a `.tmp` file. | read |
 | agy | `why_not` keeps the reason of a skipped first candidate when a later one is used. | read |
 | agent | A forced compaction can replace 0 messages and still add its note: the conversation grows, it says "compacted: 0 older messages replaced", and the run then fails. | run |
 | agent | `attempt -|= 1; continue` at attempt 0 ends at 1: a refreshed token or a dropped image uses up a retry, and the next wait starts at 2 s. | read |

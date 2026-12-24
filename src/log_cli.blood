@@ -6,10 +6,6 @@
 /// Only `main`, `show` and `show_approvals` take the App (they read `a.sys.envp`, `a.redact.on`,
 /// the sessions folder, and write `a.log` through `flush(mut a.log, ..)`; `main` also sets
 /// `a.redact.on`, `a.log.out_color`, `a.log.out_scrub`). The approvals report is PURE.
-///
-/// The groups of the approvals report can tie: `Approvals.group` stores an empty key as "?" but
-/// looks for the empty one, so every approval without a key gets a group of its own, all equal for
-/// `less_group`. `sort_groups` is pattern-defeating quicksort, which is not stable over 24 items.
 namespace bawl.log
 
 // ---- sessions on disk ----
@@ -155,13 +151,13 @@ priv fn day_range(z: Zone, w: [u8], now: i64) -> Option<[i64; 2]> {
 
 // ---- approvals across sessions ----
 
-// The index in `r.groups` (found or added). An empty key is stored as "?"
-// and never found again.
-pub fn Approvals.group(mut r: Approvals, kind: [u8], key: [u8]) -> Option<u64> {
+// The index in `r.groups` (found or added). An empty key is "?".
+pub fn Approvals.group(mut r: Approvals, kind: [u8], key_: [u8]) -> Option<u64> {
+    let key: [u8] = if key_.len() > 0 { key_ } else { "?" }
     for i in 0..r.groups.len() {
         if bawl.bytes.eql(r.groups[i].kind, kind) && bawl.bytes.eql(r.groups[i].key, key) { return .Some(i) }
     }
-    r.groups.push(Group { kind: kind.to_vec(), key: if key.len() > 0 { key.to_vec() } else { b"?".to_vec() }, waits: Vec.new() })
+    r.groups.push(Group { kind: kind.to_vec(), key: key.to_vec(), waits: Vec.new() })
     return .Some(r.groups.len() - 1)
 }
 
@@ -593,7 +589,7 @@ priv fn is_dir(p: [u8]) -> bool needs { bawl.os.Os } {
 
 /// Does the meta line of session `p` name this folder? Reads only that much of the file.
 priv fn started_here(p: [u8], here: [u8]) -> bool needs { bawl.os.Os } {
-    let hb: [u8; 8192] = [0; 8192]
+    let hb: Vec<u8> = Vec.filled(bawl.session.line1_max, 0)
     let n = bawl.sys.read_file(p, mut hb) ?? return false
     let head = hb[0..n]
     let cw = bawl.buf.Buf.init(here.len() * 6 + 64)

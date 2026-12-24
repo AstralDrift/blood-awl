@@ -62,6 +62,12 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   be delivered stays in the input line, and a full line says so.
 - The first command of a session starts sooner in a large folder: the list of files that `/undo` keeps is taken over from the session before.
 - `/undo`'s list gives each file one row, whatever its name holds.
+- `/resume` and the agents view show the start of what you typed: a title lost its end when the prompt began with spaces, and
+  a conversation that began with `/skill:NAME` was named by the skill's text.
+- Sessions in a folder whose path is over 300 bytes are found. A session's first line is whole JSON for any folder and model name.
+- A message for a background agent whose inbox is full (64 MB) is refused; before, the rest was lost. With more than 256 agents
+  each one's end is told once. Token counts no model can have, in a subagent's session file, no longer end bawl.
+- `bawl log --approvals` puts approvals of calls that name nothing in one row.
 
 ## v0.6.0 (2026-12-23)
 

@@ -295,51 +295,10 @@ priv fn describe(a: bawl.app.App, d: [u8], name: [u8], cwd: [u8], mut e: Entry) 
     cw.byte('}')
     if !bawl.bytes.ends_with(meta, cw.items()) { return false }
     if bawl.bytes.index_of(meta, ",\"parent\":") != .None { return false } // a subagent's
-    while it.next(text) is .Some(r) {
-        let line = text[r.a..r.b]
-        let body = bawl.agents.prompt_body(line) ?? continue
-        let whole: [u8; 1024] = [0; 1024] // more than is shown: a key that the end cuts is seen too
-        let c = unescape(body, mut whole)
-        if bawl.bytes.starts_with(whole[0..c], "[") { // skip a leading [note] from /undo, /mode or !cmd
-            if bawl.bytes.index_of(line, "]\\n\\n") is .Some(k) { c = unescape(line[k + 5..], mut whole) }
-        }
-        if a.redact.on { c = bawl.redact.scan(mut whole[0..c]).len }
-        e.first_n = bawl.text.cut(whole[0..c], e.first.len()).len()
-        bawl.bytes.copy(mut e.first[0..e.first_n], whole[0..e.first_n])
-        bawl.bytes.copy(mut e.name[0..name.len()], name)
-        e.name_n = name.len()
-        return true
-    }
-    false
-}
-
-/// The start of a JSON string body as one line of text (escapes decoded, cut to `out`).
-// Into `out`; the length.
-priv fn unescape(s: [u8], mut out: [u8]) -> u64 {
-    let n: u64 = 0
-    let i: u64 = 0
-    while i < s.len() && n < out.len() {
-        let c = s[i]
-        if c == '"' { break }
-        if c == '\\' && i + 1 < s.len() {
-            i += 1
-            c = match s[i] {
-                'n' | 't' | 'r' => ' ',
-                'u' => {
-                    i += 4
-                    '?'
-                },
-                x => x,
-            }
-        }
-        i += 1
-        if n == 0 && c == ' ' { continue }
-        out[n] = c
-        n += 1
-    }
-    while n > 0 && n == out.len() && (out[n - 1] & 0xC0) == 0x80 { n -= 1 } // whole utf-8 chars
-    while n > 0 && (out[n - 1] & 0xC0) == 0xC0 { n -= 1 } // a cut lead byte
-    n
+    e.first_n = (bawl.agents.first_prompt(a.redact.on, text, mut e.first) ?? return false).len()
+    bawl.bytes.copy(mut e.name[0..name.len()], name)
+    e.name_n = name.len()
+    true
 }
 
 pub fn path_of(a: bawl.app.App, e: Entry, mut out: [u8]) -> Option<u64> {

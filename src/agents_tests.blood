@@ -50,12 +50,12 @@ test "a title withholds a key, whole or cut by the title's end" {
     let key = a_key()
     let head = "{\"role\":\"user\",\"content\":\""
     let out: [u8; 160] = [0; 160]
-    let r = first_prompt(true, bawl.bytes.concat([head, "why does ", key, "\\nfail\"}\n"]), mut out)
+    let r = first_prompt(true, bawl.bytes.concat([head, "why does ", key, "\\nfail\"}\n"]), mut out) ?? bawl.bytes.never()
     assert bawl.bytes.eql(out[r.a..r.b], "why does [REDACTED] fail")
     let small: [u8; 20] = [0; 20]
-    r = first_prompt(true, bawl.bytes.concat([head, "why does ", key, " fail\"}\n"]), mut small)
+    r = first_prompt(true, bawl.bytes.concat([head, "why does ", key, " fail\"}\n"]), mut small) ?? bawl.bytes.never()
     assert bawl.bytes.eql(small[r.a..r.b], "why does [REDACTED]")
-    r = first_prompt(true, bawl.bytes.concat([head, "a\\nb\"}\n"]), mut out)
+    r = first_prompt(true, bawl.bytes.concat([head, "a\\nb\"}\n"]), mut out) ?? bawl.bytes.never()
     assert bawl.bytes.eql(out[r.a..r.b], "a b")
 }
 
@@ -324,9 +324,27 @@ test "sidecar: beside the session; what does not fit is nothing" {
 
 test "first_prompt: a leading note is skipped; other lines and no prompt" {
     let out: [u8; 40] = [0; 40]
-    let r = first_prompt(false, "{\"awl\":\"0.1\"}\n{\"role\":\"user\",\"content\":\"[note]\\n\\n  go\\ton \"}\nx", mut out)
-    assert r.a == 2 && bawl.bytes.eql(out[r.a..r.b], "go on")
-    assert first_prompt(false, "{\"awl\":\"0.1\"}\n", mut out).len() == 0
+    let r = first_prompt(false, "{\"awl\":\"0.1\"}\n{\"role\":\"user\",\"content\":\"[note]\\n\\n  go\\ton \"}\nx", mut out) ?? bawl.bytes.never()
+    assert r.a == 0 && bawl.bytes.eql(out[r.a..r.b], "go on")
+    assert first_prompt(false, "{\"awl\":\"0.1\"}\n", mut out) == .None
+}
+
+test "a title is what was typed: whole after leading spaces, and /skill:NAME for a skill's text" {
+    let head = "{\"role\":\"user\",\"content\":\""
+    let skill = "<skill name=\\\"tdd\\\" location=\\\"/s/tdd/SKILL.md\\\">\\nBODY"
+    let long = bawl.golden.rep("long ", 4000)
+    let cases: [[Vec<u8>; 2]] = [
+        [b"   \\n fix the parser\"}\n".to_vec(), b"fix the".to_vec()],
+        [bawl.bytes.concat([skill, "\\n</skill>\\n\\nfix it\"}\n"]), b"/skill:tdd fix it".to_vec()],
+        [bawl.bytes.concat(["[a note]\\n\\n", skill, long, "\\n</skill>\\n\\nfix it\"}\n"]), b"/skill:tdd fix it".to_vec()],
+        [bawl.bytes.concat([skill, "\\n</skill>\"}\n"]), b"/skill:tdd".to_vec()],
+        [bawl.bytes.concat([skill, long]), b"/skill:tdd".to_vec()], // the read ended in it
+    ]
+    for i in 0..cases.len() {
+        let out: Vec<u8> = Vec.filled(if i == 0 { 8 } else { 160 }, 0)
+        let r = first_prompt(false, bawl.bytes.concat([head, cases[i][0]]), mut out) ?? bawl.bytes.never()
+        assert bawl.bytes.eql(out[r.a..r.b], cases[i][1])
+    }
 }
 
 test "an owner that was killed: its file stays, no reader says it runs, the next owner takes it" {
@@ -519,7 +537,7 @@ test "beat, elapsed, quiet, run_start, set_focused" {
     }
 }
 
-test "poll: past 256 agents it starts over; no folder is nothing to tell" {
+test "poll: past 256 agents one that finished is told once; no folder is nothing to tell" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         let none = poll(mut a, .Some(4)) { mut x, _, _ => x.hooks.count += 1 }
@@ -534,7 +552,47 @@ test "poll: past 256 agents it starts over; no folder is nothing to tell" {
         }
         let r = poll(mut a, .Some(4)) { mut x, _, _ => x.hooks.count += 1 }
         assert r.events.len() == 4 && a.hooks.count == 260
-        assert a.agents.seen_n == 4 && a.agents.seen_names.len() == 256 && a.agents.seen_state.len() == 256
-        assert a.agents.seen_state[3] == .done && a.agents.seen_names[3].len() > 0
+        assert poll(mut a, .Some(4)) { mut _, _, _ => }.events.len() == 0 && a.agents.seen.len() == 260
+    }
+}
+
+test "inbox: a message it has no room for is refused, and what it holds is read whole" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        a.session.path = bawl.testing.join(d, "s.jsonl")
+        let half = bawl.golden.rep("x", inbox_max / 2)
+        assert send_inbox(a.session.path, half) && !send_inbox(a.session.path, half) && send_inbox(a.session.path, "last")
+        let got = taken(mut a)
+        assert got.len() == half.len() + 6 && bawl.bytes.ends_with(got, "\n\nlast")
+        assert bg_steer(mut a) == .None
+    }
+}
+
+test "put_sidecar: a write that fails leaves no other file" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        assert bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "s.title")), 448) == 0
+        assert !put_sidecar(bawl.testing.join(d, "s.jsonl"), ".title", "name")
+        assert !bawl.sys.exists(bawl.testing.join(d, "s.title.tmp"))
+    }
+}
+
+test "a session is found by its folder however long the path is" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        a.sys.envp = [bawl.buf.format("XDG_STATE_HOME={s}", [.S(d)])]
+        let cwd = bawl.bytes.concat([bawl.golden.rep("/deep", 120), "/end"])
+        bawl.session.set_meta(mut a, "m", cwd)
+        let meta = a.session.start_meta.clone()
+        bawl.session.create(mut a, meta)
+        bawl.session.append(mut a, "{\"role\":\"user\",\"content\":\"deep\"}")
+        let rows = scan(a, .Some(cwd), 2)
+        assert rows.len() == 1 && bawl.bytes.eql(rows[0].cwd, cwd) && scan(a, .Some(cwd[0..300]), 2).len() == 0
+        bawl.session.close(mut a)
     }
 }

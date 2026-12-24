@@ -14,7 +14,6 @@
 /// elements of their own State tables (dash's rows and kids) take no App, so that
 /// `bawl.agents.read_live(p, mut a.dash.kids[i].info)` compiles.
 /// The byte caps of the `Vec<u8>` fields are kept by the function that fills the field.
-/// `first_prompt` and `title_file` return a `bawl.bytes.Span` into `out`, which need not start at 0.
 namespace bawl.agents
 
 priv const LOCK_SH: i32 = 1
@@ -90,19 +89,17 @@ pub struct State {
     pub tok_out: u64 = 0
     /// nowNs of the last write
     pub wrote: u64 = 0
+    /// inbox_max bytes: what the inbox file may hold
     pub inbox_mem: bawl.buf.Buf
     pub focus: Focus = .unknown
-    /// poll()'s memory: at most `seen_max` entries, each
-    /// at most 72 bytes. Entry i is valid for i < seen_n (the list may be longer after a wrap).
-    pub seen_names: Vec<Vec<u8>>
-    pub seen_state: Vec<RunState>
-    pub seen_n: u64 = 0
+    /// poll()'s memory: the last state of each background agent, by session name
+    pub seen: Map<Vec<u8>, RunState>
     /// the first poll only records what is there
     pub baselined: bool = false
 }
-pub const seen_max: u64 = 256
+priv const inbox_max: u64 = 64 << 20
 pub fn new_state() -> State {
-    State { live_path: [], now_doing: [], ask_mem: bawl.buf.Buf.init(64 << 20), inbox_mem: bawl.buf.Buf.init(4 << 20), seen_names: [], seen_state: [] }
+    State { live_path: [], now_doing: [], ask_mem: bawl.buf.Buf.init(64 << 20), inbox_mem: bawl.buf.Buf.init(inbox_max), seen: Map.new() }
 }
 
 /// The advisor's server and key (BAWL_ADVISOR_URL, BAWL_ADVISOR_KEY, BAWL_ADVISOR_KEY_CMD), for child_env.
@@ -799,7 +796,7 @@ pub fn title_of(on: bool, jsonl: [u8], mut out: [u8], mut scratch: [u8]) -> bawl
     let named = title_file(on, jsonl, mut out)
     if named > 0 { return bawl.bytes.Span { a: 0, b: named } }
     let n = bawl.sys.read_file(jsonl, mut scratch) ?? return bawl.bytes.Span { a: 0, b: 0 }
-    first_prompt(on, scratch[0..n], mut out)
+    first_prompt(on, scratch[0..n], mut out) ?? bawl.bytes.Span { a: 0, b: 0 }
 }
 
 /// The name in a session's title file into `out`; the length (0: none).
@@ -832,26 +829,34 @@ pub fn user_text(m: [u8], mut out: [u8]) -> u64 {
     unquote(body, mut out)
 }
 
-/// The first user prompt in session text, as one line, its credentials withheld. A span of `out`.
-pub fn first_prompt(on: bool, text: [u8], mut out: [u8]) -> bawl.bytes.Span {
+/// The first user prompt in session text, as one line, its credentials withheld: the start of `out`.
+pub fn first_prompt(on: bool, text: [u8], mut out: [u8]) -> Option<bawl.bytes.Span> {
     let it = bawl.bytes.split_scalar('\n')
     while it.next(text) is .Some(r) {
         let body = prompt_body(text[r.a..r.b]) ?? continue
         if bawl.bytes.starts_with(body, "[") { // a note from /undo, /mode or !cmd comes first
             if bawl.bytes.index_of(body, "]\\n\\n") is .Some(k) { body = body[k + 5..] }
         }
-        let whole: [u8; 1024] = [0; 1024] // more than a title holds: a key that the title's end cuts is seen too
-        let wn = unquote(body, mut whole)
-        wn = withheld(on, mut whole, 0, wn)
-        let n = bawl.text.cut(whole[0..wn], out.len()).len()
-        bawl.bytes.copy(mut out[0..n], whole[0..n])
-        for i in 0..n {
-            if out[i] == '\n' || out[i] == '\t' || out[i] == '\r' { out[i] = ' ' }
-        }
-        let from = n - bawl.bytes.trim_left(out[0..n], " ").len()
-        return bawl.bytes.Span { a: from, b: from + bawl.bytes.trim(out[0..n], " ").len() }
+        let msg: Vec<u8> = Vec.filled(body.len() + 1, 0)
+        msg.truncate(unquote(body, mut msg))
+        let whole = bawl.text.cut(as_typed(msg), 1024).to_vec() // more than a title holds: a key that the title's end cuts is seen too
+        let wn = whole.len()
+        whole.truncate(withheld(on, mut whole, 0, wn))
+        let s = bawl.text.cut(bawl.bytes.trim(whole, " \n\t\r"), out.len())
+        for i in 0..s.len() { out[i] = if s[i] == '\n' || s[i] == '\t' || s[i] == '\r' { ' ' } else { s[i] } }
+        return .Some(bawl.bytes.Span { a: 0, b: bawl.bytes.trim_right(out[0..s.len()], " ").len() })
     }
-    bawl.bytes.Span { a: 0, b: 0 }
+    .None
+}
+
+/// "/skill:NAME ARGS" for the message bawl.prompts made of it, whose end may be cut off; any other as it is.
+priv fn as_typed(msg: [u8]) -> Vec<u8> {
+    let head = "<skill name=\""
+    let end = "\n</skill>\n\n"
+    if !bawl.bytes.starts_with(msg, head) { return msg.to_vec() }
+    let q = bawl.bytes.index_of_scalar_pos(msg, head.len(), '"') ?? return msg.to_vec()
+    let args: [u8] = if bawl.bytes.index_of(msg, end) is .Some(k) { msg[k + end.len()..] } else { "" }
+    bawl.bytes.concat(["/skill:", msg[head.len()..q], " ", args])
 }
 
 /// `b[at..at + len]` with its credentials replaced, in place; the new length.
@@ -948,7 +953,7 @@ pub fn scan(a: bawl.app.App, cwd: Option<[u8]>, max: u64) -> Vec<Row> needs { ba
         bawl.sys.close(f)
         let text = head[0..hn]
         let meta = text[0..bawl.bytes.index_of_scalar(text, '\n') ?? hn]
-        let cb: [u8; 300] = [0; 300]
+        let cb: Vec<u8> = Vec.filled(bawl.session.cwd_cap + 1, 0)
         let k = field(meta, "cwd", mut cb)
         r.cwd = cb[0..k].to_vec()
         if cwd is .Some(c) {
@@ -965,8 +970,7 @@ pub fn scan(a: bawl.app.App, cwd: Option<[u8]>, max: u64) -> Vec<Row> needs { ba
         r.read_final(a.redact.on, pb[0..pn], bawl.bytes.index_of(text, "\n{\"awl\":\"start\"") != .None)
         let tb: [u8; 160] = [0; 160]
         let tn = title_file(a.redact.on, pb[0..pn], mut tb)
-        // the length of the trimmed prompt, from the start of the buffer (spaces before it count)
-        if tn == 0 { tn = first_prompt(a.redact.on, text, mut tb).len() }
+        if tn == 0 { if first_prompt(a.redact.on, text, mut tb) is .Some(t) { tn = t.len() } }
         r.title = tb[0..tn].to_vec()
         if tn == 0 && !(r.has_live && r.live.alive) { continue }
         out.push(move r)
@@ -1007,23 +1011,11 @@ pub fn poll(mut a: bawl.app.App, events_max: Option<u64>, each: (mut bawl.app.Ap
             each(mut a, pb[0..pn], info)
             let most = events_max ?? continue
             let base = nm[0..nm.len() - 5]
-            let slot: Option<u64> = .None
-            for i in 0..a.agents.seen_n {
-                if bawl.bytes.eql(a.agents.seen_names[i], base) { slot = .Some(i) }
-            }
-            let changed = if slot is .Some(i) { a.agents.seen_state[i] != st } else { a.agents.baselined }
+            let changed = if a.agents.seen.lookup(base.to_vec()) is .Some(was) { was != st } else { a.agents.baselined }
             if changed && st != .running && st != .idle && events.len() < most {
                 events.push(Event { name: base.to_vec(), state: st })
             }
-            if slot is .Some(i) {
-                a.agents.seen_state[i] = st
-            } else {
-                if a.agents.seen_n == seen_max { a.agents.seen_n = 0 } // full: start over (only notes are at stake)
-                let i = a.agents.seen_n
-                a.agents.seen_n += 1
-                bawl.bytes.put_at(mut a.agents.seen_names, i, base.to_vec(), Vec.new())
-                bawl.bytes.put_at(mut a.agents.seen_state, i, st, .idle)
-            }
+            a.agents.seen.insert(base.to_vec(), st)
         }
     }
     if events_max != .None { a.agents.baselined = true }
@@ -1053,10 +1045,11 @@ pub fn put_sidecar(jsonl: [u8], ext: [u8], text: [u8]) -> bool needs { bawl.os.O
     let f = bawl.sys.open(tb[0..tn], bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_TRUNC | bawl.os.O_CLOEXEC, 384) ?? return false
     let r = try bawl.sys.write_all(f, text)
     bawl.sys.close(f)
-    if r.is_err() { return false }
     let zt: [u8; 616] = [0; 616]
     let _ = bawl.sys.z(mut zt, tb[0..tn])
-    bawl.os.L.renameat(bawl.os.AT_FDCWD, zt, bawl.os.AT_FDCWD, zb) == 0
+    if !r.is_err() && bawl.os.L.renameat(bawl.os.AT_FDCWD, zt, bawl.os.AT_FDCWD, zb) == 0 { return true }
+    let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, zt, 0)
+    false
 }
 
 /// Queue a message for a background agent (it reads its inbox before each step).
@@ -1096,7 +1089,8 @@ priv fn inbox_open(p: [u8]) -> Option<i32> needs { bawl.os.Os } {
 priv fn inbox_put(f: i32, text: [u8]) -> Option<bool> needs { bawl.os.Os } {
     if !inbox_lock(f) { return .Some(false) }
     let st = bawl.os.Statx.zero()
-    if bawl.os.L.statx(f, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_NLINK, mut st) != 0 || st.nlink == 0 { return .None }
+    if bawl.os.L.statx(f, bawl.sys.zs(""), bawl.os.AT_EMPTY_PATH, bawl.os.STATX_NLINK | bawl.os.STATX_SIZE, mut st) != 0 || st.nlink == 0 { return .None }
+    if st.size + text.len() + 2 > inbox_max { return .Some(false) }
     let r = try bawl.sys.write_all(f, text)
     if r.is_err() { return .Some(false) }
     r = try bawl.sys.write_all(f, "\n\n")

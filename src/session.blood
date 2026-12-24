@@ -12,7 +12,8 @@ namespace bawl.session
 
 pub const path_cap: u64 = 512
 pub const cwd_cap: u64 = 4096
-pub const meta_cap: u64 = 8192
+pub const meta_cap: u64 = 32768
+pub const line1_max: u64 = 40960                // with a subagent's "parent"
 
 pub struct State {
     pub fd: i32 = -1
@@ -161,9 +162,13 @@ pub fn mkdirs(p: [u8]) needs { bawl.os.Os } {
 /// The meta line (line 1) of the session files this process starts: bawl's version, the model, the
 /// working directory. `cwd` stays last: `describe` matches the line's end. Set at startup and again
 /// when /model switches, so a later /new names the model in use.
-// Buf only: no OS. Always copies `cwd`.
 pub fn set_meta(mut a: bawl.app.App, model: [u8], cwd: [u8]) {
-    let w = bawl.buf.Buf.init(8192)
+    a.session.start_cwd = bawl.bytes.first(cwd, cwd_cap).to_vec()
+    let line = meta_line(model, a.session.start_cwd)
+    a.session.start_meta = if line.len() <= meta_cap { move line } else { meta_line("", a.session.start_cwd) }
+}
+priv fn meta_line(model: [u8], cwd: [u8]) -> Vec<u8> {
+    let w = bawl.buf.Buf.init((model.len() + cwd.len()) * 6 + 128)
     w.add("{\"awl\":\"")
     w.add(bawl.build_options.version)
     w.add("\",\"model\":")
@@ -171,10 +176,7 @@ pub fn set_meta(mut a: bawl.app.App, model: [u8], cwd: [u8]) {
     w.add(",\"cwd\":")
     bawl.buf.str_(mut w, cwd)
     w.byte('}')
-    let k = std.num.min(w.len(), meta_cap)
-    a.session.start_meta = w.items()[0..k].to_vec()
-    let c = std.num.min(cwd.len(), cwd_cap)
-    a.session.start_cwd = cwd[0..c].to_vec()
+    w.items().to_vec()
 }
 
 /// Start a new session file with the saved meta line (see main).
@@ -323,10 +325,10 @@ priv fn make_file(mut a: bawl.app.App, mut out: Vec<u8>) -> Option<i32> needs { 
 /// A new subagent session file whose meta line names `parent`.
 // The child's path, owned.
 pub fn new_child(mut a: bawl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    let k = bawl.bytes.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
     let made = new_file(mut a) ?? return .None
     let f = made.fd
     defer bawl.sys.close(f)
-    let k = bawl.bytes.last_index_of(a.session.start_meta, ",\"cwd\":") ?? return .None
     let w = bawl.buf.Buf.init(a.session.start_meta.len() + parent.len() * 6 + 32)
     w.add(a.session.start_meta[0..k])
     w.add(",\"parent\":")
@@ -334,7 +336,10 @@ pub fn new_child(mut a: bawl.app.App, parent: [u8]) -> Option<Vec<u8>> needs { b
     w.add(a.session.start_meta[k..])
     w.byte('\n')
     let r = try bawl.sys.write_all(f, w.items())
-    if r.is_err() { return .None }
+    if r.is_err() {
+        let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(made.path), 0)
+        return .None
+    }
     return .Some(made.path.clone())
 }
 
@@ -348,7 +353,7 @@ pub fn is_child(a: bawl.app.App, p: [u8], current: [u8]) -> bool needs { bawl.os
     if p.len() <= dn + 1 || !bawl.bytes.starts_with(p, db[0..dn]) || p[dn] != '/' { return false }
     let name = p[dn + 1..]
     if bawl.bytes.index_of_scalar(name, '/') != .None || !bawl.bytes.ends_with(name, ".jsonl") { return false }
-    let fb: Vec<u8> = Vec.filled(16384, 0)
+    let fb: Vec<u8> = Vec.filled(line1_max, 0)
     let mn = first_line(p, mut fb)
     let meta = fb[0..mn]
     if !bawl.bytes.starts_with(meta, "{\"awl\":") { return false }
@@ -358,7 +363,7 @@ pub fn is_child(a: bawl.app.App, p: [u8], current: [u8]) -> bool needs { bawl.os
     let want = base_name(meta[i + 11..k])
     if want.len() == 0 { return false }
     if bawl.bytes.eql(want, base_name(current)) { return true }
-    let cb: Vec<u8> = Vec.filled(16384, 0)
+    let cb: Vec<u8> = Vec.filled(line1_max, 0)
     let q: [u8; 80] = [0; 80]
     let cn = first_line(current, mut cb)
     let qn = bawl.buf.buf_print(mut q, "\"{s}\"", [.S(want)]) ?? return false
@@ -370,7 +375,6 @@ priv fn base_name(p: [u8]) -> [u8] {
     p[from..]
 }
 
-/// Line 1 of file `p`, or "" (cut at `fb`'s size).
 // Line 1 of file `p` into `fb`; its length.
 priv fn first_line(p: [u8], mut fb: [u8]) -> u64 needs { bawl.os.Os } {
     let n = bawl.sys.read_file(p, mut fb) ?? return 0
@@ -417,11 +421,13 @@ pub fn usage_since(p: [u8], from: u64) -> Usage needs { bawl.os.Os } {
     u
 }
 
+/// At most what a u32 holds, so that no sum of them wraps.
 priv fn field(line: [u8], key: [u8]) -> u64 {
     let k = bawl.bytes.index_of(line, key) ?? return 0
     let e = k + key.len()
     while e < line.len() && bawl.bytes.is_digit(line[e]) { e += 1 }
-    bawl.bytes.parse_u64(line[k + key.len()..e], 10) ?? 0
+    if e == k + key.len() { return 0 }
+    std.num.min(bawl.bytes.parse_u64(line[k + key.len()..e], 10) ?? std.u64.MAX, std.u32.MAX.to_u64())
 }
 
 /// One write per record, newline included: a crash can tear only the last line, never glue two.
