@@ -114,7 +114,7 @@ priv fn dash_key(mut a: bawl.app.App, ms: i32) -> bawl.dash.Key needs { bawl.os.
             let c2 = ed_peek_soon(mut a) ?? return .esc
             if c2 == 27 { // Esc Esc: two keys
                 a.tui.ed.in_i -= 1
-                return .esc
+                return if paste_next(a) { .none } else { .esc }
             }
             if c2 != '[' && c2 != 'O' { return .none } // Alt-x: not used here
             let seq: [u8; 16] = [0; 16]
@@ -143,10 +143,18 @@ priv fn dash_key(mut a: bawl.app.App, ms: i32) -> bawl.dash.Key needs { bawl.os.
     }
 }
 
-/// The body of an escape sequence, up to its final byte, into `seq`; how much of it fits.
+priv fn paste_next(a: bawl.app.App) -> bool {
+    bawl.bytes.starts_with(a.tui.ed.in_[a.tui.ed.in_i..a.tui.ed.in_n], "\x1b[200~")
+}
+
+/// The body of an escape sequence, up to its final byte, into `seq`; how much of it fits. 0: an Esc cut it short.
 priv fn read_seq(mut a: bawl.app.App, mut seq: [u8]) -> u64 needs { bawl.os.Os } {
     let k: u64 = 0
     while ed_byte(mut a) is .Some(x) {
+        if x == 27 {
+            a.tui.ed.in_i -= 1
+            return 0
+        }
         if k < seq.len() { seq[k] = x }
         k += 1
         if x >= 0x40 && x <= 0x7e { break }
@@ -304,8 +312,9 @@ priv fn pick_loop(mut a: bawl.app.App, title: [u8], items: [Vec<u8>], query: [u8
             21 => { qn = 0 }, // Ctrl-U
             27 => {
                 let c2 = ed_peek_soon(mut a) ?? 0
+                if c2 == 27 { a.tui.ed.in_i -= 1 }
                 if c2 != '[' && c2 != 'O' {
-                    cancel = true
+                    cancel = c2 != 27 || !paste_next(a)
                 } else {
                     let seq: [u8; 8] = [0; 8]
                     let k = read_seq(mut a, mut seq)

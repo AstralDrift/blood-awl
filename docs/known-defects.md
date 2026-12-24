@@ -26,9 +26,7 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | dash | A job's command of 296 or more spaces garbles the title row; under NO_COLOR details lose their dim style. | run |
 | tui | In a repository with no commit yet, `/diff` leaves out what is staged. | run |
 | tui | The status line counts characters, not columns: wide ones push it past the row. | read |
-| tui | Escape pressed twice so fast that both arrive in one read is swallowed: the turn is not interrupted. | read |
 | tui | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read |
-| tui | A stray first byte of a UTF-8 character takes the next 1 to 3 keys as text, Escape and Ctrl keys too. | run |
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
 | diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |

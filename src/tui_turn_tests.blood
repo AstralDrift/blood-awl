@@ -52,6 +52,38 @@ test "type-ahead: text, pastes, escapes and what is left for the editor" {
         assert a.tui.replay_n == 256
         type_keys(mut a, "\x1b[12345678901234567890m") // longer than the 16 bytes kept
         assert a.tui.seq_n == 21 && bawl.bytes.eql(a.tui.ta_seq, "1234567890123456")
+        a.tui.draft_mem.truncate(0)
+        let cut: [str; 3] = ["\x1b", "\x1b[", "\x1b[20"] // an Esc starts afresh: the paste behind it stays text
+        for c in cut { type_keys(mut a, "${c}\x1b[200~a\rb\r\x1b[201~") }
+        assert bawl.bytes.eql(a.tui.draft_mem.items(), "a\nb\na\nb\na\nb\n") && a.tui.q_mem.len() == 0 && a.tui.esc == .none
+        type_keys(mut a, "\x1b\x1b")
+        assert a.tui.esc == .esc // pressed twice in one read: still an Esc
+    }
+}
+
+/// Runs `f` with a pipe as fd 0, its writing end passed; what is drawn goes nowhere.
+priv fn with_stdin(f: (i32) -> ()) needs { bawl.os.Os } {
+    let p = bawl.os.Pipe.none()
+    let old: [i32; 2] = [bawl.os.L.fcntl(0, bawl.os.F_DUPFD_CLOEXEC, 10), bawl.os.L.fcntl(1, bawl.os.F_DUPFD_CLOEXEC, 10)]
+    let none = bawl.sys.open("/dev/null", bawl.os.O_RDWR | bawl.os.O_CLOEXEC, 0) ?? -1
+    assert bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) == 0 && bawl.os.L.dup2(p.r, 0) == 0 && bawl.os.L.dup2(none, 1) == 1
+    f(p.w)
+    for i in 0..2 { let _ = bawl.os.L.dup2(old[i], i.to_i32()) }
+    for fd in [old[0], old[1], p.r, p.w, none] { bawl.sys.close(fd) }
+}
+
+test "an Esc just before a reply ends holds back what is queued; the start of a paste does not" {
+    provide { bawl.os.Os } {
+        with_stdin({ w =>
+            let a = quiet_app("/nonexistent")
+            a.tui.dash_closed_at = bawl.sys.now_ns() - bawl.sys.ns_per_s
+            type_keys(mut a, "\x1b")
+            assert esc_ends(mut a) && a.tui.esc == .none
+            assert !esc_ends(mut a)
+            type_keys(mut a, "\x1b")
+            let _ = try bawl.sys.write_all(w, "[200~more\x1b[201~")
+            assert !esc_ends(mut a) && a.tui.draft_mem.items().eq(b"more")
+        })
     }
 }
 
@@ -207,17 +239,14 @@ test "a question: a key too early to have read it does not answer it, and starts
 
 test "a paste that is open when keys are dropped goes on as text" {
     provide { bawl.os.Os } {
-        let p = bawl.os.Pipe.none()
-        let old = bawl.os.L.fcntl(0, bawl.os.F_DUPFD_CLOEXEC, 10)
-        assert bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) == 0 && bawl.os.L.dup2(p.r, 0) == 0
-        let a = bawl.app.App.new()
-        let typed = false
-        assert !drop_keys(mut a, mut typed)
-        let _ = try bawl.sys.write_all(p.w, "y\x1b[20y\x1b[200~one\x1b[20")
-        assert drop_keys(mut a, mut typed) && typed && a.tui.ta_paste
-        type_keys(mut a, "1~k")
-        assert !a.tui.ta_paste && bawl.bytes.eql(a.tui.draft_mem.items(), "k")
-        let _ = bawl.os.L.dup2(old, 0)
-        for fd in [old, p.r, p.w] { bawl.sys.close(fd) }
+        with_stdin({ w =>
+            let a = bawl.app.App.new()
+            let typed = false
+            assert !drop_keys(mut a, mut typed)
+            let _ = try bawl.sys.write_all(w, "y\x1b[20y\x1b[200~one\x1b[20")
+            assert drop_keys(mut a, mut typed) && typed && a.tui.ta_paste
+            type_keys(mut a, "1~k")
+            assert !a.tui.ta_paste && bawl.bytes.eql(a.tui.draft_mem.items(), "k")
+        })
     }
 }

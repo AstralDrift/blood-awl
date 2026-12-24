@@ -11,6 +11,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
   the message that names it. What `/quit` leaves unsent is named and kept in the history. `/bg` takes a task of any length, and a
   paste too large for the draft says so. `/rewind` gives the prompt back, as Esc Esc does.
+- Esc just before a reply ends holds back the queued message and leaves the draft; Esc pressed twice very fast stops the turn. A
+  paste right behind an Esc or behind half a character stays one text. A 1 MB paste is at the prompt at once.
 - awl's Blood version is a project of its own: **Blood Awl**, the command `bawl`, with a red owl. The first start copies awl's
   settings folder and sessions to `~/.config/bawl` and `~/.local/state/bawl`; awl's own stay as they are, and the
   model's commands cannot see them. Settings are named `BAWL_...`; the old `AWL_...` names still work. Session files keep

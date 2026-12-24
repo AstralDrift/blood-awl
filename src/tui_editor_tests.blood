@@ -33,6 +33,36 @@ test "Editor.insert: what passes input_cap is counted, not kept" {
     assert ed.len == input_cap && ed.dropped == 4 && ed.text.len() == input_cap
 }
 
+test "a key behind an Esc, a cut sequence or a cut letter is read as the key it is" {
+    provide { bawl.os.Os } {
+        let done: u64 = 0
+        with_stdin({ w =>
+            let paste = "\x1b[200~a\rb\r\x1b[201~"
+            let typed: [[u8]; 5] = [b"\x1b", b"\x1b[", b"\x1b[20", b"\xe6", b"\xe6\xbc"]
+            for i in 0..typed.len() {
+                let a = quiet_app("/nonexistent")
+                a.tui.have_editor = true
+                let _ = try bawl.sys.write_all(w, bawl.bytes.concat([typed[i], paste, "z"]))
+                loop {
+                    assert ed_step(mut a) is .go
+                    if a.tui.ed.in_i == a.tui.ed.in_n { break }
+                }
+                let kept: [u8] = if i < 3 { "" } else { typed[i] }
+                assert bawl.bytes.eql(a.tui.ed.typed(), bawl.bytes.concat([kept, "a\nb\nz"])) && !a.tui.ed.pasting
+                let _ = try bawl.sys.write_all(w, bawl.bytes.concat([typed[i], paste]))
+                let keys: Vec<bawl.dash.Key> = []
+                while keys.len() == 0 || a.tui.ed.in_i < a.tui.ed.in_n { keys.push(dash_key(mut a, 0)) }
+                assert !keys.contains(.esc) && keys.contains(.paste_start) && keys[keys.len() - 1] == .paste_end
+                let none: Vec<Vec<u8>> = [b"x".to_vec()]
+                let _ = try bawl.sys.write_all(w, bawl.bytes.concat([typed[i], paste, "\x15\r"]))
+                assert pick(mut a, "t", none, "", PickOpts.init()) == .Some(0)
+                done += 1
+            }
+        })
+        assert done == 5
+    }
+}
+
 test "Editor.history: older, newer, past the newest; a buffer that does not end in 0" {
     let ed = Editor.init()
     ed.history(-1)

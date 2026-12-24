@@ -6291,6 +6291,44 @@ def typed_while_busy():
     t.close()
 
 
+def esc_as_a_reply_ends():
+    """An Esc just before the reply ends holds back what is queued and leaves the draft; the first byte of a paste does not."""
+    for ms in (30, 130, 180):
+        t = Tui([{"content": "first", "delay": 1.5}, bash("touch ran-it")], rows=30, cols=100)
+        t.send("go\r")
+        while not t.reqs():
+            time.sleep(0.002)
+        at = time.time() + 1.5 - ms / 1000
+        t.send("more", 0.1)
+        t.send("\r", 0.1)
+        t.send("draft")
+        time.sleep(at - time.time())
+        t.send("\x1b", 0.8)
+        n, ran = len(t.reqs()), os.path.exists(os.path.join(t.d, "ran-it"))
+        t.send("\r", 0.5)
+        u = [m["content"] for m in t.reqs()[-1]["messages"] if m["role"] == "user"]
+        check("Esc %d ms before a reply ends: the queued message and the draft wait at the prompt" % ms, n == 1 and not ran and u[-1] == "more\ndraft", (n, ran, u))
+        t.close()
+
+
+def large_paste():
+    t = Tui([{"content": "ack"}, {"content": "slow", "delay": 20}], rows=30, cols=100)
+    text = ("0123456789abcdef" * 4 + "\n") * 16000
+    t0 = time.time()
+    send_all = lambda s: [os.write(t.f, s[i:i + 4096].encode()) for i in range(0, len(s), 4096)]
+    send_all("\x1b[200~" + text + "\x1b[201~end")
+    shown = t.until("end", 20)
+    took = time.time() - t0
+    check("a paste of 1 MB is at the prompt at once (%.1f s)" % took, shown and took < 2, took)
+    t.send("\r")
+    t.until("ack")
+    check("and sent whole", t.reqs()[0]["messages"][-1]["content"] == text + "end")
+    t.send("busy\r", 0.5)
+    send_all("\x1b[200~" + text * 5 + "\x1b[201~")
+    check("a paste over the limit during a turn says so", t.until("KB of the paste were not added (limit 4 MB)", 10), t.plain()[-300:])
+    t.close()
+
+
 def typed_rewind():
     t = Tui([{"content": "one ok"}, {"content": "two ok"}], rows=40, cols=100)
     t.send("the first prompt\r")
@@ -6727,6 +6765,8 @@ others_text()
 plain_words()
 typed_while_busy()
 typed_rewind()
+esc_as_a_reply_ends()
+large_paste()
 early_answers()
 questions()
 question_texts()

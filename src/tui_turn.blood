@@ -41,8 +41,12 @@ priv fn run_turn(mut a: bawl.app.App) needs { bawl.os.Os } {
     loop {
         o = bawl.agent.run(mut a)
         secs += a.agent.run_secs
-        pump(mut a)
+        let _ = pump(mut a)
         if o != .done { break }
+        if a.tui.q_count > 0 && esc_ends(mut a) {
+            o = .cancelled
+            break
+        }
         let t = take_queued(mut a) ?? break
         bawl.ui.user_echo(mut a, t)
         bawl.agent.user(mut a, t)
@@ -202,7 +206,7 @@ priv fn ask_loop(mut a: bawl.app.App, question: bawl.ui.Question, pre: [u8], off
                 let typed = false
                 if drop_keys(mut a, mut typed) { quiet_until = bawl.sys.now_ns() + quiet_ns }
             } else {
-                pump(mut a)
+                tick(mut a)
             }
             bawl.ui.ask_keys(mut a)
             ready_at = bawl.sys.now_ns() + read_ns
@@ -399,12 +403,36 @@ priv fn quit_unsent(mut a: bawl.app.App) needs { bawl.os.Os } {
     }
 }
 
-/// Keys while a turn runs. Hook target (.TuiPump).
-pub fn pump(mut a: bawl.app.App) needs { bawl.os.Os } {
+/// Keys while a turn runs: a lone Esc (nothing followed it within a tick) interrupts, like Ctrl-C. Hook target (.TuiPump).
+pub fn tick(mut a: bawl.app.App) needs { bawl.os.Os } {
+    if pump(mut a) || a.tui.esc != .esc { return }
+    if esc_stops(mut a) { let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGINT) }
+}
+
+/// The Esc waiting in `esc` is a key: is it one to stop by?
+priv fn esc_stops(mut a: bawl.app.App) -> bool {
+    a.tui.esc = .none
+    // the first one within 350 ms of the view closing was a second Esc meant for it (esc_at is read a tick late)
+    let r = a.tui.esc_at.saturating_sub(a.tui.dash_closed_at) > 350 * bawl.sys.ns_per_ms
+    a.tui.dash_closed_at = 0
+    r
+}
+
+/// The turn ended just behind an Esc: it still holds back what was queued, unless it starts something else.
+priv fn esc_ends(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
+    while a.tui.esc == .esc && !a.tui.dash_busy {
+        if !key_waits(bawl.sys.tick_ms.to_i32()) { return esc_stops(mut a) }
+        if !pump(mut a) { break }
+    }
+    false
+}
+
+/// Reads what was typed; true when there was something, or the agents view is up.
+priv fn pump(mut a: bawl.app.App) -> bool needs { bawl.os.Os } {
     poll_kids(mut a)
     if a.tui.dash_busy {
         busy_dash(mut a)
-        return
+        return true
     }
     let b: [u8; 1024] = [0; 1024]
     let got_any = false
@@ -419,21 +447,15 @@ pub fn pump(mut a: bawl.app.App) needs { bawl.os.Os } {
         feed_keys(mut a, b[0..n])
         if a.tui.dash_busy {
             busy_dash(mut a)
-            return
+            return true
         }
-    }
-    // A lone Esc (nothing followed it within a tick) interrupts, like Ctrl-C.
-    if !got_any && a.tui.esc == .esc {
-        a.tui.esc = .none
-        // the first one within 350 ms of the view closing was a second Esc meant for it (esc_at is read a tick late)
-        if a.tui.esc_at.saturating_sub(a.tui.dash_closed_at) > 350 * bawl.sys.ns_per_ms { let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGINT) }
-        a.tui.dash_closed_at = 0
     }
     a.ui.draft = a.tui.draft_mem.items().to_vec()
     a.ui.queued = a.tui.q_count
     bawl.selcopy.expire(mut a) // a selection still being read after 5 s is dropped
     a.sys.event_fd = bawl.selcopy.poll_fd(a)
     bawl.ui.tick(mut a)
+    got_any
 }
 
 /// Each byte goes to `key` with what follows it in `b` as `rest`.
@@ -515,6 +537,7 @@ priv fn key(mut a: bawl.app.App, c: u8, rest: [u8]) needs { bawl.os.Os } {
         }
         return
     }
+    if c == 27 { a.tui.esc = .none }
     match a.tui.esc {
         .esc => {
             a.tui.esc = if c == '[' || c == 'O' { .seq } else { .none }

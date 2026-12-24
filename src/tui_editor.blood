@@ -165,7 +165,7 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
     }
     if a.tui.ed.pasting && !(c == 3 && a.tui.ed.in_n == 1) { // (Ctrl-C on its own: a key, the way out of a paste whose end never came)
         if a.tui.paste.feed(c) is .Some(n) { a.tui.ed.insert(a.tui.paste.b[0..n]) } else { ed_paste_end(mut a) }
-        if a.tui.ed.in_i == a.tui.ed.in_n { ed_render(mut a) }
+        if a.tui.ed.in_i == a.tui.ed.in_n && !key_waits(0) { ed_render(mut a) } // not for each read of a large one
         return .go
     }
     a.tui.ed.pasting = false
@@ -276,7 +276,11 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
                 // take the rest of a UTF-8 sequence in one go
                 let n = bawl.utf8.seq_len_or(c, 1)
                 for _ in 1..n {
-                    let x = ed_byte(mut a) ?? 0
+                    let x = ed_byte(mut a) ?? break
+                    if (x & 0xC0) != 0x80 { // cut short: this is the next key
+                        a.tui.ed.in_i -= 1
+                        break
+                    }
                     a.tui.ed.insert([x])
                 }
             }
@@ -289,6 +293,10 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
 priv fn ed_escape(mut a: bawl.app.App) needs { bawl.os.Os } {
     let c = ed_peek_soon(mut a) ?? {
         ed_lone_esc(mut a)
+        return
+    }
+    if c == 27 { // a key of its own, or what follows starts with it
+        a.tui.ed.in_i -= 1
         return
     }
     if c == '\r' { // Alt-Enter
