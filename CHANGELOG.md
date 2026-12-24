@@ -11,6 +11,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   text typed after a command waits for it. A half-typed prompt outlives a held command that starts a turn, and an image stays with
   the message that names it. What `/quit` leaves unsent is named and kept in the history. `/bg` takes a task of any length, and a
   paste too large for the draft says so. `/rewind` gives the prompt back, as Esc Esc does.
+- A question in a window one to three columns wide no longer ends or hangs bawl, and a window of one row gets no wild cursor move.
+- A long change is no longer said to differ "only in spaces" from an earlier one; `*[a]` in a reply keeps its star.
 - Text and Enter typed while the model server is still being asked for its models are sent, as if typed at the prompt.
 - Esc just before a reply ends holds back the queued message and leaves the draft; Esc pressed twice very fast stops the turn. A
   paste right behind an Esc or behind half a character stays one text. A 1 MB paste is at the prompt at once.

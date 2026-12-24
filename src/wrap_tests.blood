@@ -38,6 +38,26 @@ test "Wrap: rows end between words, in whatever pieces the line comes" {
 }
 
 
+test "Wrap: a word longer than its buffer is cut between characters; a color too long to keep leaves the kept one" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        for first in ["", "a", "ab"] {
+            for joined in [bawl.golden.rep("\u{200d}", 500), bawl.golden.rep("\u{301}", 700)] {
+                let s = bawl.bytes.concat([first, joined, "😀 end"])
+                let got = wrapped(mut a, s, 20, 5)
+                assert bawl.bytes.eql(got[0..got.len() - 1], s)
+                let x = Wrap.init(.Capture)
+                x.start(20, 21, "| ")
+                let _ = x.feed(mut a, bawl.bytes.concat([first, joined]))
+                assert x.col + x.cols == first.len()
+            }
+        }
+        let long = bawl.bytes.concat(["\x1b[", bawl.golden.rep("3", 300), "m"])
+        let s = bawl.bytes.concat(["\x1b[1ma", long, "b two three four five"])
+        assert bawl.bytes.eql(wrapped(mut a, s, 20, 7), bawl.bytes.concat(["\x1b[1ma", long, "b two three four\x1b[0m\n\x1b[1mfive\n"]))
+    }
+}
+
 /// An SGR longer than the room for it: such a text is left out.
 fn too_long(s: [u8]) -> bool {
     let i: u64 = 0
@@ -99,7 +119,7 @@ test "golden: 6000 made-up texts in pieces, at widths of 3 to 82, wrapped" {
     }
 }
 
-test "a color sequence longer than the room for it is sent, not carried over" {
+test "a color sequence longer than the room for it is sent, not carried over; the one before it still is" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         let x = Wrap.init(.Capture)
@@ -108,6 +128,6 @@ test "a color sequence longer than the room for it is sent, not carried over" {
         let _ = x.feed(mut a, bawl.bytes.concat(["\x1b[31m", "ab ", long, "cd efghij klm\n"]))
         assert bawl.bytes.index_of(a.hooks.captured, long).is_some()
         assert bawl.bytes.count(a.hooks.captured, long) == 1
-        assert x.style_n == 0
+        assert bawl.bytes.eql(x.style[0..x.style_n], "\x1b[31m") // the one before it
     }
 }

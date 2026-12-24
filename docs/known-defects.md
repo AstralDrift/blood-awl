@@ -14,8 +14,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | Where | What happens | How sure |
 |---|---|---|
 | ui | Broken UTF-8 that swallows a `*` in a table cell makes a width wrap below zero; the loop then runs about 2^64 times. | run |
-| ui `rowEnd` `askWords` | A question in a window of about 3 columns with a wide character in its text never ends. | run |
-| ui | A window of one row prints `ESC[18446744073709551615A`. | run |
 | ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
 
 ## Wrong results
@@ -29,7 +27,6 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 | tui | Keys typed ahead are cut at 256 bytes, possibly inside an escape sequence. | read |
 | tui | Of several bytes a paste into the dashboard gives back at once, only the first is kept. | run |
 | tui | An editor ended by a signal counts as success; a failed `fork` is reported as "exited with 0". | read |
-| diff `Block.quiet` | In a change of more than 256 rows an added line can be compared with a deleted line of an earlier block and get "only spaces and tabs differ" wrongly. | run |
 | tls | After one time-out every later read failure is reported as a time-out until the next connect. | read |
 | session | A view rebuilt from JSON has `"call":"todo {} "` with a space the live view does not have. | run |
 | session | For a very long path, two of `busyNote`'s texts leave out the advice. | run |
