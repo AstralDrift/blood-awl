@@ -1,13 +1,9 @@
-/// macOS: bubblewrap's options (src/sandbox_argv.blood) as a profile for sandbox-exec, where the last rule that fits
-/// decides. docs/safety.md has what differs from Linux; tests/sandbox_mac.sh tries the ways out on a Mac.
+/// macOS: bubblewrap's options as a profile for sandbox-exec, where the last rule that fits decides (docs/safety.md).
 namespace bawl.sandbox
 
 pub const sandbox_exec: str = "/usr/bin/sandbox-exec"
 
-/// No service that starts or drives another program, reads the keychain or keeps settings is in it.
-// `deny default` leaves process-info* open, and with it the arguments and the environment (keys) of every program of
-// the user's by sysctl kern.procargs2. That takes both rules below, the one about process-info* and the one about the
-// sysctl's name: with either alone it is read (macOS 27; tests/sandbox_mac.sh).
+/// No service is in it that drives other programs or reads keys; their environments take both process-info* and kern.procargs.
 priv const profile_start: str = r#"(version 1)
 (deny default)
 (allow process-exec*)
@@ -200,8 +196,7 @@ pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8
     b.view_of().to_vec()
 }
 
-/// A path as macOS's own rules see it: /tmp, /var and /etc are links there, which src/shim_mac.c gives without /private,
-/// and a rule for the short name fits nothing.
+/// A path as the rules need it: one for /tmp, /var or /etc, links to /private/..., fits nothing.
 priv fn mac_name(p: [u8]) -> Vec<u8> needs { bawl.os.Os } {
     if bawl.os.L.is_macos() != 0 {
         for d in ["/tmp", "/var", "/etc"] { if under(p, d) { return bawl.bytes.concat(["/private", p]) } }
