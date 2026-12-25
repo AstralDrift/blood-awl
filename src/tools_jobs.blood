@@ -440,17 +440,17 @@ pub fn stop_job(mut a: bawl.app.App, id: u64) -> Stop needs { bawl.os.Os } {
     if grp != 0 && !own_group(g) { return .left }
     let _ = bawl.os.L.kill(0 - g, bawl.os.SIGTERM)
     let up = true
-    for _k in 0..25u64 {
-        if find_proc(.group, g) == .None {
-            up = false
-            break
-        }
+    let term_end = bawl.sys.now_ns() + 500 * bawl.sys.ns_per_ms
+    while up {
+        up = find_proc(.group, g) != .None
+        if !up || bawl.sys.now_ns() >= term_end { break }
         bawl.sys.sleep_ns(20 * bawl.sys.ns_per_ms)
     }
     if up { let _ = bawl.os.L.kill(0 - g, bawl.os.SIGKILL) }
-    for _k in 0..25u64 { // its waiter, or what copies its output, ends right after it
+    let last = bawl.sys.now_ns() + 500 * bawl.sys.ns_per_ms
+    loop { // its waiter, or what copies its output, ends right after it
         see_ends(mut a)
-        if a.tools.jobs[i].end != 0 { break }
+        if a.tools.jobs[i].end != 0 || bawl.sys.now_ns() >= last { break }
         bawl.sys.sleep_ns(20 * bawl.sys.ns_per_ms)
     }
     // slow to go after SIGKILL is still the user's doing; what a held job's other groups do is not
@@ -471,21 +471,22 @@ pub fn kill_jobs(mut a: bawl.app.App) needs { bawl.os.Os } {
     let _ = sweep_guarded(mut a, mut none, false, false)
     bawl.sandbox.sweep_ops(mut a, op_moved)
 }
-/// kill_jobs up to its `defer` block, which has to run after every return in here.
+/// kill_jobs up to what has to run after every return in here. A job just started may not have called setsid yet: then its pid is told.
 priv fn kill_jobs_all(mut a: bawl.app.App) needs { bawl.os.Os } {
     stop_bg_all(mut a)
     let any = false
     for j in a.tools.jobs { // held output: what writes to the drainer's pipe; the drainer ends after it
         if j.pid == 0 { continue }
         if j.grp == 0 {
-            let _ = bawl.os.L.kill(0 - j.pid, bawl.os.SIGTERM)
+            if bawl.os.L.kill(0 - j.pid, bawl.os.SIGTERM) != 0 { let _ = bawl.os.L.kill(j.pid, bawl.os.SIGTERM) }
         } else if own_group(j.grp) {
             let _ = bawl.os.L.kill(0 - j.grp, bawl.os.SIGTERM)
         }
         any = true
     }
     if !any { return }
-    for _t in 0..10u64 {
+    let end = bawl.sys.now_ns() + 500 * bawl.sys.ns_per_ms
+    loop {
         let alive = false
         for i in 0..a.tools.jobs.len() {
             let pid = a.tools.jobs[i].pid
@@ -495,6 +496,7 @@ priv fn kill_jobs_all(mut a: bawl.app.App) needs { bawl.os.Os } {
             if bawl.os.e32(rc) == 0 && rc != 0 { a.tools.jobs[i].pid = 0 } else { alive = true }
         }
         if !alive { return }
+        if bawl.sys.now_ns() >= end { break }
         bawl.sys.sleep_ns(50 * bawl.sys.ns_per_ms)
     }
     for i in 0..a.tools.jobs.len() {
@@ -502,7 +504,7 @@ priv fn kill_jobs_all(mut a: bawl.app.App) needs { bawl.os.Os } {
         let grp = a.tools.jobs[i].grp
         if pid == 0 { continue }
         if grp != 0 && own_group(grp) { let _ = bawl.os.L.kill(0 - grp, bawl.os.SIGKILL) }
-        let _ = bawl.os.L.kill(0 - pid, bawl.os.SIGKILL)
+        if bawl.os.L.kill(0 - pid, bawl.os.SIGKILL) != 0 { let _ = bawl.os.L.kill(pid, bawl.os.SIGKILL) }
         let status: i32 = 0
         let _ = bawl.os.L.wait4(pid, mut status, 0, 0)
         a.tools.jobs[i].pid = 0

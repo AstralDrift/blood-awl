@@ -8,6 +8,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 - bawl builds for Macs with an M-series chip, and there runs commands under `sandbox-exec` ([docs/safety.md](docs/safety.md)). New, and not in a release yet.
 - On a Mac `/undo` no longer gives up on small projects as "too big": git is run directly, not through the slow `/usr/bin/git`.
+- Stopping a job or an agent, and sending an agent a message, wait no longer than they say on a busy Mac, which stretches short sleeps
+  (seconds became 20). A background job stopped right after its start gets the signal at once; bawl could wait for it to end by itself.
 - bawl reads the context window from a llama.cpp server too, so `BAWL_CTX` is not needed there.
 - A pasted `/name`, `!command` or `@file` is only text. A pasted `/quit` or `!ls` alone on the line ran when you pressed Enter, and a
   pasted `@file` was attached; now you type the `/`, `!` or `@` yourself. After ↑, a rewind or a restart it is still text.
