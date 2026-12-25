@@ -86,12 +86,20 @@ test "a terminal's answer cut anywhere on its way never lands among the keys" {
                     a.look.cursor_asks = if a.look.waiting { 0 } else { 1 }
                     a.look.asked_at = bawl.sys.now_ns()
                     let _ = try bawl.sys.write_all(w, s[0..cut])
+                    // the rest comes once the first part is read, not after a sleep: a Mac makes 8 ms of it 200
+                    let up = bawl.os.Pipe.none()
+                    assert bawl.os.L.pipe2(mut up, bawl.os.O_CLOEXEC) == 0
                     let pid = bawl.os.L.fork()
                     if pid == 0 {
-                        bawl.sys.sleep_ns(8 * bawl.sys.ns_per_ms)
+                        bawl.sys.give(up.w, "x")
+                        while key_waits(0) {}
                         let _ = try bawl.sys.write_all(w, s[cut..])
                         bawl.os.L.exit_now(0)
                     }
+                    let x: [u8; 1] = [0]
+                    let _ = try bawl.sys.read(up.r, mut x)
+                    for fd in [up.r, up.w] { bawl.sys.close(fd) }
+                    a.look.asked_at = bawl.sys.now_ns()
                     let keys = settle_answers(mut a)
                     let _ = bawl.sys.wait_pid(pid)
                     assert !bawl.look.awaited(a.look)
