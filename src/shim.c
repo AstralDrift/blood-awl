@@ -176,6 +176,10 @@ int bawl_hold_winsize(int fd, int on) {
 
 /* ---- processes ---------------------------------------------------------------------------- */
 
+#ifndef SYS_landlock_create_ruleset
+#define SYS_landlock_create_ruleset 444
+#define SYS_landlock_restrict_self 446
+#endif
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434
 #endif
@@ -190,6 +194,16 @@ int bawl_pidfd_send_signal(int pidfd, int sig) { return (int)syscall(SYS_pidfd_s
 int bawl_seccomp(const void *f, size_t n) {
     struct { unsigned short len; const void *filter; } prog = { (unsigned short)n, f };
     return (int)syscall(SYS_seccomp, 1, 0, &prog);
+}
+/* Landlock's scope for abstract Unix sockets (Linux 6.12): this process and what it starts connect to none made
+ * outside it. 0: done (`on` 0: it could be); 1: this kernel has no such scope; -1: it failed. */
+int bawl_scope_abstract(int on) {
+    struct { uint64_t fs, net, scoped; } rules = { 0, 0, 1 };
+    int fd = (int)syscall(SYS_landlock_create_ruleset, &rules, sizeof rules, 0);
+    if (fd < 0) return errno == ENOSYS || errno == EOPNOTSUPP || errno == E2BIG || errno == EINVAL ? 1 : -1;
+    int r = on ? (int)syscall(SYS_landlock_restrict_self, fd, 0) : 0;
+    close(fd);
+    return r < 0 ? -1 : 0;
 }
 /* A sock_fprog needs the filter's address: write {len, pad, ptr} (16 bytes) for it into `out`.
  * The filter must stay where it is while the fprog is used (a memfd for bwrap --seccomp takes the

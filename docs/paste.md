@@ -11,8 +11,11 @@ answers with the keys that paste text. bawl asks for
 
 - Everything between the markers is text. A pasted newline (CR, LF or CRLF) is a newline of the
   prompt and never sends; a tab is a tab; other control bytes (Ctrl-C, Ctrl-D, backspace, …) are
-  dropped; an escape sequence in the text loses its Esc and stays as characters. A line that starts
-  with `/` or `!` is not run. Only Enter, pressed after the paste, sends.
+  dropped; an escape sequence in the text loses its Esc and stays as characters. Only Enter, pressed after the
+  paste, sends.
+- A pasted `/name`, `!command` or `@file` is text: it runs, loads and attaches nothing, also after a change in the editor, ↑,
+  Ctrl-R, a rewind or a restart. Type the `/`, `!` or `@` yourself to use it. When a prompt holds pasted text, only its first
+  word still counts as typed after a change in the editor (Ctrl-G).
 - The same holds while the model works (the text goes to the draft under the output), at an
   approval question (no pasted `y` answers it; the text waits in the draft, and bawl says so), in a picker (the
   text filters, nothing is picked) and in the agents view (no letter of it is a key).

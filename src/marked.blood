@@ -1,0 +1,56 @@
+/// A pasted `/`, `!` or `@` is only text: in the prompt, the queue and the history it is a byte that no UTF-8 has.
+namespace bawl.marked
+
+priv const first_mark: u8 = 0xFD
+priv const no_utf8: u8 = 0xF8
+
+pub fn shown(c: u8) -> u8 { match c { 0xFD => '@', 0xFE => '!', 0xFF => '/', _ => c } }
+
+pub fn key(c: u8) -> u8 { if c >= first_mark { no_utf8 } else { c } }
+
+pub fn pasted(s: [u8]) -> Vec<u8> {
+    let t = s.to_vec()
+    for i in 0..t.len() { t[i] = match t[i] { '@' => 0xFD, '!' => 0xFE, '/' => 0xFF, c => key(c) } }
+    t
+}
+
+pub fn piece(s: [u8], i: u64) -> bawl.fit.Piece {
+    match s[i] {
+        0xFD => bawl.fit.Piece.shown(1, 1, "@"),
+        0xFE => bawl.fit.Piece.shown(1, 1, "!"),
+        0xFF => bawl.fit.Piece.shown(1, 1, "/"),
+        _ => bawl.fit.typed(s, i),
+    }
+}
+
+pub fn plain(s: [u8]) -> Vec<u8> {
+    let t = s.to_vec()
+    for i in 0..t.len() { t[i] = shown(t[i]) }
+    t
+}
+
+pub fn any(s: [u8]) -> bool {
+    for c in s { if c >= first_mark { return true } }
+    false
+}
+
+pub fn edited(old: [u8], new: [u8]) -> Vec<u8> {
+    if !any(old) { return new.to_vec() }
+    let was = plain(old)
+    if bawl.bytes.eql(was, new) { return old.to_vec() }
+    let t = pasted(new)
+    let n = word(old)
+    if n > 0 && !any(old[0..n]) && n == word(new) && new[0..n].eq(old[0..n]) { t[0] = new[0] }
+    t
+}
+priv fn word(s: [u8]) -> u64 { bawl.bytes.index_of_any(s, " \t\n") ?? s.len() }
+
+pub fn recalled(hist: [u8], text: [u8]) -> Vec<u8> {
+    let it = bawl.bytes.split_scalar(0)
+    let found: Option<Vec<u8>> = .None
+    while it.next(hist) is .Some(r) {
+        let e = hist[r.a..r.b]
+        if e.len() == text.len() && bawl.bytes.eql(plain(e), text) { found = .Some(e.to_vec()) }
+    }
+    found ?? pasted(text)
+}

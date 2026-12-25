@@ -1,0 +1,27 @@
+/// Tests of src/marked.blood.
+namespace bawl.marked
+
+test "a pasted / ! or @ is never one that was typed, and reads the same" {
+    for s in ["/quit", "!rm x", "@a/b.c and !", "plain", "é漢字/", ""] {
+        let m = pasted(s)
+        assert bawl.bytes.eql(plain(m), s) && m.len() == s.len()
+        for c in m { assert c != '/' && c != '!' && c != '@' }
+        assert any(m) == (bawl.bytes.index_of_any(s, "/!@") != .None)
+    }
+    assert !any(pasted([0xFD, 0xFE, 0xFF])) // broken bytes of the paste do not turn into one
+}
+
+test "an editor's text counts as pasted once some of it was, but for the first word typed" {
+    let old = bawl.bytes.concat(["/bg ", pasted("see @a.c")])
+    assert bawl.bytes.eql(edited(old, "/bg see @a.c"), old)
+    assert bawl.bytes.eql(edited(old, "/bg see @b.c"), bawl.bytes.concat(["/bg ", pasted("see @b.c")]))
+    assert bawl.bytes.eql(edited(old, "!ls"), pasted("!ls")) && bawl.bytes.eql(edited(old, "/quit"), pasted("/quit"))
+    assert bawl.bytes.eql(edited(pasted("/quit now"), "/quit"), pasted("/quit"))
+    assert bawl.bytes.eql(edited("/bg x", "!ls"), b"!ls")
+}
+
+test "a prompt that comes back is as the history has it, else pasted" {
+    let hist = bawl.bytes.concat(["@a.c why", "\0", pasted("!ls"), "\0"])
+    assert bawl.bytes.eql(recalled(hist, "@a.c why"), b"@a.c why")
+    assert bawl.bytes.eql(recalled(hist, "!ls"), pasted("!ls")) && bawl.bytes.eql(recalled(hist, "/quit"), pasted("/quit"))
+}
