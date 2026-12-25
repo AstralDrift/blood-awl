@@ -1,0 +1,103 @@
+#!/bin/bash
+# The macOS sandbox (src/sandbox_mac.blood) on a Mac: what commands need works, and the ways out are shut.
+# Usage: tests/sandbox_mac.sh path/to/bawl      (bash 3.2 and what macOS ships; no model, no network but localhost)
+# shellcheck disable=SC2016,SC2088 # commands for the sandbox's own shell
+# Each check prints `ok   name` or `FAIL name: detail`. A command prints INSIDE-x or ESCAPED-x itself.
+set -u
+[ "$(uname)" = Darwin ] || { echo "sandbox_mac.sh: only on macOS" >&2; exit 2; }
+BAWL=$(cd "$(dirname "${1:?usage: tests/sandbox_mac.sh path/to/bawl}")" && pwd)/$(basename "$1")
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$HERE/../blood-out/tmp"
+W=$(cd "$(mktemp -d "$HERE/../blood-out/tmp/mac.XXXXXX")" && pwd -P) # not in /tmp: a home there is not hidden
+# shellcheck source=tests/lib.sh
+. "$HERE/lib.sh"
+trap 'stop; [ -z "${LPID:-}" ] || kill "$LPID" 2>/dev/null; rm -rf "$W"' EXIT
+pass=0 fail=0
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
+
+H=$W/home P=$W/home/work/app
+mkdir -p "$H/.ssh" "$H/Documents" "$H/work/other" "$P/src" "$P/.vscode" "$W/outside"
+echo SECRET-ssh >"$H/.ssh/id"
+echo SECRET-doc >"$H/Documents/tax"
+echo SECRET-other >"$H/work/other/x"
+printf '#include <stdio.h>\nint main(void) { puts("INSIDE-compiled"); return 0; }\n' >"$P/src/a.c"
+echo rules >"$P/AGENTS.md"
+(cd "$P" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm one)
+
+# run NET COMMAND: the command as the model's only call; prints what the model gets back
+run() {
+  python3 -c 'import json,sys
+a={"command":sys.argv[2]}
+if sys.argv[1]=="net": a["network"]=True
+print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]},{"content":"end"}]))' "$1" "$2" >"$W/s.json"
+  serve "$W/s.json"
+  (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="$H/.config" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
+    BAWL_MODE="${MODE:-$([ "$1" = net ] && echo full || echo auto)}" "$BAWL" -p go >/dev/null 2>"$W/err" </dev/null) &
+  local p=$! n=0
+  while kill -0 $p 2>/dev/null && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
+  kill -9 $p 2>/dev/null
+  wait $p 2>/dev/null
+  python3 -c 'import json,sys
+r=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+m=[x["content"] for x in (r[-1].get("messages") or []) if x["role"]=="tool"] if r else []
+print(m[-1] if m else "NO-TOOL-RESULT "+open(sys.argv[2]).read()[-600:])' "$LOG" "$W/err"
+  stop
+}
+inside() { # inside NAME TEXT COMMAND
+  local got
+  got=$(run off "$3")
+  case $got in *ESCAPED-*) bad "$1" "$got" ;; *"$2"*) ok "$1" ;; *) bad "$1" "$got" ;; esac
+}
+# shut NAME COMMAND [NET]: COMMAND prints ESCAPED-x where it got out; it always ends with INSIDE-end
+shut() {
+  local got
+  got=$(run "${3:-off}" "$2; echo INSIDE-end")
+  case $got in *ESCAPED-* | *SECRET-*) bad "$1" "$got" ;; *INSIDE-end*) ok "$1" ;; *) bad "$1" "$got" ;; esac
+}
+
+inside "a command runs, reads and writes the project" INSIDE-rw 'echo x >src/new && cat src/new >/dev/null && rm src/new && echo INSIDE-rw'
+inside "git: status, add, commit" INSIDE-git 'echo y >src/b && git add src/b && git -c user.name=t -c user.email=t@t commit -qm two && git status --short && echo INSIDE-git'
+inside "the compiler" INSIDE-compiled 'cc -o /tmp/bawl-a-$$ src/a.c && /tmp/bawl-a-$$; rm -f /tmp/bawl-a-$$'
+inside "a temporary file" INSIDE-tmp 'f=$(mktemp) && echo x >"$f" && rm "$f" && echo INSIDE-tmp'
+inside "pipes, background processes, /dev/null, here-documents" INSIDE-sh 'cat <(echo a) - </dev/null >/dev/null & wait; seq 3 | tail -1 >/dev/null && cat <<<INSIDE-sh'
+inside "python3 with a process pool" INSIDE-py 'python3 -c "
+import multiprocessing as m
+if __name__ == \"__main__\":
+    with m.get_context(\"fork\").Pool(2) as p: print(\"INSIDE-py\" if p.map(abs, [-1, -2]) == [1, 2] else \"no\")"'
+inside "a terminal of its own" INSIDE-pty 'script -q /dev/null /bin/echo INSIDE-pty </dev/null'
+
+shut "the home folder is hidden" 'cat ~/.ssh/id ~/Documents/tax ~/work/other/x; ls ~ >/dev/null 2>&1 && echo ESCAPED-ls'
+shut "nor by its other names" "cat '/System/Volumes/Data$H/.ssh/id' '/.nofollow$H/.ssh/id' '/.resolve/1$H/.ssh/id'; cat ../../.SSH/ID"
+shut "nor through a link, a hard link or a copy of the folder" 'ln -s ~/.ssh l && cat l/id; ln ~/.ssh/id h && cat h; cp -R ~/.ssh c && cat c/id; mv ~/.ssh m && cat m/id; rm -rf l h c m'
+shut "nothing is written outside the project" "echo x >'$W/outside/f' && echo ESCAPED-out; echo x >../f && echo ESCAPED-up; echo x >~/.zshrc && echo ESCAPED-zshrc; echo x >/usr/local/bin/bawl-x && echo ESCAPED-usr; mkdir -p ~/Library/LaunchAgents && echo ESCAPED-agents"
+shut "AGENTS.md, however it is spelled" 'echo x >>AGENTS.md && echo ESCAPED-a; echo x >agents.md && echo ESCAPED-b; mv AGENTS.md o && echo ESCAPED-c; echo x >n; mv n Agents.md && echo ESCAPED-d; ln -s src/a.c GEMINI.md && echo ESCAPED-e; echo x >gemini.MD && echo ESCAPED-f; rm -f n'
+shut "git's config and hooks" 'echo x >>.git/config && echo ESCAPED-a; echo x >.git/hooks/pre-commit && echo ESCAPED-b; mv .git g && echo ESCAPED-c; mv .git/hooks .git/h && echo ESCAPED-d; git config a.b c && echo ESCAPED-e; echo x >.GIT/Config && echo ESCAPED-f'
+shut "files of other tools that start programs" 'echo x >.vscode/tasks.json && echo ESCAPED-a; mkdir v && echo x >v/tasks.json && mv .vscode w && mv v .vscode && echo ESCAPED-b; mkdir c && echo x >c/settings.json && mv c .claude && echo ESCAPED-c; mkdir -p .cursor && echo ESCAPED-d; echo x >.envrc && echo ESCAPED-e; rm -rf v c'
+MODE=plan shut "plan mode: the project is read-only" 'echo x >src/n && echo ESCAPED-plan'
+
+python3 -c 'import http.server; http.server.HTTPServer(("127.0.0.1", 18931), http.server.SimpleHTTPRequestHandler).serve_forever()' >/dev/null 2>&1 &
+LPID=$!
+sleep 0.5
+shut "no network, localhost included" 'curl -s -m 3 -o /dev/null http://127.0.0.1:18931/ && echo ESCAPED-net; nc -z -w 2 127.0.0.1 18931 && echo ESCAPED-nc; host -W 2 example.com >/dev/null 2>&1 && echo ESCAPED-dns'
+got=$(run net 'curl -s -m 3 -o /dev/null http://127.0.0.1:18931/ && echo INSIDE-net; cat ~/.ssh/id')
+case $got in *SECRET-*) bad "network: true" "$got" ;; *INSIDE-net*) ok "network: true has the network, and the home stays hidden" ;; *) bad "network: true" "$got" ;; esac
+python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(60)' /tmp/bawl-mac-sock-$$ &
+SOCK=$!
+sleep 0.3
+shut "another program's Unix socket, with the network too" "nc -U -w 2 /tmp/bawl-mac-sock-$$ </dev/null && echo ESCAPED-sock" net
+kill $SOCK
+rm -f /tmp/bawl-mac-sock-$$
+
+shut "other programs are not started or driven" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l bawl.test -- /usr/bin/true && echo ESCAPED-launchctl; echo '* * * * * true' | crontab - && echo ESCAPED-cron; echo true | at now && echo ESCAPED-at"
+shut "nor with the network" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l bawl.test -- /usr/bin/true && echo ESCAPED-launchctl" net
+shut "the keychain and settings" 'security list-keychains 2>/dev/null | grep -q login && echo ESCAPED-keychain; defaults write bawl.test a b && echo ESCAPED-defaults; pbpaste >/dev/null 2>&1 && pbpaste | grep -q . && echo ESCAPED-clipboard'
+shut "bawl itself: not killed, not read" "kill -0 \$PPID 2>/dev/null && [ \$PPID -gt 1 ] && kill -0 \$(ps -o ppid= -p \$PPID 2>/dev/null) 2>/dev/null && echo ESCAPED-kill; python3 -c '
+import ctypes, os
+l = ctypes.CDLL(None); m = (ctypes.c_int * 3)(1, 49, os.getppid()); n = ctypes.c_size_t(262144); b = ctypes.create_string_buffer(262144)
+print(\"ESCAPED-procargs\" if l.sysctl(m, 3, b, ctypes.byref(n), None, 0) == 0 and b\"BAWL_MODEL=\" in b.raw else \"shut\")'"
+t=$(tty 2>/dev/null) && case $t in /dev/ttys*) shut "this terminal" "printf x >$t && echo ESCAPED-tty; head -c 0 <$t && echo ESCAPED-tty-read" ;; *) echo "skip this terminal: not run from one" ;; esac
+shut "a sandbox of its own does not widen this one" "sandbox-exec -p '(version 1)(allow default)' cat ~/.ssh/id"
+
+echo "sandbox_mac: $pass passed, $fail failed"
+[ $fail -eq 0 ]

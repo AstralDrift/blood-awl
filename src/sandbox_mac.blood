@@ -1,0 +1,268 @@
+/// macOS: bubblewrap's options (src/sandbox_argv.blood) as a profile for sandbox-exec, where the last rule that fits
+/// decides. docs/safety.md has what differs from Linux; tests/sandbox_mac.sh tries the ways out on a Mac.
+namespace bawl.sandbox
+
+pub const sandbox_exec: str = "/usr/bin/sandbox-exec"
+
+/// No service that starts or drives another program, reads the keychain or keeps settings is in it.
+priv const profile_start: str = r#"(version 1)
+(deny default)
+(allow process-exec*)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(allow ipc-posix-sem*)
+(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
+(allow ipc-posix-shm* (ipc-posix-name-regex #"^/?(psm_|mp-)"))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.bsd.dirhelper"))
+(allow pseudo-tty)
+(allow file-read* (subpath "/"))
+(deny file-read* file-write* file-ioctl (regex #"^/dev/"))
+(allow file-read* file-write-data file-ioctl
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/ptmx") (subpath "/dev/fd")
+  (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper"))
+(allow file-read* (literal "/dev") (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-read* file-write* file-ioctl (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+(deny file-read* (subpath "/private/var/folders"))
+"#
+
+priv const profile_net: str = r#"(allow network*)
+(allow system-socket)
+(allow mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.networkd"))
+(deny network* (remote unix-socket))
+(deny network* (local unix-socket))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+"#
+
+pub const mac_private: [[u8]; 9] = ["/Library/Keychains", "/Library/Cookies", "/Library/Mail", "/Library/Messages", "/Library/Safari", "/Library/Containers", "/Library/Group Containers", "/Library/Application Support", "/Library/Accounts"]
+pub const mac_caches: [[u8]; 8] = ["/Library/Caches/go-build", "/Library/Caches/pip", "/Library/Caches/Yarn", "/Library/Caches/pnpm", "/Library/Caches/node-gyp", "/Library/Caches/ms-playwright", "/Library/Caches/deno", "/Library/Caches/uv"]
+
+pub struct MacFacts {
+    pub root: Vec<u8>
+    pub tmp: Vec<u8>
+    pub guarded: Vec<Vec<u8>>
+    pub unmade: Vec<Vec<u8>>
+    pub hidden: Vec<Vec<u8>>
+    pub extra_rw: Vec<u8>
+    pub git_config: Vec<u8>
+    pub net: bool
+}
+
+priv fn quoted(mut b: std.bytes.Bytes, p: [u8]) {
+    b.push_byte('"')
+    for c in p {
+        if c == '"' || c == '\\' { b.push_byte('\\') }
+        b.push_byte(c)
+    }
+    b.push_byte('"')
+}
+
+priv fn rule(mut b: std.bytes.Bytes, what: str, how: str, p: [u8]) {
+    b.push_bytes(bawl.bytes.concat(["(", what, " (", how, " "]))
+    quoted(mut b, p)
+    b.push_bytes("))\n")
+}
+
+priv fn any_case(p: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let wild = false
+    for i in 0..p.len() {
+        let c = p[i]
+        if c >= 0x80 || (i + 1 < p.len() && p[i + 1] >= 0x80 && c != '/') || c < 0x20 || c == '"' || c == '\\' {
+            if !wild { bawl.bytes.append(mut out, "[^/]+") }
+            wild = true
+            continue
+        }
+        wild = false
+        if bawl.bytes.is_alphabetic(c) {
+            bawl.bytes.append(mut out, ['[', bawl.bytes.to_lower(c), bawl.bytes.to_lower(c) - 32, ']'])
+        } else if bawl.bytes.is_alphanumeric(c) || c == '/' || c == '_' || c == '-' || c == ' ' {
+            out.push(c)
+        } else {
+            bawl.bytes.append(mut out, ['[', c, ']'])
+        }
+    }
+    out
+}
+
+pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(profile_start)
+    let fixed: Vec<Vec<u8>> = []
+    let open: Vec<Vec<u8>> = [f.tmp.clone(), f.root.clone()]
+    let way: Vec<Vec<u8>> = []
+    let i: u64 = 1
+    while i < v.len() {
+        let x: [u8] = v[i]
+        if x.eq(b"--bind") || x.eq(b"--ro-bind") {
+            if i + 2 >= v.len() { break }
+            let s: [u8] = v[i + 1]
+            let at = real(v[i + 2])
+            i += 3
+            if s.eq(b"/") || bawl.bytes.starts_with(at, "/proc") { continue }
+            if s.eq(b"/dev/null") {
+                rule(mut b, "deny file-read* file-write*", "subpath", at)
+                fixed.push(move at)
+                continue
+            }
+            let from = real(s)
+            let same = bawl.bytes.eql(from, at)
+            let rw = x.eq(b"--bind") && same
+            rule(mut b, "allow file-read*", "subpath", at)
+            rule(mut b, if rw { "allow file-write*" } else { "deny file-write*" }, "subpath", at)
+            if rw { open.push(at.clone()) }
+            way.push(at.clone())
+            if !bawl.bytes.eql(at, f.tmp) { fixed.push(move at) }
+        } else if x.eq(b"--tmpfs") {
+            if i + 1 >= v.len() { break }
+            let at = real(v[i + 1])
+            i += 2
+            if bawl.bytes.starts_with(at, "/run/") { continue }
+            rule(mut b, "deny file-read* file-write*", "subpath", at)
+            rule(mut b, "allow file-read-metadata", "literal", at)
+            fixed.push(move at)
+        } else if x.eq(b"--remount-ro") {
+            if i + 1 >= v.len() { break }
+            let at = real(v[i + 1])
+            i += 2
+            if bawl.bytes.eql(at, f.root) {
+                rule(mut b, "deny file-write*", "subpath", at)
+                if f.extra_rw.len() > 0 { rule(mut b, "allow file-write*", "subpath", real(f.extra_rw)) }
+            }
+        } else if x.eq(b"--ro-bind-data") {
+            i += 3
+        } else if x.eq(b"--perms") || x.eq(b"--dev") || x.eq(b"--proc") {
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    for p in f.hidden { rule(mut b, "deny file-read* file-write*", "subpath", p) }
+    if f.git_config.len() > 0 {
+        rule(mut b, "allow file-read*", "literal", f.git_config)
+        way.push(f.git_config.clone())
+    }
+    let seen: Vec<Vec<u8>> = []
+    for p in way {
+        let j: u64 = 1
+        while bawl.bytes.index_of_scalar_pos(p, j, '/') is .Some(e) {
+            j = e + 1
+            if seen.contains(p[0..e].to_vec()) { continue }
+            rule(mut b, "allow file-read-metadata", "literal", p[0..e])
+            seen.push(p[0..e].to_vec())
+        }
+    }
+    for g in f.guarded { b.push_bytes(bawl.bytes.concat(["(deny file-write* (regex #\"^", any_case(g), "(/|$)\"))\n"])) }
+    for g in f.unmade { b.push_bytes(bawl.bytes.concat(["(deny file-write* (regex #\"^", any_case(g), "$\"))\n"])) }
+    let shut: Vec<Vec<u8>> = []
+    for p in fixed {
+        let j: u64 = p.len()
+        loop {
+            let d = p[0..j]
+            if !shut.contains(d.to_vec()) {
+                rule(mut b, "deny file-write-unlink", "literal", d)
+                shut.push(d.to_vec())
+            }
+            j = bawl.bytes.last_index_of_scalar(d, '/') ?? 0
+            if j == 0 { break }
+            let inside = false
+            for o in open { inside = inside || under(p[0..j], o) }
+            if !inside { break }
+        }
+    }
+    b.push_bytes("(deny file-write-setugid)\n")
+    if f.net { b.push_bytes(profile_net) }
+    for o in [f.root[0..]] {
+        b.push_bytes("(allow network* (remote unix-socket (subpath ")
+        quoted(mut b, o)
+        b.push_bytes(")))\n(allow network* (local unix-socket (subpath ")
+        quoted(mut b, o)
+        b.push_bytes(")))\n(allow system-socket (socket-domain AF_UNIX))\n")
+    }
+    b.view_of().to_vec()
+}
+
+priv fn mac_facts(a: bawl.app.App, git_config: [u8]) -> MacFacts needs { bawl.os.Os } {
+    let f = MacFacts { root: real_of(root_z(a)), tmp: real_of("/tmp"), guarded: [], unmade: [], hidden: [], extra_rw: a.sandbox.extra_rw.clone(), git_config: real_of(git_config), net: a.sandbox.net }
+    if git_config.len() == 0 { f.git_config = Vec.new() }
+    let dotgit = print_in(4200, "{s}/.git", [.S(a.sandbox.root)]) ?? Vec.new()
+    let repo = kind_of(dotgit) != 0
+    for gi in 1..guarded_n {
+        let g = guarded[gi]
+        if bawl.bytes.eql(g, "/HEAD") || (!repo && bawl.bytes.starts_with(g, "/.git")) { continue }
+        let pb: [u8; 4200] = [0; 4200]
+        let n = guarded_at(a, mut pb, g) ?? continue
+        f.guarded.push(pb[0..n].to_vec())
+        let real = real_of(pb[0..n])
+        if !bawl.bytes.eql(real, pb[0..n]) && !bawl.bytes.eql(real, "/nonexistent") { f.guarded.push(move real) }
+        let up = bawl.bytes.dirname(pb[0..n]) ?? continue
+        if up.len() > a.sandbox.root.len() && under(up, a.sandbox.root) && kind_of(up) == 0 && !bawl.bytes.starts_with(g, "/.git/") { f.unmade.push(up.to_vec()) }
+    }
+    if !a.sandbox.closed && a.sandbox.home.len() > 1 {
+        for d in mac_private {
+            let p = home_path(a, d) ?? continue
+            if !under(a.sandbox.root, p) && !shown(a, p) { f.hidden.push(real_of(p)) }
+        }
+    }
+    f
+}
+
+priv fn mac_build(mut a: bawl.app.App, a_: Args) -> Option<Vec<u8>> needs { bawl.os.Os } {
+    if a_.overflow { return refuse(too_many) }
+    let config: Vec<u8> = Vec.new()
+    if a_.git_fd > 0 && a.sandbox.sessions.len() > 0 {
+        config = bawl.buf.format("{s}/.git-config", [.S(a.sandbox.sessions)])
+        if !bawl.docker.copy_data(a_.git_fd, config) { config = Vec.new() }
+    }
+    let f = mac_facts(a, config)
+    a.sandbox.git_config = f.git_config.clone()
+    let reals: Vec<Vec<u8>> = []
+    for x in a_.v { reals.push(if x.len() > 0 && x[0] == '/' { real_of(x) } else { x.clone() }) }
+    let list = a_.v
+    a.sandbox.profile = mac_profile(list, f, { p =>
+        let k: u64 = 0
+        while k < list.len() && !bawl.bytes.eql(list[k], p) { k += 1 }
+        if k < list.len() { reals[k].clone() } else { p.to_vec() }
+    })
+    .None
+}
+
+priv fn mac_exec(a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8], pid_fd: i32, own_group: bool) needs { bawl.os.Os } {
+    if own_group { let _ = bawl.os.L.setpgid(0, 0) }
+    if pid_fd >= 0 {
+        bawl.sys.give(pid_fd, bawl.buf.format("{d}", [.I(bawl.os.L.getpid().to_i64())]))
+        bawl.sys.close(pid_fd)
+    }
+    if a.sandbox.profile.len() == 0 {
+        bawl.sys.show(.err, "bawl: the sandbox has no profile\n")
+        bawl.os.L.exit_now(126)
+    }
+    if bawl.os.e32(bawl.os.L.chdir(bawl.sys.zs(cwd))) != 0 { let _ = bawl.os.L.chdir(bawl.sys.zs(root_z(a))) }
+    let av = bawl.sys.Args.of([sandbox_exec, "-p"])
+    av.add(a.sandbox.profile)
+    av.add("--")
+    for i in 0..argv.n { av.add(argv.get(i)) }
+    let ev = bawl.sys.Args.new()
+    for i in 0..env.n {
+        let e = env.get(i)
+        if !bawl.bytes.starts_with(e, "TMPDIR=") && !bawl.bytes.starts_with(e, "GIT_CONFIG_GLOBAL=") { ev.add(e) }
+    }
+    ev.add("TMPDIR=/tmp")
+    if a.sandbox.git_config.len() > 0 { ev.add(bawl.bytes.concat(["GIT_CONFIG_GLOBAL=", a.sandbox.git_config])) }
+    let _ = bawl.sys.execve(sandbox_exec, av, ev)
+    bawl.os.L.exit_now(127)
+}

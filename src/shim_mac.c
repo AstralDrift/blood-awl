@@ -349,6 +349,7 @@ int bawl_setns(int fd, int type) { (void)fd, (void)type; return none(); }
 int bawl_seccomp(const void *f, size_t n) { (void)f, (void)n; return none(); }
 int bawl_scope_abstract(int on) { (void)on; return 0; } /* macOS has no abstract sockets */
 int bawl_is_x86_64(void) { return 0; }
+int bawl_is_macos(void) { return 1; }
 long bawl_page_size(void) { return sysconf(_SC_PAGESIZE); }
 
 static int limit_mac(int l) { return l == 7 ? RLIMIT_NOFILE : l == 9 ? RLIMIT_AS : l; }

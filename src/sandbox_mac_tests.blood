@@ -1,0 +1,125 @@
+/// Tests of src/sandbox_mac.blood: the profile is read here as macOS reads it, the last rule that fits decides.
+/// What only a Mac can say is in tests/sandbox_mac.sh.
+namespace bawl.sandbox
+
+/// Does the pattern `r` (the few forms any_case writes) fit the start of `s`? `whole`: up to its end, or to a '/'.
+priv fn fits_pattern(r: [u8], s: [u8]) -> bool {
+    let i: u64 = 1 // ^
+    let j: u64 = 0
+    while i < r.len() {
+        if r[i] == '$' { return j == s.len() }
+        if r[i] == '(' { return j == s.len() || s[j] == '/' }
+        if r[i] == '[' && r[i + 1] == '^' { // [^/]+
+            let rest = bawl.bytes.concat(["^", r[i + 5..]])
+            while j < s.len() && s[j] != '/' {
+                j += 1
+                if fits_pattern(rest, s[j..]) { return true }
+            }
+            return false
+        }
+        if j == s.len() { return false }
+        if r[i] == '[' {
+            let e = bawl.bytes.index_of_scalar_pos(r, i, ']') ?? return false
+            if bawl.bytes.index_of_scalar(r[i + 1..e], s[j]).is_none() { return false }
+            i = e + 1
+        } else {
+            if r[i] != s[j] { return false }
+            i += 1
+        }
+        j += 1
+    }
+    false
+}
+
+/// May a command do `op` ("file-read-data", "file-write-create", "file-write-unlink") at `path`?
+priv fn may(profile: [u8], op: str, path: [u8]) -> bool {
+    let ok = false
+    let from = bawl.bytes.index_of(profile, "\"/private/var/folders\"") ?? 0 // the rules of paths come after the fixed ones
+    let it = bawl.bytes.split_scalar('\n')
+    let text = profile[from..]
+    ok = bawl.bytes.starts_with(op, "file-read")
+    while it.next(text) is .Some(sp) {
+        let l = text[sp.a..sp.b]
+        let allow = bawl.bytes.starts_with(l, "(allow ")
+        if !allow && !bawl.bytes.starts_with(l, "(deny ") { continue }
+        let q = bawl.bytes.index_of_scalar(l, '(' ) ?? continue
+        let open_ = bawl.bytes.index_of_scalar_pos(l, q + 1, '(') ?? continue
+        let ops = bawl.bytes.split_scalar(' ')
+        let head = l[(if allow { 7u64 } else { 6u64 })..open_ - 1]
+        let named = false
+        while ops.next(head) is .Some(o) {
+            let name = head[o.a..o.b]
+            named = named || bawl.bytes.eql(name, op) || (name.len() > 0 && name[name.len() - 1] == '*' && bawl.bytes.starts_with(op, name[0..name.len() - 1]))
+        }
+        if !named { continue }
+        let a = bawl.bytes.index_of_scalar_pos(l, open_, '"') ?? continue
+        let e = bawl.bytes.last_index_of_scalar(l, '"') ?? continue
+        let p = l[a + 1..e]
+        let how = l[open_ + 1..a]
+        let hit = if bawl.bytes.starts_with(how, "subpath") { under(path, p) } else if bawl.bytes.starts_with(how, "literal") { bawl.bytes.eql(path, p) } else { fits_pattern(p, path) }
+        if hit { ok = allow }
+    }
+    ok
+}
+
+test "any_case: the spellings a Mac's disk takes for one name, and nothing beside it" {
+    let r = bawl.bytes.concat(["^", any_case("/u/my.app/AGENTS.md"), "(/|$)"])
+    for s in ["/u/my.app/AGENTS.md", "/u/my.app/agents.MD", "/U/My.App/Agents.md", "/u/my.app/agents.md/x"] { assert fits_pattern(r, s) }
+    for s in ["/u/my.app/AGENTS.mdx", "/u/my.app/xAGENTS.md", "/u/myxapp/AGENTS.md", "/u/my.app/AGENTS", "/u/my.app"] { assert !fits_pattern(r, s) }
+    let accent = bawl.bytes.concat(["^", any_case("/u/é\"x/.envrc"), "$"])
+    assert fits_pattern(accent, "/u/é\"x/.envrc") && fits_pattern(accent, "/u/e\u{301}\"X/.ENVRC") && !fits_pattern(accent, "/u/a/b/.envrc")
+}
+
+test "the profile for the options of a real project: what commands read, write and rename" {
+    provide { bawl.os.Os } {
+        let dir = real_of(var_dir()) // a home in /tmp is not hidden
+        defer bawl.testing.remove_tree(dir)
+        let home = bawl.testing.join(dir, "home")
+        let root = bawl.testing.join(home, "work/app")
+        for d in [".ssh", ".cargo/registry", ".local/lib", "Documents", "work/app/.git/hooks", "work/app/.vscode", "work/app/src", "work/other"] { bawl.session.mkdirs(bawl.testing.join(home, d)) }
+        for f in [".ssh/id", ".cargo/credentials.toml", "Documents/tax", "work/app/.git/config", "work/app/AGENTS.md", "work/app/.env", "work/other/x"] { bawl.testing.write_file(bawl.testing.join(home, f), "x") }
+        let a = bawl.app.App.new()
+        a.sys.envp = [bawl.bytes.concat(["HOME=", home]), bawl.bytes.concat(["XDG_STATE_HOME=", bawl.testing.join(home, ".state")]), b"PATH=/usr/bin:/bin".to_vec(), bawl.bytes.concat(["BAWL_SANDBOX_HIDE=", bawl.testing.join(root, ".env")])]
+        setup(mut a, root)
+        a.sandbox.backend = .seatbelt
+        a.sandbox.on = true
+        let problem: [u8; 2048] = [0; 2048]
+        let _ = find_hidden(mut a, mut problem)
+        assert ready(mut a) == .None && a.sandbox.holder == 0
+        let p = a.sandbox.profile.clone()
+        for s in ["work/app/src/new.c", "work/app/README.md", ".cargo/registry/x", "work/app/.git/index"] { assert may(p, "file-write-create", bawl.testing.join(home, s)) && may(p, "file-read-data", bawl.testing.join(home, s)) }
+        // the project's own guarded files, there or not, however they are spelled
+        for s in ["work/app/AGENTS.md", "work/app/agents.md", "work/app/GEMINI.md", "work/app/.git/config", "work/app/.git/HOOKS/pre-commit", "work/app/.vscode/tasks.json", "work/app/.envrc", "work/app/.claude/settings.json"] { assert !may(p, "file-write-create", bawl.testing.join(home, s)) }
+        assert may(p, "file-read-data", bawl.testing.join(home, "work/app/AGENTS.md")) && may(p, "file-write-create", bawl.testing.join(home, "work/app/.vscode/launch.json"))
+        // nor a folder that brings one along, nor one moved out of the way
+        for s in ["work/app/.claude", "work/app/.Cursor", "work/app/.config"] { assert !may(p, "file-write-create", bawl.testing.join(home, s)) }
+        for s in ["work/app/.git", "work/app/.vscode", "work/app"] { assert !may(p, "file-write-unlink", bawl.testing.join(home, s)) }
+        assert may(p, "file-write-unlink", bawl.testing.join(home, "work/app/src"))
+        // the home is hidden, and what the user hid
+        for s in [".ssh/id", ".ssh", "Documents/tax", "work/other/x", ".cargo/credentials.toml", "work/app/.env", ".state/bawl/sessions/x"] { assert !may(p, "file-read-data", bawl.testing.join(home, s)) && !may(p, "file-write-create", bawl.testing.join(home, s)) }
+        assert !may(p, "file-read-data", home) && may(p, "file-read-metadata", bawl.testing.join(home, "work"))
+        assert may(p, "file-read-data", "/usr/bin/git") && !may(p, "file-write-create", "/usr/local/bin/x") && may(p, "file-write-create", "/tmp/x")
+        assert bawl.bytes.index_of(p, "(allow network*)").is_none() && bawl.bytes.index_of(p, "(deny default)").is_some()
+        // plan mode: the same, and nothing of the project is written
+        a.sandbox.ro_root = true
+        a.sandbox.net = true
+        assert ready(mut a) == .None
+        assert !may(a.sandbox.profile, "file-write-create", bawl.testing.join(home, "work/app/src/new.c")) && may(a.sandbox.profile, "file-read-data", bawl.testing.join(home, "work/app/src/new.c"))
+        assert bawl.bytes.index_of(a.sandbox.profile, "(allow network*)").is_some()
+        stop(mut a)
+    }
+}
+
+test "a project that is the home folder: the private folders of ~/Library stay hidden" {
+    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], extra_rw: [], git_config: [], net: false }
+    let v: Vec<Vec<u8>> = [b"bwrap".to_vec(), b"--bind".to_vec(), b"/tmp".to_vec(), b"/tmp".to_vec(), b"--bind".to_vec(), b"/Users/u".to_vec(), b"/Users/u".to_vec()]
+    let p = mac_profile(v, f, { x => if bawl.bytes.eql(x, "/tmp") { b"/private/tmp".to_vec() } else { x.to_vec() } })
+    assert may(p, "file-write-create", "/Users/u/a.c") && !may(p, "file-read-data", "/Users/u/Library/Keychains/login.keychain-db")
+    assert may(p, "file-write-create", "/private/tmp/x") && !may(p, "file-write-create", "/private/etc/x")
+}
+
+test "a path cannot end its text in the profile and add a rule" {
+    let b = std.bytes.Bytes.new()
+    rule(mut b, "allow file-read*", "subpath", "/a\"))(allow default)((\\")
+    assert bawl.bytes.eql(b.view_of(), "(allow file-read* (subpath \"/a\\\"))(allow default)((\\\\\"))\n")
+}

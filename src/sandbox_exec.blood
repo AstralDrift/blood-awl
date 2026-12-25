@@ -96,7 +96,7 @@ pub fn restrict() -> bool needs { bawl.os.Os } {
 }
 
 pub fn say_abstract(mut a: bawl.app.App, once: bool) needs { bawl.os.Os } {
-    if a.sandbox.abstract_said || !a.sandbox.on || a.sandbox.backend == .docker || !(once || a.sandbox.net) { return }
+    if a.sandbox.abstract_said || !a.sandbox.on || a.sandbox.backend != .bwrap || !(once || a.sandbox.net) { return }
     a.sandbox.abstract_said = true
     if bawl.os.L.scope_abstract(0) == 1 { bawl.ui.note(mut a, "bawl cannot close the host's abstract Unix sockets to commands here (that takes Linux 6.12 with Landlock): a command that runs with the network can connect to them, an X server's for example", []) }
 }
@@ -107,6 +107,7 @@ pub fn say_abstract(mut a: bawl.app.App, once: bool) needs { bawl.os.Os } {
 /// group and writes its pid as seen inside the sandbox there (for `kill -- -PID`).
 // `cwd` without NUL. Reads state only (the child's copy).
 pub fn exec_in(a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8], pid_fd: i32, own_group: bool) needs { bawl.os.Os } {
+    if a.sandbox.backend == .seatbelt { mac_exec(a, argv, env, cwd, pid_fd, own_group) }
     if a.sandbox.backend == .docker { bawl.docker.exec_client(a, argv, env, cwd, pid_fd, a.sandbox.cname.s(), a.sandbox.own_holder) }
     let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0) // nothing in the sandbox may ptrace us while we hold its capabilities
     let e = bawl.os.e32(bawl.os.L.setns(a.sandbox.pidfd, join_ns(a)))
@@ -215,8 +216,12 @@ pub fn git_ready(mut a: bawl.app.App, repo: [u8]) -> Option<Vec<u8>> needs { baw
     a.sandbox.cname = Name {}
     a.sandbox.table = -1
     a.sandbox.extra_rw = repo.to_vec()
+    let profile = a.sandbox.profile.clone()
     let why = ready(mut a)
-    if why.is_none() {
+    if a.sandbox.backend == .seatbelt {
+        a.sandbox.git_profile = a.sandbox.profile.clone()
+        a.sandbox.profile = move profile
+    } else if why.is_none() {
         a.sandbox.git_holder = a.sandbox.holder
         a.sandbox.git_out = a.sandbox.holder_out
         a.sandbox.git_pidfd = a.sandbox.pidfd
@@ -278,6 +283,7 @@ priv fn git_stop(mut a: bawl.app.App) needs { bawl.os.Os } {
 pub fn exec_git(mut a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u8]) needs { bawl.os.Os } {
     a.sandbox.pidfd = a.sandbox.git_pidfd
     a.sandbox.cname = a.sandbox.git_name
+    a.sandbox.profile = a.sandbox.git_profile.clone()
     a.sandbox.net = false
     exec_in(a, argv, env, cwd, -1, false)
 }

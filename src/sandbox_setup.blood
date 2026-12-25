@@ -37,9 +37,9 @@ pub fn setup(mut a: bawl.app.App, project_root: [u8]) needs { bawl.os.Os } {
     let mode: Vec<u8> = (bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX") ?? bawl.bytes.b("on")).to_vec()
     a.sandbox.chosen = if bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX") is .Some(v) { v.len() > 0 } else { false }
     a.sandbox.enforce = !bawl.bytes.eql(mode, "off")
-    a.sandbox.backend = if bawl.bytes.eql(mode, "docker") { .docker } else { .bwrap }
+    a.sandbox.backend = if bawl.bytes.eql(mode, "docker") { .docker } else if bawl.os.L.is_macos() != 0 { .seatbelt } else { .bwrap }
     if a.sandbox.backend == .docker && !a.sandbox.paths_only { docker_setup(mut a) }
-    a.sandbox.on = a.sandbox.enforce && (if a.sandbox.backend == .docker { a.docker.cli.len() > 0 } else { bawl.sys.exists(bwrap) })
+    a.sandbox.on = a.sandbox.enforce && (if a.sandbox.backend == .docker { a.docker.cli.len() > 0 } else { bawl.sys.exists(if a.sandbox.backend == .seatbelt { sandbox_exec } else { bwrap }) })
     a.sandbox.missing = a.sandbox.enforce && !a.sandbox.on
     a.sandbox.no_net = bawl.bytes.eql(bawl.sys.getenv_in(a.sys.envp, "BAWL_NETWORK") ?? bawl.bytes.b(""), "off")
     a.sandbox.net = !a.sandbox.no_net && bawl.bytes.eql(bawl.sys.getenv_in(a.sys.envp, "BAWL_SANDBOX_NET") ?? bawl.bytes.b("off"), "on")
@@ -335,7 +335,7 @@ priv fn link_mounted(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
 // After each tool call. stop() (when something came back) comes before `quiet` is set.
 pub fn sweep_guarded(mut a: bawl.app.App, busy: bool) -> Sweep needs { bawl.os.Os } {
     let out = Sweep { moved: [], stuck: [], back: [] }
-    if a.sandbox.quiet {
+    if a.sandbox.quiet || a.sandbox.backend == .seatbelt {
         adopt(mut a)
         return out
     }
@@ -572,7 +572,8 @@ pub fn describe(a: bawl.app.App, cap: u64) -> Vec<u8> {
 /// this project alone (too many sockets to hide, BAWL_SANDBOX_HIDE) is still said in its refusal.
 // A text longer than 600 bytes is the short one.
 pub fn unusable(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
-    if a.sandbox.chosen || !a.sandbox.enforce || a.sandbox.backend != .bwrap { return .None }
+    if a.sandbox.chosen || !a.sandbox.enforce || a.sandbox.backend == .docker { return .None }
+    if a.sandbox.backend == .seatbelt { return if a.sandbox.missing { .Some(std.bytes.of_str(missing_why(a))) } else { .None } }
     if a.sandbox.missing { return .Some(std.bytes.of_str("the model's commands run in a bubblewrap sandbox and /usr/bin/bwrap is missing (install bubblewrap)")) }
     let why = wsl1() ?? probe(mut a) ?? return .None
     .Some(unusable_text(why, ubuntu(unprefixed(why))))
@@ -669,5 +670,5 @@ priv fn probe_text(b: [u8], waited_ms: u32) -> Vec<u8> {
 
 /// Why the model's commands are refused when the sandbox is wanted but cannot run.
 pub fn missing_why(a: bawl.app.App) -> str {
-    if a.sandbox.backend == .docker { "no sandbox: BAWL_SANDBOX=docker and the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker (install Docker, or BAWL_SANDBOX=off)" } else { "no sandbox: install bubblewrap to let the model run commands (or BAWL_SANDBOX=off)" }
+    if a.sandbox.backend == .seatbelt { "no sandbox: /usr/bin/sandbox-exec is missing (BAWL_SANDBOX=off runs commands without one)" } else if a.sandbox.backend == .docker { "no sandbox: BAWL_SANDBOX=docker and the docker CLI is not at /usr/bin/docker or /usr/local/bin/docker (install Docker, or BAWL_SANDBOX=off)" } else { "no sandbox: install bubblewrap to let the model run commands (or BAWL_SANDBOX=off)" }
 }

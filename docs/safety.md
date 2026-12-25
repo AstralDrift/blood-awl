@@ -172,6 +172,16 @@
   session had run yet) or 2 s (later ones), and in `-p` runs. `/undo` says once
   when the session does not track commands.
   A deleted file or folder gets its permissions back; when they are not known, the file is readable for you only, and undo says so.
+- **On a Mac** (M-series; new) commands run under Apple's `sandbox-exec`, with a profile made from the same rules: they write only
+  to the project, `/tmp` and caches, the home folder is hidden but for toolchains, and the guarded files are read-only however their
+  names are spelled. What differs from Linux:
+  - With no network, `localhost` is shut too: a test that starts a server and connects to it needs `network: true`.
+  - A command cannot make a guarded file at all, nor the folders `.claude`, `.cursor`, `.vscode`, `.config` where the project has none.
+  - Commands cannot start or drive other programs (`open`, `osascript`, `launchctl`), nor reach the keychain, the clipboard,
+    `defaults`, other terminals or other programs' Unix sockets, with the network too.
+  - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it
+    started itself. One that leaves its group outlives the command, still in its sandbox.
+  - Apple calls `sandbox-exec` deprecated and documents no profile language; other coding agents rely on it as well.
 - **The host's abstract Unix sockets** (names that start with a zero byte: an X server's `@/tmp/.X11-unix/X0`, a D-Bus on an
   abstract address) are no files, so hiding files does not hide them. A command with no network has a network namespace of its own,
   without them. One with the network (`network: true`, `/network on`, `BAWL_SANDBOX_NET=on`) is in the host's: there a Landlock scope

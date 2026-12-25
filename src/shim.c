@@ -274,6 +274,7 @@ int bawl_scope_abstract(int on) {
 /* A sock_fprog needs the filter's address: write {len, pad, ptr} (16 bytes) for it into `out`.
  * The filter must stay where it is while the fprog is used (a memfd for bwrap --seccomp takes the
  * filter bytes themselves, not this). */
+int bawl_is_macos(void) { return 0; }
 int bawl_is_x86_64(void) {
 #if defined(__x86_64__)
     return 1;
