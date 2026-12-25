@@ -326,7 +326,10 @@ static void bawl_split(const char *b, size_t n, char **out) {
     for (size_t i = 0; i < n; i++) if (b[i] == 0) { out[k++] = (char *)b + at; at = i + 1; }
     out[k] = NULL;
 }
+/* Started by a program that ignores SIGPIPE (GitHub's runner), commands would ignore it too, and macOS's tr then
+ * writes for ever to a reader that is gone. */
 static int run(const char *path, char **av, char **ev) {
+    signal(SIGPIPE, SIG_DFL);
     return execve(strcmp(path, "/proc/self/exe") ? path : own_file(), av, ev);
 }
 int bawl_execve(const char *path, const char *argv, size_t argv_len, const char *envp, size_t envp_len) {
