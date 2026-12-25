@@ -180,8 +180,10 @@
   - Commands cannot start or drive other programs (`open`, `osascript`, `launchctl`), nor reach the keychain, the clipboard,
     `defaults`, other terminals or other programs' Unix sockets, with the network too. Sockets in the project stay open to them, except
     those you hide. Where the project holds your home folder, `~/.config` or a terminal's control socket (or the path in `TMUX`,
-    `TMUX_TMPDIR` or `HERDR_SOCKET_PATH` only leads through it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps
-    those it names there, by their real path.
+    `TMUX_TMPDIR`, `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH` or `XDG_CONFIG_HOME`, or `~/.config/herdr`, only leads through
+    it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps those it names there, by their real path.
+  - The folders and links in `/tmp` on the way to a terminal's socket (those variables again) cannot be moved or removed by
+    commands, nor made where they are missing: make such a folder before bawl starts.
   - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into
     the project with its folder.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it

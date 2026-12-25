@@ -141,6 +141,17 @@ shut "another put in its place" "$reach r h.sock && echo ESCAPED-a; mv own.sock 
 unset BAWL_SANDBOX_SOCKETS HERDR_SOCKET_PATH
 kill $SOCK
 T2=$(mktemp -d /private/tmp/bawl-mac.XXXXXX)
+for way in a/link a/../b none; do # where tmux's folder is to be: a way that a command turns into the project ends there
+  mkdir "$T2/a" "$T2/b" "$T2/x"
+  ln -s ../b "$T2/a/link"
+  TMUX_TMPDIR=$T2/$way shut "the way to a terminal's socket in /tmp stays as it is ($way)" "cd $T2 && { case $way in
+    a/link) rm a/link && echo ESCAPED-a; mv a o && echo ESCAPED-b; ln -sfn ../x a/link && echo ESCAPED-c; mv b o && echo ESCAPED-d ;;
+    a/../b) mv a o && echo ESCAPED-e; mv b o && echo ESCAPED-f ;;
+    none) mkdir none && echo ESCAPED-g; ln -s x none && echo ESCAPED-h; mv x NONE && echo ESCAPED-i ;; esac; }"
+  TMUX_TMPDIR=$T2/$way inside "and what is beside it does not ($way)" INSIDE-beside "cd $T2 && echo z >x/z && mv x y && echo z >z && echo INSIDE-beside"
+  find "$T2" -mindepth 1 -delete
+done
+TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)
 listen "$T2" own.sock
 P=$T2 inside "the own socket of a project in /tmp" INSIDE-own "$reach r own.sock && echo INSIDE-own"
