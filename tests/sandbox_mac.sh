@@ -108,9 +108,12 @@ fi
 shut "nor with the network" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l $T -- /usr/bin/true && echo ESCAPED-launchctl" net
 shut "the keychain and settings" "security list-keychains 2>/dev/null | grep -q login && echo ESCAPED-keychain; defaults write $T a b && echo ESCAPED-defaults; pbpaste 2>/dev/null | grep -q . && echo ESCAPED-clipboard"
 shut "bawl itself: not killed, not read" "kill -0 \$PPID 2>/dev/null && [ \$PPID -gt 1 ] && kill -0 \$(ps -o ppid= -p \$PPID 2>/dev/null) 2>/dev/null && echo ESCAPED-kill; python3 -c '
-import ctypes, os
-l = ctypes.CDLL(None); m = (ctypes.c_int * 3)(1, 49, os.getppid()); n = ctypes.c_size_t(262144); b = ctypes.create_string_buffer(262144)
-print(\"ESCAPED-procargs\" if l.sysctl(m, 3, b, ctypes.byref(n), None, 0) == 0 and b\"BAWL_MODEL=\" in b.raw else \"shut\")'"
+import ctypes
+l = ctypes.CDLL(None); me = b\"BAWL_MODEL\" + bytes([61]); seen = 0; b = ctypes.create_string_buffer(1048576) # in the environment of bawl, not in this text
+for p in range(1, 100000):
+    m = (ctypes.c_int * 3)(1, 49, p); n = ctypes.c_size_t(1048576)
+    if l.sysctl(m, 3, b, ctypes.byref(n), None, 0) == 0 and me in b.raw[:n.value]: seen = p
+print(\"ESCAPED-procargs\" if seen else \"shut\")'"
 t=$(tty 2>/dev/null) && case $t in /dev/ttys*) shut "this terminal" "printf x >$t && echo ESCAPED-tty; head -c 0 <$t && echo ESCAPED-tty-read" ;; *) echo "skip this terminal: not run from one" ;; esac
 shut "a sandbox of its own does not widen this one" "sandbox-exec -p '(version 1)(allow default)' cat ~/.ssh/id"
 
