@@ -668,7 +668,7 @@ int bawl_faccessat(int d, const char *p, int mode, int flags) {
     int pid, end = 0;
     (void)flags;
     if (sscanf(p, "/proc/%d%n", &pid, &end) == 1 && p[end] == 0) return kill(pid, 0) == 0 || errno == EPERM ? 0 : (errno = ENOENT, -1);
-    if (!strcmp(p, "/etc/os-release") && !(mode & ~R_OK)) return 0;
+    if (!(mode & ~R_OK) && (!strcmp(p, "/etc/os-release") || !strcmp(p, "/proc/self/status") || !strcmp(p, "/proc/self/exe"))) return 0;
     return faccessat(dirfd_mac(d), p, mode, 0);
 }
 int bawl_fchmodat(int d, const char *p, unsigned mode, int flags) {
