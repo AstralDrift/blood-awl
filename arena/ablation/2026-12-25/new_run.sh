@@ -6,7 +6,7 @@ ROOT=$(realpath "$1") U=${AB_USER:-tester}
 id=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 R=$ROOT/runs/$id
 mkdir -p "$R/home"
-cp -r "$ROOT/$2.git" "$R/origin.git"
+cp -R "$ROOT/$2.git" "$R/origin.git"
 git clone -q "$R/origin.git" "$R/bawl"
 cp -a "$ROOT/db" "$R/home/blooddb"
 ln -s /opt/ab/dotblood "$R/home/.blood"
