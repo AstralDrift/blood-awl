@@ -17,8 +17,8 @@
   `socket(AF_VSOCK)`, in every mode: the network namespace does not cover vsock, so with `vsock_loopback`
   or a VM's vsock transport loaded a command with no network could still reach listeners on the host. A
   32-bit program whose C library makes sockets through `socketcall` (glibc built for kernels before 4.3)
-  can make no socket; one that calls `socket` directly can. The project's `.git/config`, `.git/hooks`, `AGENTS.md`, `GEMINI.md`, `.agents/` and mise's configs
-  (`mise.toml`, `.mise.toml`, their `.local` twins, `.mise/`, `.config/mise/`, `.config/mise.toml`) are read-only to them,
+  can make no socket; one that calls `socket` directly can. The project's `.git/config`, `.git/config.worktree`, `.git/hooks`, `AGENTS.md`, `GEMINI.md`, `.agents/` and mise's configs
+  (`mise.toml`, `.mise.toml`, `mise.local.toml`, `.mise.local.toml`, `.mise/`, `.config/mise/`, `.config/mise.toml`, `.config/mise.local.toml`) are read-only to them,
   since git runs hooks and fsmonitor outside the sandbox, the next session reads those instructions, and mise
   runs a trusted config's hooks and `[env]` in your shell at every prompt.
   So are the files in which other tools name programs to start: Claude Code's `.claude/settings.json` and `.claude/settings.local.json`
@@ -411,7 +411,6 @@
   `BAWL_SANDBOX_WRITE` or `XDG_STATE_HOME` pointing there or at `/tmp`, `-r` with a file in the project, a
   skill that is a link into the project, `BAWL_SANDBOX=off`). `~/.config/bawl` is the exception: where
   commands could write it, it is read-only to them and to `write` and `edit` (its `trusted`,
-  `AGENTS.md` and prompts too), unless it is the project or holds it.
   `AGENTS.md` and prompts too), unless it is the project (above).
 - **Your system prompt** (`~/.config/bawl/SYSTEM.md` and `APPEND_SYSTEM.md`) instructs every later run, so it is
   locked with bawl's own settings (above), in this run's config folder and in `~/.config/bawl`: read-only to
@@ -454,8 +453,9 @@ that shows the path. To show one project for one run:
     BAWL_SANDBOX_HOME=~/code/other bawl
 
 - Known secrets (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.config/gcloud`, `~/.gemini`, `~/.docker`,
-  `~/.kube`, keyrings, the Local AI key, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, cargo's and Hugging Face's
-  tokens, and awl's settings and sessions in `~/.config/awl` and `~/.local/state/awl`) stay hidden inside a folder you show, unless `BAWL_SANDBOX_HOME` names the secret itself.
+  `~/.kube`, `~/.password-store`, `~/.local/share/keyrings`, `~/.local/state/omarchy` (the Local AI key), `~/.netrc`,
+  `~/.git-credentials`, `~/.npmrc`, `~/.cargo/credentials.toml`, `~/.cache/huggingface/token`,
+  `~/.cache/huggingface/stored_tokens`, and awl's settings and sessions in `~/.config/awl` and `~/.local/state/awl`) stay hidden inside a folder you show, unless `BAWL_SANDBOX_HOME` names the secret itself.
 - `BAWL_SANDBOX_HOME=$HOME` shows everything but those.
 - Each path must be absolute. A relative or `~` entry in `BAWL_SANDBOX_HOME` or `BAWL_SANDBOX_WRITE` is used
   nowhere, and bawl says so when it starts. A hint names a path as it was given, never where a link in it leads.
@@ -674,13 +674,13 @@ missing, and says it once when the sandbox does not start at the first command.
 
 ## Where the sandbox is tested
 
-Every suite runs on Arch Linux, which Omarchy is built on, as an ordinary user in a container
-(`.github/workflows/ci.yml`, `tests/arch.sh`): on every change, and nightly because Arch's packages move. No check
+Every suite but Docker's and the benchmark scripts' (on CI's Ubuntu runner) runs on Arch Linux, which Omarchy is built on, as an
+ordinary user in a container (`.github/workflows/ci.yml`, `tests/arch.sh`): on every change, and nightly because Arch's packages move. No check
 is allowed to skip there.
 
 | Where | What is checked |
 |---|---|
-| Arch Linux, x86_64 | every suite |
+| Arch Linux, x86_64 | every suite but Docker's |
 | bubblewrap missing, or unable to start (`tests/nosandbox.sh`) | `bawl -p` stops before its first request (exit 2) with the reason; with `BAWL_SANDBOX=on` commands are refused with the reason and read/write keep their rules |
 | `BAWL_SANDBOX=off` | commands run; the environment allowlist still applies |
 | `BAWL_SANDBOX=docker` (Docker's `ubuntu:24.04`) | `tests/docker.sh`: the mounts, limits, settings, network, the container ending with bawl, refusals |

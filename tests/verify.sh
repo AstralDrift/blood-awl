@@ -43,6 +43,7 @@ fi
 code='^(src/|package\.blood|scripts/(build\.sh|no-unwind\.c))'
 if touched "$code"; then
   run test ./dev test
+  run proof bash tests/proof.sh # the new tests fail without the change
   run build ./dev build # the suites below run blood-out/bawl
 fi
 if touched "$code" || touched '^tests/(check|peak)\.sh'; then
@@ -61,6 +62,10 @@ fi
 if touched "$code" || touched '^(arena/|tests/(e2e|arena)\.sh)'; then
   run arena bash tests/arena.sh
 fi
+tasks=$(echo "$changed" | sed -n 's|^arena/tasks/\([^/]*\)/.*|\1|p' | sort -u)
+# shellcheck disable=SC2086 # one task per word
+if [ -n "$tasks" ] && [ "${1:-}" != --all ]; then run tasks arena/verify_tasks.sh $tasks; fi
+if touched "$code" || touched '^tests/docker\.sh'; then echo "     skip docker (tests/docker.sh, the sandbox with BAWL_SANDBOX=docker: CI's sandbox job runs it)"; fi
 if [ $rc = 0 ]; then
   rm -rf "$out"
   echo "VERIFY PASS"

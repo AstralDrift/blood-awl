@@ -2,11 +2,11 @@
 
 Everything the TUI does. `/help` inside bawl shows the keys and commands.
 
-The model gets seven tools: read, write, edit (one change or an `edits` list, all or nothing),
+The model gets these tools: read, write, edit (one change or an `edits` list, all or nothing),
 bash (with background jobs; a command still running at its timeout becomes one instead of being
 killed), fetch (a URL as text, saved to a file under /tmp; the same network rules as bash), todo
-(a checklist that survives context trimming) and agent (a subagent, below), and an eighth, agy, when
-Antigravity's agy CLI is installed ([agy.md](agy.md)). There is no search tool: the model
+(a checklist that survives context trimming) and agent (a subagent, below); and, when they are set up, agy ([agy.md](agy.md)), quota ([quota.md](quota.md)),
+advisor ([advisor.md](advisor.md)) and those of MCP servers. There is no search tool: the model
 searches with grep, rg or find through bash. bawl itself is one static binary of 3 MB, with
 its own TLS and DNS; `./dev check` holds it to a 3 ms start and 8 MB of memory (it peaks at about 4 MB over 50
 turns).
@@ -53,6 +53,7 @@ The input line also takes Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-K and Ctrl-W, as a shell 
 | `/agy` | the agy tool: which agy bawl found (or why none), its model, whether it is signed in, its quota ([agy.md](agy.md)) |
 | `/quota [24h\|7d\|30d]` | what your model accounts have used and how much is left: your tokens by day and model, the project's per-minute limits against its busiest minute, its throttling ([quota.md](quota.md)); `/quota doctor` checks each step |
 | `/agy model [NAME]` | agy's model, until bawl exits (`/bg` agents too); a call may then name no other outside `BAWL_AGY_MODELS`; with no name, the current one and `agy models`; `none` is agy's own default; `default` goes back to `BAWL_AGY_MODEL` |
+| `/advisor [NAME]` | the stronger model the advisor tool asks, `on` or `off` ([advisor.md](advisor.md)) |
 | `/mcp` | the MCP servers: the config files read, each server's state and tool count, why one failed or was left out ([settings.md](settings.md#mcp-servers)) |
 | `/bg TASK` | start a background agent on TASK |
 | `/model [NAME]` | switch model (`BAWL_SWITCH_REASONING`: `keep` sends earlier reasoning to the new model, `drop` strips it) |

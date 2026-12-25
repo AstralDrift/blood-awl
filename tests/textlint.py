@@ -2,10 +2,10 @@
 """What the instruction and maintainer text says about the tree is still true, and AGENTS.md stays small.
 
 Run from the repository root (tests/lint.sh does). tests/textlint_test.sh feeds it each thing it
-must reject. Five rules, each one a failure agents and people met as stale prose:
+must reject. Seven rules, each one a failure agents and people met as stale prose:
 
   budget   AGENTS.md is at most CAP bytes. Every byte of it is in every agent's context on every
-           turn; an ablation (arena/LOG.md 2026-12-09) found no gain from more.
+           turn; two ablations (arena/LOG.md 2026-12-09, 2026-12-25) found too little gain from more.
            A rule a check can hold goes in tests/lint.sh, not here.
   paths    a repository path in backticks (alone or as a word of a command), or a relative
            markdown link, leads to a file.
@@ -14,6 +14,10 @@ must reject. Five rules, each one a failure agents and people met as stale prose
   summary  docs/embedding.md's "Run summary" names every key src/summary.blood writes, and no other
            field: the table is the contract embedders read, and a field added in one place only
            is a silent break.
+
+  headings a link to a #heading leads to one of that file.
+  names    `NAME` in `src/FILE` is in that file, and what docs/known-defects.md has in backticks is in src/: the row of a defect that names
+           code that is gone sends its reader nowhere.
 
 A rule that finds nothing to check against (no setting in src/, no command in ./dev, no key in
 src/summary.blood, or one of those files gone) fails: after a refactor it would otherwise pass
@@ -24,10 +28,11 @@ import os
 import re
 import sys
 
-CAP = 400
+CAP = 128
 # Text that tells an agent or a maintainer what to do. History (CHANGELOG.md, arena/LOG.md,
 # arena/notes/) names things that are gone on purpose and is not checked.
-FILES = ["AGENTS.md", "PLAN.md", "README.md", "arena/adapters/README.md"] + sorted(glob.glob("docs/*.md"))
+FILES = ["AGENTS.md", "PLAN.md", "README.md", "arena/README.md", "arena/adapters/README.md"]
+FILES += sorted(glob.glob("docs/*.md") + glob.glob(".agents/skills/*/SKILL.md"))
 ROOTS = ("src/", "tests/", "scripts/", "arena/", "docs/", ".github/")
 OUTPUT = ("arena/results", "arena/recordings")  # written by runs, named in .gitignore
 # Named in a design that is not built: the file says so itself.
@@ -43,6 +48,17 @@ if os.path.exists("AGENTS.md"):
 
 def read(f):
     return open(f, encoding="utf-8").read() if os.path.exists(f) else ""
+
+
+def headings(f):
+    """The #names GitHub gives a file's headings."""
+    seen, out = {}, set()
+    for h in re.findall(r"(?m)^#{1,6} +(.+?) *#*$", re.sub(r"(?ms)^```.*?^```", "", read(f))):
+        h = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", h)
+        s = re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-")
+        out.add(s if s not in seen else "%s-%d" % (s, seen[s]))
+        seen[s] = seen.get(s, 0) + 1
+    return out
 
 
 # Any helper may read a setting: what counts is the name as a string.
@@ -66,15 +82,27 @@ for f in FILES:
             q = re.sub(r"(:\d+(-\d+)?(:\d+)?|#.*)$", "", p.rstrip("/.,:;)"))
             if not os.path.exists(q) and q not in ELSEWHERE:
                 bad.append("%s names `%s`, which does not exist" % (f, q))
+    for w, p in sorted(set(re.findall(r"`(\w+)`(?: is| lives)? in `((?:src|tests|scripts)/[\w./]+)`", t))):
+        if os.path.isfile(p) and not re.search(r"\b%s\b" % w, read(p)):
+            bad.append("%s says `%s` is in %s, which does not name it" % (f, w, p))
     for p in sorted(set(re.findall(r"\]\(([^)#\s]+)", t))):
         if "://" not in p and not p.startswith("mailto:") and not os.path.exists(os.path.normpath(os.path.join(here, p))):
             bad.append("%s links to %s, which does not exist" % (f, p))
+    for p, h in sorted(set(re.findall(r"\]\(([^)#\s]*)#([^)\s]+)\)", t))):
+        to = os.path.normpath(os.path.join(here, p)) if p else f
+        if "://" not in p and to.endswith(".md") and os.path.exists(to) and h != "top" and h not in headings(to):
+            bad.append("%s links to #%s, a heading %s does not have" % (f, h, to))
     for v in sorted(set(re.findall(r"\bBAWL_[A-Z0-9_]+\*?", t)) - settings):
         if v.endswith("*") and any(s.startswith(v[:-1]) for s in settings):  # `BAWL_SANDBOX_*`: a family
             continue
         bad.append("%s names %s, which src/ does not read" % (f, v.rstrip("*")))
     for s in sorted(set(re.findall(r"\./dev ([a-z0-9_][a-z0-9_-]*)", t)) - steps):
         bad.append("%s names `./dev %s`, which ./dev does not have" % (f, s))
+
+source = "".join(read(f) for f in glob.glob("src/*.blood"))
+for w in sorted(set(re.findall(r"`([A-Za-z_][\w.]*)`", read("docs/known-defects.md")))):
+    if not re.search(r"\b%s\b" % re.escape(w), source):
+        bad.append("docs/known-defects.md names `%s`, which is not in src/" % w)
 
 doc, code = "docs/embedding.md", "src/summary.blood"
 for f in (doc, code):

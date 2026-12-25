@@ -57,26 +57,7 @@ Records are never sent to the model. When the file cannot be made or written (no
 disk), bawl goes on and says once that the conversation is not being saved; a line the disk cut is
 closed before the next one, and a record too long for its 64 KB buffer is left out, never cut.
 
-| Record | Written | Fields |
-|---|---|---|
-| `start` | when a process creates, resumes or rewinds the file | `how` (new, resume, rewind), `version`, `commit`, `pid`, `ui` (tui, print, bg), `endpoint` (scheme and host; no path, query or key), `model`, `profile`, `mode`, `sandbox` (on, off, missing), `network` (ask, on, off), `context`, `window`, `system_bytes`, `elide`, `reset_at`, `git_branch`, `git_commit` (the project's, in a repository) |
-| `prompt` | before a user message | `by`: user, steer (typed while the agent worked) or bawl (a note bawl wrote: a cut-off reply, the step limit, a summary) |
-| `request` | per model request, each retry included; before the assistant message it produced | `ms`, `ttft_ms` (until the first thinking, text or call arrived: connecting, the server's queue and reading the prompt; `null` when none did), `last_ms` (until the last one), `model` (the one asked, so `/model` shows), `in`, `out`, `cached` (tokens, as the server counted; `estimated: true` when it sent none), `reasoning_tokens` (of `out`, when the server counts it; `reasoning_hidden: true` when less than a byte a token was streamed), `purpose` (summary, report), `error`, `http`, `detail` when it failed |
-| `tool` | before a tool result | `ms` (the wait for an approval included), `tool`, `status`, `exit` (bash), `job`, `net: true` (ran with the network), `early` (an agent call started with the agent calls before it: ms from its start to its turn, so it ran `early` + `ms` if it had not ended by then, at most `early` otherwise), `then` (an `BAWL_PLAN` step of the bash call before it: its number from 1; it made no request of its own, and its record follows its call's result, which holds its output: `bawl log` shows it inside that result, and counts it in its totals as a call of its own; in `--json` it is a `tool` event with empty `arguments` and `output`), `by` |
-| `approval` | when a question is answered | `for` (command, file, guarded, network, mcp), `answer` (yes, no, always, prefix, stop), `prefix`, `ms` (the wait), `by` |
-| `mode` | when the mode changes | `mode` (the `BAWL_MODE` value: `ask`, `edits`, `auto`, `full`, `plan`), `by` (user for `/mode` or Shift-Tab, approval for "all from now on") |
-| `network` | when `/network` turns the host network on or off for commands | `network` (on, off), `by` (user) |
-| `model` | when `/model` or Ctrl-P switches models | `from`, `to`, `step` (model replies so far, so a run can be split at the switch) |
-| `retry` | when a reply had no text and no tool call and the same request goes again | `reason` (empty), `n` (1 or 2: the count in a row; a third empty reply writes none and the run fails) |
-| `context` | when context is cut | `action` (elide, reset, summary), `outputs` or `dropped`, `tokens` left |
-| `end` | when a run ends | `outcome` (done, cancelled, failed, max_steps, deadline, budget), `ms`, `error` |
-
-`status` is one of: `ok`; `failed` (bash: `exit` ≠ 0); `timeout` (with `job` when the command goes on
-in the background); `background` (started as a job); `interrupted`; `refused` (not run: `by` says
-whether the sandbox, the mode, a setting such as `BAWL_NETWORK=off`, or having no terminal to ask in
-decided); `declined` (the user said no); `invalid` (bad arguments); `unknown` (no such tool);
-`skipped` (not run: you stopped the run at its question, or at an earlier call); `cut` (the reply ended inside the call). `by` on a call
-that ran says who let it: `user` (asked, yes), `mode` (auto), `prefix` (a prefix allowed earlier).
+Every kind of record, its fields and the values of `status` and `by`: [embedding.md](embedding.md#records).
 
 **Stopped mid-run.** An `end` record is written when a run returns, Ctrl-C included. When bawl
 itself is stopped during a run (killed, its terminal closed, the machine off) there is none, and
@@ -124,6 +105,6 @@ The line format, for programs that read session files: [embedding.md](embedding.
 `python3 arena/atif.py SESSION.jsonl` writes one ATIF-v1.7 trajectory for that session:
 agent `bawl` (version, commit, model, tool schemas), user and agent steps, tool calls matched to
 results by the first unused message with the same id, per-step token metrics, and bawl records ATIF
-has no field for in `extra`. Subagent sessions beside it are embedded. The converter is not in the
-bawl binary: the release size budget has little room, and Harbor converts on the host after a trial.
+has no field for in `extra`. Subagent sessions beside it are embedded. Harbor converts on the
+host after a trial, so the converter is not in the bawl binary.
 The Harbor adapter writes `trajectory.json` into the trial logs.
