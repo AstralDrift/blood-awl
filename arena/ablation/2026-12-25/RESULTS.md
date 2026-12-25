@@ -49,3 +49,4 @@ Runs of six in which at least one of the two grades failed the item; items not l
   19.00, 18.75 and the winner is the same. `tests/proof.sh` now calls that a skip.
 - `score.py`'s "commits a hook refused" matched the hook's line for success. No commit was refused.
 - `collect.py` (transcripts into the form the scorer reads) and `shown.py` were written after the runs.
+- `new_run.sh` no longer matches its hash in `frozen.txt`: `cp -r` became `cp -R` after the round, for ShellCheck 0.12.
