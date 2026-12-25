@@ -6,6 +6,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- A pasted `/name`, `!command` or `@file` is only text. A pasted `/quit` or `!ls` alone on the line ran when you pressed Enter, and a
+  pasted `@file` was attached; now you type the `/`, `!` or `@` yourself. After ↑, a rewind or a restart it is still text.
+- A command that runs with the network can no longer connect to the host's abstract Unix sockets (an X server's, a D-Bus on an
+  abstract address). It takes Linux 6.12 with Landlock; on an older kernel they stay reachable, and bawl says so once.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the

@@ -1686,6 +1686,42 @@ done
 kill $S1
 [ $refused -eq 0 ] && ok "sockets made and removed while 60 sandboxes start: no command refused" || bad "a socket that went away: $refused of 60 commands refused" "$why"
 
+# The host's abstract Unix sockets (an X server's @/tmp/.X11-unix/X0, a D-Bus): no files, so no mask hides them, and
+# a command with the network is in their namespace. Landlock's scope refuses them (EPERM), not a command its own.
+PA=$W/abstract
+mkdir -p "$PA"
+git -C "$PA" init -q
+cp "$HERE/abstract.py" "$PA/a.py"
+AB=bawl-abstract-$$
+python3 "$HERE/abstract.py" listen "$AB-host" &
+ABP=$!
+for _ in $(seq 100); do grep -q "@$AB-host-d$" /proc/net/unix && break; sleep 0.05; done
+[ "$(python3 "$HERE/abstract.py" try here "$AB-host")" = "here open open" ] || bad "the host's abstract sockets" "not there: the checks below prove nothing"
+ab_run() { tool_run "$PA" "$@" HOME="$H2" XDG_STATE_HOME="$W/state2"; }
+ab_note="bawl cannot close the host's abstract Unix sockets"
+try="python3 a.py try host $AB-host"
+ownsock="python3 a.py listen $AB-own & for _ in \$(seq 100); do grep -q '@$AB-own-d\$' /proc/net/unix && break; sleep 0.05; done; python3 a.py try own $AB-own; kill %1"
+if python3 "$HERE/abstract.py" kernel; then
+  got=$(ab_run "$(bash_call "$try"),$(bash_call "$ownsock; $try"),{\"name\":\"bash\",\"arguments\":{\"command\":\"$try\",\"background\":true}}" BAWL_SANDBOX_NET=on)
+  [ "$(grep -c 'host refused refused' <<<"$got")" -ge 2 ] && ! grep -q 'host open' <<<"$got" && ok "with the network on, no command reaches the host's abstract sockets" || bad "ESCAPED-abstract, BAWL_SANDBOX_NET=on" "$got"
+  grep -qx 'own open open' <<<"$got" && ok "INSIDE-abstract: a command reaches the abstract sockets of its own" || bad "a command's own abstract sockets" "$got"
+  ! grep -q "$ab_note" "$W/terr" && ok "a kernel with the scope: no note about abstract sockets" || bad "note about abstract sockets" "$(cat "$W/terr")"
+  got=$(ab_run "{\"name\":\"bash\",\"arguments\":{\"command\":\"$try; curl -s --max-time 3 -o /dev/null http://127.0.0.1:\$(cat '$W/tport')/v1/models && echo INSIDE-oncenet\",\"network\":true}}" BAWL_MODE=full)
+  grep -qx 'host refused refused' <<<"$got" && grep -q INSIDE-oncenet <<<"$got" && ok "one command with network: true does not reach them, and has the network" || bad "ESCAPED-abstract, network: true" "$got"
+  got=$(ab_run "$(bash_call "$try")" BAWL_MODE=plan BAWL_SANDBOX_NET=on)
+  grep -qx 'host refused refused' <<<"$got" && ok "nor does a plan-mode command with BAWL_SANDBOX_NET=on" || bad "ESCAPED-abstract, plan mode" "$got"
+else
+  echo "n/a  the Landlock scope for abstract sockets: this kernel ($(uname -r)) has none (Linux 6.12 with Landlock has)"
+fi
+printf '#!/bin/sh\nexec python3 %s without %s "$@"\n' "$HERE/abstract.py" "$BAWL" >"$W/old-kernel"
+chmod +x "$W/old-kernel"
+got=$(BAWL=$W/old-kernel ab_run "$(bash_call "$try"),$(bash_call "$try")" BAWL_SANDBOX_NET=on)
+[ "$(grep -c '^host open open$' <<<"$got")" = 2 ] && [ "$(grep -c "$ab_note" "$W/terr")" = 1 ] && ok "a kernel without the scope: commands run as before, and one note says that abstract sockets stay reachable" || bad "no scope" "$got; $(cat "$W/terr")"
+got=$(BAWL=$W/old-kernel ab_run "$(bash_call "$try")")
+grep -qx 'host absent absent' <<<"$got" && ! grep -q "$ab_note" "$W/terr" && ok "with the network off the network namespace alone hides them, with no note" || bad "abstract sockets, network off" "$got; $(cat "$W/terr")"
+kill $ABP
+wait $ABP 2>/dev/null
+
 echo "sandbox: $pass passed, $fail failed, $skips skipped"
 [ $skips -eq 0 ] || [ "${CI:-}" != true ] || { echo "FAIL $skips skipped under CI"; fail=$((fail + 1)); }
 [ $fail -eq 0 ] || { echo "$results" >"${SANDBOX_DUMP:-/dev/null}"; exit 1; }

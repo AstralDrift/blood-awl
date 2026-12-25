@@ -172,7 +172,7 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
         return .end(.Some(Vec.new()))
     }
     if a.tui.ed.pasting && !(c == 3 && a.tui.ed.in_n == 1) { // (Ctrl-C on its own: a key, the way out of a paste whose end never came)
-        if a.tui.paste.feed(c) is .Some(n) { a.tui.ed.insert(a.tui.paste.b[0..n]) } else { ed_paste_end(mut a) }
+        if a.tui.paste.feed(c) is .Some(n) { a.tui.ed.insert(bawl.marked.pasted(a.tui.paste.b[0..n])) } else { ed_paste_end(mut a) }
         if a.tui.ed.in_i == a.tui.ed.in_n && !key_waits(0) { ed_render(mut a) } // not for each read of a large one
         return .go
     }
@@ -280,7 +280,7 @@ priv fn ed_step(mut a: bawl.app.App) -> Step needs { bawl.os.Os } {
         27 => { ed_escape(mut a) },
         _ => {
             if c >= 32 {
-                a.tui.ed.insert([c])
+                a.tui.ed.insert([bawl.marked.key(c)])
                 // take the rest of a UTF-8 sequence in one go
                 let n = bawl.utf8.seq_len_or(c, 1)
                 for _ in 1..n {
@@ -418,7 +418,8 @@ priv fn ed_rewind(mut a: bawl.app.App) needs { bawl.os.Os } {
         a.agent.pending_note.add("[The user rewound the conversation to here. Files you changed after this point were kept as they are now; read before you edit.]")
     }
     bawl.ui.note(mut a, "rewound · the conversation before it is kept in ← as “{s} (before rewind)”", [.S(bawl.fit.row(title, 40))])
-    a.tui.ed.set_text(bawl.bytes.first(ptext, input_cap))
+    let back = bawl.marked.recalled(a.tui.ed.hist.items(), bawl.bytes.first(ptext, input_cap))
+    a.tui.ed.set_text(back)
     a.tui.ed.row = 0
     if a.screen.on { full_draw(mut a) }
 }
@@ -436,7 +437,7 @@ priv fn ed_external_editor(mut a: bawl.app.App) needs { bawl.os.Os } {
         bawl.ui.note(mut a, "cannot write {s}", [.S(path)])
         return
     }
-    let _ = try bawl.sys.write_all(f, a.tui.ed.typed())
+    let _ = try bawl.sys.write_all(f, bawl.marked.plain(a.tui.ed.typed()))
     bawl.sys.close(f)
     ed_run_editor(mut a, path)
     let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, pz, 0)
@@ -476,6 +477,7 @@ priv fn ed_run_editor(mut a: bawl.app.App, path: [u8]) needs { bawl.os.Os } {
         bawl.ui.note(mut a, "the editor exited with {d}; the prompt is unchanged", [.U(code.to_u64())])
     } else {
         let g = bawl.sys.open(path, bawl.os.O_CLOEXEC, 0) ?? return
+        let old = a.tui.ed.typed().to_vec()
         let n: u64 = 0
         while n < input_cap {
             let to = std.num.min(n + 65536, input_cap)
@@ -486,8 +488,8 @@ priv fn ed_run_editor(mut a: bawl.app.App, path: [u8]) needs { bawl.os.Os } {
         }
         bawl.sys.close(g)
         while n > 0 && (a.tui.ed.text[n - 1] == '\n' || a.tui.ed.text[n - 1] == ' ') { n -= 1 }
-        a.tui.ed.len = n
-        a.tui.ed.cur = n
+        let new = a.tui.ed.text[0..n].to_vec()
+        a.tui.ed.set_text(bawl.marked.edited(old, new))
     }
     a.tui.ed.row = 0
     if a.screen.on { full_draw(mut a) }
@@ -600,14 +602,14 @@ priv fn ed_complete(mut a: bawl.app.App) needs { bawl.os.Os } {
     while s > 0 && a.tui.ed.text[s - 1] != ' ' && a.tui.ed.text[s - 1] != '\n' { s -= 1 }
     let word: Vec<u8> = a.tui.ed.text[s..a.tui.ed.cur].to_vec()
     if s == 0 && word.len() > 0 && word[0] == '/' {
-        ed_complete_command(mut a, word)
+        ed_complete_command(mut a, bawl.marked.plain(word))
         return
     }
     if word.len() == 0 || word[0] != '@' {
         a.tui.ed.insert("\t")
         return
     }
-    let p = word[1..]
+    let p = bawl.marked.plain(word[1..])
     let slash = bawl.bytes.last_index_of_scalar(p, '/')
     let base_at: u64 = if slash is .Some(i) { i + 1 } else { 0 }
     let dir = p[0..base_at]
@@ -776,7 +778,7 @@ priv fn ed_search(mut a: bawl.app.App) needs { bawl.os.Os } {
 /// The part of `search` that needs only the editor; false: no older match.
 pub fn Editor.search_older(mut ed: Editor) -> bool {
     if ed.search_n == .None {
-        let q: Vec<u8> = bawl.bytes.trim(ed.text[0..ed.len], " \n").to_vec()
+        let q: Vec<u8> = bawl.marked.plain(bawl.bytes.trim(ed.text[0..ed.len], " \n"))
         let k = std.num.min(q.len(), 256)
         bawl.bytes.copy(mut ed.search_q[0..k], q[0..k])
         ed.search_n = .Some(k)
@@ -789,7 +791,7 @@ pub fn Editor.search_older(mut ed: Editor) -> bool {
         let start: u64 = if bawl.bytes.last_index_of_scalar(ed.hist.items()[0..stop], 0) is .Some(i) { i + 1 } else { 0 }
         end = start
         let e = ed.hist.items()[start..stop]
-        if bawl.bytes.index_of(e, ed.search_q[0..qn]) != .None && !bawl.bytes.eql(e, ed.text[0..ed.len]) {
+        if bawl.bytes.index_of(bawl.marked.plain(e), ed.search_q[0..qn]) != .None && !bawl.bytes.eql(e, ed.text[0..ed.len]) {
             ed.show_entry(start, stop)
             ed.search_pos = start
             return true
@@ -849,7 +851,7 @@ priv fn ed_aside(mut a: bawl.app.App) needs { bawl.os.Os } {
 }
 
 priv fn ed_leave(mut a: bawl.app.App) needs { bawl.os.Os } {
-    let t: Vec<u8> = a.tui.ed.typed().to_vec()
+    let t = bawl.marked.plain(a.tui.ed.typed())
     let some = bawl.bytes.trim(t, " \n").len() > 0
     if a.screen.on { // the message joins the conversation; the input box empties
         a.tui.ed.foot = false
@@ -930,7 +932,7 @@ priv fn word_cols(s: [u8], max: u64) -> u64 {
     let n: u64 = 0
     let i: u64 = 0
     while i < s.len() && n < max && s[i] != ' ' && s[i] != '\n' && s[i] != '\t' {
-        let p = bawl.fit.typed(s, i)
+        let p = bawl.marked.piece(s, i)
         if p.cols == 2 { return std.num.max(n, p.cols) }
         n += p.cols
         i += p.len
@@ -969,7 +971,7 @@ priv fn ed_layout(a: bawl.app.App, w: u64, lo: u64, hi: u64, mut b: bawl.buf.Buf
             i += 1
             continue
         }
-        let p = bawl.fit.typed(a.tui.ed.text[0..len], i)
+        let p = bawl.marked.piece(a.tui.ed.text[0..len], i)
         let cw = p.cols
         let from = if i > 0 && c != ' ' && a.tui.ed.text[i - 1] == ' ' { word_cols(a.tui.ed.text[i..len], w) } else { cw }
         if c == ' ' && col + 1 >= w {

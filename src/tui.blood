@@ -468,7 +468,7 @@ pub fn full_draw(mut a: bawl.app.App) needs { bawl.os.Os } {
 /// The prompt's rows while a turn runs. Hook target (.TuiBusyRows).
 pub fn busy_rows(mut a: bawl.app.App, mut b: bawl.buf.Buf, w: u64) -> u64 needs { bawl.os.Os } {
     b.print("{s}{s}{s}", [.S(if bawl.ui.asking(a) { bawl.ui.sty(a, .quiet) } else { bawl.ui.accent(a) }), .S(prompt), .S(bawl.ui.plain(a))])
-    let d = a.ui.draft.clone()
+    let d = bawl.marked.plain(a.ui.draft)
     for i in 0..d.len() { if d[i] == '\n' { d[i] = ' ' } }
     let st = d.len().saturating_sub(w * 4)
     while st < d.len() && ((d[st] & 0xC0) == 0x80 || bawl.fit.add_typed(mut bawl.buf.Buf.init(w * 16), d[st..]) > w.saturating_sub(4)) { st += 1 }
@@ -648,8 +648,9 @@ priv fn repl_loop(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
             run_agent(mut a)
             continue
         }
-        let text = bawl.bytes.trim(line, " \t\r\n")
-        if text.len() == 0 { continue }
+        let entered = bawl.bytes.trim(line, " \t\r\n")
+        if entered.len() == 0 { continue }
+        let text = if entered[0] == '/' || entered[0] == '!' { bawl.marked.plain(entered) } else { entered.to_vec() }
         if text[0] == '/' {
             if command(mut a, text) is .Some(quit) {
                 if quit {
@@ -679,13 +680,12 @@ priv fn repl_loop(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
             }
             continue
         }
-        // One line: several that start with ! are pasted text (a markdown image), as they are mid-turn.
         if text[0] == '!' && bawl.bytes.index_of_scalar(text, '\n').is_none() {
             shell(mut a, text[1..])
             continue
         }
         let msg = bawl.buf.Buf.init(text.len() + (1 << 20))
-        msg.add(text)
+        msg.add(bawl.marked.plain(text))
         attach(mut a, text, mut msg)
         bawl.agent.user(mut a, msg.items())
         run_agent(mut a)

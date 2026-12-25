@@ -172,6 +172,12 @@
   session had run yet) or 2 s (later ones), and in `-p` runs. `/undo` says once
   when the session does not track commands.
   A deleted file or folder gets its permissions back; when they are not known, the file is readable for you only, and undo says so.
+- **The host's abstract Unix sockets** (names that start with a zero byte: an X server's `@/tmp/.X11-unix/X0`, a D-Bus on an
+  abstract address) are no files, so hiding files does not hide them. A command with no network has a network namespace of its own,
+  without them. One with the network (`network: true`, `/network on`, `BAWL_SANDBOX_NET=on`) is in the host's: there a Landlock scope
+  refuses to connect or send to any that the command did not make itself, an earlier command's or a background job's too.
+  `BAWL_SANDBOX_SOCKETS` names paths and lets none of these through. This takes Linux 6.12 with Landlock. Without it commands run as before,
+  **these sockets stay reachable** to a command with the network, and bawl says so once.
 - **Four permission modes**, least to most allowed. `/mode NAME` picks one (Shift-Tab cycles all but Full access); `BAWL_MODE` sets
   the first (the value in brackets; the name works too: `supervised`, `auto-accept-edits`, `full-access`).
 
@@ -231,6 +237,10 @@
   are not shown, a background agent's question only the path
   (`bawl log 1 --full` in another terminal shows the newest session's calls). Right-to-left letters are shown as they are; a
   terminal that reorders them can show a command's words out of order.
+- **Text you paste** is no command and attaches no file: only a `/`, `!` or `@` that you type does. bawl marks each such character of
+  a paste as it arrives and keeps the marks in its history file, so this holds when ↑, a rewind or a restart brings the text back. A
+  rewind to a prompt that the history no longer has brings it back as pasted. Not covered: a paste that the terminal sends without
+  paste marks, which cannot be told from typing, and what you paste inside the editor that Ctrl-G opens ([paste.md](paste.md)).
 - **Background agents** each run in a sandbox of their own. One gets the settings and the current mode
   (`auto` after `a`) of the bawl that starts or continues it, but no allowed prefix and no network yes; no
   prompt or message changes its mode. Its questions wait until you answer. Commands of one agent cannot

@@ -95,6 +95,12 @@ pub fn restrict() -> bool needs { bawl.os.Os } {
     true
 }
 
+pub fn say_abstract(mut a: bawl.app.App, once: bool) needs { bawl.os.Os } {
+    if a.sandbox.abstract_said || !a.sandbox.on || a.sandbox.backend == .docker || !(once || a.sandbox.net) { return }
+    a.sandbox.abstract_said = true
+    if bawl.os.L.scope_abstract(0) == 1 { bawl.ui.note(mut a, "bawl cannot close the host's abstract Unix sockets to commands here (that takes Linux 6.12 with Landlock): a command that runs with the network can connect to them, an X server's for example", []) }
+}
+
 /// In a forked child: run argv inside the session sandbox (after ready()). Never returns.
 /// The child stays outside as the waiter, so the caller's process group and timeouts work;
 /// the command runs as its grandchild. With `pid_fd`, the command leads its own process
@@ -120,6 +126,10 @@ pub fn exec_in(a: bawl.app.App, argv: bawl.sys.Args, env: bawl.sys.Args, cwd: [u
         // no setuid binary may hand the command privileges back: without this, nothing runs
         if bawl.os.e32(bawl.os.L.prctl(bawl.os.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) != 0 {
             bawl.sys.show(.err, "bawl: could not set no_new_privs in the sandbox\n")
+            bawl.os.L.exit_now(126)
+        }
+        if a.sandbox.net && bawl.os.L.scope_abstract(1) < 0 {
+            bawl.sys.show(.err, "bawl: could not close the host's abstract Unix sockets to this command; try it again\n")
             bawl.os.L.exit_now(126)
         }
         let f = key_filter(bawl.os.is_x86_64())

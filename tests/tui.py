@@ -7081,6 +7081,60 @@ def late_answers():
     t.close()
 
 
+def pasted_marks():
+    """A pasted /, ! or @ is text: it runs, loads and attaches nothing, whatever way it comes back."""
+    paste = lambda s: "\x1b[200~" + s + "\x1b[201~"
+    t = Tui([{"content": "reply%d" % i} for i in range(9)], rows=30, cols=100, BAWL_SANDBOX="off")
+    with open(os.path.join(t.d, "note.txt"), "w") as f:
+        f.write("INSIDE-NOTE\n")
+    n = 0
+
+    def send(keys_):
+        nonlocal n
+        for k in keys_:
+            t.send(k)
+            time.sleep(0.25)
+        t.until("reply%d" % n, 5)
+        n += 1
+        time.sleep(0.3)
+        return [m for m in t.reqs()[-1]["messages"] if m["role"] == "user"][-1]["content"] if len(t.reqs()) >= n else None
+
+    ran = os.path.join(t.d, "ran-it")
+    got = send([paste("!touch ran-it"), "\r"])
+    check("paste: a pasted !command is sent as text and does not run", got is not None and got.endswith("!touch ran-it") and not os.path.exists(ran), got)
+    got = send(["\x1b[A", "\r"])
+    check("paste: nor when \u2191 brings it back", got is not None and got.endswith("!touch ran-it") and not os.path.exists(ran), got)
+    got = send([paste("/quit"), "\r"])
+    check("paste: a pasted /quit is text", got is not None and got.endswith("/quit"), got)
+    got = send([paste("read @note.txt"), "\r"])
+    check("paste: a pasted @file is not attached", got is not None and got.endswith("read @note.txt"), got)
+    got = send(["read @", paste("note.txt"), "\r"])
+    check("paste: one after a typed @ is", got is not None and "INSIDE-NOTE" in got, got)
+    t.send("/rewind\r")
+    t.until("rewind to before this prompt")
+    t.send("\x1b[B\x1b[B\x1b[B\x1b[B\r")
+    t.until("before rewind")
+    time.sleep(0.3)
+    got = send(["\r"])
+    check("paste: nor does a rewind make it a command", got is not None and got.endswith("!touch ran-it") and not os.path.exists(ran), got)
+    t.send("!touch typed-it\r")
+    time.sleep(1)
+    check("paste: a !command that was typed runs", os.path.exists(os.path.join(t.d, "typed-it")), t.plain()[-300:])
+    t.close()
+
+    t = Tui([bash("sleep 2"), {"content": "one"}, {"content": "two"}], rows=30, cols=100, BAWL_SANDBOX="off")
+    t.send("go\r")
+    time.sleep(0.8)
+    t.send(paste("!touch ran-it"))
+    time.sleep(0.2)
+    t.send("\r")
+    t.until("one", 6)
+    time.sleep(1.2)
+    said = [m["content"] for m in t.reqs()[-1]["messages"] if m["role"] == "user"]
+    check("paste: queued while bawl works, a pasted !command is a message", said[-1].endswith("!touch ran-it") and not os.path.exists(os.path.join(t.d, "ran-it")), said)
+    t.close()
+
+
 def typed_rewind():
     t = Tui([{"content": "one ok"}, {"content": "two ok"}], rows=40, cols=100)
     t.send("the first prompt\r")
@@ -7544,6 +7598,7 @@ plain_words()
 typed_while_busy()
 typed_before()
 late_answers()
+pasted_marks()
 typed_rewind()
 esc_as_a_reply_ends()
 large_paste()
