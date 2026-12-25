@@ -183,13 +183,12 @@
     `TMUX_TMPDIR`, `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH` or `XDG_CONFIG_HOME`, or `~/.config/herdr`, only leads through
     it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps those it names there, by their real path.
   - The folders and links in `/tmp` on the way to a terminal's socket (those variables again) cannot be moved or removed by
-    commands, nor made where they are missing: make such a folder before bawl starts. Herdr's folder there is closed, but for the
-    project, its git folder (not a submodule's) and what `BAWL_SANDBOX_WRITE` names, and not where its `sessions` is a link or a
-    link to it ends with `..`.
+    commands, nor made where they are missing: make such a folder before bawl starts.
   - If bawl is killed, a command and the background jobs it left run on, still in their sandbox. And commands cannot stop a background
     job (`kill` reaches only what the same command started): stop it in bawl, or end bawl.
   - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into
-    the project with its folder.
+    the project with its folder. And what is inside Herdr's folder, where that is in `/tmp`: a command can make a link into the
+    project there, and reaches a Herdr session that starts in it while the command runs.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it
     started itself. One that leaves its group outlives the command, still in its sandbox.
   - `mktemp` without a template fails: macOS makes it in the user's own temporary folder, which stays shut. `mktemp /tmp/x.XXXXXX` works.

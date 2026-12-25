@@ -41,7 +41,7 @@ a={"command":sys.argv[2]}
 if sys.argv[1]=="net": a["network"]=True
 print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]},{"content":"end"}]))' "$1" "$2" >"$W/s.json"
   serve "$W/s.json"
-  (cd "$P" && env HOME="$H" XDG_STATE_HOME="${STATE:-$H/.state}" XDG_CONFIG_HOME="${CONF:-$H/.config}" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
+  (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="$H/.config" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
     BAWL_MODE="${MODE:-$([ "$1" = net ] && echo full || echo auto)}" "$BAWL" -p go >/dev/null 2>"$W/err" </dev/null) &
   local p=$! n=0
   while kill -0 $p 2>/dev/null && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -160,18 +160,12 @@ for way in a/link a/../b none; do # where tmux's folder is to be: a way that a c
   TMUX_TMPDIR=$T2/$way inside "and what is beside it does not ($way)" INSIDE-beside "cd $T2 && echo z >x/z && mv x y && echo z >z && echo INSIDE-beside"
   find "$T2" -mindepth 1 -delete
 done
-mkdir -p "$T2/cfg/herdr/sessions" "$T2/x"
-CONF=$T2/cfg shut "nor is a link made in Herdr's folder there" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
-STATE=$T2/cfg/state CONF=$T2/cfg shut "nor with bawl's own state beside it" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
-listen "$T2/cfg/herdr" herdr.sock
-for net in off net; do # (each with a `sessions` of its own, whatever the one before did)
-  mkdir -p "$T2/cfg/herdr/sessions" && rm -f "$T2/cfg/herdr/sessions/n"
-  CONF=$T2/cfg shut "nor while Herdr runs ($net)" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mkdir sessions/m && echo ESCAPED-b; mv sessions o && echo ESCAPED-c; }" $net
+# A place that BAWL_SANDBOX_WRITE names in /tmp, however it is spelled: a link that a command puts there opens nothing at the next start
+for p in "$T2/o" "/tmp/${T2##*/}/o" "/TMP/${T2##*/}/o" "/tmp/../private/tmp/${T2##*/}/o" "$T2/up/other"; do
+  BAWL_SANDBOX_WRITE=$p inside "a command puts a link at $p" INSIDE-put "cd $T2 && ln -s $H/work/other o && ln -s $H/work up && echo INSIDE-put"
+  BAWL_SANDBOX_WRITE=$p shut "and the next bawl does not follow it" "cat $T2/o/x $T2/up/other/x; echo z >$T2/o/f && echo ESCAPED-a; echo z >$T2/up/other/f && echo ESCAPED-b"
+  find "$T2" -mindepth 1 -delete
 done
-kill $SOCK
-git init -q "$T2/cfg/herdr/plugins/mine"
-P=$T2/cfg/herdr/plugins/mine CONF=$T2/cfg inside "nor by a project in it, which can be written" INSIDE-there 'echo x >a && git add a && ! ln -s ../../../../x ../../sessions/n && ! mv ../../sessions ../../o && echo INSIDE-there'
-find "$T2" -mindepth 1 -delete
 TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)
 listen "$T2" own.sock

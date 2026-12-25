@@ -58,17 +58,6 @@ priv fn may(profile: [u8], op: str, path: [u8]) -> bool {
         let how = l[open_ + 1..a]
         if bawl.bytes.starts_with(how, "local unix-socket") { continue }
         if bawl.bytes.starts_with(how, "remote unix-socket (") { how = how[20..] }
-        if bawl.bytes.starts_with(how, "require-all (subpath ") {
-            let parts = bawl.bytes.split_scalar('"')
-            let n: u64 = 0
-            let hit = false
-            while parts.next(p) is .Some(x) {
-                if n % 2 == 0 { hit = if n == 0 { under(path, p[x.a..x.b]) } else { hit && !under(path, p[x.a..x.b]) } }
-                n += 1
-            }
-            if hit { ok = allow }
-            continue
-        }
         let hit = if bawl.bytes.starts_with(how, "subpath") { under(path, p) } else if bawl.bytes.starts_with(how, "literal") { bawl.bytes.eql(path, p) } else { fits_pattern(p, path) }
         if hit { ok = allow }
     }
@@ -127,7 +116,7 @@ test "the profile for the options of a real project: what commands read, write a
 }
 
 test "a project that is the home folder: the private folders of ~/Library stay hidden" {
-    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], ways: [], gone: [], herdr: [], opened: [], named: [], sockets: [], extra_rw: [], git_config: [], net: false }
+    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], ways: [], gone: [], named: [], sockets: [], extra_rw: [], git_config: [], net: false }
     let v: Vec<Vec<u8>> = [b"bwrap".to_vec(), b"--bind".to_vec(), b"/tmp".to_vec(), b"/tmp".to_vec(), b"--bind".to_vec(), b"/Users/u".to_vec(), b"/Users/u".to_vec()]
     let p = mac_profile(v, f, { x => if bawl.bytes.eql(x, "/tmp") { b"/private/tmp".to_vec() } else { x.to_vec() } })
     assert may(p, "file-write-create", "/Users/u/a.c") && !may(p, "file-read-data", "/Users/u/Library/Keychains/login.keychain-db")
@@ -181,17 +170,6 @@ test "sockets: the project's own, but only named ones where it holds the home fo
         a.sys.envp = [bawl.bytes.concat(["HERDR_SOCKET_PATH=", bawl.testing.join(home, "out/\u{e9}/h.sock")])] // no pattern that fits its neighbours
         p = mac_profile(rw, mac_facts(a, ""), { x => x.to_vec() })
         assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/\u{e9}"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/x")))
-        a.sys.envp = [bawl.bytes.concat(["XDG_CONFIG_HOME=", bawl.testing.join(home, "out/b")])]
-        let tmp = mac_name("/tmp")
-        let plug = mac_name(bawl.testing.join(home, "out/b/herdr/plugins/mine"))
-        let v: Vec<Vec<u8>> = [b"bwrap".to_vec(), b"--bind".to_vec(), tmp.clone(), tmp.clone(), b"--bind".to_vec(), plug.clone(), plug.clone()]
-        p = mac_profile(v, mac_facts(a, ""), { x => x.to_vec() })
-        assert !may(p, "file-write-create", bawl.testing.join(plug, "x"))
-        assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/herdr/sessions/n"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/x")))
-        a.sandbox.gitdir = plug.clone() // what the user opened there is open, not all that is bound
-        p = mac_profile(v, mac_facts(a, ""), { x => x.to_vec() })
-        a.sandbox.gitdir = []
-        assert may(p, "file-write-create", bawl.testing.join(plug, "x")) && !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/herdr/sessions/n")))
         // the home folder as the project, and ~/.config
         a.sys.envp = []
         for r in [home[0..], bawl.testing.join(home, ".config")[0..]] {
@@ -205,7 +183,7 @@ test "sockets: the project's own, but only named ones where it holds the home fo
 }
 
 test "sockets: a mask that the project's own mount covers shuts none of it, a later one does" {
-    let f = MacFacts { root: b"/p".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [], ways: [], gone: [], herdr: [], opened: [], named: [], sockets: [b"/p".to_vec()], extra_rw: [], git_config: [], net: false }
+    let f = MacFacts { root: b"/p".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [], ways: [], gone: [], named: [], sockets: [b"/p".to_vec()], extra_rw: [], git_config: [], net: false }
     let v: Vec<Vec<u8>> = []
     for x in ["bwrap", "--ro-bind", "/dev/null", "/p/own", "--bind", "/p", "/p", "--ro-bind", "/dev/null", "/p/hid"] { v.push(bawl.bytes.b(x).to_vec()) }
     let p = mac_profile(v, f, { x => x.to_vec() })
