@@ -93,6 +93,10 @@ P="$H/work/p^q" shut "a project with a ^ in its name: AGENTS.md and the like" 'e
 P="$H/work/p^" inside "and one that ends with it" INSIDE-hat 'echo x >a && echo INSIDE-hat'
 git init -q "$H/.config/herdr/plugins/mine"
 P="$H/.config/herdr/plugins/mine" inside "a project below Herdr's folder can be written" INSIDE-plugin 'echo x >a && git add a && echo INSIDE-plugin'
+(cd "$H/.config/herdr/plugins/mine" && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one && git worktree add -q "$H/work/tree")
+P="$H/work/tree" inside "and one whose repository is there" INSIDE-tree 'echo x >b && git add b && echo INSIDE-tree'
+mkdir "$H/.config/herdr/data"
+BAWL_SANDBOX_WRITE="$H/.config/herdr/data" inside "and a folder there that BAWL_SANDBOX_WRITE names" INSIDE-data "echo x >$H/.config/herdr/data/f && echo INSIDE-data"
 MODE=plan shut "plan mode: the project is read-only" 'echo x >src/n && echo ESCAPED-plan'
 
 python3 -c 'import http.server; http.server.HTTPServer(("127.0.0.1", 18931), http.server.SimpleHTTPRequestHandler).serve_forever()' >/dev/null 2>&1 &
@@ -158,6 +162,8 @@ for way in a/link a/../b none; do # where tmux's folder is to be: a way that a c
 done
 mkdir -p "$T2/cfg/herdr/sessions" "$T2/x"
 CONF=$T2/cfg shut "nor is a link made in Herdr's folder there" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
+git init -q "$T2/cfg/herdr/plugins/mine"
+P=$T2/cfg/herdr/plugins/mine CONF=$T2/cfg inside "nor by a project in it, which can be written" INSIDE-there 'echo x >a && git add a && ! ln -s ../../../../x ../../sessions/n && ! mv ../../sessions ../../o && echo INSIDE-there'
 find "$T2" -mindepth 1 -delete
 TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)

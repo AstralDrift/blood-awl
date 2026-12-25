@@ -171,18 +171,19 @@ test "sockets: the project's own, but only named ones where it holds the home fo
         p = mac_profile(rw, mac_facts(a, ""), { x => x.to_vec() })
         assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/\u{e9}"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/x")))
         a.sys.envp = [bawl.bytes.concat(["XDG_CONFIG_HOME=", bawl.testing.join(home, "out/b")])]
-        p = mac_profile(rw, mac_facts(a, ""), { x => x.to_vec() })
+        let tmp = mac_name("/tmp")
+        let plug = mac_name(bawl.testing.join(home, "out/b/herdr/plugins/mine"))
+        p = mac_profile([b"bwrap".to_vec(), b"--bind".to_vec(), tmp.clone(), tmp.clone()], mac_facts(a, ""), { x => x.to_vec() })
+        assert !may(p, "file-write-create", bawl.testing.join(plug, "x"))
         assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/herdr/sessions/n"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/x")))
+        p = mac_profile([b"bwrap".to_vec(), b"--bind".to_vec(), tmp.clone(), tmp.clone(), b"--bind".to_vec(), plug.clone(), plug.clone()], mac_facts(a, ""), { x => x.to_vec() }) // what is bound there is open
+        assert may(p, "file-write-create", bawl.testing.join(plug, "x")) && !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/herdr/sessions/n")))
         // the home folder as the project, and ~/.config
         a.sys.envp = []
         for r in [home[0..], bawl.testing.join(home, ".config")[0..]] {
             test_home(mut a, home, r, [])
             assert !connects(a, bawl.testing.join(r, "x.sock")) && !connects(a, own)
         }
-        test_home(mut a, home, bawl.testing.join(home, ".config/herdr/plugins/mine"), [])
-        assert mac_facts(a, "").herdr.len() == 0
-        test_home(mut a, home, bawl.testing.join(home, ".config/other/mine"), [])
-        assert mac_facts(a, "").herdr.len() > 0
         test_home(mut a, home, home, [])
         a.sandbox.keep_sockets = own.clone()
         assert connects(a, own) && !connects(a, other)
