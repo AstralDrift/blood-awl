@@ -37,7 +37,7 @@ pub fn Fix.init(mut f: Fix, mut a: bawl.app.App, name: [u8]) -> bool needs { baw
     a.undo.work = f.d.clone()
     let gb: [u8; 64] = [0; 64]
     let gn = bawl.sys.system_tool(a, "git", mut gb) ?? return false
-    a.undo.git = gb[0..gn].to_vec()
+    a.undo.git = direct_git(gb[0..gn])
     a.undo.log.reset()
     a.undo.skipped.reset()
     a.undo.skipped_said = 0
@@ -98,6 +98,20 @@ priv fn note_after(f: Fix, mut a: bawl.app.App, cmd: [u8], had: (bawl.app.App, [
     note_snap(mut a)
     let after: [u8; 40] = [0; 40]
     if ok && copy_last(a, mut after) { append_changes(mut a, mut out, before, after, had) }
+}
+
+// /usr/bin/git there looks for the real one on every run: 0.8 s each in the sandbox, which shuts its cache.
+test "git is run directly on a Mac, not through /usr/bin/git" {
+    provide { bawl.os.Os } {
+        assert bawl.bytes.eql(direct_git("/opt/x/bin/git"), "/opt/x/bin/git")
+        let git = direct_git("/usr/bin/git")
+        if !bawl.testing.on_mac() {
+            assert bawl.bytes.eql(git, "/usr/bin/git")
+            return
+        }
+        let some = bawl.sys.exists("/var/db/xcode_select_link/usr/bin/git") || bawl.sys.exists("/Library/Developer/CommandLineTools/usr/bin/git")
+        assert bawl.bytes.eql(git, "/usr/bin/git") != some && bawl.sys.exists(git)
+    }
 }
 
 test "undo restores the newest turn, then the one before" {
