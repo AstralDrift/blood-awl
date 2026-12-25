@@ -29,6 +29,7 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
@@ -492,6 +493,14 @@ static int open_proc(const char *path) {
     errno = ENOENT;
     return -1;
 }
+/* What /etc/os-release would say: the system's name for the model's prompt. */
+static int os_release(void) {
+    char v[64] = "", s[128];
+    size_t n = sizeof v - 1;
+    sysctlbyname("kern.osproductversion", v, &n, 0, 0);
+    snprintf(s, sizeof s, "NAME=\"macOS\"\nPRETTY_NAME=\"macOS%s%s\"\n", v[0] ? " " : "", v);
+    return text_fd(s);
+}
 int bawl_openat(int dir, const char *path, int f, unsigned mode) {
     char tty[32];
     int n, end = 0;
@@ -503,6 +512,7 @@ int bawl_openat(int dir, const char *path, int f, unsigned mode) {
         path = own_file();
     }
     if (!strncmp(path, "/proc", 5) && (path[5] == 0 || path[5] == '/')) return open_proc(path);
+    if (!strcmp(path, "/etc/os-release")) return os_release();
     if (place(dir, path)) f &= ~0x20000;
     if (sscanf(path, "/dev/pts/%d%n", &n, &end) == 1 && path[end] == 0) {
         snprintf(tty, sizeof tty, "/dev/ttys%03d", n);
@@ -658,6 +668,7 @@ int bawl_faccessat(int d, const char *p, int mode, int flags) {
     int pid, end = 0;
     (void)flags;
     if (sscanf(p, "/proc/%d%n", &pid, &end) == 1 && p[end] == 0) return kill(pid, 0) == 0 || errno == EPERM ? 0 : (errno = ENOENT, -1);
+    if (!strcmp(p, "/etc/os-release") && !(mode & ~R_OK)) return 0;
     return faccessat(dirfd_mac(d), p, mode, 0);
 }
 int bawl_fchmodat(int d, const char *p, unsigned mode, int flags) {
