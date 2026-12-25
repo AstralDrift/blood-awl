@@ -41,7 +41,7 @@ a={"command":sys.argv[2]}
 if sys.argv[1]=="net": a["network"]=True
 print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]},{"content":"end"}]))' "$1" "$2" >"$W/s.json"
   serve "$W/s.json"
-  (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="${CONF:-$H/.config}" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
+  (cd "$P" && env HOME="$H" XDG_STATE_HOME="${STATE:-$H/.state}" XDG_CONFIG_HOME="${CONF:-$H/.config}" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
     BAWL_MODE="${MODE:-$([ "$1" = net ] && echo full || echo auto)}" "$BAWL" -p go >/dev/null 2>"$W/err" </dev/null) &
   local p=$! n=0
   while kill -0 $p 2>/dev/null && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -162,6 +162,13 @@ for way in a/link a/../b none; do # where tmux's folder is to be: a way that a c
 done
 mkdir -p "$T2/cfg/herdr/sessions" "$T2/x"
 CONF=$T2/cfg shut "nor is a link made in Herdr's folder there" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
+STATE=$T2/cfg/state CONF=$T2/cfg shut "nor with bawl's own state beside it" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
+listen "$T2/cfg/herdr" herdr.sock
+for net in off net; do # (each with a `sessions` of its own, whatever the one before did)
+  mkdir -p "$T2/cfg/herdr/sessions" && rm -f "$T2/cfg/herdr/sessions/n"
+  CONF=$T2/cfg shut "nor while Herdr runs ($net)" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mkdir sessions/m && echo ESCAPED-b; mv sessions o && echo ESCAPED-c; }" $net
+done
+kill $SOCK
 git init -q "$T2/cfg/herdr/plugins/mine"
 P=$T2/cfg/herdr/plugins/mine CONF=$T2/cfg inside "nor by a project in it, which can be written" INSIDE-there 'echo x >a && git add a && ! ln -s ../../../../x ../../sessions/n && ! mv ../../sessions ../../o && echo INSIDE-there'
 find "$T2" -mindepth 1 -delete
