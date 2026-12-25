@@ -207,9 +207,10 @@ test "processes: fork, wait4 WNOHANG, waitid WNOWAIT, kill, setsid, setpgid, prc
         let pid = L.fork()
         assert pid >= 0
         if pid == 0 {
-            let ok = L.setsid() > 0 && L.prctl(PR_SET_PDEATHSIG, SIGKILL.to_u64(), 0, 0, 0) == 0 && L.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+            let ok = L.setsid() > 0 && L.prctl(PR_SET_PDEATHSIG, SIGKILL.to_u64(), 0, 0, 0) == 0 && (L.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0) != bawl.testing.on_mac() // it has no such setting
             let cw: [u8; 4096] = [0; 4096]
-            let ok2 = L.chdir(bawl.sys.zs("/proc")) == 0 && L.getcwd(mut cw) != 0 && cstr(cw).eq(b"/proc")
+            let at: [u8] = if bawl.testing.on_mac() { "/usr" } else { "/proc" }
+            let ok2 = L.chdir(bawl.sys.zs(at)) == 0 && L.getcwd(mut cw) != 0 && cstr(cw).eq(at)
             let keep = L.fcntl(p.r, F_DUPFD, 50)
             let ok3 = L.close_range(51, 4294967295, 0) == 0 && L.fcntl(keep, F_GETFD, 0) >= 0
             let b: [u8; 1] = [0; 1]
@@ -246,6 +247,7 @@ test "processes: fork, wait4 WNOHANG, waitid WNOWAIT, kill, setsid, setpgid, prc
 
 test "seccomp in a child: the filter's verdict reaches the call" {
     provide { Os } {
+        if bawl.testing.on_mac() { return } // no seccomp there
         // allow everything but socket, which answers EPERM (the numbers are the CPU's)
         let nr: u32 = if is_x86_64() { 41 } else { 198 }
         let f: [SockFilter; 4] = [
@@ -331,6 +333,7 @@ test "memory: a word two processes share: the length is seen after its text, bot
 
 test "inotify: create and move events with their names" {
     provide { Os } {
+        if bawl.testing.on_mac() { return } // no inotify there
         let dir = bawl.testing.tmp_dir()
         let ino = L.inotify_init1(IN_CLOEXEC | IN_NONBLOCK)
         assert ino >= 0
@@ -360,7 +363,7 @@ test "misc: getrandom, uname, rlimit, clock, uid" {
         let r: [u8; 16] = [0; 16]
         assert L.getrandom(mut r, 0) == 16
         let u = Utsname.zero()
-        assert L.uname(mut u) == 0 && cstr(u.sysname).eq(b"Linux")
+        assert L.uname(mut u) == 0 && cstr(u.sysname).eq(b"Linux") != bawl.testing.on_mac()
         let m = cstr(u.machine)
         assert is_x86_64() == m.eq(b"x86_64")
         let rl = Rlimit { cur: 0, max: 0 }

@@ -148,6 +148,7 @@ priv fn fake_cli(mut a: bawl.app.App, script: [u8]) -> i32 needs { bawl.os.Os } 
 
 test "docker: prepare refuses the other architecture's image that `docker image inspect` names" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // no Linux Docker client there: it runs a copy of this program in the container
         // a docker that answers as an engine with one riscv64 image
         let a = bawl.app.App.new()
         let fd = fake_cli(mut a, bawl.bytes.concat(["#!/bin/sh\ncase $1 in\ninfo) echo 'linux true true true 28.0.0 name=seccomp,profile=builtin' ;;\nimage) echo 'linux sha256:", bawl.golden.rep("a", 64), " riscv64' ;;\n*) exit 1 ;;\nesac\n"]))
@@ -407,6 +408,7 @@ priv fn prepare_says(info: [u8], img: [u8], env: [str], state: [u8]) -> Vec<u8> 
 
 test "prepare: each refusal, and the context's endpoint" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // as above: a CLI at /proc/self/fd/N
         let state = bawl.testing.tmp_dir()
         defer bawl.testing.remove_tree(state)
         let host = ["DOCKER_HOST=unix:///s", "BAWL_DOCKER_PLATFORM_OK=1"]
@@ -430,6 +432,7 @@ test "prepare: each refusal, and the context's endpoint" {
 
 test "private_folder: copies of bawls that ended go, others stay" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // the copies are for a Linux container
         let d = bawl.testing.tmp_dir()
         defer bawl.testing.remove_tree(d)
         for n in ["bawl-4294967295", ".tmp-4294967295", "bawl-1", "bawl-x", "other"] { bawl.testing.write_file(bawl.bytes.concat([d, "/", n]), "x") }
@@ -443,6 +446,7 @@ test "private_folder: copies of bawls that ended go, others stay" {
 
 test "start, remove, init_pidfd and new_name: what the docker CLI is called with" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // a CLI at /proc/self/fd/N
         let a = bawl.app.App.new()
         let d = bawl.testing.tmp_dir()
         defer bawl.testing.remove_tree(d)
@@ -534,6 +538,7 @@ priv fn in_child(input: [u8], hold: bool, f: () -> u8) -> Vec<u8> needs { bawl.o
 
 test "hold_main: ready, then until stdin closes" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
         assert bawl.bytes.eql(in_child("x", false) { hold_main() }, "ready\n[0]")
     }
 }
@@ -544,6 +549,7 @@ priv fn exec_says(fl: str, script: str, input: [u8], hold: bool) -> Vec<u8> need
 
 test "exec_main: the command's status, input, pid line and environment" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
         assert bawl.bytes.eql(in_child("", false) { exec_main(list(["l", "--"]), bawl.sys.Args.new()) }, "usage: bawl sandbox-exec FLAGS -- COMMAND...\n[2]")
         assert bawl.bytes.eql(in_child("", false) { exec_main(list(["", "--", "/nonexistent-dir/x"]), bawl.sys.Args.new()) }, "bawl: /nonexistent-dir/x: not found in the sandbox image\n[127]")
         assert bawl.bytes.eql(exec_says("", "echo $$V; cat; exit 7", "in", false), "1\nin[7]")
@@ -558,6 +564,7 @@ test "exec_main: the command's status, input, pid line and environment" {
 
 test "exec_main: a megabyte of input waits for a slow command; a bad frame ends the input" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
         let f = bawl.bytes.concat([b"\xfc\xff\0\0", bawl.golden.rep("x", 65532)])
         let all: Vec<u8> = []
         for _ in 0..16 { bawl.bytes.append(mut all, f) }
@@ -569,6 +576,7 @@ test "exec_main: a megabyte of input waits for a slow command; a bad frame ends 
 
 test "exec_main: the command is ended when its lifeline closes" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
         let t0 = bawl.sys.now_ns()
         assert bawl.bytes.eql(exec_says("l", "echo on; exec sleep 20", "", false), "on\n[143]")
         assert bawl.bytes.eql(exec_says("lf", "trap '' TERM; echo on; while :; do sleep 0.05; done", "\0\0\0\0", false), "on\n[137]")
@@ -598,6 +606,7 @@ priv fn client_says(a: bawl.app.App, none: bool, input: [u8], pid: bool) -> Vec<
 
 test "exec_client: the exec's command line, the frames, the pid line, the status" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // a CLI at /proc/self/fd/N
         let a = bawl.app.App.new()
         // (the file is /proc/self/fd/N to a program that is not this one: it is read before the arguments are shown)
         let fd = fake_cli(mut a, "#!/bin/sh\nenvf=$4\ncase $${10} in *p*) echo 4242 ;; esac\nfor x; do case $$x in /proc/self/fd/*) x=FD ;; esac; printf '<%s>' \"$$x\"; done\ncat \"$$envf\"\ncase $${10} in *f*) head -c 13 | od -An -tx1 | tr -d ' \\n' ;; esac\nexit 5\n")
@@ -613,6 +622,7 @@ test "exec_client: the exec's command line, the frames, the pid line, the status
 
 test "exec_client: an exec that gives no pid line is passed on whole" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // a CLI at /proc/self/fd/N
         let a = bawl.app.App.new()
         let fd = fake_cli(mut a, "#!/bin/sh\nprintf 'Error response from daemon: no such container'\nexit 1\n")
         defer bawl.sys.close(fd)

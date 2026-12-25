@@ -89,6 +89,7 @@ priv fn filter_hex(x86: bool) -> Vec<u8> {
 
 test "sandbox: restrict() in a child: no keyring, no io_uring, and no privileges to gain" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // no seccomp and no no_new_privs there
         let pid = bawl.os.L.fork()
         if pid == 0 {
             if !restrict() { bawl.os.L.exit_now(10) }
@@ -181,6 +182,7 @@ test "sandbox: envp: only allowlisted variables, one less than the room" {
 
 test "sandbox: this kernel is not WSL1" {
     provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // no Linux kernel, no /proc/sys
         let b: [u8; 128] = [0; 128]
         let n = bawl.sys.read_file("/proc/sys/kernel/osrelease", mut b)?
         assert wsl1().is_some() == bawl.bytes.ends_with(bawl.bytes.trim(b[0..n], " \n"), "-Microsoft")
@@ -194,73 +196,74 @@ test "sandbox: write rule and path normalization" {
         assert nb[0..n].eq(b"/p/a/c")
         let m = normalize("/tmp/../etc/passwd", "/p", mut nb)
         assert nb[0..m].eq(b"/etc/passwd")
+        // not under /home: on macOS the automounter answers there, 20 ms for each look
         let a = bawl.app.App.new()
         a.sandbox.enforce = true
-        test_home(mut a, "/home/u", "/home/u/proj", [])
-        assert writable(a, "/home/u/proj/src/a.zig")
-        assert writable(a, "/home/u/proj")
+        test_home(mut a, "/nohome/u", "/nohome/u/proj", [])
+        assert writable(a, "/nohome/u/proj/src/a.zig")
+        assert writable(a, "/nohome/u/proj")
         assert writable(a, "/tmp/x")
-        assert writable(a, "/home/u/.cache/x") && writable(a, "/home/u/.cache/bawl-sandbox/zig/x") && writable(a, "/home/u/.cargo/registry/cache/x")
+        assert writable(a, "/nohome/u/.cache/x") && writable(a, "/nohome/u/.cache/bawl-sandbox/zig/x") && writable(a, "/nohome/u/.cargo/registry/cache/x")
         // caches the host runs code from: commands get their own or see them read-only, write none
-        for p in ["/home/u/.cache/zig/p/x/build.zig", "/home/u/.cache/pre-commit/x", "/home/u/.cargo/registry/src/i/c/build.rs", "/home/u/go/pkg/mod/x"] { assert !writable(a, p) }
-        assert !writable(a, "/home/u/proj2/a")
-        assert !writable(a, "/home/u/.bashrc")
+        for p in ["/nohome/u/.cache/zig/p/x/build.zig", "/nohome/u/.cache/pre-commit/x", "/nohome/u/.cargo/registry/src/i/c/build.rs", "/nohome/u/go/pkg/mod/x"] { assert !writable(a, p) }
+        assert !writable(a, "/nohome/u/proj2/a")
+        assert !writable(a, "/nohome/u/.bashrc")
         assert !writable(a, "/etc/passwd")
-        assert guarded_path(a, "/home/u/proj/.git/config")
-        assert guarded_path(a, "/home/u/proj/AGENTS.md")
-        assert guarded_path(a, "/home/u/proj/.agents/skills/x/SKILL.md")
-        assert !guarded_path(a, "/home/u/proj/src/AGENTS.md.bak")
-        assert guarded_path(a, "/home/u/proj/GEMINI.md")
-        assert guarded_path(a, "/home/u/proj/src/GEMINI.md")
+        assert guarded_path(a, "/nohome/u/proj/.git/config")
+        assert guarded_path(a, "/nohome/u/proj/AGENTS.md")
+        assert guarded_path(a, "/nohome/u/proj/.agents/skills/x/SKILL.md")
+        assert !guarded_path(a, "/nohome/u/proj/src/AGENTS.md.bak")
+        assert guarded_path(a, "/nohome/u/proj/GEMINI.md")
+        assert guarded_path(a, "/nohome/u/proj/src/GEMINI.md")
         for g in ["mise.toml", ".mise.toml", "mise.local.toml", ".mise/config.toml", ".config/mise/conf.d/a.toml", ".config/mise.toml", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".vscode/tasks.json", ".envrc", ".cursor/mcp.json", ".cursor/hooks.json"] {
-            assert guarded_path(a, bawl.buf.format("/home/u/proj/{s}", [.S(g)]))
+            assert guarded_path(a, bawl.buf.format("/nohome/u/proj/{s}", [.S(g)]))
         }
         for g in ["mise.lock", ".vscode/settings.json", ".cursor/rules/a.mdc", ".claude/commands/a.md", ".envrc.example"] {
-            assert !guarded_path(a, bawl.buf.format("/home/u/proj/{s}", [.S(g)]))
+            assert !guarded_path(a, bawl.buf.format("/nohome/u/proj/{s}", [.S(g)]))
         }
         // a project's own SYSTEM.md is none of the user's prompt files, but where the project is bawl's config folder
-        assert !guarded_path(a, "/home/u/proj/SYSTEM.md") && !guarded_path(a, "/home/u/proj/APPEND_SYSTEM.md")
+        assert !guarded_path(a, "/nohome/u/proj/SYSTEM.md") && !guarded_path(a, "/nohome/u/proj/APPEND_SYSTEM.md")
         a.sandbox.in_config[1] = true
-        assert guarded_path(a, "/home/u/proj/SYSTEM.md") && guarded_path(a, "/home/u/proj/APPEND_SYSTEM.md") && !guarded_path(a, "/home/u/proj/notes.md")
+        assert guarded_path(a, "/nohome/u/proj/SYSTEM.md") && guarded_path(a, "/nohome/u/proj/APPEND_SYSTEM.md") && !guarded_path(a, "/nohome/u/proj/notes.md")
         a.sandbox.in_config[1] = false
-        assert hidden(a, "/home/u/.config/gcloud/application_default_credentials.json")
-        assert hidden(a, "/home/u/.gemini/oauth_creds.json")
-        assert hidden(a, "/home/u/.ssh/id_ed25519")
+        assert hidden(a, "/nohome/u/.config/gcloud/application_default_credentials.json")
+        assert hidden(a, "/nohome/u/.gemini/oauth_creds.json")
+        assert hidden(a, "/nohome/u/.ssh/id_ed25519")
         assert hidden(a, "/proc/1/environ")
-        assert !hidden(a, "/home/u/proj/a")
-        a.sandbox.sessions = b"/home/u/.local/state/bawl/sessions".to_vec()
-        a.session.view_path = b"/home/u/.local/state/bawl/sessions/view-42.txt".to_vec()
-        assert hidden(a, "/home/u/.local/state/bawl/sessions/20261030-120000-7.jsonl")
-        assert hidden(a, "/home/u/.local/state/bawl/sessions/view-41.txt")
-        assert hidden(a, "/home/u/.local/state/bawl/sessions")
-        assert !hidden(a, "/home/u/.local/state/bawl/sessions/view-42.txt")
+        assert !hidden(a, "/nohome/u/proj/a")
+        a.sandbox.sessions = b"/nohome/u/.local/state/bawl/sessions".to_vec()
+        a.session.view_path = b"/nohome/u/.local/state/bawl/sessions/view-42.txt".to_vec()
+        assert hidden(a, "/nohome/u/.local/state/bawl/sessions/20261030-120000-7.jsonl")
+        assert hidden(a, "/nohome/u/.local/state/bawl/sessions/view-41.txt")
+        assert hidden(a, "/nohome/u/.local/state/bawl/sessions")
+        assert !hidden(a, "/nohome/u/.local/state/bawl/sessions/view-42.txt")
         // a writable place that contains secrets or session files does not make them writable
-        assert !writable(a, "/home/u/.local/state/bawl/sessions/20261030-120000-7.answer")
-        assert !writable(a, "/home/u/.local/state/bawl/sessions/view-42.txt")
+        assert !writable(a, "/nohome/u/.local/state/bawl/sessions/20261030-120000-7.answer")
+        assert !writable(a, "/nohome/u/.local/state/bawl/sessions/view-42.txt")
         // MCP: the config holds tokens; servers load from the session folder, so none may start while
         // a folder around it is one commands write
         assert !hidden(a, "/srv/cfg/mcp.json")
         hide_secret(mut a, 0, "/srv/cfg/mcp.json")
-        hide_secret(mut a, 1, "/home/u/.config/bawl/mcp.json")
-        assert hidden(a, "/home/u/.config/bawl/mcp.json")
+        hide_secret(mut a, 1, "/nohome/u/.config/bawl/mcp.json")
+        assert hidden(a, "/nohome/u/.config/bawl/mcp.json")
         assert hidden(a, "/srv/cfg/mcp.json") && !writable(a, "/srv/cfg/mcp.json") && !hidden(a, "/srv/cfg/x")
         let sessions_ = a.sandbox.sessions.clone()
         assert !exposed(a, sessions_)
-        assert !exposed(a, "/home/u/.config/bawl/mcp.json")
-        test_home(mut a, "/home/u", "/home/u/proj", ["BAWL_SANDBOX_WRITE=/home/u/.local/state:/home/u/.config"])
+        assert !exposed(a, "/nohome/u/.config/bawl/mcp.json")
+        test_home(mut a, "/nohome/u", "/nohome/u/proj", ["BAWL_SANDBOX_WRITE=/nohome/u/.local/state:/nohome/u/.config"])
         assert exposed(a, sessions_)
         // a secret is not writable, but one in a folder commands write can be made or swapped
-        assert !writable(a, "/home/u/.config/bawl/mcp.json") && exposed(a, "/home/u/.config/bawl/mcp.json")
-        test_home(mut a, "/home/u", "/home/u", [])
+        assert !writable(a, "/nohome/u/.config/bawl/mcp.json") && exposed(a, "/nohome/u/.config/bawl/mcp.json")
+        test_home(mut a, "/nohome/u", "/nohome/u", [])
         assert exposed(a, sessions_)
-        assert writable(a, "/home/u/notes.txt")
-        assert !hidden(a, "/home/u/notes.txt")
-        assert hidden(a, "/home/u/.netrc")
-        assert !writable(a, "/home/u/.ssh/authorized_keys")
-        assert !writable(a, "/home/u/.local/state/bawl/sessions/x.answer")
-        test_home(mut a, "/home/u", "/home/u/proj", ["BAWL_SANDBOX_WRITE=/home/u"])
-        assert writable(a, "/home/u/notes.txt")
-        assert !writable(a, "/home/u/.aws/credentials")
+        assert writable(a, "/nohome/u/notes.txt")
+        assert !hidden(a, "/nohome/u/notes.txt")
+        assert hidden(a, "/nohome/u/.netrc")
+        assert !writable(a, "/nohome/u/.ssh/authorized_keys")
+        assert !writable(a, "/nohome/u/.local/state/bawl/sessions/x.answer")
+        test_home(mut a, "/nohome/u", "/nohome/u/proj", ["BAWL_SANDBOX_WRITE=/nohome/u"])
+        assert writable(a, "/nohome/u/notes.txt")
+        assert !writable(a, "/nohome/u/.aws/credentials")
         test_home(mut a, "/", "/proj", []) // root's home in some containers: "/.ssh", not "//.ssh"
         assert hidden(a, "/.ssh/id_ed25519")
         assert !writable(a, "/.ssh/authorized_keys")

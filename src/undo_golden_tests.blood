@@ -832,6 +832,10 @@ test "golden: what undo says, restores, removes and leaves alone, on real trees"
         let a = bawl.app.App.new()
         let f = Fix.new()
         let text = std.bytes.of_str(scenarios)
+        if bawl.testing.on_mac() { // its file system takes UTF-8 names only
+            text = bawl.testing.swap(text, "hi\\377\\200", "hi\\303\\277")
+            text = bawl.testing.swap(text, "printf '\\377'", "printf '\\303\\277'")
+        }
         let lines = bawl.bytes.split_scalar('\n')
         while lines.next(text) is .Some(sp) {
             let l = text[sp.a..sp.b]
@@ -902,6 +906,13 @@ test "golden: what undo says, restores, removes and leaves alone, on real trees"
         if bawl.os.L.getuid() != 0 {
             own = bawl.testing.swap(own, "== x4\nundo 1\nrestored b\n", "== x4\nundo 0\nleft alone (unreadable during the session, not tracked): a\nleft alone (unreadable during the session, not tracked): b\n")
             own = bawl.testing.swap(own, "user-after-turn\n[./b]\nv1\n== many", "user-after-turn\n[./b]\ncat: ./b: Permission denied\n== many")
+        }
+        if bawl.testing.on_mac() {
+            own = bawl.testing.swap(own, "[./listed]\n@D.out:\n", "[./listed]\n") // its ls -R names no first folder
+            for x in ["removed ? (|removed <c3><bf> (", "restored hi??|restored hi<c3><bf>", "\nhi<ff><80>|\nhi<c3><bf>", "[./hi<ff><80>]|[./hi<c3><bf>]"] {
+                let cut = bawl.bytes.index_of_scalar(x, '|') ?? 0
+                own = bawl.testing.swap(own, x[..cut], x[cut + 1..])
+            }
         }
         assert bawl.bytes.eql(visible(out.items()), own)
     }

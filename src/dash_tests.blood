@@ -43,15 +43,17 @@ test "a status file seen before its first line is read again once it has one" {
         let lb: [u8; 600] = [0; 600]
         let ln = bawl.agents.sidecar(a.session.path, ".live", mut lb)
         start_watch(mut a)
-        assert wait_fd(a) >= 0
+        assert (wait_fd(a) >= 0) != bawl.testing.on_mac() // no inotify there
         let f = bawl.sys.open(lb[0..ln], bawl.os.O_RDWR | bawl.os.O_CREAT, 384)?
         assert bawl.os.L.flock(f, 2) == 0
         a.dash.last_scan = bawl.sys.now_ns()
         a.dash.last_live = a.dash.last_scan
+        if bawl.testing.on_mac() { a.dash.last_scan = 0 } // the poll is due
         refresh(mut a)
         assert a.dash.rows.len() == 1
         assert !a.dash.rows[0].has_live
         bawl.sys.write_all(f, "{\"pid\":1,\"kind\":\"sub\",\"state\":\"running\",\"step\":1,\"doing\":\"\"}\n")?
+        if bawl.testing.on_mac() { a.dash.last_scan = 0 } // the poll is due
         refresh(mut a)
         assert a.dash.rows[0].has_live && watchable(a.dash.rows[0])
         bawl.sys.close(f)
@@ -70,7 +72,7 @@ test "the view runs until a key closes it or opens a session, and gives the scre
             sessions(mut a, d, 3)
             let n: u64 = 0
             let r = run(mut a) { mut x, ms =>
-                assert x.dash.on && ms == 2000 && x.dash.ino >= 0
+                assert x.dash.on && (if x.dash.ino >= 0 { ms == 2000 } else { ms == 400 && bawl.testing.on_mac() })
                 n += 1
                 if n == 1 { .none } else if n == 2 { .down } else { .enter }
             }
@@ -121,6 +123,10 @@ test "the watch: a session made, changed and removed, and the folder itself repl
         let a = bawl.app.App.new()
         sessions(mut a, d, 1)
         start_watch(mut a)
+        if bawl.testing.on_mac() { // no inotify there: the folder is polled
+            assert wait_fd(a) == -1
+            return
+        }
         a.dash.last_scan = bawl.sys.now_ns()
         a.dash.last_live = a.dash.last_scan
         drain_watch(mut a)
