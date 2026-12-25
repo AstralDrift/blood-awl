@@ -85,7 +85,7 @@ a later change in one program's folder does not reach the other's. `/undo` does 
 | `BAWL_FULL` | unset | `1` starts in full-screen mode (same as `--full`) |
 | `NO_COLOR` | unset | any value drops colors ([no-color.org](https://no-color.org)); bold and layout stay |
 
-A numeric setting that is not a whole number (`BAWL_MAX_STEPS=many`) is refused at start, exit 2,
+A numeric setting that is not a whole number (`BAWL_MAX_STEPS=many`; not `BAWL_NOTIFY`, which is then 15) is refused at start, exit 2,
 like a bad `BAWL_MODE`; nothing runs.
 
 ## MCP servers

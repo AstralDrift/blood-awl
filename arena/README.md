@@ -9,8 +9,7 @@ How to run a tier: [docs/benchmarks.md](../docs/benchmarks.md).
 
 `SESSIONS` are bawl session `.jsonl` files, or directories of them. A results `.jsonl`
 from `arena/run.py` can sit in the same list, or be named with `--results`, so a run
-that has a verdict can report pass rates. `mine.py` reads session files as they are
-on `main`. ATIF is #111 and is not read here.
+that has a verdict can report pass rates.
 
 Per detector it prints hits, hit rate per run, pass rate with and without a hit
 (when the run has a verdict), and up to 3 sample `file:step` citations.
@@ -26,11 +25,6 @@ Per detector it prints hits, hit rate per run, pass rate with and without a hit
 | `max-steps` | an `end` record with outcome `max_steps` |
 | `question` | under `-p`, the final reply ends in `?` |
 
-The last month of arena sessions is not in this tree. Those tables belong under
-`arena/notes/` and are tracked in
-[#162](https://github.com/AstralDrift/awl/issues/162). A cloud run does not have
-the session files.
-
 ## Rules for using a detector
 
 - A detector is a review candidate until its precision is checked on 10 samples.
@@ -39,12 +33,6 @@ the session files.
 - Report recoveries and regressions per paired task, not only the net change.
 - Run each A/B x2 at least, and say when a difference is inside rerun noise.
 
-`evolve.py` writes paired recoveries and regressions to `lessons.md`. After a
-probe it also checks that a proposal's trigger does not fire on most passing
-runs. A trigger that fires on most passing runs is rejected: it does not name
-the failure it claims to fix.
-
-Offline check: `python3 arena/test_mine.py`.
 ## ATIF trajectories
 
 After a Harbor trial, `arena/harbor/bawl_agent.py` converts the bawl session under the trial logs

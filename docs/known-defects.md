@@ -13,7 +13,7 @@ terminal). *run*: reproduced; *read*: found by reading only, so check it first.
 
 | Where | What happens | How sure |
 |---|---|---|
-| ui | `setThink` after `newTurn` during an open thought slices out of range. No caller found. | read |
+| ui | `set_think` after `new_turn` during an open thought slices out of range. No caller found. | read |
 
 ## Wrong results
 

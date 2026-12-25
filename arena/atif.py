@@ -4,9 +4,8 @@
   python3 arena/atif.py SESSION.jsonl [-o trajectory.json]
   python3 arena/atif.py --logs-dir TRIAL/agent [-o trajectory.json]
 
-The converter lives here, not in the bawl binary: the release size budget
-(tests/check.sh) has little room, Harbor conversion runs on the host after
-the trial, and the session file already holds every message. Tool schemas
+The converter lives here, not in the bawl binary: Harbor conversion runs on
+the host after the trial, and the session file already holds every message. Tool schemas
 are not in the session; this file reads the built-in set from src/tools.blood
 and adds a stub for any other name a call used (MCP).
 """

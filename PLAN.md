@@ -1,45 +1,18 @@
 # Blood Awl: plan
 
-v1 (the first build order, 2026-10) is done and lives in the code, its tests and `git log -- PLAN.md`.
-What the code does is in README.md and docs/; what it promises is in `tests/claims.txt` and `./dev check`.
-This file holds only what is not built yet and why.
+What is not built yet, and why. Known mistakes: [docs/known-defects.md](docs/known-defects.md).
 
-## Now (2026-12)
+**Aim:** "Arch Linux for agents": a minimal base that gets real work done and is easy to build on. More tasks solved,
+faster, on more models. Terminal-Bench 2.0 (`arena/tb.sh`) and our arena are the scoreboard; what their failure logs point
+at comes first.
 
-- [docs/known-defects.md](docs/known-defects.md), one kind of mistake at a time, each made impossible and not only
-  fixed. Done: text on its way to the terminal (`src/text.blood`). Next: numbers that go below zero and loops that
-  do not end; then processes left behind and the states of `/undo` and the sandbox, checked with a model.
 - awl's changes since the split ([docs/awl-watch.md](docs/awl-watch.md)): port what matters here too.
 - Blood's TLS package is unaudited ([docs/safety.md](docs/safety.md)): follow its releases.
-
-## North star (2026-10-27)
-
-"Arch Linux for agents": a minimal base that gets real work done and is easy to build on. The
-best, most performant open-source harness: more tasks solved, faster, on more models, and the best
-to use. Terminal-Bench 2.0 through Harbor (`arena/tb.sh`) and our arena are the scoreboard.
-
-**Loop:** hypothesis → change → `arena/run.py t0` (seconds) → T1 → T2 when promising → one row in
-`arena/LOG.md` → keep or revert.
-
-**Backlog:** whatever the T1/T2 and Terminal-Bench failure logs point at, ordered by expected
-impact. Open A/Bs: `arena/notes/2026-11-01-less-but-better.md`.
-
-## Lockdown (2026-10-26)
-
-Why: a model tried to upload to a cloud bucket during an unrelated task and used `unshare -Urm`
-to get around a refused mount; only the test sandbox's missing route stopped the upload. A
-guardrail prompt is not a boundary: the sandbox is. Anything the model can write must not decide
-what it may do. A human approves every use of the network.
-
-Open:
-- Approve per host (only if per-call approval proves too coarse in use): an in-bawl proxy that asks
-  per host, with a session allowlist.
-- Resource limits. RLIMIT_NPROC counts every thread of the user even inside a user namespace, so a
-  cap either breaks commands or stops nothing; per-sandbox limits need cgroups.
-
-## Later
-
-An Omarchy Local AI agent entry (`local-ai/agents/bawl`). MCP over Streamable HTTP (stdio is in), a
-per-server choice to let a trusted server's calls run in Auto mode without asking, and project MCP
-configs (`.agents/mcp.json`, kept guarded for it): their servers run the project's code, so they need
-servers held in the sandbox, or a question at every start.
+- `/undo` and the sandbox as models that a test walks, as `src/gate.blood` is.
+- Decide the two builds still behind a switch, `--no-skills` and `--no-todo` (`scripts/build.sh`), by an A/B in the arena.
+- Approve the network per host, only if per-call approval proves too coarse: a proxy in bawl, with a session allowlist.
+- Limits on processes in bubblewrap: RLIMIT_NPROC counts every thread of the user even inside a user namespace, so a cap
+  breaks commands or stops nothing. It takes cgroups.
+- An Omarchy Local AI agent entry (`local-ai/agents/bawl`).
+- MCP: Streamable HTTP; a trusted server's calls in Auto mode without asking; project configs (`.agents/mcp.json`), whose
+  servers run the project's code and so need the sandbox, or a question at every start.

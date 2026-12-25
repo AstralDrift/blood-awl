@@ -42,7 +42,7 @@ follow-up question can continue that session (`session` in the call), as an agen
 | `BAWL_ADVISOR` | the advisor's model; setting it offers the tool |
 | `BAWL_ADVISOR_URL` | the advisor's server, in `BAWL_URL`'s form. Default: bawl's own server |
 | `BAWL_ADVISOR_KEY`, `BAWL_ADVISOR_KEY_CMD` | the advisor's key, or a command that prints one |
-| `BAWL_ADVISOR_CMD` | any headless command instead of a child bawl: the prompt arrives on its stdin, and its stdout (and stderr) is the answer |
+| `BAWL_ADVISOR_CMD` | any headless command instead of a child bawl: the prompt arrives on its stdin, and its stdout is the answer |
 | `BAWL_ADVISOR_MAX` | calls per prompt, default 3; after that the tool says no and the model decides alone |
 
 When `BAWL_ADVISOR_URL` names another server, bawl's own `BAWL_KEY`, `BAWL_KEY_CMD` and

@@ -3,7 +3,7 @@
 This page is for programs that run bawl as a child process: a sandbox runner, CI, a
 benchmark harness. Hearth is one. It runs `bawl -p` inside
 bubblewrap with a cleared environment, then reads bawl's session file to fill in its receipts.
-Everything here is checked by `tests/embed.sh` (part of `./dev e2e`). A change to any of it is
+`tests/embed.sh` (part of `./dev e2e`) checks one run of it, `tests/doclists.py` its lists. A change to any of it is
 a breaking change. It ships behind a new setting, with the old form kept working, and the
 release notes say so.
 
@@ -60,7 +60,7 @@ bawl reads only its environment; it has no config file. An embedder sets:
 | `XDG_STATE_HOME` | Session files go to `$XDG_STATE_HOME/bawl/sessions/`, else `$HOME/.local/state/bawl/sessions/`. |
 | `XDG_CONFIG_HOME` | User config, else `$HOME/.config`. Must be absolute: a relative one is ignored. In the project, bawl makes its `bawl` folder there, read-only to commands ([safety.md](safety.md)). |
 
-The model's commands get only the variables on a short allowlist (`env_ok` in `src/sandbox.blood`:
+The model's commands get only the variables on a short allowlist (`env_exact` and `env_prefix` in `src/sandbox.blood`:
 `PATH`, `HOME`, `LANG`, `TERM` and the like, `LC_*`, and the `MISE_*`/`ASDF_*` tool settings), and
 never one whose name contains TOKEN, KEY, SECRET, PASS, AUTH, CRED, COOKIE or SESSION. So `BAWL_KEY`
 never reaches them, and neither does a variable of your own: pass what a command needs in a file,
@@ -141,7 +141,8 @@ Your scratch `HOME` is part of the contract. bawl reads, if present:
 
 Under `-p` it writes only session files (plus, with `BAWL_CTX_MODE=fresh`, a `view-<pid>.txt` next
 to them for the run's duration). The TUI also keeps a status file next to each session and a
-prompt history file in the state directory. `-p` writes no status file and takes no session lock.
+prompt history file in the state directory. `-p` writes no status file; it holds a lock on its session file while it runs. At a first start bawl also copies
+awl's settings and sessions, when there are any and it has none ([settings.md](settings.md#coming-from-awl)).
 
 ## Run summary
 
@@ -203,13 +204,15 @@ may appear; a changed or removed one is a breaking change.
 
 | `awl` | Fields |
 |---|---|
-| `start` | Once per process that writes to the file. `how`: `new`, `resume` (`-c`, `-r`) or `rewind`. `version`, `commit` (7 digits or `unknown`), `pid`, `ui` (`print` for `-p`, `tui`, `bg`), `endpoint` (scheme and host only: no path, query or key), `model`, `profile` (the per-model profile's match, `file`, `off` or `none`), `mode`, `sandbox` (`on`, `off`, `missing`), `network` (`ask`, `on`, `off`), `context` (`fresh`, `compact`), `window` (tokens, 0 unknown), `system_bytes`, `elide` (`on`, `off`), `reset_at` (percent), and in a git repository `git_branch` (empty when detached) and `git_commit`. |
+| `start` | Once per process that writes to the file. `how`: `new`, `resume` (`-c`, `-r`) or `rewind`. `version`, `commit` (7 digits or `unknown`), `pid`, `ui` (`print` for `-p`, `tui`, `bg`, `sub` for a subagent), `endpoint` (scheme and host only: no path, query or key), `model`, `profile` (the per-model profile's match, `file`, `off` or `none`), `mode`, `sandbox` (`on`, `off`, `missing`), `network` (`ask`, `on`, `off`), `context` (`fresh`, `compact`), `window` (tokens, 0 unknown), `system_bytes`, `elide` (`on`, `off`), `reset_at` (percent), and in a git repository `git_branch` (empty when detached) and `git_commit`. |
 | `prompt` | `by`: `user`, `steer`, or `awl` (a note bawl wrote to the model). |
 | `request` | One model request; a retry is its own record. `t` is when it was sent, `ms` how long it took, `ttft_ms` how long until the first thinking, text or call arrived and `last_ms` until the last one (when none did: `"ttft_ms":null` and no `last_ms` on a reply; neither key on a failed request with no token, or on a record from before bawl kept them), `model` the model asked. `in`, `out`, `cached`: tokens as the server counted them, or bytes / 4 with `estimated: true`. `reasoning_tokens`: of `out`, the reasoning tokens, when the server counts them; `reasoning_hidden: true` when it streamed less than a byte of reasoning per token, so `ttft_ms` is the first visible token, not the first generated. `purpose`: `summary` or `report` when it was not a step. On failure: `error` (bawl's error name), and for a server's answer `http` and `detail`; no assistant message follows. |
-| `tool` | `t` when the call started, `ms` until its result (a wait for approval included), `tool`, `status`, and where they apply `exit` (bash exit code), `job` (the background job it became), `net: true` (ran with the host network), `then` (an `BAWL_PLAN` step of the bash call before it, its number from 1: such a record comes after its call's result, which holds the step's output, and no message of its own follows it), `by` (who decided: `user`, `mode`, `prefix`, `env`, `no_terminal`, `sandbox`, `bawl`). |
+| `tool` | `t` when the call started, `ms` until its result (a wait for approval included), `tool`, `status`, and where they apply `exit` (bash exit code), `job` (the background job it became), `net: true` (ran with the host network), `early` (an agent call started with the agent calls before it: ms from its start to its turn, so it ran `early` + `ms` if it had not ended by then, at most `early` otherwise), `then` (an `BAWL_PLAN` step of the bash call before it, its number from 1: such a record comes after its call's result, which holds the step's output, and no message of its own follows it), `by` (who decided: `user`, `mode`, `prefix`, `env`, `no_terminal`, `sandbox`, `awl`). |
 | `approval` | A question to the user and the answer (never under `-p`): `for` (`command`, `file`, `guarded`, `network`, `mcp`), `answer` (`yes`, `no`, `always`, `prefix`, `stop`), `prefix`, `ms` waited, `by`. |
-| `mode` | `mode` (`auto`, `ask`, `plan`), `by` (`user`, `approval`). |
+| `mode` | The mode changed: `mode` (`ask`, `edits`, `auto`, `full`, `plan`), `by` (`user` for `/mode` or Shift-Tab, `approval` for "all from now on"). |
+| `network` | `/network` turned the host network on or off for commands: `network` (`on`, `off`), `by` (`user`). |
 | `model` | A `/model` or Ctrl-P switch: `from`, `to`, `step` (model replies so far). |
+| `retry` | A reply had no text and no tool call, and the same request goes again: `reason` (`empty`), `n` (1 or 2: the count in a row; a third empty reply writes none and the run fails). |
 | `text_call` | The model's reply wrote a tool call as text (the server's tool-call parser missed it), so nothing ran and bawl asked for the call again: `format` (`tool_call`, `tool_call+glm`, `tool_call+function`, `tool_calls+args`, `function` or `json`) and `name` (the tool it named). The `prompt` record of bawl's note follows. |
 | `repeat` | A reply was stuck repeating itself (`BAWL_REPEAT`): bawl stopped it, kept it up to the repeated block's first copy, and told the model to go on: `in` (`reasoning`, `content`, `bash` or `args`. An oversized repeating bash command, or a call whose arguments repeat for 256 KB, drops the whole batch before dispatch) and `block` (the repeated block's length in bytes). The `prompt` record of bawl's note follows. |
 | `context` | `action`: `elide` (`outputs` cut from what is sent), `reset` or `summary` (`dropped` messages); `tokens` estimated afterwards. |
@@ -277,7 +280,7 @@ file empty ends `; the file is now empty` in place of the lines.
 
 `read`, `write`, `edit` and `bash` also take the argument names other tools use: `file_path`, `filePath`,
 `absolute_path`, `filename` and `file` for `path`; `cmd` and `script` for `command`; `old_str`, `oldText`,
-`old_text` (and the `new_` forms) for `old_string` and `new_string`, in `edits` too; `contents` for `content`;
+`old_text` for `old_string` and `new_str`, `newText`, `new_text` for `new_string`, in `edits` too; `contents` for `content`;
 `replaceAll`; `start_line` and `line_start` for `offset`; `max_lines` for `limit`; `timeout_seconds` and
 `timeoutSeconds` for `timeout`. A name is taken only when its object (the call, or one of `edits`) does not
 also have bawl's own, or another name already taken for it; MCP tools get their arguments as sent. The session
@@ -310,6 +313,7 @@ A call that did not run has one of these results instead. Each opening is stable
 | Result starts with | Cause |
 |---|---|
 | `not run: ` | Refused before it started. Under `-p`: `not run: the network is off in the sandbox and only the user can approve…` or, with `BAWL_NETWORK=off`, `not run: BAWL_NETWORK=off: …` for `network: true`; `not run: the sandbox did not start: …` or `not run: bawl runs the model's commands in a bubblewrap sandbox and /usr/bin/bwrap is missing…` (with `BAWL_SANDBOX=on`; unset, `-p` stops before its first request instead, see [Environment](#environment)). |
+| `not read: ` | `read` of a path hidden from the model, or outside what it may see. |
 | `[not run: ` | The reply was cut off by the token limit inside this call, or (`[not run: the run's deadline is near`) the run reached the point where its deadline stops its tools (`BAWL_DEADLINE`). |
 | `[skipped: ` | An earlier call in the same reply was interrupted. |
 | `not written: ` | `write`/`edit` outside the sandbox's writable paths, or to a guarded file (`.git/config`, `.git/hooks`, `AGENTS.md`, `GEMINI.md`, `.agents`, and the others [safety.md](safety.md) lists) with nobody to approve. |

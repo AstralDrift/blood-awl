@@ -86,6 +86,18 @@ fires "a Zig source" "Zig sources are back"
 echo '// Zig has this as a slice (ui.zig:12)' >>src/jint_tests.blood
 fires "a comment that leans on the Zig program" "by the old Zig program"
 
+sed -i 's/^namespace bawl.jint/namespace bawl.jints/' src/jint.blood
+fires "a file with another module's name" "src/jint.blood has namespace bawl.jints"
+
+echo 'priv fn planted(s: [u8], mut a: bawl.app.App) { () }' >>src/jint.blood
+fires "the App after another parameter" "it comes first"
+
+echo 'priv fn planted() fails { str } { fail "no" }' >>src/jint.blood
+fires "a second error type" "the one error type is bawl.err.Err"
+
+echo '// by hand' >>src/xtls_der.blood
+fires "a vendored file edited by hand" "src/xtls_der.blood is not what scripts/xtls-vendor.sh wrote"
+
 echo 'priv fn planted(mut b: [u8]) needs { bawl.os.Os } { let _ = bawl.os.L.getrandom(mut b, 0) }' >>src/dns.blood
 fires "random bytes nobody checked" "getrandom outside src/sys.blood"
 
@@ -119,6 +131,16 @@ git update-ref refs/remotes/origin/main "$base"
 
 printf 'priv const planted: str = "https://a.b" // x\n' >>src/jint.blood
 fires_newcode "a comment after a string that holds two slashes"
+
+at=$(python3 - <<'PY'
+import re
+text = open("src/sandbox.blood").read().split("\n") # a comment with no code within four lines above it, nor below
+print(next(n + 1 for n in range(4, len(text) - 4) if all(re.match(r" *//[/!]? *\w", x) for x in text[n - 4 : n + 5])))
+PY
+)
+sed -i "${at}d" src/sandbox.blood
+echo '// one for one' >>src/jint.blood
+fires_newcode "a comment paid for with one where no code changed"
 
 { echo 'priv const planted: str = "https://a.b let _ = try"'; grep -m1 '^ *// ' src/sandbox.blood | sed 's/$/ reworded/'; } >>src/jint.blood
 sed -i "$(grep -n -m1 '^ *// ' src/sandbox.blood | cut -d: -f1)d" src/sandbox.blood
@@ -184,6 +206,9 @@ fires "an unused Python import" "ruff"
 
 echo 'nonsense: true' >>.github/workflows/ci.yml
 fires "a broken workflow" "actionlint"
+
+sed -i 's/^| `retry` |/| `again` |/' docs/embedding.md
+fires "a record the contract does not name" "a list in the docs is not the code's"
 
 sed -i '/^ *\["\/theme"/d' src/tui.blood
 fires "a command that runs but is not listed" "slash commands: the table and command() disagree"
