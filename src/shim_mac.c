@@ -7,6 +7,7 @@
 #define _DARWIN_C_SOURCE
 #include <crt_externs.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
@@ -103,7 +104,7 @@ int bawl_signal_default(int sig) { return signal(sig_mac(sig), SIG_DFL) == SIG_E
 /* ---- fds that stand for something ------------------------------------------------------------ */
 
 #define FDS 4096
-enum { PLAIN, SIGNALS, PROCESS, PROCS };
+enum { PLAIN, SIGNALS, PROCESS, PROCS, OWN_FDS, PACKETS };
 static struct { unsigned char kind; int pid; int at; sigset_t mask; DIR *dir; } fds[FDS];
 static int known(int fd) { return fd >= 0 && fd < FDS; }
 static void forget(int fd) {
@@ -112,8 +113,14 @@ static void forget(int fd) {
     memset(&fds[fd], 0, sizeof fds[fd]);
 }
 int bawl_close(int fd) { forget(fd); return close(fd); }
-int bawl_dup(int fd) { int n = dup(fd); forget(n); return n; }
-int bawl_dup2(int a, int b) { if (a != b) forget(b); return dup2(a, b); }
+static int same(int from, int to) { /* `to` is a copy of `from` */
+    if (!known(to) || from == to) return to;
+    forget(to);
+    if (known(from) && fds[from].kind != PROCS && fds[from].kind != OWN_FDS) { fds[to] = fds[from]; fds[to].dir = NULL; }
+    return to;
+}
+int bawl_dup(int fd) { return same(fd, dup(fd)); }
+int bawl_dup2(int a, int b) { return same(a, dup2(a, b)); }
 static int with(int fd, int cloexec, int nonblock) {
     if (fd < 0) return fd;
     if (cloexec) fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -136,8 +143,10 @@ int bawl_signalfd(int fd, const uint64_t *words, int flags) {
         int want = sigismember(&mask, s), had = fds[fd].kind == SIGNALS && sigismember(&fds[fd].mask, s);
         if (want == had) continue;
         struct sigaction now;
-        /* a signal whose default is to be ignored never waits; one with a handler does */
-        if (want && sigaction(s, NULL, &now) == 0 && now.sa_handler == SIG_DFL) {
+        /* A signal whose default is to be ignored never waits; one with a handler does. The others wait as
+         * they are, and keep their default for a child that unblocks them. */
+        int dropped = s == SIGCHLD || s == SIGCONT || s == SIGURG || s == SIGIO || s == SIGWINCH || s == SIGINFO;
+        if (want && dropped && sigaction(s, NULL, &now) == 0 && now.sa_handler == SIG_DFL) {
             struct sigaction a = { .sa_handler = on_signal, .sa_flags = SA_RESTART };
             sigaction(s, &a, NULL);
         }
@@ -178,6 +187,13 @@ static ssize_t read_signals(int fd, unsigned char *buf, size_t len) {
 }
 long bawl_read(int fd, void *buf, size_t len) {
     if (known(fd) && fds[fd].kind == SIGNALS) return read_signals(fd, buf, len);
+    if (known(fd) && fds[fd].kind == PACKETS) { /* the end is told once, as a reset */
+        if (fds[fd].at || recv(fd, buf, len, MSG_PEEK | MSG_DONTWAIT) == 0) return 0; /* (left there: see shutdown) */
+        ssize_t n = read(fd, buf, len);
+        if (n >= 0 || errno != ECONNRESET) return n;
+        fds[fd].at = 1;
+        return 0;
+    }
     return read(fd, buf, len);
 }
 
@@ -221,8 +237,8 @@ int bawl_pipe2(int *p, int flags) {
     return 0;
 }
 int bawl_fcntl(int fd, int cmd, int arg) {
-    if (cmd == 1030) { int n = fcntl(fd, F_DUPFD_CLOEXEC, arg); forget(n); return n; }
-    if (cmd == F_DUPFD) { int n = fcntl(fd, F_DUPFD, arg); forget(n); return n; }
+    if (cmd == 1030) { return same(fd, fcntl(fd, F_DUPFD_CLOEXEC, arg)); }
+    if (cmd == F_DUPFD) { return same(fd, fcntl(fd, F_DUPFD, arg)); }
     if (cmd == F_SETFL) return fcntl(fd, F_SETFL, (arg & L_NONBLOCK ? O_NONBLOCK : 0) | (arg & 0x400 ? O_APPEND : 0));
     int r = fcntl(fd, cmd, arg);
     if (cmd != F_GETFL || r < 0) return r;
@@ -261,12 +277,42 @@ int bawl_env_count(void) { int n = 0; while (bawl_envp && bawl_envp[n]) n++; ret
 long bawl_env_len(int i) { return (long)strlen(bawl_envp[i]); }
 long bawl_env(int i, unsigned char *buf, size_t len) { return copy(bawl_envp[i], buf, len); }
 
+/* /tmp, /var and /etc are links into /private here. The rules in Blood know them as folders, so that is
+ * what they are to it: every real path (`path_of`, getcwd, own_file) has the short name, and these are no
+ * links, also as names in the folder / . */
+static const char *const places[] = { "/tmp", "/var", "/etc" };
+static int place(int dir, const char *p) {
+    for (size_t i = 0; i < COUNT(places); i++) {
+        if (!strcmp(p, places[i])) return 1;
+        struct stat a, b;
+        if (!strcmp(p, places[i] + 1)) return (dir == -100 ? stat(".", &a) : fstat(dir, &a)) == 0 && stat("/", &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    }
+    return 0;
+}
+static void short_name(char *p) {
+    if (strncmp(p, "/private/", 9)) return;
+    for (size_t i = 0; i < COUNT(places); i++) {
+        size_t n = strlen(places[i]);
+        if (strncmp(p + 8, places[i], n) || (p[8 + n] && p[8 + n] != '/')) continue;
+        memmove(p, p + 8, strlen(p + 8) + 1);
+        return;
+    }
+}
+/* The real path of what `fd` is open on, into `p` of PATH_MAX bytes. */
+static int path_of(int fd, char *p) {
+    if (known(fd) && fds[fd].kind == PROCS) { strcpy(p, "/proc"); return 0; }
+    if (fcntl(fd, F_GETPATH, p) < 0) return -1;
+    short_name(p);
+    return 0;
+}
+
 /* The program's own file, links followed. */
 static const char *own_file(void) {
     static char real[PATH_MAX];
     char p[PATH_MAX];
     uint32_t n = sizeof p;
     if (!real[0] && (_NSGetExecutablePath(p, &n) != 0 || !realpath(p, real))) real[0] = 0;
+    short_name(real);
     return real;
 }
 static size_t bawl_count(const char *b, size_t n) {
@@ -311,6 +357,11 @@ int bawl_waitid(int type, unsigned id, struct linux_siginfo *out, int options) {
     static const idtype_t types[] = { P_ALL, P_PID, P_PGID };
     siginfo_t i;
     memset(&i, 0, sizeof i);
+    if (type == 3) { /* P_PIDFD */
+        if (!known((int)id) || fds[id].kind != PROCESS) { errno = EBADF; return -1; }
+        type = 1;
+        id = (unsigned)fds[id].pid;
+    }
     if (type < 0 || type > 2) { errno = EINVAL; return -1; }
     int o = (options & 1 ? WNOHANG : 0) | (options & 4 ? WEXITED : 0) | (options & 0x1000000 ? WNOWAIT : 0);
     if (waitid(types[type], id, &i, o) < 0) return -1;
@@ -349,7 +400,7 @@ int bawl_setns(int fd, int type) { (void)fd, (void)type; return none(); }
 int bawl_seccomp(const void *f, size_t n) { (void)f, (void)n; return none(); }
 int bawl_scope_abstract(int on) { (void)on; return 0; } /* macOS has no abstract sockets */
 int bawl_is_x86_64(void) { return 0; }
-long bawl_page_size(void) { return sysconf(_SC_PAGESIZE); }
+long bawl_page_size(void) { return 4096; } /* asked only for Linux's longest argument, 32 pages: the same limit here */
 
 static int limit_mac(int l) { return l == 7 ? RLIMIT_NOFILE : l == 9 ? RLIMIT_AS : l; }
 int bawl_getrlimit(int l, uint64_t *r) {
@@ -389,6 +440,23 @@ long bawl_getrandom(unsigned char *buf, size_t len, unsigned flags) {
 
 static int dirfd_mac(int fd) { return fd == -100 ? AT_FDCWD : fd; }
 
+char *getcwd(char *buf, size_t len) {
+    char p[PATH_MAX];
+    int fd = open(".", O_SEARCH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    int r = path_of(fd, p);
+    close(fd);
+    if (r < 0) return NULL;
+    if (!buf) return strdup(p);
+    if (strlen(p) >= len) { errno = ERANGE; return NULL; }
+    return strcpy(buf, p);
+}
+/* N of "/proc/self/fd/N", else -1. */
+static int own_fd(const char *path) {
+    int n, end = 0;
+    return sscanf(path, "/proc/self/fd/%d%n", &n, &end) == 1 && path[end] == 0 && n >= 0 ? n : -1;
+}
+
 /* What bawl reads of /proc, as a pipe that holds the text. */
 static int text_fd(const char *s) {
     int p[2];
@@ -402,15 +470,16 @@ static int text_fd(const char *s) {
 static int open_proc(const char *path) {
     char s[256];
     int pid, end = 0;
-    if (!strcmp(path, "/proc")) {
+    int own = !strcmp(path, "/proc/self/fd");
+    if (own || !strcmp(path, "/proc")) {
         int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (known(fd)) { forget(fd); fds[fd].kind = PROCS; }
+        if (known(fd)) { forget(fd); fds[fd].kind = own ? OWN_FDS : PROCS; }
         return fd;
     }
     if (!strcmp(path, "/proc/self/status")) {
         struct rusage u;
         getrusage(RUSAGE_SELF, &u);
-        snprintf(s, sizeof s, "VmHWM:\t%ld kB\n", u.ru_maxrss / 1024);
+        snprintf(s, sizeof s, "Name:\tbawl\nVmHWM:\t%ld kB\n", u.ru_maxrss / 1024);
         return text_fd(s);
     }
     if (sscanf(path, "/proc/%d/stat%n", &pid, &end) == 1 && path[end] == 0 && end > 0) {
@@ -426,7 +495,15 @@ static int open_proc(const char *path) {
 int bawl_openat(int dir, const char *path, int f, unsigned mode) {
     char tty[32];
     int n, end = 0;
+    char real[PATH_MAX];
+    if (own_fd(path) >= 0) { /* opened anew, as Linux does; what has no path is only copied */
+        if (path_of(own_fd(path), real) < 0) return same(own_fd(path), fcntl(own_fd(path), F_DUPFD_CLOEXEC, 0));
+        path = real;
+    } else if (!strcmp(path, "/proc/self/exe")) {
+        path = own_file();
+    }
     if (!strncmp(path, "/proc", 5) && (path[5] == 0 || path[5] == '/')) return open_proc(path);
+    if (place(dir, path)) f &= ~0x20000;
     if (sscanf(path, "/dev/pts/%d%n", &n, &end) == 1 && path[end] == 0) {
         snprintf(tty, sizeof tty, "/dev/ttys%03d", n);
         path = tty;
@@ -444,7 +521,7 @@ int bawl_openat(int dir, const char *path, int f, unsigned mode) {
     if (f & L_CLOEXEC) o |= O_CLOEXEC;
     int fd;
     if (f & 0x200000) { /* O_PATH: a place, not its content */
-        o = (o & (O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) | (f & 0x10000 ? O_SEARCH : O_EVTONLY);
+        o = (o & (O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) | (f & 0x10000 ? O_SEARCH : O_EVTONLY | O_NONBLOCK); /* else a named pipe waits for a writer */
         if (!(f & 0x10000) && f & 0x20000) o = (o & ~O_NOFOLLOW) | O_SYMLINK;
         fd = openat(dirfd_mac(dir), path, o);
         if (fd < 0 && errno == ELOOP && (f & 0x30000) == 0x30000) errno = ENOTDIR; /* as Linux says it */
@@ -452,6 +529,9 @@ int bawl_openat(int dir, const char *path, int f, unsigned mode) {
         fd = openat(dirfd_mac(dir), path, o, mode);
     }
     forget(fd);
+    if (fd >= 0 && !strcmp(path, "/dev/ptmx")) { /* no terminal calls on it before its other side was open once */
+        if (grantpt(fd) == 0 && unlockpt(fd) == 0) close(open(ptsname(fd), O_RDWR | O_NOCTTY | O_CLOEXEC));
+    }
     return fd;
 }
 struct linux_statx {
@@ -466,7 +546,7 @@ int bawl_statx(int dir, const char *path, int flags, unsigned mask, struct linux
     struct stat s;
     (void)mask;
     int r = flags & 0x1000 && !path[0] ? (dir == -100 ? stat(".", &s) : fstat(dir, &s))
-                                       : fstatat(dirfd_mac(dir), path, &s, flags & 0x100 ? AT_SYMLINK_NOFOLLOW : 0);
+                                       : fstatat(dirfd_mac(dir), path, &s, flags & 0x100 && !place(dir, path) ? AT_SYMLINK_NOFOLLOW : 0);
     if (r < 0) return -1;
     memset(x, 0, sizeof *x);
     x->mask = 0xfff;
@@ -512,6 +592,16 @@ long bawl_getdents64(int fd, unsigned char *buf, size_t len) {
         }
         return (long)n;
     }
+    if (fds[fd].kind == OWN_FDS) {
+        for (; fds[fd].at < FDS; fds[fd].at++) {
+            char s[16];
+            if (fcntl(fds[fd].at, F_GETFD) < 0) continue;
+            snprintf(s, sizeof s, "%d", fds[fd].at);
+            if (!(k = put_dirent(buf + n, len - n, (uint64_t)fds[fd].at + 1, DT_LNK, s))) break;
+            n += k;
+        }
+        return (long)n;
+    }
     if (!fds[fd].dir) {
         int own = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (own < 0) return -1;
@@ -536,7 +626,14 @@ long long bawl_lseek(int fd, long long off, int whence) {
     return lseek(fd, off, whence);
 }
 int bawl_mkdirat(int d, const char *p, unsigned mode) { return mkdirat(dirfd_mac(d), p, (mode_t)mode); }
-int bawl_unlinkat(int d, const char *p, int flags) { return unlinkat(dirfd_mac(d), p, flags & 0x200 ? AT_REMOVEDIR : 0); }
+int bawl_unlinkat(int d, const char *p, int flags) {
+    int r = unlinkat(dirfd_mac(d), p, flags & 0x200 ? AT_REMOVEDIR : 0);
+    if (r < 0 && errno == EPERM && !(flags & 0x200)) { /* a folder: Linux says so */
+        struct stat s;
+        errno = fstatat(dirfd_mac(d), p, &s, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(s.st_mode) ? EISDIR : EPERM;
+    }
+    return r;
+}
 int bawl_renameat(int a, const char *o, int b, const char *n) { return renameat(dirfd_mac(a), o, dirfd_mac(b), n); }
 int bawl_renameat2(int a, const char *o, int b, const char *n, unsigned flags) {
     return renameatx_np(dirfd_mac(a), o, dirfd_mac(b), n, (flags & 1 ? RENAME_EXCL : 0) | (flags & 2 ? RENAME_SWAP : 0));
@@ -550,6 +647,11 @@ int bawl_utimensat(int d, const char *p, const struct timespec *t, int flags) {
 }
 long bawl_readlinkat(int d, const char *p, char *buf, size_t len) {
     if (!strcmp(p, "/proc/self/exe")) return copy(own_file(), (unsigned char *)buf, len);
+    if (own_fd(p) >= 0) {
+        char real[PATH_MAX];
+        return path_of(own_fd(p), real) < 0 ? -1 : copy(real, (unsigned char *)buf, len);
+    }
+    if (place(d, p)) { errno = EINVAL; return -1; }
     return readlinkat(dirfd_mac(d), p, buf, len);
 }
 int bawl_faccessat(int d, const char *p, int mode, int flags) {
@@ -639,8 +741,17 @@ int bawl_socket(int f, int type, int proto) {
     return with(fd, type & L_CLOEXEC, type & L_NONBLOCK);
 }
 int bawl_socketpair(int f, int type, int proto, int *p) {
-    if (socketpair(family_mac(f), type & 0xff, proto, p) < 0) return -1;
-    for (int i = 0; i < 2; i++) { forget(p[i]); with(p[i], type & L_CLOEXEC, type & L_NONBLOCK); }
+    int packets = (type & 0xff) == SOCK_SEQPACKET; /* not here for AF_UNIX: datagrams, and bawl_read tells the end */
+    if (socketpair(family_mac(f), packets ? SOCK_DGRAM : type & 0xff, proto, p) < 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        forget(p[i]);
+        with(p[i], type & L_CLOEXEC, type & L_NONBLOCK);
+        if (!packets) continue;
+        int room = 1 << 20; /* a datagram is at most the sender's buffer, 2 KB as it comes */
+        setsockopt(p[i], SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
+        setsockopt(p[i], SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+        if (known(p[i])) fds[p[i]].kind = PACKETS;
+    }
     return 0;
 }
 static struct sockaddr_in in_mac(const struct linux_in *a) {
@@ -680,14 +791,23 @@ int bawl_getsockname_in(int fd, struct linux_in *a, unsigned *len) {
     return 0;
 }
 int bawl_setsockopt(int fd, int level, int name, const int *v, unsigned len) {
+    if (level == 1 && name == 2) return setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, v, len);
     if (level == IPPROTO_TCP && name != TCP_NODELAY) return 0; /* TCP_QUICKACK: a hint */
     return level == IPPROTO_TCP ? setsockopt(fd, level, name, v, len) : none();
 }
 int bawl_getsockopt(int fd, int level, int name, int *v, unsigned *len) {
+    if (level == IPPROTO_TCP && name == TCP_NODELAY) return getsockopt(fd, level, name, v, len);
     if (level != 1 || name != 4) return none();
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, v, len) < 0) return -1;
     *v = to_linux(*v);
     return 0;
+}
+/* A datagram socket's other end is not told: an empty packet stands for the end, which `bawl_read` leaves there. */
+int shutdown(int fd, int how) {
+    static int (*libc)(int, int);
+    if (known(fd) && fds[fd].kind == PACKETS && how != SHUT_RD) send(fd, "", 0, 0);
+    if (!libc) libc = (int (*)(int, int))dlsym(RTLD_NEXT, "shutdown");
+    return libc(fd, how);
 }
 static int msg_mac(int f) { return f & 0x40 ? MSG_DONTWAIT : 0; } /* SIGPIPE is blocked: NOSIGNAL needs nothing */
 long bawl_send(int fd, const void *b, size_t n, int f, uint64_t addr, unsigned len) { (void)addr, (void)len; return send(fd, b, n, msg_mac(f)); }
@@ -696,7 +816,7 @@ long bawl_sendto_in(int fd, const void *b, size_t n, int f, const struct linux_i
     (void)len;
     return sendto(fd, b, n, msg_mac(f), (struct sockaddr *)&m, sizeof m);
 }
-long bawl_recv(int fd, void *b, size_t n, int f, uint64_t addr, uint64_t len) { (void)addr, (void)len; return recv(fd, b, n, msg_mac(f)); }
+long bawl_recv(int fd, void *b, size_t n, int f, uint64_t addr, uint64_t len) { (void)addr, (void)len; return f ? recv(fd, b, n, msg_mac(f)) : bawl_read(fd, b, n); }
 
 /* ---- memory ------------------------------------------------------------------------------------------- */
 
