@@ -2,7 +2,7 @@
 
 **WSL is not maintained.** bawl is made for Omarchy. CI does
 not run WSL. The notes below are from when WSL was tested. The WSL masks in the sandbox code
-remain. macOS is not supported and is not maintained.
+remain. macOS has a build of its own for Macs with an M-series chip, new and not in a release yet (docs/safety.md).
 
 bawl is a Linux program, so on Windows it runs inside Windows Subsystem for Linux. The aim was that
 WSL2 runs the same sandbox as any Linux machine, plus masks for the ways out that only WSL has
