@@ -144,11 +144,11 @@ int bawl_signalfd(int fd, const uint64_t *words, int flags) {
         int want = sigismember(&mask, s), had = fds[fd].kind == SIGNALS && sigismember(&fds[fd].mask, s);
         if (want == had) continue;
         struct sigaction now;
-        /* A signal whose default is to be ignored never waits; one with a handler does. The others wait as
-         * they are, and keep their default for a child that unblocks them. */
+        /* A signal that is ignored, by its default or by who started bawl, never waits; one with a handler does. The
+         * others wait as they are, and keep their default for a child that unblocks them. */
         int dropped = s == SIGCHLD || s == SIGCONT || s == SIGURG || s == SIGIO || s == SIGWINCH || s == SIGINFO;
-        if (want && dropped && sigaction(s, NULL, &now) == 0 && now.sa_handler == SIG_DFL) {
-            struct sigaction a = { .sa_handler = on_signal, .sa_flags = SA_RESTART };
+        if (want && sigaction(s, NULL, &now) == 0 && (now.sa_handler == SIG_IGN || (dropped && now.sa_handler == SIG_DFL))) {
+            struct sigaction a = { .sa_handler = dropped ? on_signal : SIG_DFL, .sa_flags = SA_RESTART };
             sigaction(s, &a, NULL);
         }
         EV_SET(&k, (uintptr_t)s, EVFILT_SIGNAL, want ? EV_ADD | EV_CLEAR : EV_DELETE, 0, 0, NULL);

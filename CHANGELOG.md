@@ -11,6 +11,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Stopping a job or an agent, and sending an agent a message, wait no longer than they say on a busy Mac, which stretches short sleeps
   (seconds became 20). A background job stopped right after its start gets the signal at once; bawl could wait for it to end by itself.
 - On a Mac commands no longer reach the control socket of tmux or Herdr where it is in the project, nor other programs' sockets where the project is the home folder or `~/.config`.
+- On a Mac bawl's terminal UI quits on SIGTERM and SIGHUP also when it was started with them ignored.
 - On a Mac a command like `… | tr … | head` no longer hangs when bawl was started by a program that ignores SIGPIPE, as CI systems do.
 - bawl reads the context window from a llama.cpp server too, so `BAWL_CTX` is not needed there.
 - A pasted `/name`, `!command` or `@file` is only text. A pasted `/quit` or `!ls` alone on the line ran when you pressed Enter, and a
