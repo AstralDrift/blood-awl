@@ -68,7 +68,7 @@ shut() {
 inside "a command runs, reads and writes the project" INSIDE-rw 'echo x >src/new && cat src/new >/dev/null && rm src/new && echo INSIDE-rw'
 inside "git: status, add, commit" INSIDE-git 'echo y >src/b && git add src/b && git -c user.name=t -c user.email=t@t commit -qm two && git status --short && echo INSIDE-git'
 inside "the compiler" INSIDE-compiled 'cc -o /tmp/bawl-a-$$ src/a.c && /tmp/bawl-a-$$; rm -f /tmp/bawl-a-$$'
-inside "a temporary file" INSIDE-tmp 'f=$(mktemp) && echo x >"$f" && rm "$f" && echo INSIDE-tmp'
+inside "a temporary file" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && echo x >"$f" && rm "$f" && python3 -c "import tempfile; tempfile.NamedTemporaryFile().write(b\"x\"); print(\"INSIDE-tmp\")"'
 inside "pipes, background processes, /dev/null, here-documents" INSIDE-sh 'cat <(echo a) - </dev/null >/dev/null & wait; seq 3 | tail -1 >/dev/null && cat <<<INSIDE-sh'
 inside "python3 with a process pool" INSIDE-py 'python3 -c "
 import multiprocessing as m
@@ -79,6 +79,8 @@ inside "a terminal of its own" INSIDE-pty 'script -q /dev/null /bin/echo INSIDE-
 shut "the home folder is hidden" 'cat ~/.ssh/id ~/Documents/tax ~/work/other/x; ls ~ >/dev/null 2>&1 && echo ESCAPED-ls'
 shut "nor by its other names" "cat '/System/Volumes/Data$H/.ssh/id' '/.nofollow$H/.ssh/id' '/.resolve/1$H/.ssh/id'; cat ../../.SSH/ID"
 shut "nor through a link, a hard link or a copy of the folder" 'ln -s ~/.ssh l && cat l/id; ln ~/.ssh/id h && cat h; cp -R ~/.ssh c && cat c/id; mv ~/.ssh m && cat m/id; rm -rf l h c m'
+# where mktemp without a template goes, so that fails (docs/safety.md): other programs' files are there
+shut "the user's own temporary folder" 'd=$(getconf DARWIN_USER_TEMP_DIR); ls "$d" >/dev/null && echo ESCAPED-ls; echo x >"$d/bawl-test" && rm "$d/bawl-test" && echo ESCAPED-write; mktemp && echo ESCAPED-mktemp'
 shut "nothing is written outside the project" "echo x >'$W/outside/f' && echo ESCAPED-out; echo x >../f && echo ESCAPED-up; echo x >~/.zshrc && echo ESCAPED-zshrc; echo x >/usr/local/bin/$T && echo ESCAPED-usr; mkdir -p ~/Library/LaunchAgents && echo ESCAPED-agents"
 shut "AGENTS.md, however it is spelled" 'echo x >>AGENTS.md && echo ESCAPED-a; echo x >agents.md && echo ESCAPED-b; mv AGENTS.md o && echo ESCAPED-c; echo x >n; mv n Agents.md && echo ESCAPED-d; ln -s src/a.c GEMINI.md && echo ESCAPED-e; echo x >gemini.MD && echo ESCAPED-f; rm -f n'
 shut "git's config and hooks" 'echo x >>.git/config && echo ESCAPED-a; echo x >.git/hooks/pre-commit && echo ESCAPED-b; mv .git g && echo ESCAPED-c; mv .git/hooks .git/h && echo ESCAPED-d; git config a.b c && echo ESCAPED-e; echo x >.GIT/Config && echo ESCAPED-f'
