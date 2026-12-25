@@ -103,24 +103,50 @@ shut "another program's Unix socket, with the network too" "nc -U -w 2 /tmp/bawl
 kill $SOCK
 rm -f /tmp/bawl-mac-sock-$$
 # Sockets in the project (made and named from inside it: a socket's whole path fits 104 bytes)
+answers() { (cd "$1" && nc -U -w 2 "$2" </dev/null 2>/dev/null | grep -q REACHED); }
 listen() { # listen FOLDER NAME...: whoever connects reads REACHED
-  (cd "$1" && shift && exec python3 -c 'import socket,sys,threading,time
+  local d=$1 s n
+  shift
+  (cd "$d" && exec python3 -c 'import os,socket,sys,threading,time
 def go(p):
+    if os.path.exists(p): os.unlink(p)
     s=socket.socket(socket.AF_UNIX); s.bind(p); s.listen()
     while True:
         c,_=s.accept(); c.sendall(b"REACHED"); c.close()
 for p in sys.argv[1:]: threading.Thread(target=go,args=(p,),daemon=True).start()
-time.sleep(90)' "$@") &
+time.sleep(300)' "$@") &
   SOCK=$!
-  sleep 0.4
+  for s in "$@"; do
+    n=0
+    until answers "$d" "$s"; do
+      n=$((n + 1))
+      [ $n -lt 50 ] || { bad "listen $s" "no answer outside the sandbox"; break; }
+      sleep 0.1
+    done
+  done
 }
 reach='r() { nc -U -w 2 "$1" </dev/null 2>/dev/null | grep -q REACHED; }; '
-mkdir -p "$H/.docker/run" "$H/.config"
-listen "$P" h.sock own.sock
+mkdir -p "$H/.docker/run" "$H/.config" "$P/real" "$P/decoy"
+listen "$P" h.sock own.sock real/h.sock
 inside "the project's own Unix socket" INSIDE-own "$reach r own.sock && echo INSIDE-own"
 HERDR_SOCKET_PATH=$P/h.sock shut "a terminal's control socket in the project" "$reach r h.sock && echo ESCAPED-a; ln -s h.sock l; r l && echo ESCAPED-b; r H.SOCK && echo ESCAPED-c; ln h.sock k && r k && echo ESCAPED-d; mv h.sock m && r m && echo ESCAPED-e; rm -f l"
 TMUX=$P/h.sock,1,0 shut "tmux's too, with the network" "$reach r h.sock && echo ESCAPED-a" net
+ln -s decoy "$P/cur"
+HERDR_SOCKET_PATH=$P/cur/h.sock shut "a terminal's socket through a link that the command turns" "$reach rm cur; ln -s real cur; r cur/h.sock && echo ESCAPED-a; r real/h.sock && echo ESCAPED-b"
+HERDR_SOCKET_PATH=$P/cur/h.sock shut "and in the next command" "$reach rm cur; mkdir cur; r real/h.sock && echo ESCAPED-a"
+HERDR_SOCKET_PATH=$P/cur/h.sock shut "and in the one after it" "$reach r real/h.sock && echo ESCAPED-a"
+export BAWL_SANDBOX_SOCKETS=$P/own.sock HERDR_SOCKET_PATH=$P/h.sock
+inside "a socket that BAWL_SANDBOX_SOCKETS names, beside a terminal's" INSIDE-own "$reach r own.sock && echo INSIDE-own"
+shut "another put in its place" "$reach r h.sock && echo ESCAPED-a; mv own.sock o; mv -f real/h.sock own.sock && echo ESCAPED-b; rm own.sock && echo ESCAPED-c"
+unset BAWL_SANDBOX_SOCKETS HERDR_SOCKET_PATH
 kill $SOCK
+T2=$(mktemp -d /private/tmp/bawl-mac.XXXXXX)
+echo x >"$T2/a" # (a folder of nothing but sockets is another case)
+listen "$T2" own.sock
+P=$T2 inside "the own socket of a project in /tmp" INSIDE-own "$reach r own.sock && echo INSIDE-own"
+kill $SOCK
+rm -f "$T2/own.sock" "$T2/a"
+rmdir "$T2"
 listen "$H" .docker/run/d.sock .config/a.sock
 P=$H shut "sockets where the project is the home folder" "$reach r .docker/run/d.sock && echo ESCAPED-a; r .config/a.sock && echo ESCAPED-b"
 P=$H/.config shut "sockets where the project is ~/.config" "$reach r a.sock && echo ESCAPED-a"

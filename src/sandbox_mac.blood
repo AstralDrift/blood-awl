@@ -57,7 +57,8 @@ pub struct MacFacts {
     pub guarded: Vec<Vec<u8>>
     pub unmade: Vec<Vec<u8>>
     pub hidden: Vec<Vec<u8>>
-    pub terms: Vec<Vec<u8>>
+    pub ways: Vec<Vec<u8>>
+    pub named: Vec<Vec<u8>>
     pub sockets: Vec<Vec<u8>>
     pub extra_rw: Vec<u8>
     pub git_config: Vec<u8>
@@ -129,6 +130,9 @@ pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8
             rule(mut b, "allow file-read*", "subpath", at)
             rule(mut b, if rw { "allow file-write*" } else { "deny file-write*" }, "subpath", at)
             if rw { open.push(at.clone()) }
+            let still: Vec<Vec<u8>> = []
+            for m in masked { if !under(m, at) { still.push(m.clone()) } }
+            masked = still
             way.push(at.clone())
             if !bawl.bytes.eql(at, f.tmp) { fixed.push(move at) }
         } else if x.eq(b"--tmpfs") {
@@ -173,6 +177,11 @@ pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8
     }
     for g in f.guarded { b.push_bytes(bawl.bytes.concat(["(deny file-write* (regex #\"^", any_case(g), "(/|$)\"))\n"])) }
     for g in f.unmade { b.push_bytes(bawl.bytes.concat(["(deny file-write* (regex #\"^", any_case(g), "$\"))\n"])) }
+    for p in f.named {
+        b.push_bytes(bawl.bytes.concat(["(deny file-write* (regex #\"^", any_case(p), "$\"))\n"]))
+        fixed.push(p.clone())
+    }
+    for p in f.ways { fixed.push(p.clone()) }
     let shut: Vec<Vec<u8>> = []
     for p in fixed {
         let j: u64 = p.len()
@@ -198,7 +207,12 @@ pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8
         quoted(mut b, o)
         b.push_bytes(")))\n(allow system-socket (socket-domain AF_UNIX))\n")
     }
-    for l in [masked, f.hidden.clone(), f.terms.clone()] {
+    for p in f.named {
+        b.push_bytes("(allow network* (remote unix-socket (literal ")
+        quoted(mut b, p)
+        b.push_bytes(")))\n(allow system-socket (socket-domain AF_UNIX))\n")
+    }
+    for l in [masked, f.hidden.clone()] {
         for p in l {
             b.push_bytes("(deny network* (remote unix-socket (subpath ")
             quoted(mut b, p)
@@ -217,8 +231,39 @@ priv fn mac_name(p: [u8]) -> Vec<u8> needs { bawl.os.Os } {
 }
 priv fn mac_real(p: [u8]) -> Vec<u8> needs { bawl.os.Os } { mac_name(real_of(p)) }
 
+/// Does the way to a terminal's socket enter the project? Commands could turn a link or a folder there. Else they turn none on it.
+priv fn term_way(mut f: MacFacts, p: [u8]) -> bool needs { bawl.os.Os } {
+    let rest = p.to_vec()
+    let cur: Vec<u8> = []
+    let links: u64 = 0
+    while rest.len() > 0 {
+        let e = bawl.bytes.index_of_scalar(rest, '/') ?? rest.len()
+        let name = rest[0..e].to_vec()
+        rest = rest[std.num.min(e + 1, rest.len())..].to_vec()
+        if name.len() == 0 || name.eq(b".") { continue }
+        if name.eq(b"..") {
+            cur = cur[0..bawl.bytes.last_index_of_scalar(cur, '/') ?? 0].to_vec()
+            continue
+        }
+        let at = bawl.bytes.concat([cur, "/", name])
+        let kind = kind_of(at)
+        let to: [u8; 4096] = [0; 4096]
+        let n = if kind == bawl.os.S_IFLNK { bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(at), mut to) } else { 0 }
+        cur = if kind == 0 || n != 0 { at.clone() } else { real_of(at) }
+        if under(mac_name(cur), f.root) { return true }
+        if (kind == 0 || n != 0) && under(mac_name(at), f.tmp) && !bawl.bytes.eql(mac_name(at), f.tmp) { f.unmade.push(mac_name(at)) }
+        if n == 0 { continue }
+        links += 1
+        if n < 0 || links > 40 { return true }
+        rest = bawl.bytes.concat([to[0..n.to_u64()], "/", rest])
+        cur = if to[0] == '/' { Vec.new() } else { at[0..bawl.bytes.last_index_of_scalar(at, '/') ?? 0].to_vec() }
+    }
+    f.ways.push(mac_name(cur))
+    false
+}
+
 priv fn mac_facts(a: bawl.app.App, git_config: [u8]) -> MacFacts needs { bawl.os.Os } {
-    let f = MacFacts { root: mac_real(root_z(a)), tmp: mac_real("/tmp"), guarded: [], unmade: [], hidden: [], terms: [], sockets: [], extra_rw: mac_name(a.sandbox.extra_rw), git_config: mac_real(git_config), net: a.sandbox.net }
+    let f = MacFacts { root: mac_real(root_z(a)), tmp: mac_real("/tmp"), guarded: [], unmade: [], hidden: [], ways: [], named: [], sockets: [], extra_rw: mac_name(a.sandbox.extra_rw), git_config: mac_real(git_config), net: a.sandbox.net }
     if git_config.len() == 0 { f.git_config = Vec.new() }
     let dotgit = print_in(4200, "{s}/.git", [.S(a.sandbox.root)]) ?? Vec.new()
     let repo = kind_of(dotgit) != 0
@@ -233,23 +278,19 @@ priv fn mac_facts(a: bawl.app.App, git_config: [u8]) -> MacFacts needs { bawl.os
         let up = bawl.bytes.dirname(pb[0..n]) ?? continue
         if up.len() > a.sandbox.root.len() && under(up, a.sandbox.root) && kind_of(up) == 0 && !bawl.bytes.starts_with(g, "/.git/") { f.unmade.push(mac_name(up)) }
     }
-    for i in 0..term_n {
-        let p = term_at(a, i) ?? continue
-        let real = real_of(p)
-        if kept_in(a, p) || kept(a, p) || kept(a, real) { continue }
-        f.terms.push(mac_name(p))
-        if !bawl.bytes.eql(real, p) && !bawl.bytes.eql(real, "/nonexistent") { f.terms.push(mac_name(real)) }
-    }
-    let wide = false
+    let shut = false
     for d in ["", "/.config"] {
-        if a.sandbox.home.len() > 1 { wide = wide || under(real_of(bawl.bytes.concat([a.sandbox.home, d])), a.sandbox.root) }
+        if a.sandbox.home.len() > 1 { shut = shut || under(real_of(bawl.bytes.concat([a.sandbox.home, d])), a.sandbox.root) }
     }
-    if !wide { f.sockets.push(f.root.clone()) } else {
+    for i in 0..term_n {
+        if term_at(a, i) is .Some(p) { shut = term_way(mut f, p) || shut }
+    }
+    if !shut { f.sockets.push(f.root.clone()) } else {
         let list: [u8] = a.sandbox.keep_sockets
         let it = bawl.bytes.split_scalar(':')
         while it.next(list) is .Some(r) {
-            let real = real_of(list[r.a..r.b])
-            if under(real, a.sandbox.root) && kind_of(real) == bawl.os.S_IFSOCK { f.sockets.push(mac_name(real)) }
+            let p = list[r.a..r.b]
+            if under(mac_name(p), f.root) && bawl.bytes.eql(mac_real(p), mac_name(p)) { f.named.push(mac_name(p)) }
         }
     }
     if !a.sandbox.closed && a.sandbox.home.len() > 1 {

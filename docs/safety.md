@@ -178,9 +178,12 @@
   - With no network, `localhost` is shut too: a test that starts a server and connects to it needs `network: true`.
   - A command cannot make a guarded file at all, nor the folders `.claude`, `.cursor`, `.vscode`, `.config` where the project has none.
   - Commands cannot start or drive other programs (`open`, `osascript`, `launchctl`), nor reach the keychain, the clipboard,
-    `defaults`, other terminals or other programs' Unix sockets, with the network too. Sockets in the project stay open to them, but
-    not a terminal's control socket, one you hide, nor any where the project holds your home folder or `~/.config`
-    (`BAWL_SANDBOX_SOCKETS` keeps those it names there).
+    `defaults`, other terminals or other programs' Unix sockets, with the network too. Sockets in the project stay open to them, except
+    those you hide. Where the project holds your home folder, `~/.config` or a terminal's control socket (or the path in `TMUX`,
+    `TMUX_TMPDIR` or `HERDR_SOCKET_PATH` only leads through it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps
+    those it names there, by their real path.
+  - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into
+    the project with its folder.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it
     started itself. One that leaves its group outlives the command, still in its sandbox.
   - `mktemp` without a template fails: macOS makes it in the user's own temporary folder, which stays shut. `mktemp /tmp/x.XXXXXX` works.
