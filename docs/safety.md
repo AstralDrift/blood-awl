@@ -184,6 +184,8 @@
     it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps those it names there, by their real path.
   - The folders and links in `/tmp` on the way to a terminal's socket (those variables again) cannot be moved or removed by
     commands, nor made where they are missing: make such a folder before bawl starts.
+  - If bawl is killed, a command and the background jobs it left run on, still in their sandbox. And commands cannot stop a background
+    job (`kill` reaches only what the same command started): stop it in bawl, or end bawl.
   - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into
     the project with its folder.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it

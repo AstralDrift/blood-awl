@@ -68,6 +68,8 @@ test "any_case: the spellings a Mac's disk takes for one name, and nothing besid
     let r = bawl.bytes.concat(["^", any_case("/u/my.app/AGENTS.md"), "(/|$)"])
     for s in ["/u/my.app/AGENTS.md", "/u/my.app/agents.MD", "/U/My.App/Agents.md", "/u/my.app/agents.md/x"] { assert fits_pattern(r, s) }
     for s in ["/u/my.app/AGENTS.mdx", "/u/my.app/xAGENTS.md", "/u/myxapp/AGENTS.md", "/u/my.app/AGENTS", "/u/my.app"] { assert !fits_pattern(r, s) }
+    let hat = bawl.bytes.concat(["^", any_case("/u/p^q^/.envrc"), "$"])
+    assert fits_pattern(hat, "/u/p^q^/.envrc") && fits_pattern(hat, "/U/P^Q^/.ENVRC") && !fits_pattern(hat, "/u/p/q/.envrc")
     let accent = bawl.bytes.concat(["^", any_case("/u/é\"x/.envrc"), "$"])
     assert fits_pattern(accent, "/u/é\"x/.envrc") && fits_pattern(accent, "/u/e\u{301}\"X/.ENVRC") && !fits_pattern(accent, "/u/a/b/.envrc")
 }
@@ -114,7 +116,7 @@ test "the profile for the options of a real project: what commands read, write a
 }
 
 test "a project that is the home folder: the private folders of ~/Library stay hidden" {
-    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], ways: [], gone: [], named: [], sockets: [], extra_rw: [], git_config: [], net: false }
+    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], ways: [], gone: [], herdr: [], named: [], sockets: [], extra_rw: [], git_config: [], net: false }
     let v: Vec<Vec<u8>> = [b"bwrap".to_vec(), b"--bind".to_vec(), b"/tmp".to_vec(), b"/tmp".to_vec(), b"--bind".to_vec(), b"/Users/u".to_vec(), b"/Users/u".to_vec()]
     let p = mac_profile(v, f, { x => if bawl.bytes.eql(x, "/tmp") { b"/private/tmp".to_vec() } else { x.to_vec() } })
     assert may(p, "file-write-create", "/Users/u/a.c") && !may(p, "file-read-data", "/Users/u/Library/Keychains/login.keychain-db")
@@ -168,6 +170,9 @@ test "sockets: the project's own, but only named ones where it holds the home fo
         a.sys.envp = [bawl.bytes.concat(["HERDR_SOCKET_PATH=", bawl.testing.join(home, "out/\u{e9}/h.sock")])] // no pattern that fits its neighbours
         p = mac_profile(rw, mac_facts(a, ""), { x => x.to_vec() })
         assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/\u{e9}"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/x")))
+        a.sys.envp = [bawl.bytes.concat(["XDG_CONFIG_HOME=", bawl.testing.join(home, "out/b")])]
+        p = mac_profile(rw, mac_facts(a, ""), { x => x.to_vec() })
+        assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/herdr/sessions/n"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "out/b/x")))
         // the home folder as the project, and ~/.config
         a.sys.envp = []
         for r in [home[0..], bawl.testing.join(home, ".config")[0..]] {
@@ -181,7 +186,7 @@ test "sockets: the project's own, but only named ones where it holds the home fo
 }
 
 test "sockets: a mask that the project's own mount covers shuts none of it, a later one does" {
-    let f = MacFacts { root: b"/p".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [], ways: [], gone: [], named: [], sockets: [b"/p".to_vec()], extra_rw: [], git_config: [], net: false }
+    let f = MacFacts { root: b"/p".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [], ways: [], gone: [], herdr: [], named: [], sockets: [b"/p".to_vec()], extra_rw: [], git_config: [], net: false }
     let v: Vec<Vec<u8>> = []
     for x in ["bwrap", "--ro-bind", "/dev/null", "/p/own", "--bind", "/p", "/p", "--ro-bind", "/dev/null", "/p/hid"] { v.push(bawl.bytes.b(x).to_vec()) }
     let p = mac_profile(v, f, { x => x.to_vec() })

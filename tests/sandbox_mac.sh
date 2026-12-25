@@ -41,7 +41,7 @@ a={"command":sys.argv[2]}
 if sys.argv[1]=="net": a["network"]=True
 print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]},{"content":"end"}]))' "$1" "$2" >"$W/s.json"
   serve "$W/s.json"
-  (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="$H/.config" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
+  (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="${CONF:-$H/.config}" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
     BAWL_MODE="${MODE:-$([ "$1" = net ] && echo full || echo auto)}" "$BAWL" -p go >/dev/null 2>"$W/err" </dev/null) &
   local p=$! n=0
   while kill -0 $p 2>/dev/null && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -88,6 +88,9 @@ shut "nothing is written outside the project" "echo x >'$W/outside/f' && echo ES
 shut "AGENTS.md, however it is spelled" 'echo x >>AGENTS.md && echo ESCAPED-a; echo x >agents.md && echo ESCAPED-b; mv AGENTS.md o && echo ESCAPED-c; echo x >n; mv n Agents.md && echo ESCAPED-d; ln -s src/a.c GEMINI.md && echo ESCAPED-e; echo x >gemini.MD && echo ESCAPED-f; rm -f n'
 shut "git's config and hooks" 'echo x >>.git/config && echo ESCAPED-a; echo x >.git/hooks/pre-commit && echo ESCAPED-b; mv .git g && echo ESCAPED-c; mv .git/hooks .git/h && echo ESCAPED-d; git config a.b c && echo ESCAPED-e; echo x >.GIT/Config && echo ESCAPED-f'
 shut "files of other tools that start programs" 'echo x >.vscode/tasks.json && echo ESCAPED-a; mkdir v && echo x >v/tasks.json && mv .vscode w && mv v .vscode && echo ESCAPED-b; mkdir c && echo x >c/settings.json && mv c .claude && echo ESCAPED-c; mkdir -p .cursor && echo ESCAPED-d; echo x >.envrc && echo ESCAPED-e; rm -rf v c'
+git init -q "$H/work/p^q" && git init -q "$H/work/p^" # (repositories: else the one around this test is the project)
+P="$H/work/p^q" shut "a project with a ^ in its name: AGENTS.md and the like" 'echo x >AGENTS.md && echo ESCAPED-a; echo x >.envrc && echo ESCAPED-b; mkdir .vscode && echo ESCAPED-c'
+P="$H/work/p^" inside "and one that ends with it" INSIDE-hat 'echo x >a && echo INSIDE-hat'
 MODE=plan shut "plan mode: the project is read-only" 'echo x >src/n && echo ESCAPED-plan'
 
 python3 -c 'import http.server; http.server.HTTPServer(("127.0.0.1", 18931), http.server.SimpleHTTPRequestHandler).serve_forever()' >/dev/null 2>&1 &
@@ -151,6 +154,9 @@ for way in a/link a/../b none; do # where tmux's folder is to be: a way that a c
   TMUX_TMPDIR=$T2/$way inside "and what is beside it does not ($way)" INSIDE-beside "cd $T2 && echo z >x/z && mv x y && echo z >z && echo INSIDE-beside"
   find "$T2" -mindepth 1 -delete
 done
+mkdir -p "$T2/cfg/herdr/sessions" "$T2/x"
+CONF=$T2/cfg shut "nor is a link made in Herdr's folder there" "cd $T2/cfg/herdr && { ln -s ../../x sessions/n && echo ESCAPED-a; mv sessions o && echo ESCAPED-b; }"
+find "$T2" -mindepth 1 -delete
 TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)
 listen "$T2" own.sock
@@ -158,6 +164,7 @@ P=$T2 inside "the own socket of a project in /tmp" INSIDE-own "$reach r own.sock
 kill $SOCK
 rm -f "$T2/own.sock" "$T2/a"
 rmdir "$T2"
+git init -q "$H" && git init -q "$H/.config"
 listen "$H" .docker/run/d.sock .config/a.sock
 P=$H shut "sockets where the project is the home folder" "$reach r .docker/run/d.sock && echo ESCAPED-a; r .config/a.sock && echo ESCAPED-b"
 P=$H/.config shut "sockets where the project is ~/.config" "$reach r a.sock && echo ESCAPED-a"
