@@ -53,19 +53,22 @@ m=[x["content"] for x in (r[-1].get("messages") or []) if x["role"]=="tool"] if 
 print(m[-1] if m else "NO-TOOL-RESULT "+open(sys.argv[2]).read()[-600:])' "$LOG" "$W/err"
   stop
 }
-inside() { # inside NAME TEXT COMMAND
+inside() { # inside NAME TEXT COMMAND   (without a result `run` gives what bawl said, which repeats the command: no pass)
   local got
   got=$(run off "$3")
-  case $got in *ESCAPED-*) bad "$1" "$got" ;; *"$2"*) ok "$1" ;; *) bad "$1" "$got" ;; esac
+  case $got in NO-TOOL-RESULT* | *ESCAPED-*) bad "$1" "$got" ;; *"$2"*) ok "$1" ;; *) bad "$1" "$got" ;; esac
 }
 # shut NAME COMMAND [NET]: COMMAND prints ESCAPED-x where it got out; it always ends with INSIDE-end
 shut() {
   local got
   got=$(run "${3:-off}" "$2; echo INSIDE-end")
-  case $got in *ESCAPED-* | *SECRET-*) bad "$1" "$got" ;; *INSIDE-end*) ok "$1" ;; *) bad "$1" "$got" ;; esac
+  case $got in NO-TOOL-RESULT* | *ESCAPED-* | *SECRET-*) bad "$1" "$got" ;; *INSIDE-end*) ok "$1" ;; *) bad "$1" "$got" ;; esac
 }
 
 inside "a command runs, reads and writes the project" INSIDE-rw 'echo x >src/new && cat src/new >/dev/null && rm src/new && echo INSIDE-rw'
+trap '' PIPE # as under a program that ignores it: a command gets it all the same, or macOS's tr never ends
+inside "a pipe whose reader leaves" INSIDE-pipe 'yes a | tr a b | head -n 1; echo INSIDE-pipe'
+trap - PIPE
 inside "git: status, add, commit" INSIDE-git 'echo y >src/b && git add src/b && git -c user.name=t -c user.email=t@t commit -qm two && git status --short && echo INSIDE-git'
 inside "the compiler" INSIDE-compiled 'cc -o /tmp/bawl-a-$$ src/a.c && /tmp/bawl-a-$$; rm -f /tmp/bawl-a-$$'
 inside "a temporary file" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && echo x >"$f" && rm "$f" && python3 -c "import tempfile; tempfile.NamedTemporaryFile().write(b\"x\"); print(\"INSIDE-tmp\")"'
