@@ -101,6 +101,26 @@ pub fn on_mac() -> bool needs { bawl.os.Os } {
     bawl.os.L.uname(mut u) == 0 && bawl.os.cstr(u.sysname).eq(b"Darwin")
 }
 
+/// Close `far`, the far end of the pty `pty`, that the child `pid` writes to. macOS drops what nobody has read half
+/// a second after the last program closed a terminal: a process of its own holds it there until all is read.
+pub fn close_far(pty: i32, far: i32, pid: i32) needs { bawl.os.Os } {
+    if on_mac() && bawl.os.L.fork() == 0 {
+        bawl.sys.close(pty)
+        let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(bawl.os.L.pidfd_open(pid, 0))]
+        if p[0].fd >= 0 { let _ = bawl.os.L.poll(mut p, -1) }
+        drained(far)
+        bawl.os.L.exit_now(0)
+    }
+    bawl.sys.close(far)
+}
+/// Until what was written to the terminal `tty` is read, 20 s at most; on a Mac, as close_far.
+pub fn drained(tty: i32) needs { bawl.os.Os } {
+    if !on_mac() { return }
+    let end = bawl.sys.now_ns() + 20 * bawl.sys.ns_per_s
+    let left: i32 = 0
+    while bawl.os.L.ioctl_int(tty, 0x5411, mut left) == 0 && left > 0 && bawl.sys.now_ns() < end { bawl.sys.sleep_ns(5 * bawl.sys.ns_per_ms) } // TIOCOUTQ
+}
+
 /// A command line with GNU find's `-printf '%P|%y|%m|%l\n'`, for macOS's find and perl there (a link's mode is 777, as on Linux).
 pub fn with_printf(cmd: [u8]) -> Vec<u8> needs { bawl.os.Os } {
     if !on_mac() { return cmd.to_vec() }
