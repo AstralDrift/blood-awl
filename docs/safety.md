@@ -181,6 +181,7 @@
     `defaults`, other terminals or other programs' Unix sockets, with the network too.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it
     started itself. One that leaves its group outlives the command, still in its sandbox.
+  - `mktemp` without a template fails: macOS makes it in the user's own temporary folder, which stays shut. `mktemp /tmp/x.XXXXXX` works.
   - Apple calls `sandbox-exec` deprecated and documents no profile language; other coding agents rely on it as well.
 - **The host's abstract Unix sockets** (names that start with a zero byte: an X server's `@/tmp/.X11-unix/X0`, a D-Bus on an
   abstract address) are no files, so hiding files does not hide them. A command with no network has a network namespace of its own,

@@ -5,10 +5,14 @@ namespace bawl.sandbox
 pub const sandbox_exec: str = "/usr/bin/sandbox-exec"
 
 /// No service that starts or drives another program, reads the keychain or keeps settings is in it.
+// `deny default` leaves process-info* open, and with it the arguments and the environment (keys) of every program of
+// the user's by sysctl kern.procargs2. That takes both rules below, the one about process-info* and the one about the
+// sysctl's name: with either alone it is read (macOS 27; tests/sandbox_mac.sh).
 priv const profile_start: str = r#"(version 1)
 (deny default)
 (allow process-exec*)
 (allow process-fork)
+(deny process-info*)
 (allow process-info* (target same-sandbox))
 (allow signal (target same-sandbox))
 (allow sysctl-read)
@@ -196,8 +200,18 @@ pub fn mac_profile(v: [Vec<u8>], f: MacFacts, real: ([u8]) -> Vec<u8>) -> Vec<u8
     b.view_of().to_vec()
 }
 
+/// A path as macOS's own rules see it: /tmp, /var and /etc are links there, which src/shim_mac.c gives without /private,
+/// and a rule for the short name fits nothing.
+priv fn mac_name(p: [u8]) -> Vec<u8> needs { bawl.os.Os } {
+    if bawl.os.L.is_macos() != 0 {
+        for d in ["/tmp", "/var", "/etc"] { if under(p, d) { return bawl.bytes.concat(["/private", p]) } }
+    }
+    p.to_vec()
+}
+priv fn mac_real(p: [u8]) -> Vec<u8> needs { bawl.os.Os } { mac_name(real_of(p)) }
+
 priv fn mac_facts(a: bawl.app.App, git_config: [u8]) -> MacFacts needs { bawl.os.Os } {
-    let f = MacFacts { root: real_of(root_z(a)), tmp: real_of("/tmp"), guarded: [], unmade: [], hidden: [], extra_rw: a.sandbox.extra_rw.clone(), git_config: real_of(git_config), net: a.sandbox.net }
+    let f = MacFacts { root: mac_real(root_z(a)), tmp: mac_real("/tmp"), guarded: [], unmade: [], hidden: [], extra_rw: mac_name(a.sandbox.extra_rw), git_config: mac_real(git_config), net: a.sandbox.net }
     if git_config.len() == 0 { f.git_config = Vec.new() }
     let dotgit = print_in(4200, "{s}/.git", [.S(a.sandbox.root)]) ?? Vec.new()
     let repo = kind_of(dotgit) != 0
@@ -206,16 +220,16 @@ priv fn mac_facts(a: bawl.app.App, git_config: [u8]) -> MacFacts needs { bawl.os
         if bawl.bytes.eql(g, "/HEAD") || (!repo && bawl.bytes.starts_with(g, "/.git")) { continue }
         let pb: [u8; 4200] = [0; 4200]
         let n = guarded_at(a, mut pb, g) ?? continue
-        f.guarded.push(pb[0..n].to_vec())
+        f.guarded.push(mac_name(pb[0..n]))
         let real = real_of(pb[0..n])
-        if !bawl.bytes.eql(real, pb[0..n]) && !bawl.bytes.eql(real, "/nonexistent") { f.guarded.push(move real) }
+        if !bawl.bytes.eql(real, pb[0..n]) && !bawl.bytes.eql(real, "/nonexistent") { f.guarded.push(mac_name(real)) }
         let up = bawl.bytes.dirname(pb[0..n]) ?? continue
-        if up.len() > a.sandbox.root.len() && under(up, a.sandbox.root) && kind_of(up) == 0 && !bawl.bytes.starts_with(g, "/.git/") { f.unmade.push(up.to_vec()) }
+        if up.len() > a.sandbox.root.len() && under(up, a.sandbox.root) && kind_of(up) == 0 && !bawl.bytes.starts_with(g, "/.git/") { f.unmade.push(mac_name(up)) }
     }
     if !a.sandbox.closed && a.sandbox.home.len() > 1 {
         for d in mac_private {
             let p = home_path(a, d) ?? continue
-            if !under(a.sandbox.root, p) && !shown(a, p) { f.hidden.push(real_of(p)) }
+            if !under(a.sandbox.root, p) && !shown(a, p) { f.hidden.push(mac_real(p)) }
         }
     }
     f
@@ -231,7 +245,7 @@ priv fn mac_build(mut a: bawl.app.App, a_: Args) -> Option<Vec<u8>> needs { bawl
     let f = mac_facts(a, config)
     a.sandbox.git_config = f.git_config.clone()
     let reals: Vec<Vec<u8>> = []
-    for x in a_.v { reals.push(if x.len() > 0 && x[0] == '/' { real_of(x) } else { x.clone() }) }
+    for x in a_.v { reals.push(if x.len() > 0 && x[0] == '/' { mac_real(x) } else { x.clone() }) }
     let list = a_.v
     a.sandbox.profile = mac_profile(list, f, { p =>
         let k: u64 = 0
