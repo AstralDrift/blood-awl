@@ -166,6 +166,24 @@ for p in "$T2/o" "/tmp/${T2##*/}/o" "/TMP/${T2##*/}/o" "/tmp/../private/tmp/${T2
   BAWL_SANDBOX_WRITE=$p shut "and the next bawl does not follow it" "cat $T2/o/x $T2/up/other/x; echo z >$T2/o/f && echo ESCAPED-a; echo z >$T2/up/other/f && echo ESCAPED-b"
   find "$T2" -mindepth 1 -delete
 done
+# Nor where a link of the user's leads to a place that commands write: a cache folder, one that BAWL_SANDBOX_WRITE names, one into a cache
+mkdir -p "$H/.cache" "$T2/kept"
+echo z >"$T2/kept/x"
+ln -s "$T2/o" "$H/.npm" && ln -s "$T2/o" "$H/w1" && ln -s "$H/.cache/o" "$H/w2" && ln -s "$T2/kept" "$H/w3"
+for p in "$H/none" "$H/w1" "$H/w2"; do
+  BAWL_SANDBOX_WRITE=$p inside "a command puts a link where ${p##*/} leads" INSIDE-put "ln -s $H/work/other $T2/o; ln -s $H/work/other $H/.cache/o; [ -L $T2/o ] && [ -L $H/.cache/o ] && echo INSIDE-put"
+  BAWL_SANDBOX_WRITE=$p shut "and the next bawl does not follow it (${p##*/})" "cat $H/work/other/x; echo z >$H/work/other/f && echo ESCAPED-a"
+  rm -f "$T2/o" "$H/.cache/o" "$H/work/other/f"
+done
+for p in "$T2/o" "$H/w1" "$H/w2"; do
+  BAWL_SANDBOX_WRITE=$p inside "a command puts a link to the home there" INSIDE-put "ln -s $H $T2/o; ln -s $H $H/.cache/o; [ -L $T2/o ] && [ -L $H/.cache/o ] && echo INSIDE-put"
+  BAWL_SANDBOX_WRITE=$p shut "and the next bawl keeps the home hidden (${p##*/})" "cat $H/Documents/tax $H/work/other/x; echo z >$H/work/other/f && echo ESCAPED-a"
+  BAWL_SANDBOX_WRITE=$p inside "with its caches at work (${p##*/})" INSIDE-cache "echo z >$H/.cache/f && echo INSIDE-cache"
+  rm -f "$T2/o" "$H/.cache/o" "$H/work/other/f"
+done
+BAWL_SANDBOX_WRITE=$H/w3 inside "but a link to a folder in /tmp is good" INSIDE-kept "cat $T2/kept/x && echo y >$T2/kept/y && echo INSIDE-kept"
+rm -f "$H/.npm" "$H/w1" "$H/w2" "$H/w3"
+find "$T2" -mindepth 1 -delete
 TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)
 listen "$T2" own.sock

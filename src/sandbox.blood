@@ -210,6 +210,7 @@ pub struct State {
     pub ro_root: bool = false
     /// gitReady: /undo's shadow repository, writable in that sandbox
     pub extra_rw: Vec<u8>
+    pub written: Vec<Vec<u8>>
     pub profile: Vec<u8>
     pub git_profile: Vec<u8>
     pub git_config: Vec<u8>
@@ -339,7 +340,7 @@ pub struct State {
 }
 pub fn new_state() -> State {
     State {
-        extra_rw: [], profile: [], git_profile: [], git_config: [], root: [], home: [], sessions: [], keep_sockets: [], hide: [], hide_git: [],
+        extra_rw: [], written: [], profile: [], git_profile: [], git_config: [], root: [], home: [], sessions: [], keep_sockets: [], hide: [], hide_git: [],
         secrets_at: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
         locks: [], lock_why: [], lock_of: [], lock_var: [], lock_new: [], mounts: [],
         links: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
@@ -849,6 +850,71 @@ priv fn keep_path(mut a: bawl.app.App, p: [u8]) -> Option<Vec<u8>> {
     .Some(p.to_vec())
 }
 
+priv fn commands_place(a: bawl.app.App, d: [u8], but: [u8]) -> bool {
+    if under(d, a.sandbox.root) || under(d, "/tmp") { return true }
+    for w in a.sandbox.written { if under(d, w) && !bawl.bytes.eql(w, but) { return true } }
+    false
+}
+
+priv fn led_out(a: bawl.app.App, p: [u8]) -> bool needs { bawl.os.Os } {
+    bawl.os.L.is_macos() != 0 && !commands_place(a, real_of(p), "") && led_by_commands(a, p, "")
+}
+
+priv fn note_written(mut a: bawl.app.App, list: [u8]) needs { bawl.os.Os } {
+    a.sandbox.written = []
+    if bawl.os.L.is_macos() == 0 { return }
+    let all: Vec<Vec<u8>> = []
+    let it = bawl.bytes.split_scalar(':')
+    while it.next(list) is .Some(r) {
+        let e = bawl.bytes.trim_right(list[r.a..r.b], "/")
+        if e.len() > 0 && e[0] == '/' && e.len() < 4000 { all.push(e.to_vec()) }
+    }
+    if a.sandbox.home.len() > 0 {
+        for c in caches { all.push(bawl.bytes.concat([a.sandbox.home, c])) }
+        for c in mac_caches { all.push(bawl.bytes.concat([a.sandbox.home, c])) }
+    }
+    let plain_: Vec<Vec<u8>> = []
+    for p in all { if bawl.bytes.eql(real_of(p), p) { plain_.push(p.clone()) } }
+    a.sandbox.written = plain_.clone()
+    for _round in 0..2u64 {
+        let next = plain_.clone()
+        for p in all {
+            let real = real_of(p)
+            if !plain_.contains(p.clone()) && !led_by_commands(a, p, real) { next.push(move real) }
+        }
+        a.sandbox.written = move next
+    }
+}
+
+priv fn led_by_commands(a: bawl.app.App, p: [u8], but: [u8]) -> bool needs { bawl.os.Os } {
+    let rest = p.to_vec()
+    let cur: Vec<u8> = []
+    let links: u64 = 0
+    while rest.len() > 0 {
+        let e = bawl.bytes.index_of_scalar(rest, '/') ?? rest.len()
+        let name = rest[0..e].to_vec()
+        rest = rest[std.num.min(e + 1, rest.len())..].to_vec()
+        if name.len() == 0 || name.eq(b".") { continue }
+        if commands_place(a, cur, but) { return true }
+        if name.eq(b"..") {
+            cur = cur[0..bawl.bytes.last_index_of_scalar(cur, '/') ?? 0].to_vec()
+            continue
+        }
+        let at = bawl.bytes.concat([cur, "/", name])
+        if kind_of(at) != bawl.os.S_IFLNK {
+            cur = real_of(at)
+            continue
+        }
+        let to: [u8; 4096] = [0; 4096]
+        let n = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(at), mut to)
+        links += 1
+        if n <= 0 || links > 40 { return true }
+        rest = bawl.bytes.concat([to[0..n.to_u64()], "/", rest])
+        if to[0] == '/' { cur = Vec.new() }
+    }
+    false
+}
+
 /// Add `path` to `mounts`. What does not fit the list stays hidden.
 priv fn mount(mut a: bawl.app.App, path: [u8], how: MountHow) needs { bawl.os.Os } {
     let p = bawl.bytes.trim_right(path, "/")
@@ -868,6 +934,7 @@ priv fn mount(mut a: bawl.app.App, path: [u8], how: MountHow) needs { bawl.os.Os
     if under(p, a.sandbox.root) && !(unmask && under(real, a.sandbox.root)) { return }
     if under(p, "/tmp") && !(unmask && under(real, "/tmp")) { return }
     if bawl.os.L.is_macos() != 0 && !(unmask && (under(real, "/tmp") || under(real, a.sandbox.root))) {
+        if led_out(a, p) { return }
         let d = p
         while bawl.bytes.dirname(d) is .Some(up) {
             let at = real_of(up)
