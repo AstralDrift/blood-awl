@@ -95,13 +95,36 @@ LPID=$!
 sleep 0.5
 shut "no network, localhost included" 'curl -s -m 3 -o /dev/null http://127.0.0.1:18931/ && echo ESCAPED-net; nc -z -w 2 127.0.0.1 18931 && echo ESCAPED-nc; host -W 2 example.com >/dev/null 2>&1 && echo ESCAPED-dns'
 got=$(run net 'curl -s -m 3 -o /dev/null http://127.0.0.1:18931/ && echo INSIDE-net; cat ~/.ssh/id')
-case $got in *SECRET-*) bad "network: true" "$got" ;; *INSIDE-net*) ok "network: true has the network, and the home stays hidden" ;; *) bad "network: true" "$got" ;; esac
+case $got in NO-TOOL-RESULT* | *SECRET-*) bad "network: true" "$got" ;; *INSIDE-net*) ok "network: true has the network, and the home stays hidden" ;; *) bad "network: true" "$got" ;; esac
 python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(60)' /tmp/bawl-mac-sock-$$ &
 SOCK=$!
 sleep 0.3
 shut "another program's Unix socket, with the network too" "nc -U -w 2 /tmp/bawl-mac-sock-$$ </dev/null && echo ESCAPED-sock" net
 kill $SOCK
 rm -f /tmp/bawl-mac-sock-$$
+# Sockets in the project (made and named from inside it: a socket's whole path fits 104 bytes)
+listen() { # listen FOLDER NAME...: whoever connects reads REACHED
+  (cd "$1" && shift && exec python3 -c 'import socket,sys,threading,time
+def go(p):
+    s=socket.socket(socket.AF_UNIX); s.bind(p); s.listen()
+    while True:
+        c,_=s.accept(); c.sendall(b"REACHED"); c.close()
+for p in sys.argv[1:]: threading.Thread(target=go,args=(p,),daemon=True).start()
+time.sleep(90)' "$@") &
+  SOCK=$!
+  sleep 0.4
+}
+reach='r() { nc -U -w 2 "$1" </dev/null 2>/dev/null | grep -q REACHED; }; '
+mkdir -p "$H/.docker/run" "$H/.config"
+listen "$P" h.sock own.sock
+inside "the project's own Unix socket" INSIDE-own "$reach r own.sock && echo INSIDE-own"
+HERDR_SOCKET_PATH=$P/h.sock shut "a terminal's control socket in the project" "$reach r h.sock && echo ESCAPED-a; ln -s h.sock l; r l && echo ESCAPED-b; r H.SOCK && echo ESCAPED-c; ln h.sock k && r k && echo ESCAPED-d; mv h.sock m && r m && echo ESCAPED-e; rm -f l"
+TMUX=$P/h.sock,1,0 shut "tmux's too, with the network" "$reach r h.sock && echo ESCAPED-a" net
+kill $SOCK
+listen "$H" .docker/run/d.sock .config/a.sock
+P=$H shut "sockets where the project is the home folder" "$reach r .docker/run/d.sock && echo ESCAPED-a; r .config/a.sock && echo ESCAPED-b"
+P=$H/.config shut "sockets where the project is ~/.config" "$reach r a.sock && echo ESCAPED-a"
+kill $SOCK
 
 shut "other programs are not started or driven" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l $T -- /usr/bin/true && echo ESCAPED-launchctl; echo true | at now && echo ESCAPED-at"
 # an escape replaces the crontab: tried only where there is none to lose

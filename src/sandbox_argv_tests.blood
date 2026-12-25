@@ -108,8 +108,8 @@ priv fn listed_args(a: bawl.app.App) -> Args needs { bawl.os.Os } {
 
 test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any depth, unless BAWL_SANDBOX_SOCKETS keeps it" {
     provide { bawl.os.Os } {
-        if bawl.testing.on_mac() { return } // no /proc/net/unix there: its sandbox shuts every socket (tests/sandbox_mac.sh)
-        let d = argv_dir("bawl-sock", 80) // (a socket path fits 107 bytes)
+        let listed = !bawl.testing.on_mac() // no /proc/net/unix there: its profile shuts all sockets but the project's (sandbox_mac_tests)
+        let d = if listed { argv_dir("bawl-sock", 80) } else { bawl.testing.short_dir() } // (a socket path fits 107 bytes)
         if d.len() == 0 { return }
         defer bawl.testing.remove_tree(d)
         for s in ["", "/a", "/a/b", "/a/b/c", "/a/b/c/d"] { argv_mkdir(argv_join(d, s)) }
@@ -120,7 +120,7 @@ test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any 
         a.sandbox.enforce = true
         test_home(mut a, "", "/nonexistent-root", [])
         let r = real_of(p) // (masked where it really is: the working folder may be reached through a link)
-        assert listed_args(a).has(r)
+        assert listed_args(a).has(r) == listed
         a.sandbox.keep_sockets = p.clone()
         assert !listed_args(a).has(r)
         a.sandbox.keep_sockets = []
@@ -129,7 +129,7 @@ test "sandbox: a socket the kernel lists outside /tmp and /run is hidden at any 
         test_home(mut a, "/nonexistent-home", rd, [])
         assert !listed_args(a).has(r)
         test_home(mut a, rd, rd, [])
-        assert listed_args(a).has(r)
+        assert listed_args(a).has(r) == listed
         test_home(mut a, "/nonexistent-home", rd, [])
         a.sys.envp = [argv_join("HERDR_SOCKET_PATH=", p)]
         let x = Args.init()

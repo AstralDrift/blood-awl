@@ -31,7 +31,7 @@ priv fn fits_pattern(r: [u8], s: [u8]) -> bool {
     false
 }
 
-/// May a command do `op` ("file-read-data", "file-write-create", "file-write-unlink") at `path`?
+/// May a command do `op` ("file-read-data", "file-write-create", "file-write-unlink", "network-outbound": connect) at `path`?
 priv fn may(profile: [u8], op: str, path: [u8]) -> bool {
     let ok = false
     let from = bawl.bytes.index_of(profile, "\"/private/var/folders\"") ?? 0 // the rules of paths come after the fixed ones
@@ -56,6 +56,8 @@ priv fn may(profile: [u8], op: str, path: [u8]) -> bool {
         let e = bawl.bytes.last_index_of_scalar(l, '"') ?? continue
         let p = l[a + 1..e]
         let how = l[open_ + 1..a]
+        if bawl.bytes.starts_with(how, "local unix-socket") { continue }
+        if bawl.bytes.starts_with(how, "remote unix-socket (") { how = how[20..] }
         let hit = if bawl.bytes.starts_with(how, "subpath") { under(path, p) } else if bawl.bytes.starts_with(how, "literal") { bawl.bytes.eql(path, p) } else { fits_pattern(p, path) }
         if hit { ok = allow }
     }
@@ -112,11 +114,48 @@ test "the profile for the options of a real project: what commands read, write a
 }
 
 test "a project that is the home folder: the private folders of ~/Library stay hidden" {
-    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], extra_rw: [], git_config: [], net: false }
+    let f = MacFacts { root: b"/Users/u".to_vec(), tmp: b"/private/tmp".to_vec(), guarded: [], unmade: [], hidden: [b"/Users/u/Library/Keychains".to_vec()], terms: [b"/Users/u/.config/herdr".to_vec()], sockets: [], extra_rw: [], git_config: [], net: false }
     let v: Vec<Vec<u8>> = [b"bwrap".to_vec(), b"--bind".to_vec(), b"/tmp".to_vec(), b"/tmp".to_vec(), b"--bind".to_vec(), b"/Users/u".to_vec(), b"/Users/u".to_vec()]
     let p = mac_profile(v, f, { x => if bawl.bytes.eql(x, "/tmp") { b"/private/tmp".to_vec() } else { x.to_vec() } })
     assert may(p, "file-write-create", "/Users/u/a.c") && !may(p, "file-read-data", "/Users/u/Library/Keychains/login.keychain-db")
     assert may(p, "file-write-create", "/private/tmp/x") && !may(p, "file-write-create", "/private/etc/x")
+    for s in ["/Users/u/.docker/run/docker.sock", "/Users/u/.config/herdr/herdr.sock", "/private/tmp/x"] { assert !may(p, "network-outbound", s) }
+}
+
+priv fn connects(a: bawl.app.App, s: [u8]) -> bool needs { bawl.os.Os } {
+    may(mac_profile([b"bwrap".to_vec()], mac_facts(a, ""), { p => p.to_vec() }), "network-outbound", mac_name(s))
+}
+
+test "sockets: the project's own, not a terminal's, nor any where the project holds the home folder" {
+    provide { bawl.os.Os } {
+        let dir = bawl.testing.short_dir()
+        defer bawl.testing.remove_tree(dir)
+        let home = real_of(dir)
+        let root = bawl.testing.join(home, "app")
+        for d in ["app/run", ".config"] { bawl.session.mkdirs(bawl.testing.join(home, d)) }
+        let term = bawl.testing.join(root, "run/h.sock")
+        let fd = sock_at(term)
+        defer bawl.sys.close(fd)
+        let own = bawl.testing.join(root, "run/own.sock")
+        let a = bawl.app.App.new()
+        test_home(mut a, home, root, [])
+        a.sys.envp = [bawl.bytes.concat(["HERDR_SOCKET_PATH=", term])]
+        assert connects(a, own) && !connects(a, term)
+        assert !connects(a, bawl.testing.join(root, "run/h-client.sock")) // not there yet
+        assert !connects(a, bawl.testing.join(home, "x.sock"))
+        a.sandbox.keep_sockets = term.clone()
+        assert connects(a, term)
+        // the home folder as the project, and ~/.config: only what BAWL_SANDBOX_SOCKETS names
+        a.sandbox.keep_sockets = []
+        a.sys.envp = []
+        for r in [home[0..], bawl.testing.join(home, ".config")[0..]] {
+            test_home(mut a, home, r, [])
+            assert !connects(a, bawl.testing.join(r, "x.sock")) && !connects(a, term)
+        }
+        test_home(mut a, home, home, [])
+        a.sandbox.keep_sockets = term.clone()
+        assert connects(a, term) && !connects(a, own)
+    }
 }
 
 test "a path cannot end its text in the profile and add a rule" {
