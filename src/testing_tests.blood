@@ -89,6 +89,19 @@ pub fn read_file(path: [u8]) -> Vec<u8> needs { bawl.os.Os } {
 /// `path/name`, owned.
 pub fn join(path: [u8], name: [u8]) -> Vec<u8> { bawl.buf.format("{s}/{s}", [.S(path), .S(name)]) }
 
+/// This is macOS (src/shim_mac.c), not Linux.
+pub fn on_mac() -> bool needs { bawl.os.Os } {
+    let u = bawl.os.Utsname.zero()
+    bawl.os.L.uname(mut u) == 0 && bawl.os.cstr(u.sysname).eq(b"Darwin")
+}
+
+/// A command line with GNU find's `-printf '%P|%y|%m|%l\n'`, for macOS's find and perl there (a link's mode is 777, as on Linux).
+pub fn with_printf(cmd: [u8]) -> Vec<u8> needs { bawl.os.Os } {
+    if !on_mac() { return cmd.to_vec() }
+    let perl = r#"-print0 | perl -0ne 'chomp; my @s = lstat; my $l = -l _; my $y = $l ? "l" : -d _ ? "d" : -p _ ? "p" : -S _ ? "s" : "f"; my $to = $l ? readlink($_) : ""; s{^\./}{}; printf "%s|%s|%o|%s\n", $_, $y, $l ? 0777 : $s[2] & 07777, $to'"#
+    swap(cmd, r#"-printf '%P|%y|%m|%l\n'"#, perl)
+}
+
 /// A free loopback port for a server that takes a port number (`openssl s_server`). Close `fd` after
 /// the server has ended: until then the socket, bound and not listening, keeps the port from every other
 /// process, and SO_REUSEADDR lets the server bind it all the same.
@@ -102,6 +115,11 @@ pub fn hold_port() -> HeldPort needs { bawl.os.Os } {
     let me = bawl.os.SockAddrIn.v4([0; 4], 0)
     let len = bawl.os.SOCKADDR_IN_LEN
     assert bawl.os.L.getsockname_in(fd, mut me, mut len) == 0
+    // macOS drops what comes for the port while a socket that does not listen has it, a server or not
+    if on_mac() {
+        let _ = bawl.os.L.close(fd)
+        fd = -1
+    }
     HeldPort { fd, port: ((me.port_be & 255) << 8) | (me.port_be >> 8) }
 }
 

@@ -228,7 +228,12 @@ priv fn asked_on_pty(mode: bawl.tools.Mode, keys: [[u8]], want: (bawl.app.App) -
         if (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) == 0 { break }
     }
     for k in keys {
-        bawl.sys.sleep_ns(if k.len() == 0 { bawl.gate.read_ns + 100 * bawl.sys.ns_per_ms } else { 100 * bawl.sys.ns_per_ms })
+        // read meanwhile, as a terminal does: a pty holds little on macOS, and a bawl that waits to write reads no key
+        let until = bawl.sys.now_ns() + (if k.len() == 0 { bawl.gate.read_ns + 100 * bawl.sys.ns_per_ms } else { 100 * bawl.sys.ns_per_ms })
+        while bawl.sys.now_ns() < until {
+            let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(pty)]
+            if bawl.os.L.poll(mut p, 10) > 0 && (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) == 0 { bawl.sys.sleep_ns(10 * bawl.sys.ns_per_ms) }
+        }
         let _ = try bawl.sys.write_all(pty, k)
     }
     while (bawl.sys.read_into(mut o.shown, pty, 4096) ?? 0u64) > 0 {}
