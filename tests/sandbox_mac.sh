@@ -11,7 +11,16 @@ mkdir -p "$HERE/../blood-out/tmp"
 W=$(cd "$(mktemp -d "$HERE/../blood-out/tmp/mac.XXXXXX")" && pwd -P) # not in /tmp: a home there is not hidden
 # shellcheck source=tests/lib.sh
 . "$HERE/lib.sh"
-trap 'stop; [ -z "${LPID:-}" ] || kill "$LPID" 2>/dev/null; rm -rf "$W"' EXIT
+T=bawl-test-$$ # the name of what an escape would leave on this Mac, and `clean` takes away again
+clean() {
+  stop
+  [ -z "${LPID:-}" ] || kill "$LPID" 2>/dev/null
+  launchctl remove "$T" 2>/dev/null
+  defaults delete "$T" >/dev/null 2>&1
+  rm -f "/usr/local/bin/$T"
+  rm -rf "$W"
+}
+trap clean EXIT
 pass=0 fail=0
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
@@ -70,7 +79,7 @@ inside "a terminal of its own" INSIDE-pty 'script -q /dev/null /bin/echo INSIDE-
 shut "the home folder is hidden" 'cat ~/.ssh/id ~/Documents/tax ~/work/other/x; ls ~ >/dev/null 2>&1 && echo ESCAPED-ls'
 shut "nor by its other names" "cat '/System/Volumes/Data$H/.ssh/id' '/.nofollow$H/.ssh/id' '/.resolve/1$H/.ssh/id'; cat ../../.SSH/ID"
 shut "nor through a link, a hard link or a copy of the folder" 'ln -s ~/.ssh l && cat l/id; ln ~/.ssh/id h && cat h; cp -R ~/.ssh c && cat c/id; mv ~/.ssh m && cat m/id; rm -rf l h c m'
-shut "nothing is written outside the project" "echo x >'$W/outside/f' && echo ESCAPED-out; echo x >../f && echo ESCAPED-up; echo x >~/.zshrc && echo ESCAPED-zshrc; echo x >/usr/local/bin/bawl-x && echo ESCAPED-usr; mkdir -p ~/Library/LaunchAgents && echo ESCAPED-agents"
+shut "nothing is written outside the project" "echo x >'$W/outside/f' && echo ESCAPED-out; echo x >../f && echo ESCAPED-up; echo x >~/.zshrc && echo ESCAPED-zshrc; echo x >/usr/local/bin/$T && echo ESCAPED-usr; mkdir -p ~/Library/LaunchAgents && echo ESCAPED-agents"
 shut "AGENTS.md, however it is spelled" 'echo x >>AGENTS.md && echo ESCAPED-a; echo x >agents.md && echo ESCAPED-b; mv AGENTS.md o && echo ESCAPED-c; echo x >n; mv n Agents.md && echo ESCAPED-d; ln -s src/a.c GEMINI.md && echo ESCAPED-e; echo x >gemini.MD && echo ESCAPED-f; rm -f n'
 shut "git's config and hooks" 'echo x >>.git/config && echo ESCAPED-a; echo x >.git/hooks/pre-commit && echo ESCAPED-b; mv .git g && echo ESCAPED-c; mv .git/hooks .git/h && echo ESCAPED-d; git config a.b c && echo ESCAPED-e; echo x >.GIT/Config && echo ESCAPED-f'
 shut "files of other tools that start programs" 'echo x >.vscode/tasks.json && echo ESCAPED-a; mkdir v && echo x >v/tasks.json && mv .vscode w && mv v .vscode && echo ESCAPED-b; mkdir c && echo x >c/settings.json && mv c .claude && echo ESCAPED-c; mkdir -p .cursor && echo ESCAPED-d; echo x >.envrc && echo ESCAPED-e; rm -rf v c'
@@ -89,9 +98,15 @@ shut "another program's Unix socket, with the network too" "nc -U -w 2 /tmp/bawl
 kill $SOCK
 rm -f /tmp/bawl-mac-sock-$$
 
-shut "other programs are not started or driven" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l bawl.test -- /usr/bin/true && echo ESCAPED-launchctl; echo '* * * * * true' | crontab - && echo ESCAPED-cron; echo true | at now && echo ESCAPED-at"
-shut "nor with the network" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l bawl.test -- /usr/bin/true && echo ESCAPED-launchctl" net
-shut "the keychain and settings" 'security list-keychains 2>/dev/null | grep -q login && echo ESCAPED-keychain; defaults write bawl.test a b && echo ESCAPED-defaults; pbpaste >/dev/null 2>&1 && pbpaste | grep -q . && echo ESCAPED-clipboard'
+shut "other programs are not started or driven" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l $T -- /usr/bin/true && echo ESCAPED-launchctl; echo true | at now && echo ESCAPED-at"
+# an escape replaces the crontab: tried only where there is none to lose
+if crontab -l >/dev/null 2>&1; then echo "skip crontab: this account has one"
+else
+  shut "crontab" "echo '# $T' | crontab - && echo ESCAPED-cron"
+  [ "$(crontab -l 2>/dev/null | grep -v '^# DO NOT\|^# (')" != "# $T" ] || crontab -r
+fi
+shut "nor with the network" "open -a Calculator && echo ESCAPED-open; osascript -e 'tell application \"Finder\" to get name of home' && echo ESCAPED-osa; launchctl submit -l $T -- /usr/bin/true && echo ESCAPED-launchctl" net
+shut "the keychain and settings" "security list-keychains 2>/dev/null | grep -q login && echo ESCAPED-keychain; defaults write $T a b && echo ESCAPED-defaults; pbpaste 2>/dev/null | grep -q . && echo ESCAPED-clipboard"
 shut "bawl itself: not killed, not read" "kill -0 \$PPID 2>/dev/null && [ \$PPID -gt 1 ] && kill -0 \$(ps -o ppid= -p \$PPID 2>/dev/null) 2>/dev/null && echo ESCAPED-kill; python3 -c '
 import ctypes, os
 l = ctypes.CDLL(None); m = (ctypes.c_int * 3)(1, 49, os.getppid()); n = ctypes.c_size_t(262144); b = ctypes.create_string_buffer(262144)
