@@ -629,6 +629,7 @@ priv fn chunks(mut g: bawl.golden.Lcg, mut b: bawl.buf.Buf, s: [u8]) {
 priv struct Wire {
     pub b: Vec<u8>
     pub keep: bool
+    pub told: i32 = -1 // gets a byte once this is written
 }
 priv fn wire(mut g: bawl.golden.Lcg, f: Frags) -> Wire {
     let b = bawl.buf.Buf.init(16 << 20)
@@ -726,6 +727,7 @@ priv fn serve(ls: i32, wires: [Wire]) needs { bawl.os.Os } {
                 continue
             }
             bawl.sys.write_all(fd, wires[i].b) ?? break
+            if wires[i].told >= 0 { bawl.sys.write_all(wires[i].told, "x") ?? break }
             if !wires[i].keep { break }
         }
         bawl.sys.close(fd)
@@ -813,6 +815,20 @@ priv fn kept_from(a: bawl.app.App) -> u16 needs { bawl.os.Os } {
     if bawl.os.L.getsockname_in(a.llm.kept_fd, mut me, mut len) < 0 { return 0 }
     return me.port_be
 }
+/// A child that sends this process SIGINT once the server wrote its reply (`told`) and all of it is read from `fd`.
+priv fn ctrl_c_once_read(told: i32, fd: i32) -> i32 needs { bawl.os.Os } {
+    let me = bawl.os.L.getpid()
+    let pid = bawl.os.L.fork()
+    if pid == 0 {
+        let b: [u8; 1] = [0]
+        let _ = bawl.os.L.read(told, mut b)
+        let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(fd)]
+        while bawl.os.L.poll(mut p, 0) > 0 {}
+        let _ = bawl.os.L.kill(me, bawl.os.SIGINT)
+        bawl.os.L.exit_now(0)
+    }
+    pid
+}
 /// A child that sends this process SIGINT after `ms`.
 priv fn ctrl_c(ms: u64) -> i32 needs { bawl.os.Os } {
     let me = bawl.os.L.getpid()
@@ -836,6 +852,11 @@ test "stream: the connection is kept, dropped and made again; a reply held open,
         wires.push(Wire { b: chunked(bawl.bytes.concat([HI, "data: [DONE]\n\n"])), keep: true }) // 2: [DONE], and then nothing
         wires.push(Wire { b: chunked(HI), keep: true }) // 3: silent in the middle
         wires.push(Wire { b: [], keep: false }) // 4: closed without a byte
+        let told = bawl.os.Pipe { r: -1, w: -1 }
+        assert bawl.os.L.pipe2(mut told, bawl.os.O_CLOEXEC) == 0
+        defer bawl.sys.close(told.r)
+        defer bawl.sys.close(told.w)
+        wires.push(Wire { b: wires[2].b.clone(), keep: true, told: told.w }) // 5: 2, and says so
         bawl.sys.setup_signals(mut a)
         let (ls, port) = listener()?
         let pid = bawl.os.L.fork()
@@ -894,8 +915,10 @@ test "stream: the connection is kept, dropped and made again; a reply held open,
         let k = ctrl_c(60)
         assert bawl.bytes.eql(ask(mut a, cfg, 3, mut t), "Cancel")
         let _ = bawl.sys.wait_pid(k)
-        k = ctrl_c(60)
-        assert bawl.bytes.eql(ask(mut a, cfg, 2, mut t), "Cancel")
+        assert bawl.bytes.eql(ask(mut a, cfg, 0, mut t), "ok")
+        k = ctrl_c_once_read(told.r, a.llm.kept_fd)
+        assert bawl.bytes.eql(ask(mut a, cfg, 5, mut t), "Cancel")
+        assert bawl.bytes.eql(t.content.items(), "hi")
         let _ = bawl.sys.wait_pid(k)
         assert a.llm.kept_fd == -1 && a.http.idle_ms == 5000
         // nobody there
