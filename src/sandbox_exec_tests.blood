@@ -293,8 +293,17 @@ test "sandbox: /undo's git has no network, whatever the session's sandbox shares
         let a = bawl.app.App.new()
         a.sys.envp = bawl.sys.os_environ()
         let d = bawl.buf.format("/tmp/bawl-gitsb-{d}", [.I(bawl.os.L.getpid().to_i64())])
-        test_run(mut a, sh_args(bawl.buf.format("rm -rf {s}; mkdir -p {s}/proj {s}/shadow; readlink /proc/self/ns/net >{s}/host", [.S(d), .S(d), .S(d), .S(d)])), false)
+        test_run(mut a, sh_args(bawl.buf.format("rm -rf {s}; mkdir -p {s}/proj {s}/shadow", [.S(d), .S(d), .S(d)])), false)
         defer bawl.testing.remove_tree(d)
+        // which network it is in; on a Mac, which has no network namespaces: whether it reaches a server of this test's
+        let server = bawl.os.L.socket(bawl.os.AF_INET, bawl.os.SOCK_STREAM | bawl.os.SOCK_CLOEXEC, 0)
+        defer bawl.sys.close(server)
+        let at = bawl.os.SockAddrIn.v4([127, 0, 0, 1], 0)
+        let at_len = bawl.os.SOCKADDR_IN_LEN
+        assert bawl.os.L.bind_in(server, at, at_len) == 0 && bawl.os.L.listen(server, 4) == 0 && bawl.os.L.getsockname_in(server, mut at, mut at_len) == 0
+        let port = ((at.port_be & 255) << 8) | (at.port_be >> 8)
+        let look = if bawl.testing.on_mac() { bawl.buf.format("nc -z -w 5 127.0.0.1 {d} && echo open || echo shut", [.U(port.to_u64())]) } else { b"readlink /proc/self/ns/net".to_vec() }
+        test_run(mut a, sh_args(bawl.buf.format("({s}) >{s}/host", [.S(look), .S(d)])), false)
         setup(mut a, bawl.testing.join(d, "proj"))
         if !a.sandbox.on { return }
         a.sandbox.net = true // /network on, or BAWL_SANDBOX_NET=on
@@ -303,10 +312,18 @@ test "sandbox: /undo's git has no network, whatever the session's sandbox shares
         if why is .Some(w) { let _ = dbg(std.bytes.to_str(w) ?? "") }
         assert why.is_none()
         assert a.sandbox.net && a.sandbox.pidfd == -1 // the session's own, untouched
-        test_run(mut a, sh_args(bawl.buf.format("readlink /proc/self/ns/net >{s}/git", [.S(shadow)])), true)
+        test_run(mut a, sh_args(bawl.buf.format("({s}) >{s}/git", [.S(look), .S(shadow)])), true)
         let host = bawl.testing.read_file(bawl.testing.join(d, "host"))
         let in_git = bawl.testing.read_file(bawl.testing.join(shadow, "git"))
         assert in_git.len() > 0 && !bawl.bytes.eql(host, in_git)
+        if bawl.testing.on_mac() { // no process holds the sandbox there: each command starts its own
+            assert host.eq(b"open\n") && in_git.eq(b"shut\n")
+            stop(mut a)
+            assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder == 0
+            test_run(mut a, sh_args(bawl.buf.format("echo again >{s}/git; ({s}) >>{s}/git", [.S(shadow), .S(look), .S(shadow)])), true)
+            assert bawl.testing.read_file(bawl.testing.join(shadow, "git")).eq(b"again\nshut\n")
+            return
+        }
         // kept while the session's sandbox is the same; started again after it stops
         let first = a.sandbox.git_holder
         assert git_ready(mut a, shadow).is_none() && a.sandbox.git_holder == first
@@ -345,13 +362,15 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         a.sys.envp = bawl.sys.os_environ()
-        let d = bawl.testing.tmp_dir()
+        let d = bawl.testing.short_dir()
         defer bawl.testing.remove_tree(d)
         assert bawl.os.L.mkdirat(bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "proj")), 448) == 0
         setup(mut a, bawl.testing.join(d, "proj"))
         if !a.sandbox.on { return }
         let cwd = bawl.testing.join(d, "proj")
-        let cmd = bawl.buf.format("grep -E 'NoNewPrivs|Seccomp:|CapBnd|CapEff' /proc/self/status | tr -d '\\t' | tr '\\n' ' ' >{s}/out; pwd >>{s}/out; touch in-project 2>/dev/null; echo $$? >>{s}/out; exit 7", [.S(d), .S(d), .S(d)])
+        let mac = bawl.testing.on_mac() // no /proc, capabilities or seccomp there
+        let powers: str = if mac { "printf ''" } else { "grep -E 'NoNewPrivs|Seccomp:|CapBnd|CapEff' /proc/self/status | tr -d '\\t' | tr '\\n' ' '" }
+        let cmd = bawl.buf.format("{s} >{s}/out; pwd >>{s}/out; touch in-project 2>/dev/null; echo $$? >>{s}/out; exit 7", [.S(powers), .S(d), .S(d), .S(d)])
         let pid = bawl.os.L.fork()
         if pid == 0 {
             exec_once(mut a, sh_args(cmd), bawl.sys.Args.of(["PATH=/usr/bin:/bin"]), cwd, false, true)
@@ -359,7 +378,7 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
         }
         let st = bawl.sys.wait_pid(pid)
         assert bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 7
-        assert bawl.bytes.eql(bawl.testing.read_file(bawl.testing.join(d, "out")), bawl.buf.format("CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 {s}\n1\n", [.S(cwd)]))
+        assert bawl.bytes.eql(bawl.testing.read_file(bawl.testing.join(d, "out")), bawl.buf.format("{s}{s}\n1\n", [.S(if mac { "/private" } else { "CapEff:0000000000000000 CapBnd:0000000000000000 NoNewPrivs:1 Seccomp:2 " }), .S(cwd)]))
         // the session's sandbox, joined: a signal is 128 + its number, the pid is the one in there
         assert ready(mut a).is_none()
         let p = bawl.sys.pipe(0)?
@@ -375,8 +394,10 @@ test "sandbox: exec_once: a command in a sandbox of its own has no privileges, a
         bawl.sys.close(p.r)
         assert n > 0 && (bawl.bytes.parse_u64(b[0..n], 10) ?? 0u64) > 1
         let st2 = bawl.sys.wait_pid(pid2)
-        assert bawl.os.WIFEXITED(st2) && bawl.os.WEXITSTATUS(st2) == 137
+        // (a Mac's sandbox has no process of bawl's around the command: its own signal)
+        assert if mac { st2 & 0x7f == bawl.os.SIGKILL } else { bawl.os.WIFEXITED(st2) && bawl.os.WEXITSTATUS(st2) == 137 }
         stop(mut a)
+        if mac { a.sandbox.profile = Vec.new() }
         // no sandbox to enter
         let pid3 = bawl.os.L.fork()
         if pid3 == 0 {
