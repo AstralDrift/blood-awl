@@ -51,6 +51,10 @@ if grep -nE '//.*([a-z_]+\.zig:[0-9]|\bZig('"'"'s)? (has|does|code|program|relea
 fi
 [ $z = 1 ] || ok "no trace of the Zig program"
 
+# Names, parameter order, the error type, the vendored files (tests/layout.py says which rules).
+if out=$(python3 tests/layout.py); then ok "src/ is laid out as tests/layout.py says"
+else echo "$out"; fail "src/ layout (tests/layout.py): $(echo "$out" | head -1)"; fi
+
 # One way to get random bytes: bawl.sys.random, which ends bawl when there are none. A call whose result was
 # dropped made a TLS key of zeros.
 if grep -n 'getrandom(' src/*.blood | grep -v '^src/\(sys\|os\|os_tests\)\.blood:\|^src/xtls_'; then fail "getrandom outside src/sys.blood: call bawl.sys.random"
@@ -114,6 +118,13 @@ fi
 # stays under its byte cap (tests/textlint.py; its own test feeds it each thing it must reject).
 if python3 tests/textlint.py; then ok "text: AGENTS.md under its cap; paths, settings and build steps in the docs exist"; else fail "stale or oversized text (tests/textlint.py)"; fi
 selftest tests/textlint_test.sh "text check rejects what it should"
+
+# What the code holds as a list or a number (tools, modes, keys, events, defaults), its page names, and no other.
+if out=$(python3 tests/doclists.py --selftest 2>&1); then ok "lists in the docs are the code's: $out"
+else echo "$out"; fail "a list in the docs is not the code's (tests/doclists.py)"; fi
+
+# A new test has to fail without the change it is for (tests/proof.sh, in ./dev verify).
+selftest tests/proof_test.sh "a test that proves nothing is told from one that does"
 
 # CI runs the end-to-end suite as parts, in jobs of their own: every check is in one, and every part is a
 # job that the merge and the release wait for.

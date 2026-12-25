@@ -69,7 +69,7 @@ case "${1:-}" in
   done
   rm -rf "${hooks:?}/awl" "${common:?}/awl-push"
   echo "push_check: commit-msg and pre-push hooks installed in $hooks; a push runs lint and the unit tests"
-  grep -q '^blood	' "$own/tools" || echo "push_check: but the Blood that package.blood pins was not found: install it (docs/development.md), then this again"
+  grep -q '^blood	' "$own/tools" || echo "push_check: but the Blood that package.blood pins was not found: install it (docs/development.md), then run this again"
   exit 0
   ;;
 --uninstall)

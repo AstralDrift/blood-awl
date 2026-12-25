@@ -20,7 +20,7 @@ tag.
 
 ## Rebuilding a release
 
-Releases (tags `vX.Y.Z`) attach `bawl-linux-x86_64` and `SHA256SUMS` (`sha256sum` format). The bytes depend on the
+Releases (tags `vX.Y.Z`) attach `bawl-linux-x86_64`, `SHA256SUMS` (`sha256sum` format) and the licences. The bytes depend on the
 source, the Blood version `package.blood` pins, and the clang and musl of the Arch Linux packages of the day named in
 `tests/arch.sh` (`RELEASE_DATE`). With docker you can build the same ones and compare:
 

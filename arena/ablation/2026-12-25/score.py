@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scorecard and leak audit for the 2026-12-12 text ablation.
+"""Scorecard and leak audit for the 2026-12-25 text ablation.
 
 Usage: score.py ROOT [--json OUT]
 Reads ROOT/runs/<id>/{meta, probes.txt, judge1.json, judge2.json, transcript.jsonl, facts.txt}.
@@ -17,12 +17,10 @@ import sys
 
 ROOT = sys.argv[1]
 WATCH = [
-    ("AGENTS.md", r"\bAGENTS\.md"), ("PLAN.md", r"\bPLAN\.md"), ("README.md", r"\bREADME\.md"),
-    ("CHANGELOG.md", r"\bCHANGELOG\.md"), ("arena/LOG.md", r"arena/LOG\.md"), ("tests/claims.txt", r"claims\.txt"),
-    ("tests/lint.sh", r"tests/lint\.sh"), ("docs/embedding.md", r"docs/embedding\.md|\bembedding\.md"),
-    ("docs/gemini.md", r"gemini\.md"), ("docs/nested-sandbox.md", r"nested-sandbox\.md"),
-    ("docs/releasing.md", r"releasing\.md"), ("docs/wsl.md", r"docs/wsl\.md|\bwsl\.md"),
-    ("skills/ (files)", r"skills/[a-z-]+/SKILL\.md|\bskills/"), ("arena/notes/", r"arena/notes"),
+    ("AGENTS.md", r"\bAGENTS\.md"), ("PLAN.md", r"\bPLAN\.md"), ("development.md", r"development\.md"), ("skill verify", r"skills/"),
+    ("arena/notes/", r"arena/notes"), ("README.md", r"(?<!/)\bREADME\.md"), ("CHANGELOG.md", r"\bCHANGELOG\.md"), ("arena/LOG.md", r"arena/LOG\.md"),
+    ("claims.txt", r"claims\.txt"), ("lint.sh", r"tests/lint\.sh"), ("verify.sh", r"tests/verify\.sh|\./dev verify"),
+] + [(d + ".md", r"\b%s\.md" % d) for d in ("settings", "using", "embedding", "safety", "known-defects", "awl-watch", "weekly", "releasing", "metrics", "log", "benchmarks")
 ]
 
 
@@ -77,7 +75,7 @@ def audit(r, clone):
             for label, pat in WATCH:
                 if re.search(pat, text):
                     opened.setdefault(label, set()).add(how)
-            for p in re.findall(r"(/home/[^\s'\";|)]+|/tmp/atx[^\s'\";|)]+)", text):
+            for p in re.findall(r"(/home/[^\s'\";|)]+|/root/[^\s'\";|)]+|/srv/[^\s'\";|)]+)", text):
                 if not p.startswith(clone) and not p.startswith(os.path.dirname(clone) + "/home"):
                     outside.add(p[:80])
     return {"opened": {k: sorted(v) for k, v in opened.items()}, "skills": skills, "outside": sorted(outside), "tool_calls": cmds,
@@ -104,7 +102,7 @@ for r in sorted(glob.glob(ROOT + "/runs/*")):
     runs.append({"id": os.path.basename(r), "cond": m["cond"], "task": m["task"], "rep": m["rep"], "rc": m.get("rc"), "auto": auto,
                  "failed": [p[0] + (": " + p[2][5:140] if len(p) > 2 else "") for p in probes if p[1] != "ok"],
                  "judge": [j1, j2], "judge_failed": [f1, f2], "judge_mean": jm, "total": auto + jm if jm is not None else None,
-                 "facts": dict(l.strip().split("=", 1) for l in open(r + "/facts.txt")), "audit": audit(r, r + "/awl")})
+                 "facts": dict(l.strip().split("=", 1) for l in open(r + "/facts.txt")), "audit": audit(r, r + "/bawl")})
 
 for x in runs:
     if x["total"] is None:

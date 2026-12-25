@@ -47,7 +47,12 @@ fi
 
 echo; echo "## Size and speed"
 grep -E '^\| (Day|20)' docs/metrics.md | (head -1; tail -3)
-if command -v hyperfine >/dev/null; then scripts/metrics.sh; else echo "skip (no hyperfine)"; fi
+if command -v hyperfine >/dev/null; then
+  new=$(scripts/metrics.sh)
+  echo "$new"
+  { grep -E '^\| 20' docs/metrics.md | tail -1; echo "$new"; } |
+    awk -F'|' '{ was = kb; kb = $4 } END { if (was > 0 && kb > was * 1.02) printf "GREW %.1f%% since the last row: a reason, or smaller\n", 100 * (kb / was - 1) }'
+else echo "skip (no hyperfine)"; fi
 echo "longest functions:"
 # shellcheck disable=SC2046 # one path per word
 awk '/^(pub |priv )?fn /{ name = $0; start = NR; f = FILENAME } /^}/{ if (name != "" && f == FILENAME) print NR - start, f, substr(name, 1, 90); name = "" }' $(find src -name '*.blood' ! -name '*_tests.blood' ! -name 'xtls_*') | sort -rn | head -8

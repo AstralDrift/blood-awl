@@ -3,7 +3,7 @@
 bawl runs the model's commands in a sandbox made with bubblewrap. Ubuntu lets only programs that have an
 AppArmor profile for it make such a sandbox.
 
-**bawl is made for Omarchy, and nothing tests it on Ubuntu now.** These steps worked with bawl 0.6.
+**bawl is made for Omarchy, and CI tests only the Docker sandbox on Ubuntu, not these steps.** These steps worked with bawl 0.6.
 
 | | Set-up |
 |---|---|

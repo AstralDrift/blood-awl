@@ -40,4 +40,6 @@ patch("xtls_x509_verify.blood",
       "    // tests/e2e.sh serves a self-signed certificate that is its own trust anchor).\n"
       "    if !leaf.ca { if x509_leaf_policy(leaf) is .Some(fault) { return .Some(fault) } }\n    x509_out_of_date(leaf, when)")
 PY
+# tests/layout.py holds the files to this list
+(cd "$HERE" && find src -name 'xtls_*.blood' ! -name '*_tests.blood' | LC_ALL=C sort | xargs sha256sum >src/xtls.sha256)
 echo "vendored $(find "$HERE/src" -name 'xtls_*.blood' ! -name '*_tests.blood' | wc -l) files from $T"

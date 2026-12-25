@@ -20,13 +20,11 @@ combined sandbox (run 5). WSL1 is not supported.
 - **Before the masks, 15 of 22 WSL-only probes got through** (run 1, main's `src/`). The worst:
   a sandboxed command that set `WSL_INTEROP` to a socket in `/run/WSL` ran `cmd.exe`, a Windows
   process outside the sandbox with the network.
-- **With the masks, all 23 probes are blocked** (runs 3 and 4). `src/sandbox.blood` now covers
+- **With the masks, all 23 probes are blocked** (runs 3 and 4). The sandbox now covers
   `/run/WSL`, `/mnt/wslg` and every drvfs drive with an empty read-only tmpfs, the read tool
   refuses the same paths, and `PATH` loses its Windows folders. In run 3 one control failed: a
   project on `/mnt/c` could write `../x` into the tmpfs that stands in for the drive (not onto
   the drive). The masks are read-only since, and run 4 passed that control too.
-- **The masks are on `main`** (since `5af0213`, merged with the other sandbox work of that
-  week). The run on that combined tree is recorded below when it has happened.
 - **WSL1 is not supported.** bawl refuses the model's commands there (kernel
   `4.4.0-26100-Microsoft`) and the refusal names WSL1 and `wsl.exe --set-version <distro> 2`;
   before the change it was bubblewrap's own error. `BAWL_SANDBOX=off` is no way around it: the
@@ -49,8 +47,7 @@ sudo apt install bubblewrap ripgrep fd-find   # in the distro
 
 Nothing else. On the tested Ubuntu-24.04 distro (`systemd=true` in `/etc/wsl.conf`, as shipped)
 bubblewrap worked as a non-root user out of the box: the WSL kernel has no AppArmor limit on
-user namespaces, so the `sysctl kernel.apparmor_restrict_unprivileged_userns=0` that Ubuntu 24.04
-needs on bare metal is not needed here.
+user namespaces, so the profile of [ubuntu.md](ubuntu.md) is not needed here.
 
 ## What was tested
 
@@ -136,9 +133,6 @@ What the masks cost a user: commands the model runs cannot see `/mnt/c` or start
 programs (`explorer.exe`, `clip.exe`, `code`) unless the project itself is on that drive or the
 folder is named in `BAWL_SANDBOX_WRITE`. Your own `!` command (`!ls`) is not sandboxed.
 
-The job summary of each matrix leg has the facts of that WSL (kernel, `wsl.conf`, mounts,
-`/run/WSL`, `/mnt/wslg`) and the result block of `tests/wsl.sh`.
-
 ## Running it by hand
 
 On any WSL machine, with a bawl binary:
@@ -158,9 +152,7 @@ user names are replaced by `<user>`.
 
 ## Limits
 
-- GitHub Actions is the only WSL the project can reach; nobody ran this on a Windows desktop.
-  If hosted runners stop offering WSL2, the first step fails and says so: dispatch the workflow
-  with a self-hosted runner label (the `runner` input) or run the script by hand.
+- The runs were on GitHub's Windows runners; nobody ran this on a Windows desktop, and CI does not run it now.
 - WSLg was present on the hosted runner, so the `wslg-*` probes ran. No desktop app was open
   there; what a connected X11 or Wayland client can do to a real desktop session was not tried.
 - `tests/tui.py` opens its own Linux pty. It checks the TUI on the WSL kernel, not through conpty

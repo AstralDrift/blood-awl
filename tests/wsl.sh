@@ -13,7 +13,7 @@
 # (bawl turns a command into a background job at its timeout) is a failure, not a pass.
 #
 # Usage: tests/wsl.sh [path/to/bawl]        (docs/wsl.md)
-#   WSL_REQUIRE="interop drvfs"  probe-name prefixes that must not end untested (CI sets it)
+#   WSL_REQUIRE="interop drvfs"  probe-name prefixes that must not end untested
 #   WSL_PLANT_HOME=1             also plant a probe file in the Windows profile's .ssh and .aws
 #                                (CI; by hand the script only lists those folders if they exist)
 #   WSL_SKIP_TUI=1               skip tests/tui.py

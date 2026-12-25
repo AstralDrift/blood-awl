@@ -10,9 +10,8 @@ Each one `exec`s the harness so the runner can measure its process tree.
 | bawl-plan | `bawl -p` with `BAWL_PLAN=on` | the plan A/B: bash takes `then` ([using.md](../../docs/using.md#planned-steps-bawl_plan)); `arena/run.py t3 --h "bawl bawl-plan"` |
 | pi | `pi --print --no-session --thinking medium` | `PI_CODING_AGENT_DIR` with a generated models.json |
 | omp | `omp --print --auto-approve --approval-mode=yolo --no-session --thinking medium` | same models.json as pi |
-| grok | `grok -p --always-approve --disable-web-search --max-turns 200` | `GROK_HOME` with a generated config.toml. Turn cap matches bawl's 200 (was 40, which failed zigport). |
+| grok | `grok -p --always-approve --disable-web-search --max-turns 200` | `GROK_HOME` with a generated config.toml. bawl's own cap is 10,000 (`BAWL_MAX_STEPS`). |
 
-Invocations are taken from `~/Work/local-ai-harness-bench/run-round4*.sh`.
 Versions are recorded per run by `run.py` into the results file.
 
 ## Fairness rules
@@ -30,5 +29,4 @@ Versions are recorded per run by `run.py` into the results file.
     arena/run.py t3 --upstream openrouter [--model deepseek/deepseek-v4.1-flash] [--provider NAME] [--budget 1.50]
 
 The proxy records OpenRouter's per-request cost; the runner stops starting runs once `--budget` USD is
-spent. Baselines are kept per model (`baseline-<tier>-<model>.json`). `arena/test_proxy.py` tests all of
-this offline.
+spent. Baselines are kept per model (`baseline-<tier>-<model>.json`).

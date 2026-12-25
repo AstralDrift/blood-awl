@@ -34,11 +34,11 @@ tree
 expect pass "a tree whose text matches it passes"
 
 tree
-head -c 401 /dev/zero | tr '\0' 'x' >AGENTS.md
-expect fail "an AGENTS.md over the cap is rejected" "AGENTS.md is 401 B, over the 400 B cap"
+head -c 129 /dev/zero | tr '\0' 'x' >AGENTS.md
+expect fail "an AGENTS.md over the cap is rejected" "AGENTS.md is 129 B, over the 128 B cap"
 
 tree
-head -c 400 /dev/zero | tr '\0' 'x' >AGENTS.md
+head -c 128 /dev/zero | tr '\0' 'x' >AGENTS.md
 expect pass "an AGENTS.md at the cap passes"
 
 tree
@@ -75,7 +75,7 @@ sed -i 's/^## Next/| `model` | the model |\n\n## Next/' docs/embedding.md
 expect fail "a documented summary field the code does not write is rejected" 'lists `model`, which src/summary.blood does not write'
 
 tree
-echo 'See [the site](https://example.com/x.md), [mail](mailto:a@example.com) and [below](#run-summary).' >>README.md
+printf '%s\n' 'See [the site](https://example.com/x.md), [mail](mailto:a@example.com) and [below](#here).' '## Here' >>README.md
 expect pass "web, mail and same-page links are not files"
 
 tree
@@ -126,6 +126,30 @@ expect fail "a contract with no Run summary section is rejected" 'docs/embedding
 tree
 echo 'o.add(",\"p50_ms\":");' >>src/summary.blood
 expect fail "a summary field with a digit in its name is checked" 'src/summary.blood writes "p50_ms"'
+
+tree
+printf '\n## The `x` part, twice\n\nSee [it](#the-x-part-twice) and [the summary](docs/embedding.md#run-summary).\n' >>README.md
+expect pass "a link to a heading that is there"
+
+tree
+echo 'See [it](docs/embedding.md#run-sumary).' >>README.md
+expect fail "a link to a heading that is gone" "README.md links to #run-sumary, a heading docs/embedding.md does not have"
+
+tree
+# shellcheck disable=SC2016
+echo '| ui | `noSuchName` slices out of range. |' >docs/known-defects.md
+expect fail "a defect in code that is gone" 'docs/known-defects.md names `noSuchName`, which is not in src/'
+
+tree
+# shellcheck disable=SC2016
+echo 'See `env_ok` in `src/main.blood`.' >>README.md
+expect fail "a function that moved to another file" 'README.md says `env_ok` is in src/main.blood, which does not name it'
+
+tree
+mkdir -p .agents/skills/x
+# shellcheck disable=SC2016
+echo 'Run `tests/gone.sh`.' >.agents/skills/x/SKILL.md
+expect fail "a skill that names a file that is gone" '.agents/skills/x/SKILL.md names `tests/gone.sh`, which does not exist'
 
 # A rule whose source moved or changed shape fails; it does not pass having checked nothing.
 tree

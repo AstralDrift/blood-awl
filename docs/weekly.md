@@ -1,6 +1,6 @@
 # The weekly round
 
-Once a week someone, usually an agent, goes through this list. `./dev weekly` prints the facts for every point; the
+Once a week someone, usually an agent, goes through this list. `./dev weekly` prints the facts for points 1 to 8; the
 `Weekly` workflow does too, with a longer fuzz run, on Sundays. Take the points in this order, and stop after about
 three real changes: small and finished beats all of it half done.
 
@@ -14,7 +14,7 @@ three real changes: small and finished beats all of it half done.
    experiment that won becomes the code, one that lost is deleted, one that is still open has a row in
    `arena/LOG.md` saying what decides it.
 5. **CI speed.** The slowest job. Every check stays: make it faster, do not drop it.
-6. **Size.** Compare the new row of [metrics.md](metrics.md) with the last. Growth of more than 2% has a reason in
+6. **Size.** `./dev weekly` prints `GREW` above 2% over the last row of [metrics.md](metrics.md): that has a reason in
    the commit that caused it, or gets smaller.
 7. **Docs.** Read one page of `docs/` as a new user would and try what it says. Fix or delete what is not so.
 8. **Blood.** On the newest release ([releasing.md](releasing.md#staying-on-the-newest-blood)). Read its closed
