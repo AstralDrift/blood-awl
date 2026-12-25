@@ -183,7 +183,8 @@
     `TMUX_TMPDIR`, `HERDR_SOCKET_PATH`, `HERDR_CLIENT_SOCKET_PATH` or `XDG_CONFIG_HOME`, or `~/.config/herdr`, only leads through
     it), none is, and commands make none: `BAWL_SANDBOX_SOCKETS` keeps those it names there, by their real path.
   - The folders and links in `/tmp` on the way to a terminal's socket (those variables again) cannot be moved or removed by
-    commands, nor made where they are missing: make such a folder before bawl starts.
+    commands, nor made where they are missing: make such a folder before bawl starts. Herdr's folder there is closed whole, but not
+    where the project is below it, its `sessions` is a link, or a link to it ends with `..`.
   - If bawl is killed, a command and the background jobs it left run on, still in their sandbox. And commands cannot stop a background
     job (`kill` reaches only what the same command started): stop it in bawl, or end bawl.
   - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into

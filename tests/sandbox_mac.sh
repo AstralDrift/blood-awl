@@ -91,6 +91,8 @@ shut "files of other tools that start programs" 'echo x >.vscode/tasks.json && e
 git init -q "$H/work/p^q" && git init -q "$H/work/p^" # (repositories: else the one around this test is the project)
 P="$H/work/p^q" shut "a project with a ^ in its name: AGENTS.md and the like" 'echo x >AGENTS.md && echo ESCAPED-a; echo x >.envrc && echo ESCAPED-b; mkdir .vscode && echo ESCAPED-c'
 P="$H/work/p^" inside "and one that ends with it" INSIDE-hat 'echo x >a && echo INSIDE-hat'
+git init -q "$H/.config/herdr/plugins/mine"
+P="$H/.config/herdr/plugins/mine" inside "a project below Herdr's folder can be written" INSIDE-plugin 'echo x >a && git add a && echo INSIDE-plugin'
 MODE=plan shut "plan mode: the project is read-only" 'echo x >src/n && echo ESCAPED-plan'
 
 python3 -c 'import http.server; http.server.HTTPServer(("127.0.0.1", 18931), http.server.SimpleHTTPRequestHandler).serve_forever()' >/dev/null 2>&1 &
