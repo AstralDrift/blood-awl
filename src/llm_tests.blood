@@ -1005,6 +1005,14 @@ test "pick_model: the first, the wanted one, one the listing does not name; a re
         assert bawl.bytes.eql(pick(two, "200 OK", .Some("alias"), 256)?, "200 first 0 -")
         assert bawl.bytes.eql(pick(one_, "200 OK", .Some("alias"), 256)?, "200 only 7 no")
         assert bawl.bytes.eql(pick(one_, "404 Not Found", .None, 256)?, "404 Status")
+        // llama.cpp: the window it was started with, not the one the model was trained for
+        let llama: [u8] = "{\"models\":[{\"name\":\"q\",\"capabilities\":[\"completion\",\"multimodal\"]}],\"data\":[{\"id\":\"q\",\"meta\":{\"vocab_type\":2,\"n_ctx\":65536,\"n_ctx_train\":1048576,\"ftype\":\"Q4_K\"}}]}"
+        assert bawl.bytes.eql(pick(llama, "200 OK", .None, 256)?, "200 q 65536 yes")
+        assert bawl.bytes.eql(pick("{\"data\":[{\"id\":\"q\",\"context_length\":7,\"meta\":{\"n_ctx\":9}}]}", "200 OK", .None, 256)?, "200 q 7 -")
+        for odd in ["null", "[1]", "\"x\"", "{}", "{\"n_ctx\":null}", "{\"n_ctx\":\"9\"}", "{\"n_ctx\":{\"a\":[1]}}", "{\"other\":5}"] {
+            let body = bawl.buf.format("{{\"data\":[{{\"id\":\"q\",\"meta\":{s}}}]}}", [.S(odd)])
+            assert bawl.bytes.eql(pick(body, "200 OK", .None, 256)?, "200 q 0 -")
+        }
         assert bawl.bytes.eql(pick("{\"data\":[]}", "200 OK", .None, 256)?, "200 Server")
         assert bawl.bytes.eql(pick("<html>", "200 OK", .None, 256)?, "200 Server")
     }

@@ -7,6 +7,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 ## Unreleased
 
 - bawl builds for Macs with an M-series chip, and there runs commands under `sandbox-exec` ([docs/safety.md](docs/safety.md)). New, and not in a release yet.
+- bawl reads the context window from a llama.cpp server too, so `BAWL_CTX` is not needed there.
 - A pasted `/name`, `!command` or `@file` is only text. A pasted `/quit` or `!ls` alone on the line ran when you pressed Enter, and a
   pasted `@file` was attached; now you type the `/`, `!` or `@` yourself. After ↑, a rewind or a restart it is still text.
 - A command that runs with the network can no longer connect to the host's abstract Unix sockets (an X server's, a D-Bus on an

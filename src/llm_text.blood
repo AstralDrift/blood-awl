@@ -104,11 +104,31 @@ pub fn Arch.json_parse(mut sc: bawl.js.Scanner, s: [u8]) -> Arch fails { bawl.er
     return r
 }
 
+@derive(Copy, Eq)
+pub struct Meta {
+    pub n_ctx: Option<u64> = .None
+}
+pub fn Meta.json_parse(mut sc: bawl.js.Scanner, s: [u8]) -> Meta fails { bawl.err.Err } {
+    let m = Meta {}
+    if sc.peek_next_token_type(s)? != .object_begin {
+        sc.skip_value(s)?
+        return m
+    }
+    let _ = sc.next(s)?
+    while sc.peek_next_token_type(s)? != .object_end {
+        let k = bawl.jint.Str.json_parse(mut sc, s)?
+        if bawl.bytes.eql(k.v, "n_ctx") && sc.peek_next_token_type(s)? == .number { m.n_ctx = opt_u64(mut sc, s)? } else { sc.skip_value(s)? }
+    }
+    let _ = sc.next(s)?
+    return m
+}
+
 /// One entry of the listing's "data".
 priv struct Listed {
     pub id: Vec<u8>
     pub max_model_len: Option<u64> = .None
     pub context_length: Option<u64> = .None
+    pub meta: Meta
     pub architecture: Arch
 }
 /// One entry of llama.cpp's "models".
@@ -126,7 +146,7 @@ priv fn opt_u64(mut sc: bawl.js.Scanner, s: [u8]) -> Option<u64> fails { bawl.er
     return .Some(bawl.jint.Int.json_parse(mut sc, s, std.u64.MAX)?.v)
 }
 priv fn parse_listed(mut sc: bawl.js.Scanner, s: [u8]) -> Listed fails { bawl.err.Err } {
-    let d = Listed { id: [], architecture: Arch {} }
+    let d = Listed { id: [], meta: Meta {}, architecture: Arch {} }
     let key: Vec<u8> = []
     let seen: u64 = 0
     bawl.js.object_begin(mut sc, s)?
@@ -143,6 +163,9 @@ priv fn parse_listed(mut sc: bawl.js.Scanner, s: [u8]) -> Listed fails { bawl.er
         } else if bawl.bytes.eql(key, "architecture") {
             bawl.js.once(mut seen, 3)?
             d.architecture = Arch.json_parse(mut sc, s)?
+        } else if bawl.bytes.eql(key, "meta") {
+            bawl.js.once(mut seen, 4)?
+            d.meta = Meta.json_parse(mut sc, s)?
         } else { sc.skip_value(s)? }
     }
     if seen & 1 == 0 { fail bawl.err.Err { e: .MissingField } }
@@ -217,7 +240,7 @@ priv fn parse_models(body: [u8], max: u64) -> Vec<ModelInfo> fails { bawl.err.Er
             let same = bawl.bytes.eql(m.models[j].name, did) || bawl.bytes.eql(m.models[j].model, did) || (m.models.len() == 1 && m.data.len() == 1)
             if vision.is_none() && same { vision = m.models[j].capabilities.v }
         }
-        let ctx = m.data[i].max_model_len ?? (m.data[i].context_length ?? 0)
+        let ctx = m.data[i].max_model_len ?? (m.data[i].context_length ?? (m.data[i].meta.n_ctx ?? 0))
         out.push(ModelInfo { id: id.to_vec(), ctx, vision })
     }
     return out
