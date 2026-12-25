@@ -1,7 +1,8 @@
 name: CI
 
 # Everything runs on Arch Linux, which Omarchy is built on, as an ordinary user in a container
-# (tests/arch.sh). The same line works on your machine: ./dev arch test
+# (tests/arch.sh). The same line works on your machine: ./dev arch test. The mac jobs run on a Mac with an M-series
+# chip.
 on:
   push:
     branches: [main]
@@ -115,10 +116,34 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sandbox, unit]
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Blood, the version package.blood pins
+        run: |
+          v=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$v/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$v"
+          echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
+      - name: Build
+        run: scripts/build.sh --gen && mkdir -p blood-out && blood build -o blood-out/bawl && blood-out/bawl --version
+      - name: The sandbox, and the ways out of it
+        if: matrix.part == 'sandbox'
+        run: bash tests/sandbox_mac.sh blood-out/bawl
+      - name: Unit tests
+        if: matrix.part == 'unit'
+        run: blood test
+
   # One name for all of it, for the ruleset of main. It runs whatever happened to the others (a skipped
   # job would count as passed) and fails unless every one passed.
   test:
-    needs: [lint, unit, suite, sandbox, release]
+    needs: [lint, unit, suite, sandbox, mac, release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -126,4 +151,4 @@ jobs:
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: '[ "$RESULTS" = "success success success success success" ]'
+        run: '[ "$RESULTS" = "success success success success success success" ]'

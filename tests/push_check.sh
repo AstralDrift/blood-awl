@@ -136,7 +136,7 @@ for t in shellcheck ruff actionlint; do
 done
 # env -i, not --clearenv: bubblewrap is process 1 in there, and the commit's code can read what it was started with
 box=(env -i "$(command -v bwrap)" --unshare-all --die-with-parent --new-session --ro-bind /usr /usr --ro-bind /etc /etc
-  --ro-bind-try /nix /nix --proc /proc --dev /dev --tmpfs /tmp --tmpfs "$HOME")
+  --ro-bind-try /nix /nix --proc /proc --dev /dev --tmpfs /tmp --tmpfs /var/tmp --tmpfs "$HOME") # /var/tmp: tests of folders outside /tmp
 for d in /bin /sbin /lib /lib64; do
   if [ -L "$d" ]; then box+=(--symlink "$(readlink "$d")" "$d"); elif [ -d "$d" ]; then box+=(--ro-bind "$d" "$d"); fi
 done
