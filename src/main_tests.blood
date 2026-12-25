@@ -132,7 +132,12 @@ test "--output-format json: one line" {
         a.agent.tokens_out = 3
         let t0 = bawl.sys.now_ns()
         let r = child(1, "", || { json_result(a, .done, t0); 0 })?
-        assert bawl.bytes.eql(r.0, "{\"conversation_id\":\"/s \\\"1\\\".jsonl\",\"status\":\"SUCCESS\",\"response\":\"a\\nb\",\"duration_seconds\":0.00,\"num_turns\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}\n")
+        let head: [u8] = b"{\"conversation_id\":\"/s \\\"1\\\".jsonl\",\"status\":\"SUCCESS\",\"response\":\"a\\nb\",\"duration_seconds\":"
+        let n = bawl.bytes.index_of_scalar_pos(r.0, head.len(), ',') ?? head.len()
+        let took = r.0[head.len()..n]
+        assert bawl.bytes.starts_with(r.0, head) && took.len() >= 4 && took[took.len() - 3] == '.' // a busy machine takes its time
+        for c in took { assert c == '.' || (c >= '0' && c <= '9') }
+        assert bawl.bytes.eql(r.0[n..], ",\"num_turns\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}\n")
         a.agent.budget_tokens = 20
         r = child(1, "", || { json_result(a, .budget, t0); 0 })?
         assert bawl.bytes.index_of(r.0, "\"status\":\"ERROR\",\"response\":\"a\\nb\",\"error\":\"the run's token budget was reached (BAWL_BUDGET_TOKENS)\",").is_some()
