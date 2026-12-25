@@ -815,7 +815,7 @@ priv fn kept_from(a: bawl.app.App) -> u16 needs { bawl.os.Os } {
     if bawl.os.L.getsockname_in(a.llm.kept_fd, mut me, mut len) < 0 { return 0 }
     return me.port_be
 }
-/// A child that sends this process SIGINT once the server wrote its reply (`told`) and all of it is read from `fd`.
+/// A child that sends this process SIGINT once the server wrote its reply (`told`), it had 50 ms to come (a Mac stretches a sleep) and all is read from `fd`.
 priv fn ctrl_c_once_read(told: i32, fd: i32) -> i32 needs { bawl.os.Os } {
     let me = bawl.os.L.getpid()
     let pid = bawl.os.L.fork()
@@ -823,6 +823,8 @@ priv fn ctrl_c_once_read(told: i32, fd: i32) -> i32 needs { bawl.os.Os } {
         let b: [u8; 1] = [0]
         let _ = bawl.os.L.read(told, mut b)
         let p: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(fd)]
+        let t0 = bawl.sys.now_ns()
+        while bawl.os.L.poll(mut p, 0) == 0 && bawl.sys.now_ns() < t0 + 50 * bawl.sys.ns_per_ms {}
         while bawl.os.L.poll(mut p, 0) > 0 {}
         let _ = bawl.os.L.kill(me, bawl.os.SIGINT)
         bawl.os.L.exit_now(0)
