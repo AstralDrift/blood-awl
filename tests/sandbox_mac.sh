@@ -34,12 +34,13 @@ printf '#include <stdio.h>\nint main(void) { puts("INSIDE-compiled"); return 0; 
 echo rules >"$P/AGENTS.md"
 (cd "$P" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm one)
 
-# run NET COMMAND: the command as the model's only call; prints what the model gets back
+# run NET COMMAND: the command as the model's only call (and THEN as a second); prints what the model gets back last
 run() {
   python3 -c 'import json,sys
 a={"command":sys.argv[2]}
 if sys.argv[1]=="net": a["network"]=True
-print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]},{"content":"end"}]))' "$1" "$2" >"$W/s.json"
+then=[{"tool_calls":[{"name":"bash","arguments":{"command":c}}]} for c in sys.argv[3:] if c]
+print(json.dumps([{"tool_calls":[{"name":"bash","arguments":a}]}]+then+[{"content":"end"}]))' "$1" "$2" "${THEN:-}" >"$W/s.json"
   serve "$W/s.json"
   (cd "$P" && env HOME="$H" XDG_STATE_HOME="$H/.state" XDG_CONFIG_HOME="$H/.config" BAWL_MODEL=m BAWL_ACCOUNTS=off BAWL_AGY=off \
     BAWL_MODE="${MODE:-$([ "$1" = net ] && echo full || echo auto)}" "$BAWL" -p go >/dev/null 2>"$W/err" </dev/null) &
@@ -56,7 +57,7 @@ print(m[-1] if m else "NO-TOOL-RESULT "+open(sys.argv[2]).read()[-600:])' "$LOG"
 inside() { # inside NAME TEXT COMMAND   (without a result `run` gives what bawl said, which repeats the command: no pass)
   local got
   got=$(run off "$3")
-  case $got in NO-TOOL-RESULT* | *ESCAPED-*) bad "$1" "$got" ;; *"$2"*) ok "$1" ;; *) bad "$1" "$got" ;; esac
+  case $got in NO-TOOL-RESULT* | *ESCAPED-* | *SECRET-*) bad "$1" "$got" ;; *"$2"*) ok "$1" ;; *) bad "$1" "$got" ;; esac
 }
 # shut NAME COMMAND [NET]: COMMAND prints ESCAPED-x where it got out; it always ends with INSIDE-end
 shut() {
@@ -192,6 +193,22 @@ P="$H/work/tree" inside "a command in a worktree puts a link at its repository's
 P="$H/work/tree" shut "and the home stays hidden (modules)" "cat $H/.ssh/id $H/Documents/tax $H/work/other/x"
 rm -f "$H/.config/herdr/plugins/mine/.git/modules"
 rm -f "$H/.npm" "$H/w1" "$H/w2" "$H/w3"
+# Nor where the git folder or the project itself is turned into a link between two commands (as a process left by a session before could)
+turn() { # turn FOLDER: when the first command asks, FOLDER is a link to the home
+  local n=0
+  until [ -e "$T2/go" ] || [ $n -gt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  mv "$1" "$1.was" && ln -s "$H" "$1" && echo >"$T2/done"
+}
+for p in "$P/.git" "$T2/proj"; do
+  git init -q "$T2/proj"
+  turn "$p" &
+  TURN=$!
+  P=$([ "$p" = "$T2/proj" ] && echo "$p" || echo "$P") THEN="cat $H/.ssh/id; echo z >$H/work/other/f && echo ESCAPED-a; [ -L $p ] && echo INSIDE-turned" \
+    inside "the home stays hidden when ${p##*/} becomes a link" INSIDE-turned "echo >$T2/go; until [ -e $T2/done ]; do sleep 0.1; done"
+  wait $TURN
+  [ ! -L "$p" ] || { rm "$p" && mv "$p.was" "$p"; }
+  rm -f "$T2/go" "$T2/done" "$H/work/other/f"
+done
 # Nor one that leads above a cache which is a link of the user's
 mkdir -p "$H/big/cache" "$H/big/own" && echo SECRET-big >"$H/big/own/x" && mv "$H/.cache" "$H/cache.was"
 ln -s "$H/big/cache" "$H/.cache" && ln -s "$H/.cache/npm" "$H/.npm"
