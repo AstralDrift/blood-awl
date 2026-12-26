@@ -182,7 +182,22 @@ for p in "$T2/o" "$H/w1" "$H/w2"; do
   rm -f "$T2/o" "$H/.cache/o" "$H/work/other/f"
 done
 BAWL_SANDBOX_WRITE=$H/w3 inside "but a link to a folder in /tmp is good" INSIDE-kept "cat $T2/kept/x && echo y >$T2/kept/y && echo INSIDE-kept"
+# Nor one in .git, on the way of what bawl reads there: the next command would read the home
+for p in commondir gitdir; do
+  inside "a command puts a link at .git/worktrees/w/$p" INSIDE-put "mkdir -p .git/worktrees/w && echo /none/.git >.git/worktrees/w/gitdir; rm -f .git/worktrees/w/$p; ln -s $H .git/worktrees/w/$p && echo INSIDE-put"
+  shut "and the home stays hidden ($p)" "cat $H/.ssh/id $H/Documents/tax $H/work/other/x"
+  rm -rf "$P/.git/worktrees"
+done
+P="$H/work/tree" inside "a command in a worktree puts a link at its repository's modules" INSIDE-put "ln -s $H $H/.config/herdr/plugins/mine/.git/modules && echo INSIDE-put"
+P="$H/work/tree" shut "and the home stays hidden (modules)" "cat $H/.ssh/id $H/Documents/tax $H/work/other/x"
+rm -f "$H/.config/herdr/plugins/mine/.git/modules"
 rm -f "$H/.npm" "$H/w1" "$H/w2" "$H/w3"
+# Nor one that leads above a cache which is a link of the user's
+mkdir -p "$H/big/cache" "$H/big/own" && echo SECRET-big >"$H/big/own/x" && mv "$H/.cache" "$H/cache.was"
+ln -s "$H/big/cache" "$H/.cache" && ln -s "$H/.cache/npm" "$H/.npm"
+inside "a command puts a link in a cache that is a link" INSIDE-put "ln -s $H/big $H/big/cache/npm && echo INSIDE-put"
+shut "and the next bawl does not follow it out" "cat $H/big/own/x; echo z >$H/big/own/f && echo ESCAPED-a"
+rm -f "$H/.cache" "$H/.npm" && mv "$H/cache.was" "$H/.cache"
 find "$T2" -mindepth 1 -delete
 TMUX_TMPDIR=/tmp/日本 inside "nor /tmp, for a name in another script" INSIDE-tmp 'f=$(mktemp /tmp/t.XXXXXX) && rm "$f" && echo INSIDE-tmp'
 echo x >"$T2/a" # (a folder of nothing but sockets is another case)

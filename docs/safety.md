@@ -189,6 +189,9 @@
   - *What stays open:* a socket in `/tmp` more than two folders deep, or made while a command runs, which the command moves into
     the project with its folder. And what is inside Herdr's folder, where that is in `/tmp`: a command can make a link into the
     project there, and reaches a Herdr session that starts in it while the command runs.
+  - Links in a place that commands write (the project, `/tmp`, caches, `BAWL_SANDBOX_WRITE` folders) are not followed out of it when
+    bawl opens folders to commands, yours neither. It cannot know the places of other projects: do not name a folder in another project
+    that bawl works in, in `BAWL_SANDBOX_WRITE`, `BAWL_SANDBOX_HOME` or `PATH`.
   - Processes are not in a world of their own: a command sees that others run, not their arguments, and signals only what it
     started itself. One that leaves its group outlives the command, still in its sandbox.
   - `mktemp` without a template fails: macOS makes it in the user's own temporary folder, which stays shut. `mktemp /tmp/x.XXXXXX` works.
