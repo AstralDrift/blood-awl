@@ -135,6 +135,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `/undo` and `/rewind` give a file or folder that a command deleted its permissions back. If they are not known, only you can read the file, and `/undo` says so.
 - In the agents view, `y` within half a second of a question appearing does not allow it. A message or task that could not
   be delivered stays in the input line, and a full line says so.
+- The agents view deletes the session its question was about. When the list changed while it waited, `y` deleted the one selected
+  then, also the conversation at the prompt; and a session that another bawl had started on meanwhile is now kept.
 - The first command of a session starts sooner in a large folder: the list of files that `/undo` keeps is taken over from the session before.
 - `/undo`'s list gives each file one row, whatever its name holds.
 - `/resume` and the agents view show the start of what you typed: a title lost its end when the prompt began with spaces, and

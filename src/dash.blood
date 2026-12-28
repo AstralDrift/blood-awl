@@ -120,6 +120,7 @@ pub struct State {
     pub all_folders: bool = false
     pub filter: Vec<u8>
     pub mode: Mode = .list
+    pub asked_delete: Vec<u8>
     /// the input line
     pub line: Vec<u8>
     pub pasting: bool = false
@@ -186,6 +187,7 @@ pub fn new_state() -> State {
     State {
         rows: []
         sel_name: []
+        asked_delete: []
         filter: []
         line: []
         flash: []
@@ -421,6 +423,10 @@ priv fn is_this(a: bawl.app.App, r: bawl.agents.Row) -> bool {
     bawl.bytes.eql(r.name, a.dash.this_name)
 }
 
+priv fn in_use(a: bawl.app.App, r: bawl.agents.Row) -> bool {
+    is_this(a, r) || (r.has_live && r.live.alive)
+}
+
 /// 0 needs you, 1 running, 2 the rest.
 priv fn group(a: bawl.app.App, r: bawl.agents.Row) -> u8 {
     if !r.has_live || !r.live.alive || is_this(a, r) { return 2 }
@@ -619,9 +625,12 @@ priv fn key(mut a: bawl.app.App, k: Key) -> Option<Action> needs { bawl.os.Os } 
         .enter | .right => { if r is .Some(x) { return key_open(mut a, x) } },
         .back | .del => {
             if r is .Some(x) {
-                if is_this(a, a.dash.rows[x]) || (a.dash.rows[x].has_live && a.dash.rows[x].live.alive) {
+                if in_use(a, a.dash.rows[x]) {
                     flash(mut a, true, "in use: stop it first", [])
-                } else { start_input(mut a, .confirm_delete, "") }
+                } else {
+                    a.dash.asked_delete = a.dash.rows[x].name.clone()
+                    start_input(mut a, .confirm_delete, "")
+                }
             }
         },
         .char(c) => { return key_char(mut a, c, r) },
@@ -826,17 +835,26 @@ priv fn submit(mut a: bawl.app.App) -> Option<Action> needs { bawl.os.Os } {
                 rescan(mut a)
             }
         },
-        .confirm_delete => {
-            if r is .Some(x) {
-                let t = bawl.fit.row(a.dash.rows[x].title, 40)
-                bawl.agents.remove(row_path(a, x))
-                move_(mut a, 1)
-                rescan(mut a)
-                flash(mut a, false, "deleted “{s}”", [.S(t)])
-            }
-        },
+        .confirm_delete => delete_asked(mut a),
     }
     .None
+}
+priv fn delete_asked(mut a: bawl.app.App) needs { bawl.os.Os } {
+    rescan(mut a)
+    for x in 0..a.dash.rows.len() {
+        if !bawl.bytes.eql(a.dash.rows[x].name, a.dash.asked_delete) { continue }
+        if in_use(a, a.dash.rows[x]) {
+            flash(mut a, true, "in use: stop it first", [])
+            return
+        }
+        let t = bawl.fit.row(a.dash.rows[x].title, 40)
+        bawl.agents.remove(row_path(a, x))
+        if selected(a) == .Some(x) { move_(mut a, 1) }
+        rescan(mut a)
+        flash(mut a, false, "deleted “{s}”", [.S(t)])
+        return
+    }
+    flash(mut a, true, "that session is no longer in the list: nothing deleted", [])
 }
 /// The arm `.message` of submit. `x`: index into a.dash.rows.
 priv fn send(mut a: bawl.app.App, x: u64, text: [u8]) needs { bawl.os.Os } {
