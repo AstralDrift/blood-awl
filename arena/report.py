@@ -33,7 +33,16 @@ meta = metas[0] if metas else {}
 if len({(m.get("tier"), m.get("model"), m.get("recipe", "")) for m in metas}) > 1:
     sys.exit("report: these files ran different tiers or models; report them one at a time")
 color = sys.stdout.isatty()
-print("arena egress: host harnesses map github.com, raw.githubusercontent.com, huggingface.co, hf.co (and related hosts) to 127.0.0.1; a raw IP is not blocked")
+mac = meta.get("os") == "darwin"
+detail = bool(meta.get("detail"))  # run.py --detail, and every run on a Mac
+if mac:
+    print("on a Mac. bawl runs its commands in its own sandbox, as shipped; with no terminal (-p) it refuses them the network, and its own")
+    print("  fetch too. Pi has no sandbox, so the runner starts it (and any harness but bawl) under sandbox-exec: it writes only in its task")
+    print("  folder, its own state folder and the temporary folders, cannot read ~/.ssh, ~/.aws, ~/.config/gh, the keychains and the like, nor")
+    print("  the tasks' answers, and reaches only the model proxy on this machine. arena/macos.py has the list.")
+    print(f"  memory is the resident size by {meta.get('memory_by')}, ten times a second (on Linux: /proc, fifty times): do not compare it with Linux numbers")
+else:
+    print("arena egress: host harnesses map github.com, raw.githubusercontent.com, huggingface.co, hf.co (and related hosts) to 127.0.0.1; a raw IP is not blocked")
 
 # metric, label, format, lower-is-better
 METRICS = [
@@ -76,7 +85,7 @@ if hosted:  # one baseline per hosted model, never mixed with the local Qwen num
     bpath = os.path.join(ROOT, f"baseline-{tier}-{meta.get('model', '?').split('/')[-1]}.json")
 else:
     bpath = os.path.join(ROOT, "baseline.json" if tier in ("t1", "t2") else f"baseline-{tier}.json")
-base = json.load(open(bpath)) if os.path.exists(bpath) else {}
+base = json.load(open(bpath)) if os.path.exists(bpath) and not (detail and not hosted) else {}
 
 print(f"\n{meta.get('tier', '?')} on {meta.get('model', '?')} — {os.path.basename(path)} (medians; pass = rate)")
 hdr = f"{'harness':8}" + "".join(f"{lab:>12}" for _, lab, _, _ in METRICS)
@@ -172,6 +181,23 @@ for t in tasks:
         rs = [r for r in rows if r["task"] == t and r["harness"] == h]
         cells.append(f"{sum(r['success'] for r in rs)}/{len(rs)}")
     print(f"{t:12}" + "".join(f"{c:>{w}}" for c in cells))
+if detail:
+    print("\nevery run (tokens read include cached ones: the model server had those from the request before)")
+    print(f"{'task':12} {'harness':10} {'rep':>3} {'solved':>7} {'time':>8} {'requests':>9} {'read':>9} {'cached':>9} {'written':>8} {'cpu s':>7}")
+    for r in sorted(rows, key=lambda r: (tasks.index(r["task"]), r["rep"], harnesses.index(r["harness"]))):
+        t = f"{r['wall_s'] // 60:.0f}:{r['wall_s'] % 60:04.1f}"
+        print(f"{r['task']:12} {r['harness']:10} {r['rep'] + 1:>3} {'yes' if r['success'] else 'no':>7} {t:>8} {r['turns']:>9} "
+              f"{r['prompt_tokens']:>9} {r['cached_tokens']:>9} {r['completion_tokens']:>8} {r.get('cpu_s', 0):>7.1f}")
+    print("  cpu s: the harness and its commands, without the model server; what ran past a time limit is not all in it")
+    for h in harnesses:
+        rs = [r for r in rows if r["harness"] == h]
+        print(f"  {h:10} solved {sum(r['success'] for r in rs)} of {len(rs)}, {sum(r['wall_s'] for r in rs) / 60:.1f} min, {sum(r['turns'] for r in rs)} requests, "
+              f"{sum(r['prompt_tokens'] for r in rs)} tokens read, {sum(r['completion_tokens'] for r in rs)} written")
+    if len(rows) < meta.get("total", 0):
+        print(f"  NOT FINISHED: {len(rows)} of {meta['total']} runs. The totals are of different tasks where a harness is one run behind.")
+    need = next(k for k in range(1, 99) if stats.sign_test(k, 0) < 0.05)
+    print(f"\n{len(tasks)} task{'s' * (len(tasks) != 1)}, {meta.get('repeat', '?')} time{'s' * (meta.get('repeat') != 1)} each: so few show only large differences. One harness has to solve {need} tasks that the other fails,"
+          f" and fail none\nthat it solves, before chance is unlikely (sign test, 5%). Anything less is no proof that one is better.")
 if any(r.get("cost") for r in rows):
     print(f"\ntotal cost ${sum(r.get('cost', 0) or 0 for r in rows):.3f}, rate-limit retries {sum(r.get('retries', 0) for r in rows)}")
     from collections import Counter
@@ -204,6 +230,8 @@ if any(r.get("switch_to") or r.get("tools_after") is not None for r in rows):
 
 print("\nmain MB = harness process only; tree MB = harness + its children (tools, workers). ! = >10% worse than baseline and past the run-to-run spread.")
 
+if "--accept" in sys.argv and detail and not hosted:
+    sys.exit("report: a run with --detail is compared with no baseline and makes none")
 if "--accept" in sys.argv:
     base.update(summary)  # medians and pass rate only; the spread is recomputed from each run
     json.dump(base, open(bpath, "w"), indent=1)

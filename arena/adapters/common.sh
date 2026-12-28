@@ -7,7 +7,7 @@ WD=$1
 PROMPT=$(grep -v 'AWL CANARY GUID' "$2" || true)
 BASE=$3
 MODEL=$4
-KEY=$(cat "$HOME/.local/state/omarchy/local-ai/gateway.key")
+KEY=${ARENA_KEY:-$(cat "$HOME/.local/state/omarchy/local-ai/gateway.key")} # run.py sets ARENA_KEY for another server
 CTX=${ARENA_CTX:-262144}
 STATE=$HOME/.local/state/bawl-arena
 mkdir -p "$STATE"

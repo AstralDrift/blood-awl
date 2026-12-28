@@ -24,6 +24,7 @@ speaks that one), so every harness runs the model at the same effort. --set k=v,
 request fields (numbers where they parse) on every chat request the same way, e.g.
 --set temperature=1.0,top_p=0.95,top_k=20 for a server that decodes greedily by default. --host ADDR binds there
 instead of 127.0.0.1 (e.g. 0.0.0.0 inside a container on the gateway's network).
+--idle SECONDS (default 900): how long the upstream may send nothing.
 --budget USD: once the reported cost of the requests so far reaches it, chat requests get
 HTTP 402 instead of going upstream, so a long run cannot overspend.
 
@@ -46,7 +47,7 @@ from urllib.parse import urlsplit
 
 opt = {"--upstream": "http://127.0.0.1:12434", "--out": "arena/results/proxy", "--port": "0",
        "--key-file": "", "--model": "", "--ctx": "0", "--provider": "",
-       "--reasoning": "", "--set": "", "--host": "127.0.0.1", "--budget": "0",
+       "--idle": "900", "--reasoning": "", "--set": "", "--host": "127.0.0.1", "--budget": "0",
        "--switch-after": "", "--switch-to": "", "--switch-upstream": "", "--switch-key-file": "",
        "--switch-reasoning": "keep"}
 FLAGS = {"--keep-reasoning-params"}
@@ -79,6 +80,7 @@ def _num(v):
 SET = {k: _num(v) for k, v in (kv.split("=", 1) for kv in opt["--set"].split(",") if "=" in kv)}
 RETRY = {429, 502, 503}
 PINNED = ("reasoning_effort", "reasoning", "max_tokens", "max_completion_tokens", "max_output_tokens", "temperature", "top_p", "top_k")
+IDLE = float(opt["--idle"])  # seconds without a byte from the upstream until a request is given up
 OUT = opt["--out"]
 os.makedirs(OUT, exist_ok=True)
 lock = threading.Lock()
@@ -337,9 +339,9 @@ class H(BaseHTTPRequestHandler):
         try:
             while True:
                 if UP_NOW.scheme == "https":
-                    up = http.client.HTTPSConnection(UP_NOW.hostname, UP_NOW.port or 443, timeout=900)
+                    up = http.client.HTTPSConnection(UP_NOW.hostname, UP_NOW.port or 443, timeout=IDLE)
                 else:
-                    up = http.client.HTTPConnection(UP_NOW.hostname, UP_NOW.port or 80, timeout=900)
+                    up = http.client.HTTPConnection(UP_NOW.hostname, UP_NOW.port or 80, timeout=IDLE)
                 up.request(self.command, PREFIX_NOW + path, body=body if self.command == "POST" else None, headers=hdrs)
                 r = up.getresponse()
                 status = r.status
