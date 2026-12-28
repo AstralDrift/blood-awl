@@ -50,6 +50,14 @@ stop
 serve "$W/hi.json"
 out=$( (ulimit -S -f 0; "$BAWL" -p go 2>"$W/capped.err" | cat) )
 [ "$out" = "héllo ✓ there" ] && ok "a file size limit (ulimit -f): bawl goes on" || bad "bawl under ulimit -f 0" "$out $(cat "$W/capped.err")"
+mkdir -p "$W/capped/awl/sessions"
+head -c 100000 /dev/zero | tr '\0' x >"$W/capped/awl/sessions/20260101-000000-1.jsonl"
+for how in log quota "-p go"; do
+  # shellcheck disable=SC2086
+  out=$( (ulimit -S -f 40; XDG_STATE_HOME=$W/capped "$BAWL" $how 2>"$W/capped.err"; echo "exit $?") )
+  case "$how $out" in "log no sessions in "*"exit 0" | "quota exit 2" | "-p go héllo ✓ there"*"exit 0") rc=0 ;; *) rc=1 ;; esac
+  [ $rc = 0 ] && grep -q "^bawl: could not copy all of $W/capped/awl/sessions" "$W/capped.err" && [ -z "$(find "$W/capped" -name '*.new-*')" ] && ok "bawl $how: awl's sessions do not fit a file size limit: said, nothing half-copied, bawl goes on" || bad "bawl $how, awl's sessions past ulimit -f" "$out $(cat "$W/capped.err") $(ls "$W"/capped/*)"
+done
 stop
 echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"seq 9000 | tail -n 3000; exit 4"}},{"name":"bash","arguments":{"command":"exec >/dev/null 2>&1; exit 5"}}]},{"tool_calls":[{"name":"agent","arguments":{"prompt":"look"}}]},{"content":"sub"},{"content":"ends done"}]' >"$W/ends.json"
 serve "$W/ends.json"

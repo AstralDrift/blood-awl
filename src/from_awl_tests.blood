@@ -67,3 +67,22 @@ test "a copy that cannot be finished leaves nothing" {
         assert !bawl.sys.exists(part)
     }
 }
+
+test "a copy past a file size limit leaves nothing, and ends no process" {
+    provide { bawl.os.Os } {
+        let tb = bawl.testing.tmp_dir()
+        let d: [u8] = tb
+        defer bawl.testing.remove_tree(d)
+        put(d, "awl/one.jsonl", bawl.golden.rep("x", 9000))
+        let pid = bawl.os.L.fork()
+        assert pid >= 0
+        if pid == 0 {
+            bawl.testing.limit_files(4096)
+            let n = bring_folder(bawl.testing.join(d, "awl"), bawl.testing.join(d, "to"), true)
+            let part = bawl.buf.format("{s}/to.new-{d}", [.S(d), .I(bawl.os.L.getpid().to_i64())])
+            bawl.os.L.exit_now(if n == 0 && !bawl.sys.exists(part) && !bawl.sys.exists(bawl.testing.join(d, "to")) { 42 } else { 1 })
+        }
+        let st = bawl.sys.wait_pid(pid)
+        assert bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 42
+    }
+}

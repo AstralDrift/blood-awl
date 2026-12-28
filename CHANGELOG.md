@@ -38,6 +38,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Under a file size limit (`ulimit -f`) bawl goes on and only what does not fit is lost; the first write past it ended bawl. Started
   by a program that ignores SIGCHLD, bawl shows the exit codes of commands again, and what it starts ends at Ctrl-C also
   when bawl was started with that ignored.
+- The first start after awl, `bawl log` and `bawl quota` too, goes on when awl's settings or sessions cannot be copied whole, and says
+  which folder to copy by hand. Under a file size limit bawl ended there without a word, each time leaving a half copy behind.
 - `pkill sleep` or `kill -9 -1` in a command no longer ends the sandbox, with every job and server in it (with `BAWL_SANDBOX=docker`
   too). When something else ends the sandbox, the next command says so.
 - With `BAWL_SANDBOX=docker` a command left running can no longer keep the container alive after bawl was killed.
