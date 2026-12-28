@@ -219,7 +219,8 @@ def program_folders(names):
 
 
 def profile(home, workdir, state, port=0, others="", hide=(), show=(), programs=(), temps=None):
-    """The profile's text. The last rule that fits decides.
+    """The profile's text. The last rule that fits decides, among those that name the operation
+    itself; only without one do those for the wider operation count. So what "deny file-read-data" shut is opened by name.
 
     home: the user's; its SECRETS cannot be read. workdir, state: the run's own folders, which it may write, as it may
     the temporary folders. others: the folder of all runs, shut but for those two. hide: more to hide (the tasks'
@@ -251,7 +252,7 @@ def profile(home, workdir, state, port=0, others="", hide=(), show=(), programs=
     if others:
         rule("deny file-read-data file-write*", "subpath", os.path.realpath(others))
     for p in (workdir, state):
-        rule("allow file-read* file-write*", "subpath", p)
+        rule("allow file-read* file-read-data file-write*", "subpath", p)
     out.append("(deny file-write-setugid)\n")
     if port:
         out.append("(allow system-socket)\n")

@@ -9,6 +9,7 @@ names a real one. On Linux run.py needs a mount namespace: root, sudo, or `unsha
 """
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -196,9 +197,26 @@ check("it hides the secret folders", all(says("deny file-read* file-write*", "su
                                          for s in (".ssh", ".aws", ".config/gh", "Library/Keychains")), text)
 writes = [l for l in text.splitlines() if l.startswith("(allow") and "file-write*" in l and "/dev/" not in l]
 check("it writes in the task folder and its own state folder only (and the temporary folders)",
-      writes == [f"(allow file-read* file-write* (subpath {macos.quoted(d)}))" for d in (work, state)], writes)
+      writes == [f"(allow file-read* file-read-data file-write* (subpath {macos.quoted(d)}))" for d in (work, state)], writes)
 check("the temporary folders are the system's", "/private/tmp" in macos.temp_folders() if MAC else macos.temp_folders()[0] == "/tmp", macos.temp_folders())
-check("the other runs and the answers are shut, the prompt is not", 0 < says("deny file-read-data file-write*", "subpath", runs) < says("allow file-read* file-write*", "subpath", work)
+
+
+def may(op, path, was="file-read*"):
+    """As macOS decides: the last rule that names `op` itself, and only without one the last that names `was`, the wider
+    operation. A later rule for the wider one changes nothing where `op` has its own."""
+    for name in (op, was):
+        said = None
+        for how, ops, kind, at in re.findall(r'^\((allow|deny) ([^()]+) \((subpath|literal) "([^"]*)"\)\)$', text, re.M):
+            if name in ops.split() and (path == at or kind == "subpath" and macos.under(path, at)):
+                said = how == "allow"
+        if said is not None:
+            return said
+    return False
+
+
+check("the task folder and the state folder can be read, their neighbours not", may("file-read-data", work + "/a.py") and may("file-read-data", work)
+      and may("file-read-data", state + "/s") and not may("file-read-data", other + "/f") and not may("file-read-data", runs), text)
+check("the other runs and the answers are shut, the prompt is not", 0 < says("deny file-read-data file-write*", "subpath", runs) < says("allow file-read* file-read-data file-write*", "subpath", work)
       and 0 < says("deny file-read* file-write*", "subpath", answers) < says("allow file-read*", "literal", os.path.join(answers, "x/prompt.txt")))
 check("a node in a hidden folder can be read, and one elsewhere needs no rule", says("deny file-read* file-write*", "subpath", os.path.join(home, "Library/Application Support"))
       < says("allow file-read*", "subpath", fnm) and says("allow file-read*", "subpath", "/usr/bin") < 0)
