@@ -177,13 +177,15 @@ def read_rows(path):
     return out
 
 
-def mac_command(cmd, h, wd, home, tdir, port):
+def mac_command(cmd, h, wd, home, tdir, port, log=""):
     """cmd as it is started on a Mac. bawl has its own sandbox for commands, and macOS has no sandbox in a sandbox."""
     if h.startswith("bawl"):
         return cmd
     text = macos.profile(os.path.expanduser("~"), wd, home, port, others=SANDBOX,
                          hide=[os.path.join(ROOT, "tasks"), os.path.join(ROOT, "results")],
                          show=[os.path.join(tdir, "prompt.txt")], programs=macos.program_folders([h, "node"]))
+    if log:  # its output goes there. node asks what kind of file that is, and aborts where it may not; reading it stays shut
+        text += f"(allow file-read-metadata (literal {macos.quoted(os.path.realpath(log))}))\n"
     with open(wd + ".sb", "w") as f:  # to read what was allowed
         f.write(text)
     return [macos.SANDBOX_EXEC, "-p", text] + cmd
@@ -395,7 +397,7 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
     if MAC:
         os.makedirs(env["ARENA_HOME"], mode=0o700)
         env = mac_env(env, h)
-        cmd = mac_command(adapter, h, wd, env["ARENA_HOME"], tdir, base.rsplit(":", 1)[1])
+        cmd = mac_command(adapter, h, wd, env["ARENA_HOME"], tdir, base.rsplit(":", 1)[1], log.name)
     else:
         cmd = [os.path.join(ROOT, "harbor", "host-egress.sh")] + adapter
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -437,6 +439,8 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
     # a run that timed out inside one endless reply is the model running away, not the harness being slow
     if timed_out and not stalled and reqs and reqs[-1].get("cut") and reqs[-1].get("completion_tokens", 0) >= 8000:
         why = f"runaway: {reqs[-1]['completion_tokens']} tokens in one reply"
+    if not ok and not reqs and p.returncode and not timed_out:
+        why = f"ended with {p.returncode} before its first request: logs/{rid}.log"
     return {
         "harness": h, "task": task, "rep": rep, "success": ok, "probe": probe, "why": why, "timed_out": timed_out, "exit": p.returncode,
         "wall_s": round(wall, 2), "model_s": round(model_s, 2), "harness_s": round(wall - model_s, 2),

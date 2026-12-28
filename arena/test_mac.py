@@ -239,6 +239,10 @@ else:  # as on a Mac, with a stand-in for its getconf
     check("the user's own temporary folder is found", got == ["/private/tmp", "/private/var/tmp", "/var/folders/ab/cd/T"], got)
 cmd = run.mac_command(["bawl.sh"], "bawl", work, state, answers, PORT)
 check("bawl is started as it is", cmd == ["bawl.sh"], cmd)
+cmd = run.mac_command(["pi.sh"], "pi", work, state, os.path.join(answers, "x"), PORT, os.path.join(run.ROOT, "results/t/logs/pi.log"))
+text, log_at = cmd[2], os.path.join(os.path.realpath(run.ROOT), "results/t/logs/pi.log")
+check("a harness may ask what its own output is, and no more", may("file-read-metadata", log_at) and not may("file-read-data", log_at)
+      and not may("file-write*", log_at, "file-write*") and not may("file-read-metadata", os.path.dirname(log_at) + "/bawl.log"), text)
 cmd = run.mac_command(["pi.sh"], "pi", work, state, os.path.join(answers, "x"), PORT)
 check("Pi is started under sandbox-exec", cmd[:2] == ["/usr/bin/sandbox-exec", "-p"] and cmd[3:] == ["pi.sh"] and open(work + ".sb").read() == cmd[2], cmd)
 done, kept = os.path.join(runs, "done"), os.path.join(W, "kept")
@@ -345,6 +349,7 @@ if sys.argv[1:] == ["--version"]:
 p = json.load(open(os.environ["PI_CODING_AGENT_DIR"] + "/models.json"))["providers"]["omarchy-local"]
 assert p["models"][0]["contextWindow"] == 65536, p
 assert json.load(open(os.environ["PI_CODING_AGENT_DIR"] + "/settings.json")) == {{"httpIdleTimeoutMs": 60000}}
+os.fstat(1)  # as node does at its start: it aborts where the sandbox forbids that
 open(os.environ["HOME"] + "/pi.pid", "w").write(str(os.getpid()))
 msgs = [{{"role": "user", "content": sys.argv[-1]}}]
 while True:
@@ -472,6 +477,16 @@ if os.environ.get("ARENA_TEST_SHOW"):
     print(out)
 rc, out = mac("--resume", "--server", URL)
 check("a finished run is not gone on with", rc != 0 and "no unfinished run" in out, out)
+
+# a harness that dies at its start says nothing about how it solves tasks: no win for the other one
+dying = os.path.join(W, "dying")
+os.makedirs(dying)
+with open(os.path.join(dying, "pi"), "w") as fh:
+    fh.write('#!/bin/sh\n[ "$1" != --version ] || { echo 1.11.0; exit 0; }\nkill -ABRT $$\n')
+os.chmod(os.path.join(dying, "pi"), 0o755)
+rc, out = mac("--server", URL, "--tasks", "needle", more={"PATH": dying + os.pathsep + env["PATH"]})
+check("a harness that never got going is not scored, and the report warns", rc == 0 and "WARNING: no run of pi got going" in out and "nothing to score  infra 1" in out
+      and "before its first request: logs/pi-needle-0.log" in out and "bawl 1 vs pi 0" not in out, (rc, out))
 
 # a harness that hears nothing is stopped at its time limit, and the next one still runs
 Model.hang = "retry_backoff_ms"

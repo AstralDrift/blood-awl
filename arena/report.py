@@ -62,13 +62,13 @@ METRICS = [
 
 
 def scored(rs):
-    """The runs that say something about the harness: all but infra failures."""
-    return [r for r in rs if stats.failure_class(r) != "infra"] or rs
+    """The runs that say something about the harness: all but infra failures. Maybe none."""
+    return [r for r in rs if stats.failure_class(r) != "infra"]
 
 
 def summarize(rs):
     out, spread = {}, {}
-    rs = scored(rs)
+    rs = scored(rs) or rs
     ok = [r for r in rs if r["success"]] or rs
     for k, *_ in METRICS:
         vals = [float(r.get(k, 0) or 0) for r in (rs if k == "success" else ok)]
@@ -81,6 +81,7 @@ harnesses = list(dict.fromkeys(r["harness"] for r in rows))
 summary, spread = {}, {}
 for h in harnesses:
     summary[h], spread[h] = summarize([r for r in rows if r["harness"] == h])
+unscored = [h for h in harnesses if not scored([r for r in rows if r["harness"] == h])]
 tier = meta.get("tier", "t2")
 hosted = meta.get("upstream", "").startswith("https")
 if hosted:  # one baseline per hosted model, never mixed with the local Qwen numbers
@@ -98,7 +99,7 @@ for h in harnesses:
     for k, _, fmt, lower in METRICS:
         v = summary[h][k]
         shown = v / 1024 if k.endswith("_kb") else v
-        cell = fmt.format(shown)
+        cell = "-" if k == "success" and h in unscored else fmt.format(shown)
         b = base.get(h, {}).get(k)
         flag = ""
         if b:
@@ -113,19 +114,22 @@ for h in harnesses:
             line += f"{cell:>12}"
     print(line)
 
-if len(harnesses) > 1:
-    frontier.print_scores(rows, meta)
+for h in unscored:
+    print(f"\nWARNING: no run of {h} got going (no model request, or it stalled). This compares nothing with {h}: see the failures below.")
+if len(harnesses) - len(unscored) > 1:
+    frontier.print_scores([r for r in rows if r["harness"] not in unscored], meta)
 
 print("\npass rate (95% Wilson interval; infra failures left out and counted apart)")
 for h in harnesses:
     rs = [r for r in rows if r["harness"] == h]
     sc = scored(rs)
     k, n = sum(r["success"] for r in sc), len(sc)
-    lo, hi = stats.wilson(k, n)
-    infra = len(rs) - len(sc) if len(sc) < len(rs) else 0
-    print(f"  {h:8} {k}/{n} = {k / n if n else 0:.0%}  ({lo:.0%} to {hi:.0%})" + (f"  infra {infra}" if infra else ""))
+    lo, hi = stats.wilson(k, n) if n else (0, 1)
+    infra = len(rs) - len(sc)
+    print(f"  {h:8} " + (f"{k}/{n} = {k / n:.0%}  ({lo:.0%} to {hi:.0%})" if n else "nothing to score") + (f"  infra {infra}" if infra else ""))
 n_min = min((len(scored([r for r in rows if r["harness"] == h])) for h in harnesses), default=0)
-print(f"  with {n_min} runs per harness, gaps under {stats.mde(n_min):.0%} in pass rate are noise (5% test, 80% power)")
+if n_min:
+    print(f"  with {n_min} runs per harness, gaps under {stats.mde(n_min):.0%} in pass rate are noise (5% test, 80% power)")
 
 tasks = list(dict.fromkeys(r["task"] for r in rows))
 
@@ -190,7 +194,7 @@ if detail:
     print(f"{'task':12} {'harness':10} {'rep':>3} {'solved':>7} {'time':>8} {'requests':>9} {'read':>9} {'cached':>9} {'written':>8} {'read/s':>7} {'write/s':>7} {'cpu s':>7}")
     for r in sorted(rows, key=lambda r: (tasks.index(r["task"]), r["rep"], harnesses.index(r["harness"]))):
         t = f"{r['wall_s'] // 60:.0f}:{r['wall_s'] % 60:04.1f}"
-        print(f"{r['task']:12} {r['harness']:10} {r['rep'] + 1:>3} {'yes' if r['success'] else 'no':>7} {t:>8} {r['turns']:>9} "
+        print(f"{r['task']:12} {r['harness']:10} {r['rep'] + 1:>3} {'yes' if r['success'] else 'infra' if stats.failure_class(r) == 'infra' else 'no':>7} {t:>8} {r['turns']:>9} "
               f"{r['prompt_tokens']:>9} {r['cached_tokens']:>9} {r['completion_tokens']:>8} "
               f"{per_s(r['prompt_tokens'] - r['cached_tokens'], r.get('read_s')):>7} {per_s(r['completion_tokens'], r.get('write_s')):>7} {r.get('cpu_s', 0):>7.1f}")
     print("  read/s, write/s: tokens per second at the model server. Where they differ much between runs, the times say less about the harness.")
