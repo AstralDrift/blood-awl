@@ -339,7 +339,7 @@ test "golden: docker: the whole `docker run` command line" {
         a.docker.self_copy = []
         let x = bawl.sandbox.Args.init()
         out.add(run_argv(a, mut x, m, "bawl", false, "") ?? std.bytes.of_str("null"))
-        assert is_pinned(out, 467303, 1010708351920874249)
+        assert is_pinned(out, 462186, 1494771617071703599)
     }
 }
 
@@ -540,6 +540,32 @@ test "hold_main: ready, then until stdin closes" {
     provide { bawl.os.Os } {
         if bawl.testing.on_mac() { return } // it runs in the Linux container
         assert bawl.bytes.eql(in_child("x", false) { hold_main() }, "ready\n[0]")
+    }
+}
+
+test "hold_main: the kernel reaps what commands leave behind, and no process of the user opens its lifeline" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let pin = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        let pout = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        let pid = bawl.os.L.fork()
+        if pid == 0 {
+            let _ = bawl.os.L.dup2(pin.r, 0)
+            let _ = bawl.os.L.dup2(pout.w, 1)
+            bawl.sys.close(pin.w)
+            bawl.os.L.exit_now(hold_main().to_i32())
+        }
+        let ready: [u8; 6] = [0; 6]
+        let up = read_full(pout.r, mut ready)
+        let status = bawl.testing.read_file(bawl.buf.format("/proc/{d}/status", [.I(pid.to_i64())]))
+        let held = bawl.sys.open(bawl.buf.format("/proc/{d}/fd/0", [.I(pid.to_i64())]), bawl.os.O_RDONLY | bawl.os.O_CLOEXEC, 0) ?? -1
+        for f in [pin.r, pin.w, pout.r, pout.w] { bawl.sys.close(f) }
+        assert bawl.sys.wait_pid(pid) == 0
+        let key = "SigIgn:\t"
+        let at = (bawl.bytes.index_of(status, key) ?? 0) + key.len()
+        let ignored = bawl.bytes.parse_u64(status[at..at + 16], 16)?
+        assert up && ignored & (1u64 << (bawl.os.SIGCHLD - 1).to_u64()) != 0
+        assert held == -1 || bawl.os.L.getuid() == 0
     }
 }
 

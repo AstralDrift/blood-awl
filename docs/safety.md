@@ -629,8 +629,8 @@ Unlike bubblewrap's sandbox, `/proc/key-users` (how many kernel keys each user i
 Docker lets no mount be put there.
 
 One container serves the session, as one bubblewrap sandbox does: each command joins it (`docker exec`),
-so a server a background job starts is reachable from the next command. In bubblewrap's sandbox a signal from inside
-(`kill -9 -1`) ends the processes in it, not the sandbox (that needs `/usr/bin/setpriv`, of util-linux; without
+so a server a background job starts is reachable from the next command. As there, a signal from inside
+(`kill -9 -1`) ends the processes in it, not the sandbox (bubblewrap's needs `/usr/bin/setpriv`, of util-linux, for that; without
 it such a signal ends the sandbox, and the next command says so). bawl itself, read-only at
 `/.bawl/bawl`, is its first process and runs each command, with the same seccomp filter and its own
 process group; when bawl's side of a command is killed (a timeout, Ctrl-C, bawl exiting) that group gets
@@ -651,7 +651,8 @@ Berry's settings and bawl's:
 |---|---|
 | `--pull=never`, image by immutable ID or digest | `--pull=never`; `BAWL_SANDBOX_IMAGE` by name or digest, resolved to its ID at start and run by that ID |
 | `--network=none` | `--network=none`; `bridge` when the network is allowed (Berry has no network option) |
-| `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--init` | the same |
+| `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges` | the same |
+| `--init` | none: bawl is the first process and reaps what commands leave behind; Docker's init ends when a command kills its child |
 | `--memory` = `--memory-swap` (512 MiB) | the same, 4096 MiB (`BAWL_SANDBOX_MEMORY`) |
 | `--cpus` (1) | `BAWL_SANDBOX_CPUS`, no limit by default |
 | `--pids-limit` (64) | 1024 (`BAWL_SANDBOX_PIDS`) |

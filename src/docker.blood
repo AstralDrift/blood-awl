@@ -410,7 +410,7 @@ priv fn prune_copies(dfd: i32) needs { bawl.os.Os } {
 priv fn cut63(name: [u8]) -> [u8] { bawl.bytes.first(name, 63) }
 
 // A pidfd of the container's first process, or -1.
-// Docker's init: killing it ends the container at once, where killing the `docker run` client leaves
+// Killing it ends the container at once, where killing the `docker run` client leaves
 // it to the daemon to notice. Only a process in the container's own cgroup counts: a daemon in a VM
 // or in another container (Docker Desktop, a mounted socket) reports a PID of its own namespace,
 // which here is some other process.
@@ -769,7 +769,7 @@ pub fn run_argv(a: bawl.app.App, mut a_: bawl.sandbox.Args, mounts: Mounts, name
     if a.docker.self_copy.len() == 0 || !bawl.sys.exists(a.docker.self_copy) { return why("the sandbox did not start: bawl's copy of itself for Docker (in .bawl-docker in its state folder) is gone; restart bawl") }
     // (each z before the add_all it is in)
     let nz = a_.zs.z(name)
-    a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--init", "--log-driver=none", "--name", nz])
+    a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--log-driver=none", "--name", nz])
     a_.add(if with_net { "--network=bridge" } else { "--network=none" })
     a_.add_all(["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ipc=private", "--shm-size=64m"])
     let mem = bawl.buf.format("{d}m", [.U(a.docker.config.memory_mb.to_u64())])
@@ -957,11 +957,12 @@ priv fn fail_(msg: [u8]) needs { bawl.os.Os } {
 // ---- inside the container: bawl as the entrypoint and as each command's runner ----
 
 // `bawl sandbox-hold`.
-// The container's first process (after Docker's init). Says it is ready once every mount is in
+// The container's first process: it gets no signal from inside. Says it is ready once every mount is in
 // place, then waits for its stdin to close (bawl gone, or stop()).
 pub fn hold_main() -> u8 needs { bawl.os.Os } {
     let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0)
-    if !bawl.sandbox.restrict() { return 126 }
+    let kernel_reaps_orphans = bawl.os.L.signal_ignore(bawl.os.SIGCHLD) == 0
+    if !kernel_reaps_orphans || !bawl.sandbox.restrict() { return 126 }
     bawl.sys.write_all(1, "ready\n") ?? return 1
     let b: [u8; 256] = [0; 256]
     loop {
