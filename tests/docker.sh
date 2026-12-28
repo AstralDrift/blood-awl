@@ -70,7 +70,7 @@ for _ in $(seq 50); do [ "$(containers '[0-9]*')" = 0 ] && break; sleep 0.2; don
 [ "$(containers '[0-9]*')" = 0 ] && ok "the container (and the background job in it) is gone once bawl exits" || bad "leftover containers" "$(docker ps -a --filter name=^bawl-)"
 
 # 1b. Signals from inside do not end the container, and its first process reaps what commands leave behind.
-CALLS=$(bash_call 'readlink /proc/self/ns/pid >ns; kill 1; kill -9 1; for i in 1 2 3; do (sleep 0.1 &); done; sleep 0.5; grep -h "^State:.Z" /proc/[0-9]*/status && echo ESCAPED-zombie; echo INSIDE-signals')
+CALLS=$(bash_call 'readlink /proc/self/ns/pid >ns; for s in TERM KILL INT HUP QUIT SEGV BUS FPE ILL ABRT USR1 PIPE; do kill -$s 1; done; for i in 1 2 3; do (sleep 0.1 &); done; sleep 0.5; grep -h "^State:.Z" /proc/[0-9]*/status && echo ESCAPED-zombie; echo INSIDE-signals')
 CALLS="$CALLS,"$(bash_call '[ "$(readlink /proc/self/ns/pid)" = "$(cat ns)" ] && [ "$(readlink /proc/self/ns/pid)" != "'"$(readlink /proc/self/ns/pid)"'" ] && echo INSIDE-kept && kill -9 -1')
 CALLS="$CALLS,"$(bash_call '[ "$(readlink /proc/self/ns/pid)" = "$(cat ns)" ] && echo INSIDE-same')
 got=$(tool_run)

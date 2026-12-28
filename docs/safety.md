@@ -630,7 +630,7 @@ Docker lets no mount be put there.
 
 One container serves the session, as one bubblewrap sandbox does: each command joins it (`docker exec`),
 so a server a background job starts is reachable from the next command. As there, a signal from inside
-(`kill -9 -1`) ends the processes in it, not the sandbox (bubblewrap's needs `/usr/bin/setpriv`, of util-linux, for that; without
+(`kill -9 -1`) ends the processes in it, not the sandbox (bubblewrap's needs `/usr/bin/setpriv`, of util-linux 2.33 or later, for that; without
 it such a signal ends the sandbox, and the next command says so). bawl itself, read-only at
 `/.bawl/bawl`, is its first process and runs each command, with the same seccomp filter and its own
 process group; when bawl's side of a command is killed (a timeout, Ctrl-C, bawl exiting) that group gets

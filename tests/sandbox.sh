@@ -1062,6 +1062,16 @@ if unshare -Urm true 2>/dev/null; then
 else
   unnested "WSL: PATH folders on a drive (no unshare -Urm)"
 fi
+# A setpriv without --pdeathsig (BusyBox's, util-linux before 2.33): the sandbox starts without it
+if [ -e /usr/bin/setpriv ] && unshare -Urm true 2>/dev/null; then
+  printf '#!/bin/sh\necho "setpriv: unrecognized option: pdeathsig" >&2\nexit 1\n' >"$W/setpriv"
+  printf '#!/bin/bash\nexec unshare -Urm bash -c "mount --bind %q /usr/bin/setpriv && exec \\"\\$@\\"" sh %q "$@"\n' "$W/setpriv" "$BAWL" >"$W/bawl-setpriv"
+  chmod +x "$W/setpriv" "$W/bawl-setpriv"
+  got=$(BAWL=$W/bawl-setpriv tool_run "$P6" "$(bash_call 'echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2")
+  grep -q INSIDE-ran <<<"$got" && ok "a setpriv that knows no --pdeathsig does not keep the sandbox from starting" || bad "old setpriv" "$got"
+else
+  unnested "a setpriv without --pdeathsig (no unshare -Urm)"
+fi
 
 # Each toolchain builds offline from a home folder it lives in, with its cache there. The
 # toolchain is linked in from this host; a missing one is a skip, which fails the run under CI.
