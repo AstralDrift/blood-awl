@@ -137,6 +137,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   be delivered stays in the input line, and a full line says so.
 - The agents view deletes the session its question was about. When the list changed while it waited, `y` deleted the one selected
   then, also the conversation at the prompt; and a session that another bawl had started on meanwhile is now kept.
+- In the preview of the agents view a line of the model that starts with `›` shows `>` there: `›` is the mark of what you wrote.
 - The first command of a session starts sooner in a large folder: the list of files that `/undo` keeps is taken over from the session before.
 - `/undo`'s list gives each file one row, whatever its name holds.
 - `/resume` and the agents view show the start of what you typed: a title lost its end when the prompt began with spaces, and
