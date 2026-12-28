@@ -638,11 +638,12 @@ TERM, then KILL half a second later. What runs there is a copy of bawl made when
 `.bawl-docker` in its state folder (removed by the next bawl once this one has ended), so rebuilding or
 upgrading bawl's file while it runs does not stop the sandbox. `read`'s PDF tools (poppler) run in the
 container too: the image needs `poppler-utils` for `read` to open a PDF; their input goes in on the
-same pipe, kept in the container until they read it, so they too end when bawl's side goes. When a
+same pipe, kept in the container until they read it (at most 256 MB unread: a tool that leaves more is ended, and
+`read` says that it could not read the PDF), so they too end when bawl's side goes. When a
 hidden path changes, bawl kills the container's first process, so the container ends at once, as the
 bubblewrap sandbox does (where the daemon's process IDs are not the host's, as with Docker Desktop,
 bawl kills its `docker run` instead and the daemon ends the container). The container ends when bawl does: its first process waits on a pipe
-only bawl holds. A command the user lets use the network, and a plan-mode command, get a container of
+only bawl holds, which no command can open. A command the user lets use the network, and a plan-mode command, get a container of
 their own, as with bubblewrap, and so does `/undo`'s git.
 
 Berry's settings and bawl's:

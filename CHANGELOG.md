@@ -47,6 +47,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   socket, Docker Desktop): when a settings file of bawl's, like `mcp.json`, is replaced while the container starts, bawl starts another
   one before any command runs. Commands could write to the new file for the rest of the session. The sandbox for
   `/undo` no longer makes bawl forget such a change either.
+- With `BAWL_SANDBOX=docker`, a program that gets its input from bawl (`read`'s PDF tools) could lose what came after about
+  256 MB and end as if all had arrived. All of it now arrives, and one that leaves more than 256 MB unread is ended, so that `read`
+  says that it could not read the file.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the

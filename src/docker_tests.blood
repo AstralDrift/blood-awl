@@ -600,6 +600,65 @@ test "exec_main: a megabyte of input waits for a slow command; a bad frame ends 
     }
 }
 
+/// forward with room for `most` bytes, its stderr with it.
+priv struct Forwarded { pid: i32, frames: i32, data: i32, cut: i32, said: i32 }
+priv fn t_forward(most: u64) -> Forwarded needs { bawl.os.Os } {
+    let pipes: Vec<bawl.os.Pipe> = []
+    for _ in 0..4 { pipes.push(bawl.sys.pipe(bawl.os.O_CLOEXEC) ?? bawl.bytes.never()) }
+    let pid = bawl.os.L.fork()
+    if pid == 0 {
+        let _ = bawl.os.L.dup2(pipes[0].r, 0)
+        let _ = bawl.os.L.dup2(pipes[3].w, 2)
+        bawl.sys.close(pipes[0].w)
+        forward(pipes[1].w, pipes[2].w, most)
+    }
+    bawl.sys.close(pipes[0].r)
+    for i in 1..4 { bawl.sys.close(pipes[i].w) }
+    Forwarded { pid, frames: pipes[0].w, data: pipes[1].r, cut: pipes[2].r, said: pipes[3].r }
+}
+priv fn Forwarded.end(f: Forwarded) needs { bawl.os.Os } {
+    for x in [f.frames, f.data, f.cut, f.said] { bawl.sys.close(x) }
+    let _ = bawl.sys.wait_pid(f.pid)
+}
+priv fn t_frame(i: u64) -> Vec<u8> {
+    let f: Vec<u8> = Vec.filled(30004, (i * 7 + 1).to_u8())
+    bawl.bytes.put_u32_le(mut f, 0, 30000)
+    bawl.bytes.put_u32_le(mut f, 4, i.to_u32())
+    f
+}
+
+test "forward: far more input than it has room for arrives whole when the command takes it in time" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let f = t_forward(130001)
+        let got: Vec<u8> = Vec.filled(30000, 0)
+        for i in 0u64..3 { bawl.sys.write_all(f.frames, t_frame(i))? }
+        for i in 3u64..60 {
+            bawl.sys.write_all(f.frames, t_frame(i))?
+            assert read_full(f.data, mut got) && bawl.bytes.eql(got, t_frame(i - 3)[4..])
+        }
+        bawl.sys.write_all(f.frames, "\0\0\0\0")?
+        for i in 57u64..60 { assert read_full(f.data, mut got) && bawl.bytes.eql(got, t_frame(i)[4..]) }
+        assert bawl.sys.read(f.data, mut got)? == 0
+        f.end()
+    }
+}
+
+test "forward: more left unread than it has room for is said and has the command ended, which meets no end of its input" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let f = t_forward(130001)
+        for i in 0u64..9 { bawl.sys.write_all(f.frames, t_frame(i))? }
+        let b: Vec<u8> = Vec.filled(30000, 0)
+        assert bawl.sys.read(f.cut, mut b)? == 1
+        let n = bawl.sys.read(f.said, mut b)?
+        assert bawl.bytes.eql(b[0..n], too_much_unread)
+        let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(f.data)]
+        while bawl.os.L.poll(mut pf, 100) == 1 { assert bawl.sys.read(f.data, mut b)? > 0 }
+        f.end()
+    }
+}
+
 test "exec_main: the command is ended when its lifeline closes" {
     provide { bawl.os.Os } {
         if bawl.testing.on_mac() { return } // it runs in the Linux container
