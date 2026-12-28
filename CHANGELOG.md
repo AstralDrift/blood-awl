@@ -208,6 +208,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - After a command with a sandbox of its own (Plan mode, the network) the model is no longer told of a background job that is not there.
 - In tmux, a window that changes width while bawl draws no longer costs printed text or leaves an old copy of the reply's first rows
   when tmux reads a frame, or half of one, at another width than it was drawn for.
+- In tmux, a window made narrower than 20 columns while bawl works keeps no old copy of the reply's last rows that are still in the window.
 
 ## v0.6.0 (2026-12-23)
 

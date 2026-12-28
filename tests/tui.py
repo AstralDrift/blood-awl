@@ -7537,6 +7537,7 @@ def tmux_resizes():
     words = ["w%03d" % i for i in range(400)]
     wide = ["%03d" % i for i in range(130)]
     para, zh = " ".join(words), "".join(n + "\u6c49" * 7 for n in wide)
+    items = "\n".join("- " + " ".join(words[i:i + 15]) for i in range(0, 400, 15)) + "\n\n"
     think = " ".join("Sentence %d checks field %d of the header against the whole spec, and then notes it." % (i, i) for i in range(400))
     ask = bash("\n".join("echo part %d of the script && make target-%d" % (i, i) for i in range(9)))
 
@@ -7570,7 +7571,7 @@ def tmux_resizes():
                 ok = until(pat) and ok
                 time.sleep(0.3)
             for c, r in sizes:
-                subprocess.run(tm + ["resize-window", "-x", str(c), "-y", str(r)], check=True)
+                scrolled[id(turns)] = subprocess.run(tm + ["resize-window", "-x", str(c), "-y", str(r), ";", "capture-pane", "-p", "-S", "-", "-E", "-1"], check=True, capture_output=True, text=True).stdout
                 time.sleep(gap)
             time.sleep(rest)
             return ok, text()
@@ -7584,17 +7585,20 @@ def tmux_resizes():
             subprocess.run(tm + ["kill-server"], capture_output=True)
             srv_t.kill()
 
-    ends = {}
+    ends, scrolled = {}, {}
 
     def reply(at):
+        """Below 20 columns the rows are soon more than the window has. Words that tmux's own change of width put into its
+        history, before bawl could draw, may stand there once more: no program can take them back."""
         kind, cols, rows, sizes, *held = at
         late = [sys.executable, os.path.join(HERE, "late_size.py"), "w095", ",".join(c if type(c) is str else "%dx%d" % (c, rows) for c in sizes), str(held[0])] if held else ()
-        turns = [{"content": "EARLIER one\n\nEARLIER two"}, {"content": (para if kind == "words" else zh) + " the end", "pace": 0.003}]
-        ok = run(turns, cols, rows, [] if held else [(c, rows) for c in sizes], (("PROMPT-A", "EARLIER two"), ("PROMPT-B", r"w01\d|01\d")), 0.6, late=late)[0]
+        turns = [{"content": "EARLIER one\n\nEARLIER two"}, {"content": {"words": para, "list items": items}.get(kind, zh) + " the end", "pace": 0.003}]
+        ok = run(turns, cols, rows, [] if held else [(c, rows) for c in sizes], (("PROMPT-A", "EARLIER two"), ("PROMPT-B", r"w08\d" if kind == "list items" else r"w01\d|01\d")), 0.6, late=late)[0]
         seen = re.sub(r"\s", "", ends[id(turns)])
-        said = words if kind == "words" else [n + "\u6c49" for n in wide]
+        said = words if kind != "wide characters" else [n + "\u6c49" for n in wide]
         lost = [w for w in ["PROMPT-A", "PROMPT-B", "EARLIERone", "EARLIERtwo"] + said if w not in seen]
-        twice = [w for w in said if seen.count(w) > 1]
+        above = re.sub(r"\s", "", scrolled[id(turns)]) if not held and sizes[-1] < 20 else ""
+        twice = [w for w in said if seen.count(w) > (2 if w in above else 1)]
         one_copy = ok and not lost and "WORKING" not in seen and all(seen.count(w) <= 2 for w in said)
         return at, one_copy and not twice, (lost[:9], twice[:9]), one_copy
 
@@ -7639,7 +7643,8 @@ def tmux_resizes():
 
     drag = [(c, 24) for c in (50, 120, 60, 100)]
     replies = [("words", 100, 24, (80,)), ("words", 100, 24, (50,)), ("words", 100, 40, (90,)), ("words", 80, 24, (60,)), ("words", 120, 40, (110,)), ("words", 80, 24, (120,)),
-               ("words", 100, 24, (50, 120, 60, 100)), ("wide characters", 100, 24, (50,)), ("wide characters", 100, 24, (71, 49)), ("wide characters", 80, 24, (120, 60))]
+               ("words", 100, 24, (50, 120, 60, 100)), ("wide characters", 100, 24, (50,)), ("wide characters", 100, 24, (71, 49)), ("wide characters", 80, 24, (120, 60)),
+               ("words", 45, 10, (11,)), ("list items", 80, 24, (18,)), ("list items", 80, 24, (15,)), ("wide characters", 80, 24, (16,)), ("wide characters", 42, 26, (11,))]
     lives = [("question", 100, 24, drag, 2), ("question", 100, 24, drag + drag, 2), ("first question", 100, 24, drag + drag, 2), ("thinking", 100, 24, drag + drag, 2),
              ("question", 80, 24, [(12, 4), (80, 24)], 1), ("thinking", 80, 24, [(12, 4), (80, 24)], 1)]
     lates = [("words", 100, 40, (90,)), ("words", 80, 24, (60,)), ("words", 100, 40, (90, 120)), ("words", 80, 24, (120, 60)), ("words", 80, 12, ("60x12", "120x40"))]

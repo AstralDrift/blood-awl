@@ -121,33 +121,36 @@ priv fn env_is(a: bawl.app.App, name: [u8], start: [u8]) -> bool {
 
 priv fn in_tmux(a: bawl.app.App) -> bool { env_is(a, "TERM_PROGRAM", "tmux") || env_is(a, "TERM", "tmux") }
 
-/// Up to the live region's first row. tmux may read this before it changes its width or after it. A step back at a
-/// row's first column (BS, CR) goes to the row before only where tmux wrapped one row into two.
+/// Up to the live region's first row. tmux may read this at `cols`, or late at any width from `narrowest` on. A step
+/// back at a row's first column (BS, CR) goes to the row before only where tmux wrapped one row into two.
 priv fn live_top(mut a: bawl.app.App, mut b: bawl.buf.Buf, up: u64, cols: u64) needs { bawl.os.Os } {
     if !a.ui.live || !in_tmux(a) {
         up_by(mut b, up)
         return
     }
     b.byte('\r')
-    over_wraps(mut b, a.ui.live_col)
+    over_wraps(mut b, a.ui.live_col, cols)
     let same = a.ui.live_size == [bawl.sys.term_rows().to_u64(), cols]
     let rows: Vec<u8> = a.ui.live_over.items()[if same { a.ui.scrolled_off } else { 0 }..].to_vec()
     if same || !a.ui.busy {
-        steps_up(mut b, rows, "")
+        steps_up(mut b, rows, "", cols)
         return
     }
     bawl.look.climb_start(mut a)
     a.look.asked_at = bawl.sys.now_ns()
     let ask = ""
     for _ in 0..bawl.bytes.count(rows, "\n") + 1 { ask = bawl.look.climb_question(mut a) }
-    steps_up(mut b, rows, ask)
+    steps_up(mut b, rows, ask, cols)
 }
 
 priv const narrowest: u64 = 20
 
-priv fn over_wraps(mut b: bawl.buf.Buf, cells: u64) { b.times("\x08\r", bawl.num.cols(cells / narrowest)) }
+priv fn over_wraps(mut b: bawl.buf.Buf, cells: u64, cols: u64) {
+    let least = std.num.clamp(cols.saturating_sub(1), 1, narrowest) // a wide character can leave a row's last column empty
+    b.times("\x08\r", bawl.num.cols(cells / least))
+}
 
-priv fn steps_up(mut b: bawl.buf.Buf, rows: [u8], ask: str) {
+priv fn steps_up(mut b: bawl.buf.Buf, rows: [u8], ask: str, cols: u64) {
     let ends: Vec<bawl.bytes.Span> = []
     let it = bawl.bytes.split_scalar('\n')
     while it.next(rows) is .Some(r) { ends.push(r) }
@@ -155,7 +158,7 @@ priv fn steps_up(mut b: bawl.buf.Buf, rows: [u8], ask: str) {
     for i in 1..ends.len() {
         let r = ends[ends.len() - 1 - i]
         b.add("\x1b[A")
-        over_wraps(mut b, cells_of(rows[r.a..r.b]))
+        over_wraps(mut b, cells_of(rows[r.a..r.b]), cols)
         b.add(ask)
     }
 }
@@ -429,8 +432,8 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
             let foot = zone[again.index ?? zone.len()..]
             let last: u64 = if bawl.bytes.last_index_of_scalar(foot, '\n') is .Some(k) { k + 1 } else { 0 }
             o.byte('\r')
-            over_wraps(mut o, cells_of(foot[last..]))
-            steps_up(mut o, foot[0..last], "")
+            over_wraps(mut o, cells_of(foot[last..]), w + 1)
+            steps_up(mut o, foot[0..last], "", w + 1)
         } else { up_by(mut o, below - a.ui.live_cur) }
         if cur[1] > 0 { o.print("\x1b[{d}C", [.U(std.num.min(cur[1], w))]) }
         a.ui.floor = rows
