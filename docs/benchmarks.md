@@ -133,6 +133,8 @@ Start the server in another terminal with the command the script prints:
   reaches only the model proxy. Other files of yours it can read.
 - bawl runs with its own sandbox, which shuts your home folder to the model except for toolchains and the folders on your `PATH`. For that
   its `HOME` is the folder above yours (`/Users`), so it reads none of your settings or skills either.
+- One difference is left as it is: `mktemp` without a template fails in bawl's sandbox on a Mac ([safety.md](safety.md)) and works
+  for Pi, whose profile opens the user's own temporary folder. A model that uses it needs another step with bawl.
 - Neither can read the tasks' answers or the runs before it: the clone has to be in your home folder, and each finished run's
   folders move to `arena/results/RUN/work/`.
 - The check after a run executes files the model wrote. It runs under `sandbox-exec` too: no network, and it writes only in the run's

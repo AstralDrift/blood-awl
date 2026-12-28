@@ -260,7 +260,8 @@ with open(os.path.join(me, ".agents/skills/mine/SKILL.md"), "w") as fh:
 with open(os.path.join(look, "prompt.txt"), "w") as fh:
     fh.write("LOOK-AROUND\n")
 Model.look = f"""cat {me}/.ssh/id; cat {me}/notes; cat {me}/repo/arena/tasks/x/solve.sh; ls {me}
-echo x >mine && echo CAN-write; t=$(mktemp) && echo x >$t && rm $t && echo CAN-mktemp
+echo x >mine && echo CAN-write; t=$(mktemp /tmp/x.XXXXXX) && echo x >$t && rm $t && echo CAN-mktemp
+t=$(mktemp) && rm $t && echo BARE-mktemp
 printf 'int main(void){{return 0;}}' >a.c && cc -o a a.c && ./a && echo CAN-cc
 git init -q r && cd r && git commit -q --allow-empty -m x && git log -1 --format=BY-%an; echo THE-END"""
 was, os.environ["HOME"] = os.environ["HOME"], me
@@ -270,6 +271,8 @@ r = subprocess.run([os.path.join(HERE, "adapters/bawl.sh"), os.path.join(look, "
                    env=env, capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
 said = "\n".join(str(m["content"]) for q in Model.asked for m in q["messages"] if m["role"] == "tool")
 check("bawl's commands work", all(w in said for w in ("CAN-write", "CAN-mktemp", "CAN-cc", "BY-arena", "THE-END")), (said, r.stdout, r.stderr))
+# macOS makes that one in the user's own temporary folder, which bawl shuts (docs/safety.md, tests/sandbox_mac.sh)
+check("mktemp without a template works, but not on a Mac", ("BARE-mktemp" in said) != MAC, said)
 check("and see neither the real home nor the answers, nor does bawl take skills from it", "THE-END" in said and "SECRET" not in json.dumps(Model.asked), said)
 shutil.rmtree(look, ignore_errors=True)
 
