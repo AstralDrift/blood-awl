@@ -4,6 +4,7 @@
   python3 arena/test_guard.py
 """
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -191,6 +192,23 @@ check("host GitHub stays reachable outside the terminus-2 helper",
       after.returncode == 0 and after.stdout.split()[:1] == ["REACHABLE"], after.stdout + after.stderr)
 
 # Arena harness path: same helper, from a workdir like /tmp/bawl-arena. A raw IP is outside a hosts-file map.
+# sudo gives the command a PATH of its own (secure_path), also with -E: a harness in another folder has to be found still.
+own = tempfile.mkdtemp(prefix="bawl-arena-path-")
+for name, text in (("harness", "#!/bin/sh\necho found\n"),
+                   ("id", "#!/bin/sh\necho 1000\n"),  # an ordinary user, also where the test runs as root
+                   ("sudo", """#!/bin/sh
+shift 2
+[ "$1" != true ] || exit 0
+while [ "$1" != -- ]; do shift; done
+shift
+exec env PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"
+""")):
+    with open(os.path.join(own, name), "w") as f:
+        f.write(text)
+    os.chmod(os.path.join(own, name), 0o755)
+r = subprocess.run([helper, "harness"], env=dict(os.environ, PATH=own + os.pathsep + os.environ["PATH"]), capture_output=True, text=True)
+check("a harness outside the system's folders is found after sudo", r.stdout == "found\n", r.stdout + r.stderr)
+shutil.rmtree(own)
 wd = tempfile.mkdtemp(prefix="bawl-arena-egress-")
 name_probe = r"""
 import urllib.request
