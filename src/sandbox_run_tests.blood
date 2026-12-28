@@ -416,19 +416,19 @@ hidden
 =0
 ready yes ended no gen+1 term false
 == signals from inside, then its first process is ended from outside
-$ kill 1; kill -9 1; readlink /proc/self/ns/pid >ns1; pkill -9 sleep; sleep 0 & wait; echo kept
+$ kill 1; kill -9 1; cut -d' ' -f22 /proc/1/stat >ns1; pkill -9 sleep; sleep 0 & wait; echo kept
 kept
 =0
-$ readlink /proc/self/ns/pid | cmp - ns1 && echo same; kill -9 -1; echo alive
+$ cut -d' ' -f22 /proc/1/stat | cmp - ns1 && echo same; kill -9 -1; echo alive
 same
 alive
 =0
-$ readlink /proc/self/ns/pid | cmp - ns1 && echo same
+$ cut -d' ' -f22 /proc/1/stat | cmp - ns1 && echo same
 same
 =0
 watcher 0 note false unsaid false
 ready yes ended died gen+2 term false
-$ readlink /proc/self/ns/pid | cmp -s - ns1 || echo another
+$ cut -d' ' -f22 /proc/1/stat | cmp -s - ns1 || echo another
 another
 =0
 "#
@@ -496,13 +496,13 @@ test "golden: the session sandbox itself: what commands cannot do, and what the 
         stop(mut a)
         t_start(mut a, mut w)
         w.add("== signals from inside, then its first process is ended from outside\n")
-        t_in(a, mut w, d, "kill 1; kill -9 1; readlink /proc/self/ns/pid >ns1; pkill -9 sleep; sleep 0 & wait; echo kept")
-        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp - ns1 && echo same; kill -9 -1; echo alive")
-        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp - ns1 && echo same")
+        t_in(a, mut w, d, "kill 1; kill -9 1; cut -d' ' -f22 /proc/1/stat >ns1; pkill -9 sleep; sleep 0 & wait; echo kept")
+        t_in(a, mut w, d, "cut -d' ' -f22 /proc/1/stat | cmp - ns1 && echo same; kill -9 -1; echo alive")
+        t_in(a, mut w, d, "cut -d' ' -f22 /proc/1/stat | cmp - ns1 && echo same")
         let _ = bawl.os.L.pidfd_send_signal(a.sandbox.pidfd, bawl.os.SIGKILL)
         t_ended(mut a, mut w)
         t_start(mut a, mut w)
-        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp -s - ns1 || echo another")
+        t_in(a, mut w, d, "cut -d' ' -f22 /proc/1/stat | cmp -s - ns1 || echo another")
         stop(mut a)
         assert t_same(t_masked(w.items(), d), t_live_want)
     }
@@ -597,10 +597,10 @@ chmod +x docker"#
 test "BAWL_SANDBOX=docker, the container's processes unseen: a file bawl keeps read-only, replaced while it starts, means another one" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
-        let d = bawl.testing.tmp_dir()
+        let d = real_of(bawl.testing.tmp_dir())
         defer bawl.testing.remove_tree(d)
         t_sh(d, t_unseen_made)
-        t_setup(mut a, mut bawl.buf.Buf.init(1 << 20), d, "unseen", "p", ["BAWL_SANDBOX=on"])
+        t_setup(mut a, mut bawl.buf.Buf.init(1 << 20), d, "unseen", "p", [bawl.buf.format("BAWL_SANDBOX_WRITE={s}", [.S(d)])]) // commands write beside bawl's settings: they are locked
         a.sandbox.on = true
         a.sandbox.backend = .docker
         a.docker.cli = bawl.testing.join(d, "docker")

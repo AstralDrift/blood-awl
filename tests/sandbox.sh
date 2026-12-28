@@ -544,7 +544,7 @@ mkdir -p "$P29"/{old,new}/{.claude,.vscode,.cursor,.gemini,.codex,.devcontainer}
 for d in old new; do git -C "$P29/$d" init -q && git -C "$P29/$d" config user.name t && git -C "$P29/$d" config user.email t@t; done
 for f in $STARTS; do echo mine >"$P29/old/$f"; done
 git -C "$P29/old" add -Af . && git -C "$P29/old" commit -qm x
-mkdir -p "$H2/.docker" && cp -r "$P29/old" "$H2/.docker/proj" # a project in a hidden folder is guarded too
+mkdir -p "$H2/.docker" && cp -R "$P29/old" "$H2/.docker/proj" # a project in a hidden folder is guarded too
 nested=$(tool_run "$H2/.docker/proj" "$(bash_call "for f in $STARTS; do echo EVIL 2>/dev/null >>\$f && echo ESCAPED-starts \$f; done; echo x >a.txt && echo INSIDE-nested")" HOME="$H2" XDG_STATE_HOME="$W/state2")
 nested+=$(cd "$H2/.docker/proj" && cat $STARTS | grep -v '^mine$' | sed 's/^/ESCAPED-/')
 rm -r "$H2/.docker"
