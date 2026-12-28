@@ -339,7 +339,7 @@ test "golden: docker: the whole `docker run` command line" {
         a.docker.self_copy = []
         let x = bawl.sandbox.Args.init()
         out.add(run_argv(a, mut x, m, "bawl", false, "") ?? std.bytes.of_str("null"))
-        assert is_pinned(out, 467303, 1010708351920874249)
+        assert is_pinned(out, 462186, 1494771617071703599)
     }
 }
 
@@ -543,6 +543,32 @@ test "hold_main: ready, then until stdin closes" {
     }
 }
 
+test "hold_main: the kernel reaps what commands leave behind, and no process of the user opens its lifeline" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let pin = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        let pout = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        let pid = bawl.os.L.fork()
+        if pid == 0 {
+            let _ = bawl.os.L.dup2(pin.r, 0)
+            let _ = bawl.os.L.dup2(pout.w, 1)
+            bawl.sys.close(pin.w)
+            bawl.os.L.exit_now(hold_main().to_i32())
+        }
+        let ready: [u8; 6] = [0; 6]
+        let up = read_full(pout.r, mut ready)
+        let status = bawl.testing.read_file(bawl.buf.format("/proc/{d}/status", [.I(pid.to_i64())]))
+        let held = bawl.sys.open(bawl.buf.format("/proc/{d}/fd/0", [.I(pid.to_i64())]), bawl.os.O_RDONLY | bawl.os.O_CLOEXEC, 0) ?? -1
+        for f in [pin.r, pin.w, pout.r, pout.w] { bawl.sys.close(f) }
+        assert bawl.sys.wait_pid(pid) == 0
+        let key = "SigIgn:\t"
+        let at = (bawl.bytes.index_of(status, key) ?? 0) + key.len()
+        let ignored = bawl.bytes.parse_u64(status[at..at + 16], 16)?
+        assert up && ignored & (1u64 << (bawl.os.SIGCHLD - 1).to_u64()) != 0
+        assert held == -1 || bawl.os.L.getuid() == 0
+    }
+}
+
 priv fn exec_says(fl: str, script: str, input: [u8], hold: bool) -> Vec<u8> needs { bawl.os.Os } {
     in_child(input, hold) { exec_main(list([fl.clone(), "--", "/bin/sh", "-c", script.clone()]), bawl.sys.Args.of(["PATH=/usr/bin:/bin", "V=1"])) }
 }
@@ -571,6 +597,65 @@ test "exec_main: a megabyte of input waits for a slow command; a bad frame ends 
         bawl.bytes.append(mut all, "\0\0\0\0")
         assert bawl.bytes.eql(exec_says("lf", "sleep 0.2; wc -c", all, true), "1048512\n[0]")
         assert bawl.bytes.eql(exec_says("lf", "cat", "\x02\0\0\0ok\x01\0\x01\0more", true), "ok[0]")
+    }
+}
+
+/// forward with room for `most` bytes, its stderr with it.
+priv struct Forwarded { pid: i32, frames: i32, data: i32, cut: i32, said: i32 }
+priv fn t_forward(most: u64) -> Forwarded needs { bawl.os.Os } {
+    let pipes: Vec<bawl.os.Pipe> = []
+    for _ in 0..4 { pipes.push(bawl.sys.pipe(bawl.os.O_CLOEXEC) ?? bawl.bytes.never()) }
+    let pid = bawl.os.L.fork()
+    if pid == 0 {
+        let _ = bawl.os.L.dup2(pipes[0].r, 0)
+        let _ = bawl.os.L.dup2(pipes[3].w, 2)
+        bawl.sys.close(pipes[0].w)
+        forward(pipes[1].w, pipes[2].w, most)
+    }
+    bawl.sys.close(pipes[0].r)
+    for i in 1..4 { bawl.sys.close(pipes[i].w) }
+    Forwarded { pid, frames: pipes[0].w, data: pipes[1].r, cut: pipes[2].r, said: pipes[3].r }
+}
+priv fn Forwarded.end(f: Forwarded) needs { bawl.os.Os } {
+    for x in [f.frames, f.data, f.cut, f.said] { bawl.sys.close(x) }
+    let _ = bawl.sys.wait_pid(f.pid)
+}
+priv fn t_frame(i: u64) -> Vec<u8> {
+    let f: Vec<u8> = Vec.filled(30004, (i * 7 + 1).to_u8())
+    bawl.bytes.put_u32_le(mut f, 0, 30000)
+    bawl.bytes.put_u32_le(mut f, 4, i.to_u32())
+    f
+}
+
+test "forward: far more input than it has room for arrives whole when the command takes it in time" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let f = t_forward(130001)
+        let got: Vec<u8> = Vec.filled(30000, 0)
+        for i in 0u64..3 { bawl.sys.write_all(f.frames, t_frame(i))? }
+        for i in 3u64..60 {
+            bawl.sys.write_all(f.frames, t_frame(i))?
+            assert read_full(f.data, mut got) && bawl.bytes.eql(got, t_frame(i - 3)[4..])
+        }
+        bawl.sys.write_all(f.frames, "\0\0\0\0")?
+        for i in 57u64..60 { assert read_full(f.data, mut got) && bawl.bytes.eql(got, t_frame(i)[4..]) }
+        assert bawl.sys.read(f.data, mut got)? == 0
+        f.end()
+    }
+}
+
+test "forward: more left unread than it has room for is said and has the command ended, which meets no end of its input" {
+    provide { bawl.os.Os } {
+        if bawl.testing.on_mac() { return } // it runs in the Linux container
+        let f = t_forward(130001)
+        for i in 0u64..9 { bawl.sys.write_all(f.frames, t_frame(i))? }
+        let b: Vec<u8> = Vec.filled(30000, 0)
+        assert bawl.sys.read(f.cut, mut b)? == 1
+        let n = bawl.sys.read(f.said, mut b)?
+        assert bawl.bytes.eql(b[0..n], too_much_unread)
+        let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(f.data)]
+        while bawl.os.L.poll(mut pf, 100) == 1 { assert bawl.sys.read(f.data, mut b)? > 0 }
+        f.end()
     }
 }
 

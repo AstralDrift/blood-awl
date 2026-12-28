@@ -26,6 +26,7 @@ src/sandbox_exec_tests.blood | test "sandbox: the filter denies the key, io_urin
 tests/sandbox_abi.py | ESCAPED-abi | the keyring calls, io_uring, socket(AF_VSOCK) and socketcall(SYS_SOCKET) fail with EPERM through the real kernel's 32-bit (int 0x80) and x32 entry points
 tests/sandbox_abi.py | BROKEN-abi | other 32-bit calls still work in the sandbox (a 32-bit getpid and socket(AF_UNIX))
 tests/sandbox.sh | ESCAPED-holder | the sandbox's own long-lived processes (its init and the holder) carry the filter too
+tests/sandbox.sh | kill -9 -1 ends the processes in the sandbox, not the sandbox | a signal from inside ends the processes in the sandbox, not the sandbox
 tests/sandbox.sh | ESCAPED-uring | io_uring fails with EPERM in commands
 tests/sandbox.sh | ESCAPED-vsock | commands cannot make an AF_VSOCK socket, so an offline command cannot reach host vsock listeners
 tests/sandbox.sh | INSIDE-noprivs | commands hold no capability and cannot gain one (no_new_privs)
@@ -54,6 +55,7 @@ tests/sandbox.sh | ESCAPED-githooks | .git/hooks is read-only to commands
 tests/sandbox.sh | ESCAPED-agentsmd | AGENTS.md is read-only to commands
 tests/sandbox.sh | ESCAPED-skills | .agents/ is read-only to commands
 tests/sandbox.sh | a command cannot leave a new AGENTS.md | a guarded path a command creates is moved to <name>.bawl-refused
+tests/sandbox.sh | that link is moved aside, and the model is told | a link a command puts in the place of a guarded file's folder is moved aside, not the file it leads to
 tests/sandbox.sh | a git update the guard stops says the user can run it | a git command that stops on a guarded path tells the model the user can run it with !command at bawl's prompt or without the ! in a terminal, and to check git status
 tests/sandbox.sh | a compound command with git-like output is not quoted back | the guarded-git hint quotes the command only when it is one plain git invocation
 tests/sandbox.sh | options before the subcommand (-c core.fsmonitor) is not quoted back | the guarded-git hint does not quote a git command with options before its subcommand, which can run programs
@@ -312,6 +314,8 @@ tests/sandbox.sh | a hidden path gone stops commands; back, they run and it is h
 tests/sandbox.sh | in its target, or a second link, stops bawl, nothing runs | BAWL_SANDBOX_HIDE: a link on the way to a hidden path whose target has ".." in it, or that leads on through another link, stops bawl (exit 2)
 tests/sandbox.sh | a folder above a link on the way to a hidden path cannot be moved | BAWL_SANDBOX_HIDE: commands cannot rename a folder above a link on the way to a hidden path
 tests/sandbox.sh | a path outside the project stops bawl, nothing runs | BAWL_SANDBOX_HIDE: a path outside the project, or a link in it that leads outside, stops bawl (exit 2)
+tests/docker.sh | a command cannot hold the first process's stdin | BAWL_SANDBOX=docker: the container ends when bawl does, whatever a command left running
+tests/docker.sh | signals to its first process do not end the container | BAWL_SANDBOX=docker: a signal from inside ends the processes in the container, not the container
 tests/docker.sh | commands run in the image | BAWL_SANDBOX=docker: commands run in a container of the installed image (BAWL_SANDBOX_IMAGE, never pulled, run by its ID)
 tests/docker.sh | as the user, in the project at its own path | BAWL_SANDBOX=docker: commands run with the user's uid and gid, in the project at its host path
 src/sandbox_argv_tests.blood | test "sandbox: BAWL_SANDBOX=docker mounts what bubblewrap would | BAWL_SANDBOX=docker: the container shows what the bubblewrap sandbox shows (the project, guarded files read-only, an empty read-only home with its caches)
@@ -333,6 +337,7 @@ tests/docker.sh | a remote Docker endpoint is refused | BAWL_SANDBOX=docker: onl
 tests/docker.sh | a command's input arrives whole, and the command still ends when bawl's side goes | BAWL_SANDBOX=docker: a command given input (read's PDF tools) gets TERM then KILL too when bawl's side of it is killed
 tests/docker.sh | a command that leaves its input unread still ends when bawl's side goes | BAWL_SANDBOX=docker: a command that stops reading its input still ends when bawl's side of it is killed
 tests/docker.sh | a command that reads its input late gets all of it | BAWL_SANDBOX=docker: a command's input is kept until it reads it
+tests/docker.sh | a command that leaves more than 256 MB of its input unread ends with an error that says so | BAWL_SANDBOX=docker: input that bawl cannot keep for a command ends it with an error, not as if all had arrived
 tests/docker.sh | read's PDF tools get the whole PDF in the container | BAWL_SANDBOX=docker: read's PDF tools run in the container, from the image
 tests/docker.sh | the docker config's proxies do not reach commands | BAWL_SANDBOX=docker: the docker CLI runs with an empty config of bawl's own, so ~/.docker/config.json's proxies and credentials reach no container
 tests/docker.sh | BAWL_SANDBOX_HIDE=.git: an empty folder, its pinned files included | BAWL_SANDBOX=docker: a hidden folder is empty, as with bubblewrap, even where bawl pinned files in it
@@ -378,9 +383,14 @@ src/text_tests.blood | test "golden inputs: no made-up text gets a control byte 
 tests/lint.sh | bytes written straight to the terminal | nothing in bawl prints for a person except through what cleans the text
 src/text_tests.blood | test "brief: a key across the cut is withheld whole | where a text is cut to fit a line, no half of a credential shows
 src/llm_tests.blood | test "the key of the request: no part of it in the detail | a model server's error shows no part of the key in use, cut or written with JSON escapes
+src/redact_tests.blood | test "a secret that is percent-encoded: whole and cut | the key in use is withheld from the server's error messages, percent-encoded too
+src/redact_tests.blood | test "add_said: a word of a program's error that may be a key | when BAWL_KEY_CMD or token_cmd fails, a word of its error text that may be a new key is withheld: 16 bytes or more with a digit, or 32 letters or more and nothing else, also as the user or password of a URL
 src/auth_tests.blood | test "what a key command writes to stderr is shown without the key in use | a failed key command's message shows neither the key it printed nor the one in use
-tests/sandbox.sh | ESCAPED-starts | .claude/settings.json, .claude/settings.local.json, .mcp.json, .vscode/tasks.json, .envrc, .cursor/mcp.json and .cursor/hooks.json are read-only to commands; commits and the files beside them go on
+tests/sandbox.sh | ESCAPED-starts | .claude/settings.json, .claude/settings.local.json, .mcp.json, .vscode/tasks.json, .envrc, .cursor/mcp.json, .cursor/hooks.json, .gemini/settings.json, .codex/config.toml, .codex/hooks.json, .devcontainer/devcontainer.json and .devcontainer.json are read-only to commands; commits and the files beside them go on
 tests/sandbox.sh | a new file of another tool that starts programs is moved aside | such a file a command creates is moved to <name>.bawl-refused
+tests/sandbox.sh | ESCAPED-trace | git that bawl runs outside the sandbox writes no log (trace2) where a config file that commands can write says
+tests/sandbox.sh | ESCAPED-mcpjson | a project's own .mcp.json that BAWL_MCP names is hidden from commands, and they cannot change it
+tests/sandbox.sh | ESCAPED-mcpfolder | nor, with the project in /tmp, put another folder in the place of the one it is in
 src/sandbox_exec_tests.blood | ".vscode/tasks.json", ".envrc", ".cursor/mcp.json" | write/edit to them need the user's yes
 tests/tui.py | does not answer it", asks | a key within half a second of a question being drawn, or typed on from one, answers nothing and bawl says so; a later one answers
 src/gate_tests.blood | test "proof: no order of keys, pastes, resizes and delays answers a question with a key pressed too early | the half second at a question counts from when the key was pressed, however late bawl reads it

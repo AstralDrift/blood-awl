@@ -88,12 +88,26 @@ priv fn args_are(x: bawl.sys.Args, want: [str]) -> bool {
     true
 }
 
+test "env_for: a server gets every variable, and its own env, however many there are" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = []
+        for _ in 0..1499 { a.sys.envp.push(b"X=1".to_vec()) }
+        a.sys.envp.push(b"LAST=1".to_vec())
+        let its: Vec<Vec<u8>> = []
+        for _ in 0..1100 { its.push(b"V=x".to_vec()) }
+        its.push(b"TOKEN=t".to_vec())
+        let got = env_for(a, its)
+        assert got.n == 2601 && got.get(1499).eq(b"LAST=1") && got.get(2600).eq(b"TOKEN=t")
+    }
+}
+
 test "envFor: bawl's environment without BAWL_* and code-loading variables, the server's env over it" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         bawl.sys.set_envp(mut a, ["BAWL_KEY=secret", "PATH=/bin", "HOME=/h", "TOKENX=keep", "PYTHONPATH=/p", "NODE_OPTIONS=--require /p/x.js", "LD_PRELOAD=/p/x.so", "npm_config_prefix=/p", "UV_PROJECT=/p", "VIRTUAL_ENV=/p/.venv", "BASH_ENV=/p/rc", "ENVX=keep", "NODE_EXTRA_CA_CERTS=/ca", "PERL5LIB=/p", "NODE_PATH=/n"])
         let env: Vec<Vec<u8>> = [b"PATH=/opt/bin".to_vec(), b"TOKEN=t".to_vec(), b"NODE_PATH=/mine".to_vec()]
-        assert args_are(env_for(a, env, 32), ["HOME=/h", "TOKENX=keep", "ENVX=keep", "NODE_EXTRA_CA_CERTS=/ca", "PATH=/opt/bin", "TOKEN=t", "NODE_PATH=/mine"])
+        assert args_are(env_for(a, env), ["HOME=/h", "TOKENX=keep", "ENVX=keep", "NODE_EXTRA_CA_CERTS=/ca", "PATH=/opt/bin", "TOKEN=t", "NODE_PATH=/mine"])
     }
 }
 
@@ -113,7 +127,7 @@ test "envFor: a variable that names a place commands can write is left out (HOME
         a.sandbox.enforce = true // /tmp is writable to commands
         let env: Vec<Vec<u8>> = [b"E=/tmp/mine".to_vec()]
         // F: ~/x is under HOME=/tmp/h; G: @/tmp/args; L: too long to check
-        assert args_are(env_for(a, env, 32), ["HOME=/tmp/h", "A=/usr/lib", "D=plain", "SSL_CERT_FILE=/etc/ssl/corp.pem", "E=/tmp/mine"])
+        assert args_are(env_for(a, env), ["HOME=/tmp/h", "A=/usr/lib", "D=plain", "SSL_CERT_FILE=/etc/ssl/corp.pem", "E=/tmp/mine"])
     }
 }
 

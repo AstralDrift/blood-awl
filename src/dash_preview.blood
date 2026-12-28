@@ -279,6 +279,8 @@ priv fn entry(mut a: bawl.app.App, style: u8, text: [u8]) {
     a.dash.pv.byte(0)
 }
 
+priv const user_mark: str = "›"
+
 /// Word-wrap `text` to `w` columns; each row goes to `rows_out` as style byte, text, '\n'. Pure.
 priv fn wrap(mut rows_out: bawl.buf.Buf, style: u8, text: [u8], w: u64, first_prefix: [u8], prefix: [u8]) {
     if w < 8 { return }
@@ -316,11 +318,26 @@ priv fn wrap(mut rows_out: bawl.buf.Buf, style: u8, text: [u8], w: u64, first_pr
             }
             rows_out.byte(style)
             rows_out.add(pre)
-            rows_out.add(take)
+            let seen = first_seen(take)
+            if style == 'a' && bawl.bytes.starts_with(take[seen..], user_mark) {
+                rows_out.add(take[0..seen])
+                rows_out.byte('>')
+                rows_out.add(take[seen + user_mark.len()..])
+            } else { rows_out.add(take) }
             rows_out.byte('\n')
             l = bawl.bytes.trim_left(l[take.len()..], " ")
         }
     }
+}
+
+priv fn first_seen(s: [u8]) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let p = bawl.fit.piece(s, i, 0, false)
+        if p.cols > 0 && s[i] != ' ' { break }
+        i += p.len
+    }
+    i
 }
 
 /// Markdown markers that read as noise in a preview: **, `, leading #s. Owned; input longer than
@@ -389,7 +406,7 @@ priv fn preview(mut a: bawl.app.App, mut b: bawl.buf.Buf, r: bawl.agents.Row, x:
         let t = e[1..]
         if st == 'u' && prev != 0 { cv.add("_\n") }
         if st == 'u' {
-            wrap(mut cv, 'u', cut_lines(t, 8), w, "› ", "  ")
+            wrap(mut cv, 'u', cut_lines(t, 8), w, "${user_mark} ", "  ")
         } else if st == 'a' {
             wrap(mut cv, 'a', t, w, "", "")
         } else { // one row: the tool and what it worked on
@@ -473,12 +490,12 @@ priv fn pv_row(a: bawl.app.App, mut b: bawl.buf.Buf, x: u64, y: u64, w: u64, l: 
     let st = l[0]
     let t = l[1..]
     if st == '_' { return }
-    if st == 'u' && bawl.bytes.starts_with(t, "› ") {
+    if st == 'u' && bawl.bytes.starts_with(t, "${user_mark} ") {
         o.sgr(a, mut b, .accent)
-        o.text(mut b, "› ", 2)
+        o.text(mut b, "${user_mark} ", 2)
         o.sgr(a, mut b, .fg)
         o.sgr(a, mut b, .bold)
-        o.text(mut b, t[4..], w - 2)
+        o.text(mut b, t[user_mark.len() + 1..], w - 2)
         o.sgr(a, mut b, .plain)
         return
     }

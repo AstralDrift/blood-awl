@@ -410,7 +410,7 @@ priv fn prune_copies(dfd: i32) needs { bawl.os.Os } {
 priv fn cut63(name: [u8]) -> [u8] { bawl.bytes.first(name, 63) }
 
 // A pidfd of the container's first process, or -1.
-// Docker's init: killing it ends the container at once, where killing the `docker run` client leaves
+// Killing it ends the container at once, where killing the `docker run` client leaves
 // it to the daemon to notice. Only a process in the container's own cgroup counts: a daemon in a VM
 // or in another container (Docker Desktop, a mounted socket) reports a PID of its own namespace,
 // which here is some other process.
@@ -546,6 +546,7 @@ pub fn start(mut a: bawl.app.App, argv: bawl.sys.Args) -> Option<Holder> needs {
         let _ = bawl.os.L.dup2(pin.r, 0)
         let _ = bawl.os.L.dup2(pout.w, 1)
         let _ = bawl.os.L.dup2(pout.w, 2)
+        a.sys.on_quit = .None
         bawl.sys.drain_signals(mut a)
         bawl.sys.unblock_all()
         let _ = bawl.sys.execve(a.docker.cli, argv, env)
@@ -769,7 +770,7 @@ pub fn run_argv(a: bawl.app.App, mut a_: bawl.sandbox.Args, mounts: Mounts, name
     if a.docker.self_copy.len() == 0 || !bawl.sys.exists(a.docker.self_copy) { return why("the sandbox did not start: bawl's copy of itself for Docker (in .bawl-docker in its state folder) is gone; restart bawl") }
     // (each z before the add_all it is in)
     let nz = a_.zs.z(name)
-    a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--init", "--log-driver=none", "--name", nz])
+    a_.add_all([a.docker.cli, "run", "-i", "--rm", "--pull=never", "--log-driver=none", "--name", nz])
     a_.add(if with_net { "--network=bridge" } else { "--network=none" })
     a_.add_all(["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ipc=private", "--shm-size=64m"])
     let mem = bawl.buf.format("{d}m", [.U(a.docker.config.memory_mb.to_u64())])
@@ -957,11 +958,12 @@ priv fn fail_(msg: [u8]) needs { bawl.os.Os } {
 // ---- inside the container: bawl as the entrypoint and as each command's runner ----
 
 // `bawl sandbox-hold`.
-// The container's first process (after Docker's init). Says it is ready once every mount is in
+// The container's first process: it gets no signal from inside. Says it is ready once every mount is in
 // place, then waits for its stdin to close (bawl gone, or stop()).
 pub fn hold_main() -> u8 needs { bawl.os.Os } {
     let _ = bawl.os.L.prctl(bawl.os.PR_SET_DUMPABLE, 0, 0, 0, 0)
-    if !bawl.sandbox.restrict() { return 126 }
+    let kernel_reaps_orphans = bawl.os.L.signal_ignore(bawl.os.SIGCHLD) == 0
+    if !kernel_reaps_orphans || !bawl.sandbox.restrict() { return 126 }
     bawl.sys.write_all(1, "ready\n") ?? return 1
     let b: [u8; 256] = [0; 256]
     loop {
@@ -972,21 +974,26 @@ pub fn hold_main() -> u8 needs { bawl.os.Os } {
     bawl.bytes.never()
 }
 
-/// `forward`'s queue: at most this much input the command has not taken yet.
-priv const queue_cap: u64 = 268435456
+priv fn takes_text_now(fd: i32) -> bool needs { bawl.os.Os } {
+    let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd { fd, events: bawl.os.POLLOUT, revents: 0 }]
+    bawl.os.L.poll(mut pf, 0) > 0 && pf[0].revents & bawl.os.POLLOUT != 0
+}
+
+priv const most_unread_input: u64 = 268435456
+priv const too_much_unread: str = "bawl: the command left more than 256 MB of its input unread, which is all that bawl keeps for it in the container: it was ended, without the rest\n"
 
 // Never returns.
 // The framed input's child (exec_main `f`): the frames on stdin into `out_fd`, the command's
-// stdin. Stdin is read all the time and what the command has not taken yet is kept (up to
-// 256 MB, then its input ends early): Docker passes on stdin's end, bawl's lifeline, only after
+// stdin. Stdin is read all the time and what the command has not taken yet is kept (a ring of `most`
+// bytes; past them a byte on `cut_fd` has the command ended): Docker passes on stdin's end, bawl's lifeline, only after
 // what came before it, so a command that stops reading must not stop this child reading.
 // (What goes out is copied from the queue 65536 bytes at a time: the pipe is non-blocking.)
-priv fn forward(out_fd: i32) needs { bawl.os.Os } {
+priv fn forward(out_fd: i32, cut_fd: i32, most: u64) needs { bawl.os.Os } {
     let out = out_fd
     let _ = bawl.os.L.fcntl(out, bawl.os.F_SETFL, bawl.os.O_WRONLY | bawl.os.O_NONBLOCK)
-    let q = bawl.os.L.mmap(0, queue_cap, bawl.os.PROT_READ | bawl.os.PROT_WRITE, bawl.os.MAP_PRIVATE | bawl.os.MAP_ANONYMOUS | bawl.os.MAP_NORESERVE, -1, 0)
+    let q = bawl.os.L.mmap(0, most, bawl.os.PROT_READ | bawl.os.PROT_WRITE, bawl.os.MAP_PRIVATE | bawl.os.MAP_ANONYMOUS | bawl.os.MAP_NORESERVE, -1, 0)
     if q == bawl.os.MAP_FAILED { bawl.os.L.exit_now(0) }
-    let head: u64 = 0 // q[head..tail]: input the command has not taken yet
+    let head: u64 = 0 // head..tail, each modulo `most`: input the command has not taken yet
     let tail: u64 = 0
     let hdr: [u8; 4] = [0; 4]
     let got: u64 = 0 // bytes of the current frame's header
@@ -1005,8 +1012,9 @@ priv fn forward(out_fd: i32) needs { bawl.os.Os } {
         ]
         if bawl.os.L.poll(mut pf, -1) < 0 { continue }
         if pf[1].revents != 0 {
-            let k = std.num.min(tail - head, w.len())
-            bawl.os.L.mem_read(q + head, mut w[0..k])
+            let at = head % most
+            let k = std.num.min(std.num.min(tail - head, w.len()), most - at)
+            bawl.os.L.mem_read(q + at, mut w[0..k])
             let rc = bawl.os.L.write(out, w[0..k])
             let e = bawl.os.e(rc)
             if e == 0 {
@@ -1039,15 +1047,19 @@ priv fn forward(out_fd: i32) needs { bawl.os.Os } {
             }
             let k = std.num.min(left, r - d)
             if out >= 0 {
-                if tail + k > queue_cap { // over the cap: the input ends here
+                if tail + k - head > most {
+                    if takes_text_now(2) { bawl.sys.show(.err, too_much_unread) }
+                    if (try bawl.sys.write_all(cut_fd, "x")).is_err() { bawl.os.L.exit_now(0) }
                     ended = true
                     head = 0
                     tail = 0
-                    bawl.sys.close(out)
                     out = -1
                     break
                 }
-                bawl.os.L.mem_write(q + tail, b[d..d + k])
+                let at = tail % most
+                let before_the_end = std.num.min(k, most - at)
+                bawl.os.L.mem_write(q + at, b[d..d + before_the_end])
+                bawl.os.L.mem_write(q, b[d + before_the_end..d + k])
                 tail += k
             }
             left -= k
@@ -1091,7 +1103,7 @@ pub fn exec_main(args: [Vec<u8>], envp: bawl.sys.Args) -> u8 needs { bawl.os.Os 
             bawl.sys.close(data.r)
             bawl.sys.close(done.r)
             block_pipe() // a command that stops reading its input is no reason to end
-            forward(data.w)
+            forward(data.w, done.w, most_unread_input)
         }
         bawl.sys.close(data.w)
         bawl.sys.close(done.w)
@@ -1132,6 +1144,7 @@ pub fn exec_main(args: [Vec<u8>], envp: bawl.sys.Args) -> u8 needs { bawl.os.Os 
         let _ = try bawl.sys.write_all(sync.w, "x")
         bawl.sys.close(sync.w)
     }
+    let cut = false
     if life {
         let pfd = bawl.os.L.pidfd_open(child, 0)
         if pfd < 0 { pfd = -1 }
@@ -1142,12 +1155,13 @@ pub fn exec_main(args: [Vec<u8>], envp: bawl.sys.Args) -> u8 needs { bawl.os.Os 
             if pf[1].revents != 0 { break }
             if pfd < 0 {
                 let st: i32 = 0
-                if bawl.os.L.wait4(child, mut st, 1, 0) == child { return code(st) } // WNOHANG
+                if bawl.os.L.wait4(child, mut st, 1, 0) == child { return if cut { 126 } else { code(st) } } // WNOHANG
             }
             if open && pf[0].revents != 0 {
                 let b: [u8; 64] = [0; 64]
                 let r = bawl.sys.read(watch, mut b) ?? 0
-                if r == 0 { // bawl's waiter is gone: so is the command, with what it started
+                cut = framed && r > 0
+                if r == 0 || cut { // bawl's waiter is gone: so is the command, with what it started
                     // TERM first, as bawl gives its jobs when it exits, then KILL
                     let _ = bawl.os.L.kill(-child, bawl.os.SIGTERM)
                     let _ = bawl.os.L.kill(child, bawl.os.SIGTERM)
@@ -1164,7 +1178,7 @@ pub fn exec_main(args: [Vec<u8>], envp: bawl.sys.Args) -> u8 needs { bawl.os.Os 
     }
     let st: i32 = 0
     while bawl.os.e32(bawl.os.L.wait4(child, mut st, 0, 0)) == bawl.os.EINTR {}
-    code(st)
+    if cut { 126 } else { code(st) }
 }
 
 priv fn read_full(fd: i32, mut buf: [u8]) -> bool needs { bawl.os.Os } {

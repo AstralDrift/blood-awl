@@ -81,10 +81,11 @@ test "the profile for the options of a real project: what commands read, write a
         let home = bawl.testing.join(dir, "home")
         let root = bawl.testing.join(home, "work/app")
         for d in [".ssh", ".cargo/registry", ".local/lib", "Documents", "work/app/.git/hooks", "work/app/.vscode", "work/app/src", "work/other"] { bawl.session.mkdirs(bawl.testing.join(home, d)) }
-        for f in [".ssh/id", ".cargo/credentials.toml", "Documents/tax", "work/app/.git/config", "work/app/AGENTS.md", "work/app/.env", "work/other/x"] { bawl.testing.write_file(bawl.testing.join(home, f), "x") }
+        for f in [".ssh/id", ".cargo/credentials.toml", "Documents/tax", "work/app/.git/config", "work/app/AGENTS.md", "work/app/.env", "work/app/.mcp.json", "work/other/x"] { bawl.testing.write_file(bawl.testing.join(home, f), "x") }
         let a = bawl.app.App.new()
         a.sys.envp = [bawl.bytes.concat(["HOME=", home]), bawl.bytes.concat(["XDG_STATE_HOME=", bawl.testing.join(home, ".state")]), b"PATH=/usr/bin:/bin".to_vec(), bawl.bytes.concat(["BAWL_SANDBOX_HIDE=", bawl.testing.join(root, ".env")])]
         setup(mut a, root)
+        hide_secret(mut a, 0, bawl.testing.join(root, ".mcp.json"))
         a.sandbox.backend = .seatbelt
         a.sandbox.on = true
         let problem: [u8; 2048] = [0; 2048]
@@ -93,14 +94,14 @@ test "the profile for the options of a real project: what commands read, write a
         let p = a.sandbox.profile.clone()
         for s in ["work/app/src/new.c", "work/app/README.md", ".cargo/registry/x", "work/app/.git/index"] { assert may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) && may(p, "file-read-data", mac_name(bawl.testing.join(home, s))) }
         // the project's own guarded files, there or not, however they are spelled
-        for s in ["work/app/AGENTS.md", "work/app/agents.md", "work/app/GEMINI.md", "work/app/.git/config", "work/app/.git/HOOKS/pre-commit", "work/app/.vscode/tasks.json", "work/app/.envrc", "work/app/.claude/settings.json"] { assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
+        for s in ["work/app/AGENTS.md", "work/app/agents.md", "work/app/GEMINI.md", "work/app/.git/config", "work/app/.git/HOOKS/pre-commit", "work/app/.vscode/tasks.json", "work/app/.envrc", "work/app/.claude/settings.json", "work/app/.gemini/settings.json", "work/app/.devcontainer.json"] { assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
         assert may(p, "file-read-data", mac_name(bawl.testing.join(home, "work/app/AGENTS.md"))) && may(p, "file-write-create", mac_name(bawl.testing.join(home, "work/app/.vscode/launch.json")))
         // nor a folder that brings one along, nor one moved out of the way
-        for s in ["work/app/.claude", "work/app/.Cursor", "work/app/.config"] { assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
+        for s in ["work/app/.claude", "work/app/.Cursor", "work/app/.codex", "work/app/.config"] { assert !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
         for s in ["work/app/.git", "work/app/.vscode", "work/app"] { assert !may(p, "file-write-unlink", mac_name(bawl.testing.join(home, s))) }
         assert may(p, "file-write-unlink", mac_name(bawl.testing.join(home, "work/app/src")))
         // the home is hidden, and what the user hid
-        for s in [".ssh/id", ".ssh", "Documents/tax", "work/other/x", ".cargo/credentials.toml", "work/app/.env", ".state/bawl/sessions/x"] { assert !may(p, "file-read-data", mac_name(bawl.testing.join(home, s))) && !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
+        for s in [".ssh/id", ".ssh", "Documents/tax", "work/other/x", ".cargo/credentials.toml", "work/app/.env", "work/app/.mcp.json", ".state/bawl/sessions/x"] { assert !may(p, "file-read-data", mac_name(bawl.testing.join(home, s))) && !may(p, "file-write-create", mac_name(bawl.testing.join(home, s))) }
         assert !may(p, "file-read-data", mac_name(home)) && may(p, "file-read-metadata", mac_name(bawl.testing.join(home, "work")))
         assert may(p, "file-read-data", "/usr/bin/git") && !may(p, "file-write-create", "/usr/local/bin/x") && may(p, "file-write-create", mac_name("/tmp/x"))
         assert bawl.bytes.index_of(p, "(allow network*)").is_none() && bawl.bytes.index_of(p, "(deny default)").is_some()

@@ -80,8 +80,9 @@ pub const vars: [[u8]; 19] = ["RUSTUP_HOME", "CARGO_HOME/registry", "CARGO_HOME/
 /// Project paths that shape what runs outside the sandbox or what the next session is told:
 /// read-only to commands; write/edit need the user's approval every time. "/.git/..." is in
 /// `gitdir`, wherever that is.
-pub const guarded: [[u8]; 26] = ["/.git", "/.git/config", "/.git/config.worktree", "/.git/hooks", "/.git/commondir", "/HEAD", "/AGENTS.md", "/GEMINI.md", "/.agents", "/mise.toml", "/.mise.toml", "/mise.local.toml", "/.mise.local.toml", "/.mise", "/.config/mise", "/.config/mise.toml", "/.config/mise.local.toml", "/.claude/settings.json", "/.claude/settings.local.json", "/.mcp.json", "/.vscode/tasks.json", "/.envrc", "/.cursor/mcp.json", "/.cursor/hooks.json", "/SYSTEM.md", "/APPEND_SYSTEM.md"]
-pub const guarded_n: u64 = 26
+pub const guarded: [[u8]; 31] = ["/.git", "/.git/config", "/.git/config.worktree", "/.git/hooks", "/.git/commondir", "/HEAD", "/AGENTS.md", "/GEMINI.md", "/.agents", "/mise.toml", "/.mise.toml", "/mise.local.toml", "/.mise.local.toml", "/.mise", "/.config/mise", "/.config/mise.toml", "/.config/mise.local.toml", "/.claude/settings.json", "/.claude/settings.local.json", "/.mcp.json", "/.vscode/tasks.json", "/.envrc", "/.cursor/mcp.json", "/.cursor/hooks.json", "/.gemini/settings.json", "/.codex/config.toml", "/.codex/hooks.json", "/.devcontainer/devcontainer.json", "/.devcontainer.json", "/SYSTEM.md", "/APPEND_SYSTEM.md"]
+pub const guarded_n: u64 = 31
+pub const no_link: u64 = 0
 
 /// The steps of a rebase todo that run nothing of their own, and the merge strategies git ships.
 pub const plain_steps: str = "pick p reword r edit e squash s fixup f break b drop d label l reset t merge m update-ref u noop"
@@ -114,7 +115,7 @@ pub enum Backend { bwrap, docker, seatbelt }
 
 /// ready() ended a sandbox that did not have a guarded file read-only (else the watcher does).
 @derive(Copy, Eq)
-pub enum Ended { no, restarted, replaced, terminal }
+pub enum Ended { no, restarted, replaced, terminal, died }
 
 @derive(Copy, Eq)
 pub enum MountHow { ro, rw, named }
@@ -130,6 +131,9 @@ pub struct Mount {
     pub named: bool
 }
 
+@derive(Copy, Eq)
+pub enum Folder { not_a_link, users_link }
+
 /// walkSettings' answer.
 pub struct Settings {
     /// where it is, or would be
@@ -144,10 +148,10 @@ pub struct Settings {
 @derive(Copy)
 pub struct Walk { pub bad: bool, pub n: u64 }
 
-/// sweepGuarded's answer: indices into `guarded` (the function's own result is `moved.len()`).
+/// sweepGuarded's answer: the names moved aside and not, and which of `guarded` are back.
 pub struct Sweep {
-    pub moved: Vec<u64>
-    pub stuck: Vec<u64>
+    pub moved: Vec<Vec<u8>>
+    pub stuck: Vec<Vec<u8>>
     pub back: Vec<u64>
 }
 
@@ -261,16 +265,17 @@ pub struct State {
     /// The project is bawl's config folder: this run's, that of a run without XDG_CONFIG_HOME.
     pub in_config: [bool; 2] = [false, false]
     /// Guarded paths that did not exist when bawl started.
-    pub absent: [bool; 26] = [false; 26]
+    pub absent: [bool; 31] = [false; 31]
     /// Guarded paths that were there once in this session: the user's.
-    pub had: [bool; 26] = [false; 26]
-    pub away: [bool; 26] = [false; 26]
+    pub had: [bool; 31] = [false; 31]
+    pub away: [bool; 31] = [false; 31]
     /// No guarded path was left by a command at the last look, and nothing of the model's has run since.
     pub quiet: bool = true
     /// A guarded path is there that the running sandbox does not have read-only: ready() starts another.
     pub stale: bool = false
     /// Guarded paths that are symbolic links: what each says ("" when it is not a link).
-    pub links: [Vec<u8>; 26]
+    pub links: [Vec<u8>; 31]
+    pub folder_links: [u64; 31] = [no_link; 31]
     /// The git folder that commands may write and the host's git trusts; "" for none.
     pub gitdir: Vec<u8>
     /// WSL only: the places that lead out to Windows.
@@ -281,7 +286,7 @@ pub struct State {
     pub init_pid: u32 = 0
     pub kids: u64 = 0
     /// Of sweepGuarded's `back`: a link that was replaced or removed, and bawl cannot tell by whom.
-    pub changed: [bool; 26] = [false; 26]
+    pub changed: [bool; 31] = [false; 31]
     /// Unfinished git operations there when bawl started.
     pub ops_h: Vec<u64>
     /// then a folder that was there keeps what it holds
@@ -307,6 +312,7 @@ pub struct State {
     pub term_blind: bool = false
     /// bubblewrap ended before the sandbox was there: no command ran.
     pub unstarted: bool = false
+    pub setpriv_refused: bool = false
     /// The sandbox's table of mounts (/proc/PID/mountinfo), open while it runs; -1: none.
     pub table: i32 = -1
     pub table_sum: u64 = 0
@@ -344,7 +350,7 @@ pub fn new_state() -> State {
         extra_rw: [], written: [], maybe: [], profile: [], git_profile: [], git_config: [], root: [], home: [], sessions: [], keep_sockets: [], hide: [], hide_git: [],
         secrets_at: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
         locks: [], lock_why: [], lock_of: [], lock_var: [], lock_new: [], mounts: [],
-        links: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+        links: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
         gitdir: [], wsl: [], ops_h: [], op_text: [], term_ids: [],
         table_was: bawl.buf.Buf.init(table_cap), guards: bawl.buf.Buf.init(guards_cap),
     }
@@ -780,7 +786,7 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
             let sub = bawl.os.dirent_name(b, rec)
             off += bawl.os.dirent_reclen(b, rec)
             if bawl.bytes.eql(sub, ".") || bawl.bytes.eql(sub, "..") { continue }
-            if bawl.os.dirent_type(b, rec) == bawl.os.DT_DIR {
+            if is_folder(fd, sub, bawl.os.dirent_type(b, rec)) ?? return true {
                 if named_in(fd, sub, id, but, depth + 1) { return true }
             } else if bawl.os.dirent_ino(b, rec) == id[1] {
                 let fb: [u8; 4200] = [0; 4200]
@@ -793,6 +799,15 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
             }
         }
     }
+}
+
+priv fn is_folder(dir: i32, name: [u8], listed_as: u8) -> Option<bool> needs { bawl.os.Os } {
+    if listed_as != bawl.os.DT_UNKNOWN { return .Some(listed_as == bawl.os.DT_DIR) }
+    let zb: [u8; 4200] = [0; 4200]
+    let _ = bawl.sys.z(mut zb, name)
+    let st = bawl.os.Statx.zero()
+    let e = bawl.os.e32(bawl.os.L.statx(dir, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_TYPE, mut st))
+    if e == 0 { .Some(bawl.os.S_ISDIR(st.mode)) } else if e == bawl.os.ENOENT { .Some(false) } else { .None }
 }
 
 priv fn owned_by(dir: i32, name: [u8]) -> bool needs { bawl.os.Os } {

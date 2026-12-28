@@ -469,23 +469,34 @@ priv fn escaped_byte(s: [u8], i: u64, c: u8) -> Option<u64> {
     if j == s.len() { return .Some(j) }
     if s[j] == c && (slashes == 0 || !bawl.bytes.is_alphanumeric(c)) { .Some(j + 1) } else { .None }
 }
-priv fn secret_end(s: [u8], i: u64, secret: [u8]) -> Option<u64> {
+priv fn is_hex(c: u8) -> bool { bawl.bytes.is_digit(c) || (c | 0x20 >= 'a' && c | 0x20 <= 'f') }
+priv fn percent_byte(s: [u8], i: u64, c: u8) -> Option<u64> {
+    if i == s.len() || s[i] != '%' { return .None }
+    let j = i + 1
+    while j - i <= escapes_max {
+        if j + 2 > s.len() { return .Some(s.len()) }
+        let hex = s[j..j + 2]
+        if is_hex(hex[0]) && is_hex(hex[1]) && (bawl.bytes.parse_uint(hex, 16, 255) ?? 0) == c.to_u64() { return .Some(j + 2) }
+        if !bawl.bytes.eql(hex, "25") { return .None }
+        j += 2
+    }
+    .None
+}
+priv fn secret_end(s: [u8], i: u64, secret: [u8], percent: bool) -> Option<u64> {
     if bawl.bytes.starts_with(s[i..], secret) { return .Some(i + secret.len()) }
     let j = i
     for n in 0..secret.len() {
         if j == s.len() { return if n >= 4 { .Some(j) } else { .None } }
-        j = escaped_byte(s, j, secret[n]) ?? return .None
+        let encoded: Option<u64> = if percent { percent_byte(s, j, secret[n]) } else { .None }
+        j = encoded ?? escaped_byte(s, j, secret[n]) ?? return .None
     }
     .Some(j)
 }
-/// Append `s` without `secret` (8 bytes or more: a stand-in such as "none" is no secret), whatever its shape and
-/// also when `on` is false; without the shapes too when `on`. `cut`: more of the text was cut off after `s`.
-pub fn add_withheld(on: bool, mut out: bawl.buf.Buf, s: [u8], secret: [u8], cut: bool) {
-    let at = out.len()
+priv fn add_without(mut out: bawl.buf.Buf, s: [u8], secret: [u8], percent: bool) {
     let from: u64 = 0
     let i: u64 = 0
     while secret.len() >= 8 && i < s.len() {
-        if secret_end(s, i, secret) is .Some(end) {
+        if secret_end(s, i, secret, percent) is .Some(end) {
             out.add(s[from..i])
             out.add(marker)
             from = end
@@ -493,6 +504,16 @@ pub fn add_withheld(on: bool, mut out: bawl.buf.Buf, s: [u8], secret: [u8], cut:
         } else { i += 1 }
     }
     out.add(s[from..])
+}
+/// Append `s` without `secret` (8 bytes or more: a stand-in such as "none" is no secret), whatever its shape and
+/// also when `on` is false; without the shapes too when `on`. `cut`: more of the text was cut off after `s`.
+pub fn add_withheld(on: bool, mut out: bawl.buf.Buf, s: [u8], secret: [u8], cut: bool) {
+    let at = out.len()
+    if secret.len() >= 8 && bawl.bytes.index_of_scalar(s, '%').is_some() {
+        let plain = bawl.buf.Buf.init(2 * s.len() + marker.len())
+        add_without(mut plain, s, secret, false)
+        add_without(mut out, plain.items(), secret, true)
+    } else { add_without(mut out, s, secret, false) }
     if on {
         let all = out.items_mut()
         let r = scan(mut all[at..])
@@ -502,6 +523,40 @@ pub fn add_withheld(on: bool, mut out: bawl.buf.Buf, s: [u8], secret: [u8], cut:
         let h = edge(on, out.items()[at..])
         out.truncate(out.len() - h)
     }
+}
+pub fn add_said(mut out: bawl.buf.Buf, s: [u8]) {
+    let i: u64 = 0
+    while i < s.len() {
+        let from = i
+        let letters: u64 = 0
+        let digits: u64 = 0
+        while i < s.len() && (key_byte(s[i]) || s[i] == '~' || s[i] == '%' || s[i] == '\\') {
+            if bawl.bytes.is_alphabetic(s[i]) { letters += 1 }
+            if bawl.bytes.is_digit(s[i]) { digits += 1 }
+            i += 1
+        }
+        let one = s[from..i]
+        if from > 0 && s[from - 1] == ':' && bawl.bytes.starts_with(one, "//") {
+            let site = s[from + 2..]
+            site = site[0..bawl.bytes.index_of_any(site, "/ \t\r\n\"'") ?? site.len()]
+            i = from + 2
+            if bawl.bytes.index_of_scalar(site, '@').is_none() { i += bawl.bytes.index_of_scalar(one[2..], '/') ?? one.len() - 2 }
+            out.add(s[from..i])
+        } else {
+            let may_be_key = (one.len() >= 16 && digits > 0) || (letters >= 32 && letters == one.len())
+            if may_be_key && !own_path(one) { out.add(marker) } else { out.add(one) }
+        }
+        if i == from {
+            out.byte(s[i])
+            i += 1
+        }
+    }
+}
+priv fn own_path(s: [u8]) -> bool {
+    for d in ["/usr/", "/bin/", "/etc/", "/home/", "/root/", "/opt/", "/var/", "/run/", "/tmp/", "/nix/", "/Users/", "/private/", "/Library/", "/Applications/", "~/"] {
+        if bawl.bytes.starts_with(s, d) { return true }
+    }
+    false
 }
 /// At most `max` bytes of `s`, never ending inside a marker or a character.
 pub fn whole_markers(s: [u8], max: u64) -> [u8] {

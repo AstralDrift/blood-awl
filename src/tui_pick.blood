@@ -27,29 +27,33 @@ priv fn poll_agents_as(mut a: bawl.app.App, quiet: bool) -> bool needs { bawl.os
     a.tui.agent_sum = r.sum
     let db: [u8; 400] = [0; 400]
     let dn = bawl.session.dir_path(a, mut db) ?? return changed
-    if quiet { return changed }
-    for e in r.events {
-        let pb: [u8; 600] = [0; 600]
-        let pn = bawl.buf.buf_print(mut pb, "{s}/{s}.jsonl", [.S(db[0..dn]), .S(e.name)]) ?? continue
-        let p = pb[0..pn]
-        let tb: [u8; 160] = [0; 160]
-        let sb: [u8; 16384] = [0; 16384]
-        let sp = bawl.agents.title_of(a.redact.on, p, mut tb, mut sb)
-        let t = bawl.fit.row(tb[sp.a..sp.b], 50)
-        match e.state {
-            .waiting => { bawl.ui.note(mut a, "{s}? agent “{s}” needs your approval · ← to answer{s}", [.Sgr(bawl.ui.yellow(a)), .S(t), .Sgr(bawl.ui.plain(a))]) },
-            .done => { bawl.ui.note(mut a, "{s}✓ agent “{s}” finished · ← to see it{s}", [.Sgr(bawl.ui.green(a)), .S(t), .Sgr(bawl.ui.plain(a))]) },
-            .failed | .timed_out => {
-                let fin = bawl.agents.final_of(a.redact.on, p, true)
-                let why = fin.why.len() > 0
-                let what = if fin.state == .timed_out { "timed out" } else if why { "failed" } else { "ended unexpectedly" }
-                bawl.ui.note(mut a, "{s}✗ agent “{s}” {s}{s}{s} · ← to see it{s}", [.Sgr(bawl.ui.red(a)), .S(t), .S(what), .S(if why { ": " } else { "" }), .S(bawl.fit.row(fin.why, 100)), .Sgr(bawl.ui.plain(a))])
-            },
-            .stopped => { bawl.ui.note(mut a, "■ agent “{s}” stopped", [.S(t)]) },
-            .idle | .running => {},
+    let news = !quiet && r.events.len() > 0
+    while r.events.len() > 0 {
+        for e in r.events {
+            if quiet { break }
+            let pb: [u8; 600] = [0; 600]
+            let pn = bawl.buf.buf_print(mut pb, "{s}/{s}.jsonl", [.S(db[0..dn]), .S(e.name)]) ?? continue
+            let p = pb[0..pn]
+            let tb: [u8; 160] = [0; 160]
+            let sb: [u8; 16384] = [0; 16384]
+            let sp = bawl.agents.title_of(a.redact.on, p, mut tb, mut sb)
+            let t = bawl.fit.row(tb[sp.a..sp.b], 50)
+            match e.state {
+                .waiting => { bawl.ui.note(mut a, "{s}? agent “{s}” needs your approval · ← to answer{s}", [.Sgr(bawl.ui.yellow(a)), .S(t), .Sgr(bawl.ui.plain(a))]) },
+                .done => { bawl.ui.note(mut a, "{s}✓ agent “{s}” finished · ← to see it{s}", [.Sgr(bawl.ui.green(a)), .S(t), .Sgr(bawl.ui.plain(a))]) },
+                .failed | .timed_out => {
+                    let fin = bawl.agents.final_of(a.redact.on, p, true)
+                    let why = fin.why.len() > 0
+                    let what = if fin.state == .timed_out { "timed out" } else if why { "failed" } else { "ended unexpectedly" }
+                    bawl.ui.note(mut a, "{s}✗ agent “{s}” {s}{s}{s} · ← to see it{s}", [.Sgr(bawl.ui.red(a)), .S(t), .S(what), .S(if why { ": " } else { "" }), .S(bawl.fit.row(fin.why, 100)), .Sgr(bawl.ui.plain(a))])
+                },
+                .stopped => { bawl.ui.note(mut a, "■ agent “{s}” stopped", [.S(t)]) },
+                .idle | .running => {},
+            }
         }
+        r = bawl.agents.poll(mut a, .Some(8)) { mut _x, _p, _i => }
     }
-    changed || r.events.len() > 0
+    changed || news
 }
 
 priv fn poll_kids(mut a: bawl.app.App) needs { bawl.os.Os } {

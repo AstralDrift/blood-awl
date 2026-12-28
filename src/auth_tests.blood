@@ -248,6 +248,20 @@ priv fn gone(pid: [u8]) -> bool needs { bawl.os.Os } {
     st.len() == 0 || bawl.bytes.index_of(st, ") Z ").is_some()
 }
 
+test "run: a key command gets every variable, also one after a thousand others" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = [b"PATH=/usr/bin:/bin".to_vec()]
+        for i in 0..1200u64 { a.sys.envp.push(bawl.buf.format("V{d}=x", [.U(i)])) }
+        a.sys.envp.push(b"VAULT_TOKEN=last".to_vec())
+        let out: [u8; 64] = [0; 64]
+        let err: [u8; 64] = [0; 64]
+        let err_n: u64 = 0
+        let n = run(mut a, "echo \"token $$VAULT_TOKEN\"", mut out, mut err, mut err_n)
+        assert n == .Some(11) && out[0..11].eq(b"token last\n")
+    }
+}
+
 test "run: Ctrl-C stops the command and all it started" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
@@ -303,7 +317,12 @@ test "what a key command writes to stderr is shown without the key in use or any
         bawl.sys.set_envp(mut a, ["BAWL_KEY_CMD=echo key-in-use-now", "PATH=/usr/bin:/bin"])
         let key: Option<Vec<u8>> = .None
         assert init(mut a, url("127.0.0.1", false, [127, 0, 0, 1]), mut key, .None)
-        let cases: [[str; 2]; 6] = [
+        let cases: [[str; 2]; 11] = [
+            ["K=nw52/plain-token; echo $$K-made-31 >&2; false", "failed: [REDACTED]"],
+            ["K=nw52; echo \"got $$K\\/plain-token-made, refused\" >&2", "printed no token: got [REDACTED], refused"],
+            ["echo \"bad key%2Din-use%2Dnow.\" >&2; false", "failed: bad [REDACTED]."],
+            ["echo 'https://oauth2.googleapis.com/token: 403' >&2; false", "failed: https://oauth2.googleapis.com/token: 403"],
+            ["echo '/home/u1/.config/gcloud/key.json: No such file' >&2; false", "failed: /home/u1/.config/gcloud/key.json: No such file"],
             ["K=new/key-7; echo $$K$$K | tee /dev/stderr; false", "failed: [REDACTED]"],
             ["K=new/key-7; echo; echo $$K$$K; echo \"got $$K$$K\" >&2", "printed no token: got [REDACTED]"],
             ["K=new/key-7; echo $$K$$K; printf '%380s%s %s' x $$K$$K $$K$$K >&2; false", "failed: x[REDACTED] "],

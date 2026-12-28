@@ -46,6 +46,31 @@ out=$(cd "$W" && "$BAWL" -p hi 2>&1)
 [ "$out" = "héllo ✓ there" ] && ok "stream with SSE comment lines" || bad "stream with SSE comment lines" "$out"
 stop
 
+# 1a. what bawl inherits: a file size limit, and SIGCHLD ignored by the program that started it
+serve "$W/hi.json"
+echo old >"$W/capped.sum"
+out=$( (ulimit -S -f 0; BAWL_SUMMARY=$W/capped.sum "$BAWL" -p go 2>"$W/capped.err" | cat) )
+[ "$out" = "héllo ✓ there" ] && [ "$(echo "$W"/capped.sum*)" = "$W/capped.sum*" ] && ok "a file size limit (ulimit -f): bawl goes on, and a summary that does not fit does not leave another run's in its place" || bad "bawl under ulimit -f 0" "$out $(cat "$W/capped.err") $(cat "$W"/capped.sum*)"
+mkdir -p "$W/capped/awl/sessions"
+head -c 100000 /dev/zero | tr '\0' x >"$W/capped/awl/sessions/20260101-000000-1.jsonl"
+for how in log quota "-p go"; do
+  # shellcheck disable=SC2086
+  out=$( (ulimit -S -f 40; XDG_STATE_HOME=$W/capped "$BAWL" $how 2>"$W/capped.err"; echo "exit $?") )
+  case "$how $out" in "log no sessions in "*"exit 0" | "quota exit 2" | "-p go héllo ✓ there"*"exit 0") rc=0 ;; *) rc=1 ;; esac
+  [ $rc = 0 ] && grep -q "^bawl: could not copy all of $W/capped/awl/sessions" "$W/capped.err" && [ -z "$(find "$W/capped" -name '*.new-*')" ] && ok "bawl $how: awl's sessions do not fit a file size limit: said, nothing half-copied, bawl goes on" || bad "bawl $how, awl's sessions past ulimit -f" "$out $(cat "$W/capped.err") $(ls "$W"/capped/*)"
+done
+stop
+echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"seq 9000 | tail -n 3000; exit 4"}},{"name":"bash","arguments":{"command":"exec >/dev/null 2>&1; exit 5"}}]},{"tool_calls":[{"name":"agent","arguments":{"prompt":"look"}}]},{"content":"sub"},{"content":"ends done"}]' >"$W/ends.json"
+serve "$W/ends.json"
+out=$(cd "$W" && BAWL_SANDBOX=off timeout 30 python3 -c 'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], [sys.argv[1], "-p", "go"])' "$BAWL" 2>"$W/ends.err")
+python3 - "$LOG" "$out" <<'EOF2' && ok "started with SIGCHLD ignored: commands and agents end with their output and exit code" || bad "started with SIGCHLD ignored" "$out $(tail -3 "$W/ends.err")"
+import json, sys
+t = [m["content"] for m in json.loads(open(sys.argv[1]).read().splitlines()[-1])["messages"] if m["role"] == "tool"]
+assert sys.argv[2] == "ends done" and len(t) == 3, (sys.argv[2], t)
+assert "\n9000\n" in t[0] and "[exit 4]" in t[0] and "[exit 5]" in t[1] and t[2].startswith("sub"), [x[-100:] for x in t]
+EOF2
+stop
+
 # 1b. https against a self-signed CA, and a host name from /etc/hosts
 if command -v openssl >/dev/null; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$W/k.pem" -out "$W/c.pem" \
@@ -1377,6 +1402,45 @@ EOF2
 [ $rc -eq 0 ] && [ "$out" = "small done" ] || bad "advisor tool run" "rc=$rc out=$out"
 stop
 kill "$APID" 2>/dev/null; wait "$APID" 2>/dev/null
+# a call that ran is recorded as run, with a hidden file named too; one that could not start (a command or a model's name
+# that is too long, a prompt that cannot be written whole) takes none of the prompt's calls, and no part of a prompt is sent
+mkdir -p "$W/advrec"
+echo private >"$W/advrec/secret.txt"
+echo '[{"tool_calls":[{"name":"advisor","arguments":{"question":"sound?","files":["secret.txt"]}}]},{"tool_calls":[{"name":"advisor","arguments":{"question":"again?"}}]},{"content":"done"}]' >"$W/advrec.json"
+echo '[{"tool_calls":[{"name":"advisor","arguments":{"question":"sound?","files":["b","b","b","b","b","b","b","b"]}}]},{"tool_calls":[{"name":"advisor","arguments":{"question":"again?"}}]},{"content":"done"}]' >"$W/advbig.json"
+seq 1 20000 >"$W/advrec/b"
+# RLIMIT_FSIZE stops the write to the prompt's memfd; nothing else bawl writes here is that long
+serve "$W/advbig.json"
+(cd "$W/advrec" && trap '' XFSZ && ulimit -f 60 && XDG_STATE_HOME=$W/advrec.part BAWL_ADVISOR_CMD="cat >>$W/advpart.in; echo ADVICE" BAWL_ADVISOR_MAX=1 "$BAWL" -p go >/dev/null 2>"$W/err")
+cp "$LOG" "$W/advrec.part.log"
+serve "$W/advrec.json"
+(cd "$W/advrec" && XDG_STATE_HOME=$W/advrec.model BAWL_ADVISOR=$(printf 'm%.0s' $(seq 400)) BAWL_ADVISOR_MAX=1 "$BAWL" -p go >/dev/null 2>"$W/err")
+cp "$LOG" "$W/advrec.model.log"
+for how in runs long; do
+  serve "$W/advrec.json"
+  cmd="cat >$W/advrec.in; echo ADVICE"
+  [ $how = runs ] || cmd="$cmd #$(printf 'x%.0s' $(seq 5000))"
+  (cd "$W/advrec" && XDG_STATE_HOME=$W/advrec.$how BAWL_ADVISOR_CMD=$cmd BAWL_ADVISOR_MAX=1 BAWL_SANDBOX_HIDE=secret.txt "$BAWL" -p go >/dev/null 2>"$W/err")
+  cp "$LOG" "$W/advrec.$how.log"
+done
+python3 - "$W" 2>"$W/pe" <<'EOF' && ok "advisor tool: a call that ran is recorded as run, and one that could not start is not counted" || bad "advisor records" "$(tail -2 "$W/pe") $(tail -3 "$W/err")"
+import glob, json, sys
+def told(how):
+    m = [json.loads(l) for l in open("%s/advrec.%s.log" % (sys.argv[1], how))][-1]["messages"]
+    return [x["content"] for x in m if x["role"] == "tool"]
+r = [json.loads(l) for l in open(glob.glob(sys.argv[1] + "/advrec.runs/bawl/sessions/*.jsonl")[0])]
+got = [(x["status"], x.get("by")) for x in r if x.get("awl") == "tool"]
+ran, long = told("runs"), told("long")
+given = open(sys.argv[1] + "/advrec.in").read()
+assert "secret.txt" in given and "private" not in given, given[-300:]
+assert got[0][0] == "ok" and got[0][1] != "sandbox" and ran[0].startswith("ADVICE") and "has answered 1 times" in ran[1], (got, ran)
+assert all("BAWL_ADVISOR_CMD is too long" in x for x in long), [x[:200] for x in long]
+model, part = told("model"), told("part")
+assert all(x.startswith("not run: the subagent could not start (its environment or the model name is too large)") for x in model), [x[:200] for x in model]
+assert part[0].startswith("not run: the subagent's prompt could not be passed on whole") and part[1].startswith("ADVICE"), [x[:200] for x in part]
+given = open(sys.argv[1] + "/advpart.in").read()
+assert "again?" in given and "sound?" not in given, given[:300]
+EOF
 # BAWL_ADVISOR_CMD: any headless command; the prompt on its stdin, its stdout the advice.
 cat >"$W/adv-cmd.json" <<'EOF2'
 [{"tool_calls":[{"name":"advisor","arguments":{"question":"review this","files":["auth.py"]}}]},

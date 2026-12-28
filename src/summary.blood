@@ -200,10 +200,14 @@ pub fn write(a: bawl.app.App, status: Status, exit: u8, session: [u8], files: [V
     // Created fresh, never through a link: the summary may sit in a folder the model's commands
     // can write, where "<path>.tmp<pid>" could be planted as a link to another file.
     let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, z1, 0)
-    let fd = bawl.sys.open(tmp, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0o600) ?? return
-    let _ = try bawl.sys.write_all(fd, o.items())
+    let fd = bawl.sys.open(tmp, bawl.os.O_WRONLY | bawl.os.O_CREAT | bawl.os.O_EXCL | bawl.os.O_NOFOLLOW | bawl.os.O_CLOEXEC, 0o600) ?? {
+        let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, z2, 0)
+        return
+    }
+    let wrote = try bawl.sys.write_all(fd, o.items())
     bawl.sys.close(fd)
-    if bawl.os.e32(bawl.os.L.renameat(bawl.os.AT_FDCWD, z1, bawl.os.AT_FDCWD, z2)) != 0 {
+    if wrote.is_err() || bawl.os.e32(bawl.os.L.renameat(bawl.os.AT_FDCWD, z1, bawl.os.AT_FDCWD, z2)) != 0 {
         let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, z1, 0)
+        let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, z2, 0)
     }
 }

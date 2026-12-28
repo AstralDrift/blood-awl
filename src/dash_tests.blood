@@ -340,3 +340,55 @@ test "what cannot be delivered stays in the input line; a full line says so" {
         bawl.sys.close(live)
     }
 }
+
+test "y deletes the session the question was about, or nothing" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        sessions(mut a, root, 3)
+        let kept = bawl.testing.join(root, "bawl/sessions/20260101-000000-7.jsonl")
+        let asked = bawl.testing.join(root, "bawl/sessions/20260102-000000-7.jsonl")
+        a.dash.sel_name = b"20260102-000000-7.jsonl".to_vec()
+        rescan(mut a)
+        let _ = feed(mut a, .del)
+        assert a.dash.mode == .confirm_delete
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(asked), 0) == 0 // another bawl deleted it: the selection moves on
+        rescan(mut a)
+        let _ = feed(mut a, .char('y'))
+        assert a.dash.rows.len() == 2 && bawl.sys.exists(kept)
+        assert bawl.bytes.eql(a.dash.flash, "that session is no longer in the list: nothing deleted")
+
+        a.dash.sel_name = b"20260101-000000-7.jsonl".to_vec()
+        rescan(mut a)
+        let _ = feed(mut a, .del)
+        a.dash.sel_name = b"20260100-000000-7.jsonl".to_vec()
+        rebuild(mut a)
+        let _ = feed(mut a, .char('y'))
+        assert !bawl.sys.exists(kept) && a.dash.rows.len() == 1 && bawl.bytes.eql(a.dash.flash, "deleted “p1”")
+
+        let _ = feed(mut a, .del)
+        let live = asks(root, "bash: make") // started after the question
+        let _ = feed(mut a, .char('y'))
+        assert bawl.sys.exists(bawl.testing.join(root, "bawl/sessions/20260100-000000-7.jsonl"))
+        assert bawl.bytes.eql(a.dash.flash, "in use: stop it first")
+        bawl.sys.close(live)
+    }
+}
+
+test "a deleted session's title is said whole when its tabs and accents show as more bytes than a title has" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let root = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(root)
+        sessions(mut a, root, 1)
+        let accents = bawl.golden.rep("\u{301}", 70)
+        let path = bawl.testing.join(root, "bawl/sessions/20260100-000000-7.jsonl")
+        assert bawl.agents.put_sidecar(path, ".title", bawl.bytes.concat(["a\tb\tc\td\te", accents]))
+        rescan(mut a)
+        let _ = feed(mut a, .del)
+        let _ = feed(mut a, .char('y'))
+        assert !bawl.sys.exists(path)
+        assert bawl.bytes.eql(a.dash.flash, bawl.bytes.concat(["deleted “a       b       c       d       e", accents, "”"]))
+    }
+}

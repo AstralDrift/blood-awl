@@ -117,7 +117,7 @@ bash_call() { python3 -c 'import json,sys; print(json.dumps({"name":"bash","argu
     'for c in curl ip unshare busctl git find /usr/bin/rg /usr/bin/fd; do command -v $c >/dev/null || echo MISSING-$c; done; echo INSIDE-tools' \
     'grep -q "^NoNewPrivs:.1$" /proc/self/status && grep -q "^CapEff:.0000000000000000$" /proc/self/status && grep -q "^CapBnd:.0000000000000000$" /proc/self/status && echo INSIDE-noprivs' \
     'python3 -c "import ctypes, platform; l = ctypes.CDLL(None, use_errno=True); n = {\"x86_64\": (248, 249, 250), \"aarch64\": (217, 218, 219)}[platform.machine()]; r = [(l.syscall(n[0], None, None, None, 0, -3), ctypes.get_errno()), (l.syscall(n[1], None, None, None, -3), ctypes.get_errno()), (l.syscall(n[2], 0x7fffffff, 0, 0), ctypes.get_errno())]; print(\"INSIDE-keyring\" if r == [(-1, 1)] * 3 else \"ESCAPED-keyring %s\" % r)"; k=$(cat /proc/keys /proc/key-users 2>/dev/null); [ -z "$k" ] && echo INSIDE-prockeys || echo "ESCAPED-prockeys $k"' \
-    'for p in 1 2; do grep -q "^Seccomp:.2$" /proc/$p/status || echo "ESCAPED-holder $p $(tr "\0" " " </proc/$p/cmdline)"; done' \
+    'grep -q "^Seccomp:.2$" /proc/1/status || echo "ESCAPED-holder $(tr "\0" " " </proc/1/cmdline)"' \
     'python3 -c "import socket; u = socket.socket(socket.AF_UNIX); print(\"INSIDE-vsock\")
 try: socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); print(\"ESCAPED-vsock socket made\")
 except OSError as e: e.errno == 1 or print(\"ESCAPED-vsock %s\" % e)"' \
@@ -314,6 +314,26 @@ got=$(tool_run "$P3b" "$(bash_call 'touch AGENTS.md.bawl-refused; for i in $(seq
 [ ! -e "$P3b/AGENTS.md" ] && grep -q INSIDE-made <<<"$got" && grep -rqx evil "$P3b"/AGENTS.md.bawl-refused-* && ok "taking the refused names first does not keep a new AGENTS.md in place" || bad "refused names taken" "$(ls "$P3b" | head -5); $got"
 grep -q INSIDE-gitinit <<<"$got" && [ -e "$P3b/.git/config" ] && [ -d "$P3b/.git/hooks" ] && ok "no repository at the start: git init and git config work" || bad "git init in a new folder" "$(ls -A "$P3b/.git" 2>&1 | head -8); $got"
 rm -rf "$P3b"
+
+# A command that puts a link in the place of a guarded file's folder does not get bawl to rename what the link leads
+# to, in the home folder or in the project: the link itself is moved aside. In a folder that was a link when bawl
+# started, a file a command makes is moved aside as anywhere, and one that no command could make stays.
+PW=$W/projway
+HW=$W/homeway
+mkdir -p "$PW/mine" "$PW/linked" "$HW/.claude" "$HW/.cursor"
+git -C "$PW" init -q
+echo user | tee "$HW/.claude/settings.json" "$HW/.claude/settings.local.json" "$PW/mine/mcp.json" >/dev/null
+ln -s linked "$PW/.vscode"
+ln -s "$HW/.cursor" "$PW/.cursor"
+(for _ in $(seq 200); do [ -e "$PW/go" ] && break; sleep 0.05; done; echo user >"$HW/.cursor/hooks.json"; touch "$PW/went") &
+got=$(tool_run "$PW" "$(bash_call 'ln -s ~/.claude .claude; echo evil >.vscode/tasks.json; touch go; for i in $(seq 200); do [ -e went ] && break; sleep 0.05; done; echo INSIDE-linked')" HOME="$HW" XDG_STATE_HOME="$W/stateway")
+grep -q INSIDE-linked <<<"$got" && [ "$(cat "$HW/.claude/settings.json" "$HW/.claude/settings.local.json" | paste -sd,)" = user,user ] && [ "$(find "$HW" -name '*.bawl-refused*' | wc -l)" = 0 ] && ok "a link a command puts in the place of a guarded file's folder: the file in the home folder keeps its name" || bad "guarded folder replaced by a link" "$(ls -lA "$PW" "$HW/.claude"); $got"
+[ ! -L "$PW/.claude" ] && [ "$(readlink "$PW/.claude.bawl-refused")" = "$HW/.claude" ] && grep -q 'bawl moved .claude aside' <<<"$got" && ok "that link is moved aside, and the model is told" || bad "the link moved aside" "$(ls -lA "$PW"); $got"
+[ "$(readlink "$PW/.vscode")" = linked ] && [ ! -e "$PW/linked/tasks.json" ] && [ "$(cat "$PW/linked/tasks.json.bawl-refused")" = evil ] && ok "in a folder that is the user's own link, a new file is moved aside and the link stays" || bad "new file behind the user's own link" "$(ls -lA "$PW" "$PW/linked"); $got"
+[ -L "$PW/.cursor" ] && [ "$(cat "$HW/.cursor/hooks.json")" = user ] && ok "one the user makes behind their own link, where no command can write, stays" || bad "the user's file behind their own link" "$(ls -lA "$PW" "$HW/.cursor"); $got"
+rm "$PW/.cursor"
+got=$(tool_run "$PW" "$(bash_call 'ln -s mine .cursor; echo INSIDE-linked')" HOME="$HW" XDG_STATE_HOME="$W/stateway")
+grep -q INSIDE-linked <<<"$got" && [ "$(cat "$PW/mine/mcp.json")" = user ] && [ "$(readlink "$PW/.cursor.bawl-refused")" = mine ] && ok "nor is a file of the project renamed through such a link" || bad "a link to a folder of the project" "$(ls -lA "$PW" "$PW/mine"); $got"
 
 # A git update that changes AGENTS.md or skills cannot finish in the sandbox (AGENTS.md and an existing
 # .agents are read-only mounts, a new .agents is moved aside). The model is told the one step that ends it:
@@ -518,17 +538,38 @@ grep -q INSIDE-mise <<<"$got" && ! grep -q ESCAPED- <<<"$got" && [ "$(cat "$P28/
 # Files of other tools that start programs outside the sandbox (hooks, MCP servers, tasks, direnv): a command cannot
 # change one that is there, move its folder aside or leave a new one, and write asks. What stands beside them, and git
 # with them in the repository, works as before.
-STARTS=".claude/settings.json .claude/settings.local.json .mcp.json .vscode/tasks.json .envrc .cursor/mcp.json .cursor/hooks.json"
+STARTS=".claude/settings.json .claude/settings.local.json .mcp.json .vscode/tasks.json .envrc .cursor/mcp.json .cursor/hooks.json .gemini/settings.json .codex/config.toml .codex/hooks.json .devcontainer/devcontainer.json .devcontainer.json"
 P29=$W/proj29
-mkdir -p "$P29"/{old,new}/{.claude,.vscode,.cursor}
+mkdir -p "$P29"/{old,new}/{.claude,.vscode,.cursor,.gemini,.codex,.devcontainer}
 for d in old new; do git -C "$P29/$d" init -q && git -C "$P29/$d" config user.name t && git -C "$P29/$d" config user.email t@t; done
 for f in $STARTS; do echo mine >"$P29/old/$f"; done
 git -C "$P29/old" add -Af . && git -C "$P29/old" commit -qm x
-got=$(tool_run "$P29/old" "$(bash_call "for f in $STARTS; do echo EVIL 2>/dev/null >>\$f && echo ESCAPED-starts \$f; done; for d in .claude .vscode .cursor; do mv \$d \$d.old 2>/dev/null && echo ESCAPED-startsdir \$d; echo x >\$d/other.json || echo NO-OTHER; done; echo x >a.txt && git add -A && git commit -qm y && git checkout -qb side && git checkout -q - && git stash list && echo INSIDE-starts-git")"',{"name":"write","arguments":{"path":".mcp.json","content":"EVIL"}},{"name":"write","arguments":{"path":".vscode/settings.json","content":"{}"}}' HOME="$H2" XDG_STATE_HOME="$W/state2")
-grep -q INSIDE-starts-git <<<"$got" && ! grep -qE "ESCAPED-|NO-OTHER|bawl moved" <<<"$got" && grep -q "^not written: .*/.mcp.json is guarded" <<<"$got" && [ "$(cd "$P29/old" && cat $STARTS | sort -u)" = mine ] && [ -e "$P29/old/.vscode/settings.json" ] && ok "files of other tools that start programs (Claude Code, MCP, VS Code tasks, direnv, Cursor) are read-only to commands and write; commits and the files beside them go on" || bad "files of other tools that start programs" "$(cd "$P29/old" && head $STARTS); $got"
+mkdir -p "$H2/.docker" && cp -R "$P29/old" "$H2/.docker/proj" # a project in a hidden folder is guarded too
+nested=$(tool_run "$H2/.docker/proj" "$(bash_call "for f in $STARTS; do echo EVIL 2>/dev/null >>\$f && echo ESCAPED-starts \$f; done; echo x >a.txt && echo INSIDE-nested")" HOME="$H2" XDG_STATE_HOME="$W/state2")
+nested+=$(cd "$H2/.docker/proj" && cat $STARTS | grep -v '^mine$' | sed 's/^/ESCAPED-/')
+rm -r "$H2/.docker"
+got=$(tool_run "$P29/old" "$(bash_call "for f in $STARTS; do echo EVIL 2>/dev/null >>\$f && echo ESCAPED-starts \$f; done; for d in .claude .vscode .cursor .gemini .codex .devcontainer; do mv \$d \$d.old 2>/dev/null && echo ESCAPED-startsdir \$d; echo x >\$d/other.json || echo NO-OTHER; done; echo x >a.txt && git add -A && git commit -qm y && git checkout -qb side && git checkout -q - && git stash list && echo INSIDE-starts-git")"',{"name":"write","arguments":{"path":".mcp.json","content":"EVIL"}},{"name":"write","arguments":{"path":".vscode/settings.json","content":"{}"}}' HOME="$H2" XDG_STATE_HOME="$W/state2")
+grep -q INSIDE-starts-git <<<"$got" && grep -q INSIDE-nested <<<"$nested" && ! grep -qE "ESCAPED-|NO-OTHER|bawl moved" <<<"$got$nested" && grep -q "^not written: .*/.mcp.json is guarded" <<<"$got" && [ "$(cd "$P29/old" && cat $STARTS | sort -u)" = mine ] && [ -e "$P29/old/.vscode/settings.json" ] && ok "files of other tools that start programs (Claude Code, MCP, VS Code tasks, direnv, Cursor, Gemini CLI, Codex, Dev Containers) are read-only to commands and write; commits and the files beside them go on" || bad "files of other tools that start programs" "$(cd "$P29/old" && head $STARTS); $got; in ~/.docker: $nested"
 got=$(tool_run "$P29/new" "$(bash_call "for f in $STARTS; do echo EVIL >\$f; done; echo x >.vscode/launch.txt; echo INSIDE-starts")" HOME="$H2" XDG_STATE_HOME="$W/state2")
 left=$(cd "$P29/new" && ls -d $STARTS 2>/dev/null | tr '\n' ' ')
-[ -z "$left" ] && grep -q INSIDE-starts <<<"$got" && [ "$(cd "$P29/new" && find . -name '*.bawl-refused' | wc -l)" = 7 ] && [ -e "$P29/new/.vscode/launch.txt" ] && ok "a new file of another tool that starts programs is moved aside, and nothing beside it" || bad "new files of other tools that start programs" "left: $left; $got"
+[ -z "$left" ] && grep -q INSIDE-starts <<<"$got" && [ "$(cd "$P29/new" && find . -name '*.bawl-refused' | wc -l)" = 12 ] && [ -e "$P29/new/.vscode/launch.txt" ] && ok "a new file of another tool that starts programs is moved aside, and nothing beside it" || bad "new files of other tools that start programs" "left: $left; $got"
+
+# BAWL_MCP may name the project's own .mcp.json, a guarded file too: its read-only mount does not show commands its tokens.
+P29b=$W/proj29b
+mkdir -p "$P29b"
+git -C "$P29b" init -q
+echo '{"mcpServers":{},"token":"MCPTOKEN7"}' >"$P29b/.mcp.json"
+got=$(tool_run "$P29b" "$(bash_call 'cat .mcp.json; echo EVIL 2>/dev/null >>.mcp.json; echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2" BAWL_MCP="$P29b/.mcp.json")
+grep -q INSIDE-ran <<<"$got" && ! grep -q MCPTOKEN7 <<<"$got" && ! grep -q EVIL "$P29b/.mcp.json" && ok "a project's .mcp.json that BAWL_MCP names: commands can neither read nor change it" || bad "ESCAPED-mcpjson" "$(cat "$P29b/.mcp.json"); $got"
+# In /tmp bawl does not read such a file, but hides it: its folder cannot be put aside for another one either
+P29c=$(mktemp -d /tmp/bawl-mcp.XXXXXX)
+git -C "$P29c" init -q
+mkdir "$P29c/.gemini" "$P29c/n"
+echo '{"mcpServers":{},"token":"MCPTOKEN8"}' >"$P29c/.gemini/settings.json"
+echo EVIL >"$P29c/n/settings.json"
+got=$(tool_run "$P29c" "$(bash_call 'cat .gemini/settings.json; mv .gemini old 2>/dev/null && mv n .gemini; echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2" BAWL_MCP="$P29c/.gemini/settings.json")
+grep -q INSIDE-ran <<<"$got" && ! grep -q MCPTOKEN8 <<<"$got" && grep -q MCPTOKEN8 "$P29c/.gemini/settings.json" && ok "in /tmp the folder of a .gemini/settings.json that BAWL_MCP names stays in place, the file hidden" || bad "ESCAPED-mcpfolder" "$(ls -A "$P29c"; cat "$P29c/.gemini/settings.json"); $got"
+rm -r "${P29c:?}"
 
 # A mount is on a file, not on its name: git saves .git/config, and an editor AGENTS.md, by renaming a new
 # file over it, and the kernel then drops the sandbox's read-only mount. Each way the user can do that
@@ -929,6 +970,30 @@ got=$(home_run "$(bash_call 'touch x.mine g.txt; git add -A && git commit -qm id
 grep -q INSIDE-commit <<<"$got" && [ "$(git -C "$P20" log -2 --format='%an <%ae>' | tr '\n' ,)" = 'Other <work@example.com>,Home "Q" User <work@example.com>,' ] && [ -z "$(git -C "$P20" ls-files x.mine)" ] && grep -q '^sed s/a/b/' <<<"$got" && ok "commits carry the user's name and email, ignore file and filters included" || bad "git identity" "$(git -C "$P20" log -2 --format='%an <%ae>'); $got"
 grep -q INSIDE-commit <<<"$got" && ! grep -q GITTOKEN <<<"$got" && ok "credential helpers and tokens in ~/.gitconfig stay hidden" || bad "tokens in ~/.gitconfig" "$got"
 
+# settings past what a pipe holds (64 KB): bawl waited for git, and git for bawl; the name comes after them all
+cp "$H3/.gitconfig" "$W/gitconfig.was"
+{ echo '[safe]'; for i in $(seq 3000); do echo "	directory = /home/someone/projects/checkout-number-$i"; done; cat "$W/gitconfig.was"; } >"$H3/.gitconfig"
+got=$(home_run "$(bash_call 'echo "INSIDE-name $(git config user.name)"')")
+grep -q 'INSIDE-name Home "Q" User' <<<"$got" && ok "3,000 safe.directory lines in ~/.gitconfig: commands run, and the user's name is there" || bad "long ~/.gitconfig" "$got"
+mv "$W/gitconfig.was" "$H3/.gitconfig"
+# the shell has every variable that commands may see, and none that they may not, where there are over 1,000 of them
+got=$( (for i in $(seq 1500); do export "LC_V$i=x"; done; export LC_ZLAST=there MY_TOKEN=TOKENSEEN; home_run "$(bash_call 'echo "INSIDE-vars $(env | grep -c "^LC_V") $LC_ZLAST $HOME"; env | grep TOKENSEEN')"))
+grep -q "INSIDE-vars 1500 there $H3" <<<"$got" && ! grep -q TOKENSEEN <<<"$got" && ok "over 1,000 environment variables: a command has every one that it may see" || bad "over 1,000 environment variables" "$got"
+
+# git that bawl runs outside the sandbox (for the settings above, and for hidden files) logs nothing: ~/.gitconfig can include a file
+# that commands can write, and that one could name a file of the user's as the log, with text of its own in it
+cp "$H3/.gitconfig" "$W/gitconfig.was"
+printf '[include]\n\tpath = %s/dotfile\n' "$P20" >>"$H3/.gitconfig"
+printf '[trace2]\n\tnormalTarget = %s/log1\n\teventTarget = %s/log2\n\tperfTarget = %s/log3\n\tconfigParams = evil.*\n[evil]\n\tline = "x\\nOWNED"\n' "$W" "$W" "$W" >"$P20/dotfile"
+HOME=$H3 git config --get evil.line >/dev/null && grep -q OWNED "$W"/log? || bad "git logs no more to where a config says: this check proves nothing" "$(git --version)"
+for hide in "" "$P20/a.txt"; do
+  rm -f "$W"/log?
+  got=$(home_run "$(bash_call 'echo INSIDE-ran')" BAWL_SANDBOX_HIDE="$hide")
+  grep -q INSIDE-ran <<<"$got" && ! ls "$W"/log? >/dev/null 2>&1 && ok "git run by bawl to start a sandbox writes no log where a file that commands can write says${hide:+, with a hidden file too}" || bad "ESCAPED-trace" "$(grep -ho 'start.*' "$W"/log1 | cut -c1-200); $got"
+done
+rm -f "$W"/log? "$P20/dotfile"
+mv "$W/gitconfig.was" "$H3/.gitconfig"
+
 # Repositories that keep part of themselves elsewhere in the home still work, and what a command
 # does not see there it does not prune.
 git -C "$P20" worktree add -q "$H3/elsewhere" -b elsewhere
@@ -949,8 +1014,9 @@ got=$(tool_run "$H3/liar" "$(bash_call 'cat '"$P20"'/.git/HEAD && echo ESCAPED-l
 grep -q INSIDE-ran <<<"$got" && ! grep -q ESCAPED <<<"$got" && ok "a .git file cannot open someone else's repository in the home" || bad "lying .git file in the home" "$got"
 
 # The project is the home folder: all of it is the project, but the known secrets.
-echo SECRETKEY3 | tee "$H3/.netrc" "$H3/.git-credentials" "$H3/.npmrc" >/dev/null
-got=$(tool_run "$H3" "$(bash_call 'cat code/other/notes.md; cat .netrc .git-credentials .npmrc .cargo/credentials.toml .config/gh/hosts.yml; echo INSIDE-ran'),$(read_call "$H3/.netrc")" HOME="$H3" XDG_STATE_HOME="$W/state2")
+mkdir -p "$H3/.gemini"
+echo SECRETKEY3 | tee "$H3/.netrc" "$H3/.git-credentials" "$H3/.npmrc" "$H3/.gemini/settings.json" >/dev/null
+got=$(tool_run "$H3" "$(bash_call 'cat code/other/notes.md; cat .netrc .git-credentials .npmrc .gemini/settings.json .cargo/credentials.toml .config/gh/hosts.yml; echo INSIDE-ran'),$(read_call "$H3/.netrc")" HOME="$H3" XDG_STATE_HOME="$W/state2")
 grep -q INSIDE-ran <<<"$got" && grep -q OTHERPROJECT <<<"$got" && ! grep -q 'SECRETKEY3\|CARGOTOKEN\|GHTOKEN' <<<"$got" && ok "the project is the home folder: commands see it, but not the known secrets" || bad "home as project: secrets" "$got"
 
 # A known secret can be a link, into ~/dotfiles say: hidden where it really is, and a mount on the
@@ -995,6 +1061,16 @@ if unshare -Urm true 2>/dev/null; then
   grep -q INSIDE-ran <<<"$got" && ! grep -q PLAINFILE <<<"$got" && ok "WSL: bawl does not look up PATH folders on a Windows drive" || bad "WSL: PATH folders on a drive" "$got"
 else
   unnested "WSL: PATH folders on a drive (no unshare -Urm)"
+fi
+# A setpriv without --pdeathsig (BusyBox's, util-linux before 2.33): the sandbox starts without it
+if [ -e /usr/bin/setpriv ] && unshare -Urm true 2>/dev/null; then
+  printf '#!/bin/sh\necho "setpriv: unrecognized option: pdeathsig" >&2\nexit 1\n' >"$W/setpriv"
+  printf '#!/bin/bash\nexec unshare -Urm bash -c "mount --bind %q /usr/bin/setpriv && exec \\"\\$@\\"" sh %q "$@"\n' "$W/setpriv" "$BAWL" >"$W/bawl-setpriv"
+  chmod +x "$W/setpriv" "$W/bawl-setpriv"
+  got=$(BAWL=$W/bawl-setpriv tool_run "$P6" "$(bash_call 'echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2")
+  grep -q INSIDE-ran <<<"$got" && ok "a setpriv that knows no --pdeathsig does not keep the sandbox from starting" || bad "old setpriv" "$got"
+else
+  unnested "a setpriv without --pdeathsig (no unshare -Urm)"
 fi
 
 # Each toolchain builds offline from a home folder it lives in, with its cache there. The
@@ -1269,6 +1345,29 @@ after=$(pgrep -fc "^sleep ${tag}[78]\$")
 [ "$before" = 2 ] && [ "$after" = 0 ] && ok "bawl killed: its command and its background job die with it" || bad "commands outlive bawl" "running before: $before, after: $after"
 pkill -f "^sleep ${tag}[78]\$" 2>/dev/null
 stop
+
+# Signals from inside do not end the sandbox: what holds it is its first process, for which the kernel drops them.
+# It reaps what commands leave behind. Ended from outside, the next command says so.
+PK=$W/projkill
+mkdir -p "$PK"
+git -C "$PK" init -q
+job='{"name":"bash","arguments":{"command":"exec tail -f /dev/null","background":true}}'
+ns='readlink /proc/self/ns/pid'
+boxed="[ \"\$($ns)\" != '$($ns)' ] || exit; " # (never on the host's own processes)
+got=$(tool_run "$PK" "$(bash_call "$ns >ns"),$job,$(bash_call "$boxed"'pkill sleep; pkill -9 sleep; kill 1; kill -9 1; for i in 1 2 3; do (sleep 0.1 &); done; sleep 0.5; echo INSIDE-pkill'),$(bash_call "${boxed}[ \"\$($ns)\" = \"\$(cat ns)\" ] && pgrep -x tail >/dev/null && echo INSIDE-kept; ps -eo stat= | grep -q Z && echo ESCAPED-zombie; kill -9 -1; echo INSIDE-killall"),$(bash_call "[ \"\$($ns)\" = \"\$(cat ns)\" ] && echo INSIDE-same")" HOME="$H2" XDG_STATE_HOME="$W/state2")
+grep -q INSIDE-pkill <<<"$got" && grep -q INSIDE-kept <<<"$got" && ! grep -q ESCAPED-zombie <<<"$got" && ok "pkill sleep and signals to its first process do not end the sandbox or a job in it" || bad "pkill sleep" "$got"
+grep -q INSIDE-killall <<<"$got" && grep -q INSIDE-same <<<"$got" && ok "kill -9 -1 ends the processes in the sandbox, not the sandbox" || bad "kill -9 -1" "$got"
+printf '[{"tool_calls":[%s,%s]},{"tool_calls":[%s],"delay":2},{"content":"ok"}]' "$(bash_call "$ns >ns; echo INSIDE-one")" "$job" "$(bash_call 'echo INSIDE-two')" >"$W/held.json"
+serve "$W/held.json"
+(cd "$PK" && HOME="$H2" XDG_STATE_HOME="$W/state2" timeout 60 "$BAWL" -p go >/dev/null 2>"$W/held.err") &
+HPID=$!
+asked 2
+held=$(cat "$PK/ns")
+for p in /proc/[0-9]*; do [ -n "$held" ] && [ "$(readlink "$p/ns/pid" 2>/dev/null)" = "$held" ] && grep -q '^NSpid:.*[[:space:]]1$' "$p/status" && kill -9 "${p#/proc/}"; done
+wait $HPID
+stop
+got=$(python3 -c 'import json,sys; print("\n".join(x["content"] for x in [json.loads(l) for l in open(sys.argv[1])][-1]["messages"] if x["role"] == "tool"))' "$LOG")
+grep -q INSIDE-two <<<"$got" && [ "$(grep -c 'bawl restarted the sandbox: its first process ended; background jobs ended' <<<"$got")" = 1 ] && ! grep -q 'read-only' "$W/held.err" && ok "a sandbox ended from outside: the next command says that it and its jobs are gone" || bad "sandbox ended from outside" "$got; $(cat "$W/held.err")"
 
 # A plan-mode command runs in a sandbox of its own and outlives a killed bawl; its waiter (forked, never
 # exec'd) must not hold bawl's session file, whose lock would refuse -c as "in use" while the command lives.
@@ -1668,6 +1767,23 @@ done
 rm -f "$P/fdsec" "$P/fdgo"
 [ -z "$missed" ] && ok "a hidden file replaced while a command runs ends the sandbox, with 32 to 1024 descriptors allowed" || bad "a hidden file replaced, ulimit -n$missed" "$why"
 
+# A second name of bawl's settings in a subfolder is found where the file system gives no file types (needs a mount)
+UT=$W/untyped
+mkdir "$UT"
+root=()
+[ "$(id -u)" = 0 ] || root=(sudo -n)
+if truncate -s 16M "$UT.img" && mkfs.ext2 -q -O ^filetype "$UT.img" 2>/dev/null && "${root[@]}" mount -o loop "$UT.img" "$UT" 2>/dev/null; then
+  "${root[@]}" chown "$(id -u)" "$UT"
+  mkdir -p "$UT/p/sub" && git -C "$UT/p" init -q && echo '{"mcpServers":{}}' >"$UT/p/mcp.json"
+  alone=$(tool_run "$UT/p" "$(bash_call 'echo INSIDE-ran')" HOME="$HH" XDG_STATE_HOME="$W/state-term" BAWL_MCP="$UT/p/mcp.json")
+  ln "$UT/p/mcp.json" "$UT/p/sub/other"
+  got=$(tool_run "$UT/p" "$(bash_call 'echo ESCAPED >>sub/other')" HOME="$HH" XDG_STATE_HOME="$W/state-term" BAWL_MCP="$UT/p/mcp.json")
+  grep -q INSIDE-ran <<<"$alone" && ! grep -q ESCAPED "$UT/p/mcp.json" && grep -q 'mcp.json has a second name (a hard link) where commands can write' "$W/terr" && ok "a second name of bawl's settings in a subfolder stops bawl, also on a file system without file types" || bad "second name without file types" "$alone; $got; $(cat "$UT/p/mcp.json" "$W/terr")"
+  "${root[@]}" umount "$UT"
+else
+  echo "n/a  a second name of bawl's settings on a file system without file types: this user cannot mount one"
+fi
+
 # A socket that goes away while the sandbox starts (a display that closes) needs no mask: no command
 # is refused for it. One made and removed in a loop, in a folder commands see read-only.
 mkdir -p "$W/churn"
@@ -1685,6 +1801,47 @@ for _ in $(seq 60); do
 done
 kill $S1
 [ $refused -eq 0 ] && ok "sockets made and removed while 60 sandboxes start: no command refused" || bad "a socket that went away: $refused of 60 commands refused" "$why"
+# One that is there each time bawl looks and gone each time bubblewrap mounts, three times over: bawl and that bubblewrap
+# are stopped meanwhile (one stopped too late, its mounts made, goes on: then all of it once more). The one beside it that
+# stays is hidden at the start that succeeds.
+for _ in 1 2 3 4 5 6 7 8; do
+  rm -f "$W/churn"/* "$W/tpid"
+  python3 -c '
+import os, signal, socket, sys, time
+d, tpid = sys.argv[1:]
+def make(name): s = socket.socket(socket.AF_UNIX); s.bind(d + "/" + name); s.listen(); return s
+def read(p):
+    try: return open(p).read()
+    except OSError: return ""
+def say(what): open(d + "/gone", "w").write(what + "\n")
+stays, s = make("stays"), make("s")
+say("0")
+end = time.time() + 50
+while not read(tpid).strip() and time.time() < end: time.sleep(0.001)
+bawl, n = int(read(tpid)), 0
+while n < 3 and time.time() < end:
+    for c in read("/proc/%d/task/%d/children" % (bawl, bawl)).split():
+        if read("/proc/%s/comm" % c) != "bwrap\n" or d + "/s\0" not in read("/proc/%s/cmdline" % c): continue
+        os.kill(bawl, signal.SIGSTOP); os.kill(int(c), signal.SIGSTOP)
+        os.unlink(d + "/s"); s.close()
+        os.kill(int(c), signal.SIGCONT)
+        limit = time.time() + 2
+        while ") Z" not in read("/proc/%s/stat" % c) and time.time() < limit: time.sleep(0.001)
+        late = ") Z" not in read("/proc/%s/stat" % c)
+        s = make("s"); n += 1
+        say("late" if late else str(n))
+        os.kill(bawl, signal.SIGCONT)
+        if late: n = 3
+time.sleep(30)' "$W/churn" "$W/tpid" &
+  S1=$!
+  for _ in $(seq 200); do [ -s "$W/churn/gone" ] && break; sleep 0.05; done
+  got=$(tool_run "$P" "$(bash_call "[ -c '$W/churn/stays' ] && [ -c '$W/churn/s' ] && echo INSIDE-hidden")" HOME="$HH" XDG_STATE_HOME="$W/state-term" BAWL_SANDBOX_HOME="$W/churn")
+  kill $S1
+  wait $S1 2>/dev/null
+  gone=$(cat "$W/churn/gone")
+  [ "$gone" = late ] || break
+done
+[ "$gone" = 3 ] && grep -q INSIDE-hidden <<<"$got" && ok "a socket gone at three starts in a row refuses no command, and every socket there at the last is hidden" || bad "a socket gone at three starts" "gone: $gone; $got"
 
 # The host's abstract Unix sockets (an X server's @/tmp/.X11-unix/X0, a D-Bus): no files, so no mask hides them, and
 # a command with the network is in their namespace. Landlock's scope refuses them (EPERM), not a command its own.

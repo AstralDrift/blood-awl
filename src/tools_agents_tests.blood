@@ -1,6 +1,6 @@
 /// bawl.tools, tests of src/tools_agents.blood. No test may exec /proc/self/exe (it is the test
 /// program here): a started
-/// subagent is BAWL_ADVISOR_CMD's, or one whose model name is too long to start.
+/// subagent is BAWL_ADVISOR_CMD's, or one that `too_large` keeps from its exec.
 /// Shared helpers: src/tools_shared_tests.blood, src/tools_spawn_tests.blood (`bash_argv`, `fake_sub`).
 namespace bawl.tools
 
@@ -133,6 +133,43 @@ test "start_sub: BAWL_ADVISOR_CMD gets the prompt on stdin, without bawl's setti
     }
 }
 
+/// A variable no exec takes (Linux: 128 KB each; macOS: 1 MB in all): the child says so and ends.
+priv fn too_large() -> Vec<u8> { bawl.bytes.concat(["X=", bawl.golden.rep("x", 2 << 20)]) }
+
+test "start_sub: what is known to fail before the fork starts nothing and leaves nothing" {
+    provide { bawl.os.Os } {
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
+        let a = advised("cat")
+        a.sys.envp.push(bawl.bytes.concat(["XDG_STATE_HOME=", dir]))
+        a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
+        let made = bawl.session.new_child(mut a, "/s/parent.jsonl") ?? bawl.bytes.never()
+        let folder = bawl.bytes.dirname(made) ?? bawl.bytes.never()
+        bawl.testing.remove_tree(made)
+        let out = bawl.buf.Buf.init(1 << 20)
+        a.agent.cfg.model = bawl.golden.rep("m", 400)
+        let fds = bawl.testing.open_fds()
+        assert start_sub(mut a, "{}", "p", .None, mut out, false, 1).is_none()
+        assert bawl.bytes.eql(out.items(), "not run: the subagent could not start (its environment or the model name is too large)")
+        assert bawl.testing.open_fds() == fds && a.agent.granted == 0
+        a.agent.cfg.model = b"m".to_vec()
+        let pid = bawl.os.L.fork()
+        if pid == 0 { // half of the prompt fits: the limit would hold for the test's own files too
+            let _ = bawl.os.L.sigprocmask(bawl.os.SIG_BLOCK, bawl.os.SigSet.of([25]), 0) // SIGXFSZ
+            let _ = bawl.os.L.setrlimit(bawl.os.RLIMIT_FSIZE, bawl.os.Rlimit { cur: 1000, max: 1000 })
+            for adv in [false, true] {
+                out.reset()
+                let sub = start_sub(mut a, "{}", bawl.golden.rep("p", 2000), .None, mut out, adv, 1)
+                if sub.is_some() || !bawl.bytes.eql(out.items(), "not run: the subagent's prompt could not be passed on whole") { bawl.os.L.exit_now(1) }
+                if bawl.testing.open_fds() != fds { bawl.os.L.exit_now(2) }
+            }
+            bawl.os.L.exit_now(0)
+        }
+        assert bawl.sys.wait_pid(pid) == 0
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(folder), bawl.os.AT_REMOVEDIR) == 0 // no session file is left in it
+    }
+}
+
 test "start_sub: a session of its own, one run at a time, its share of the budget held; end_sub counts" {
     provide { bawl.os.Os } {
         let dir = bawl.testing.tmp_dir()
@@ -147,7 +184,7 @@ test "start_sub: a session of its own, one run at a time, its share of the budge
         a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", dir])]
         a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
         a.session.path = b"/s/parent.jsonl".to_vec()
-        a.agent.cfg.model = bawl.golden.rep("m", 400) // too long for the child's environment: it says so and ends
+        a.sys.envp.push(too_large())
         a.agent.budget_tokens = 700
         let s = start_sub(mut a, "{\"x\":1}", "p", .None, mut out, false, 1) ?? bawl.bytes.never()
         assert a.agent.budget_tokens == 700 // set for the child only
@@ -212,7 +249,7 @@ test "start_agents: two or more calls in a row, only where none is asked about; 
         a.sys.envp = [bawl.bytes.concat(["XDG_STATE_HOME=", dir])]
         a.session.start_meta = b"{\"awl\":\"meta\",\"cwd\":\"/p\"}".to_vec()
         a.session.path = b"/s/parent.jsonl".to_vec()
-        a.agent.cfg.model = bawl.golden.rep("m", 400) // see above
+        a.sys.envp.push(too_large())
         let calls: Vec<Call> = []
         for x in ["{\"prompt\":\"one\"}", "{\"prompt\":\" \"}", "{\"prompt\":\"two\"}"] { calls.push(Call { name: b"agent".to_vec(), args: std.bytes.of_str(x) }) }
         calls.push(Call { name: b"bash".to_vec(), args: b"{}".to_vec() })

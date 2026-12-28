@@ -101,6 +101,7 @@ int bawl_sigprocmask(int how, const uint64_t *set, uint64_t *old) {
 int bawl_sigprocmask_get(int how, const uint64_t *set, uint64_t *old) { return bawl_sigprocmask(how, set, old); }
 int bawl_kill(int pid, int sig) { return kill(pid, sig_mac(sig)); }
 int bawl_signal_default(int sig) { return signal(sig_mac(sig), SIG_DFL) == SIG_ERR ? -1 : 0; }
+int bawl_signal_ignore(int sig) { return signal(sig_mac(sig), SIG_IGN) == SIG_ERR ? -1 : 0; }
 
 /* ---- fds that stand for something ------------------------------------------------------------ */
 

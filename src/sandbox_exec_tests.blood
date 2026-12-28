@@ -172,12 +172,21 @@ test "sandbox: ZStrings counts the bytes held; past its end nothing is told apar
     assert zs.z("").eq(b"/nonexistent") && zs.overflow && zs.n == zstrings_cap
 }
 
-test "sandbox: envp: only allowlisted variables, one less than the room" {
+test "sandbox: envp: every allowed variable goes along however many there are, and no other" {
+    let a = bawl.app.App.new()
+    let src: Vec<Vec<u8>> = []
+    for i in 0..3000 { src.push(if i % 2 == 0 { b"LC_X=1".to_vec() } else { b"MY_TOKEN=x".to_vec() }) }
+    src.push(b"LC_LAST=1".to_vec())
+    let got = envp(a, src)
+    assert got.n == 1501 && got.get(1500).eq(b"LC_LAST=1")
+    for i in 0..got.n { assert bawl.bytes.starts_with(got.get(i), "LC_") }
+}
+
+test "sandbox: envp: only allowlisted variables" {
     let a = bawl.app.App.new()
     let src: Vec<Vec<u8>> = [b"PATH=/bin".to_vec(), b"noequals".to_vec(), b"BAWL_X=1".to_vec(), b"HOME=/h=x".to_vec(), b"LANG=".to_vec()]
-    let e = envp(a, src, 1024)
+    let e = envp(a, src)
     assert e.n == 3 && e.get(0).eq(b"PATH=/bin") && e.get(1).eq(b"HOME=/h=x") && e.get(2).eq(b"LANG=")
-    assert envp(a, src, 3).n == 2
 }
 
 test "sandbox: this kernel is not WSL1" {
@@ -215,10 +224,10 @@ test "sandbox: write rule and path normalization" {
         assert !guarded_path(a, "/nohome/u/proj/src/AGENTS.md.bak")
         assert guarded_path(a, "/nohome/u/proj/GEMINI.md")
         assert guarded_path(a, "/nohome/u/proj/src/GEMINI.md")
-        for g in ["mise.toml", ".mise.toml", "mise.local.toml", ".mise/config.toml", ".config/mise/conf.d/a.toml", ".config/mise.toml", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".vscode/tasks.json", ".envrc", ".cursor/mcp.json", ".cursor/hooks.json"] {
+        for g in ["mise.toml", ".mise.toml", "mise.local.toml", ".mise/config.toml", ".config/mise/conf.d/a.toml", ".config/mise.toml", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".vscode/tasks.json", ".envrc", ".cursor/mcp.json", ".cursor/hooks.json", ".gemini/settings.json", ".codex/config.toml", ".codex/hooks.json", ".devcontainer/devcontainer.json", ".devcontainer.json"] {
             assert guarded_path(a, bawl.buf.format("/nohome/u/proj/{s}", [.S(g)]))
         }
-        for g in ["mise.lock", ".vscode/settings.json", ".cursor/rules/a.mdc", ".claude/commands/a.md", ".envrc.example"] {
+        for g in ["mise.lock", ".vscode/settings.json", ".cursor/rules/a.mdc", ".claude/commands/a.md", ".envrc.example", ".gemini/other.json", ".devcontainer/Dockerfile"] {
             assert !guarded_path(a, bawl.buf.format("/nohome/u/proj/{s}", [.S(g)]))
         }
         // a project's own SYSTEM.md is none of the user's prompt files, but where the project is bawl's config folder
@@ -261,6 +270,15 @@ test "sandbox: write rule and path normalization" {
         assert hidden(a, "/nohome/u/.netrc")
         assert !writable(a, "/nohome/u/.ssh/authorized_keys")
         assert !writable(a, "/nohome/u/.local/state/bawl/sessions/x.answer")
+        assert guarded_mount(a, "/.codex/config.toml") == .Some(b"/nohome/u/.codex/config.toml".to_vec()) && guarded_mount(a, "/.gemini/settings.json") == .None
+        // a guarded file that is hidden gets no read-only mount, which would show it again, but its folder is held; one of a project in a hidden folder gets one
+        test_home(mut a, "/nohome/u", "/nohome/u/proj", [])
+        assert guarded_mount(a, "/.mcp.json") == .Some(b"/nohome/u/proj/.mcp.json".to_vec())
+        hide_secret(mut a, 0, "/nohome/u/proj/.mcp.json")
+        assert masked_in_project(a, "/nohome/u/proj/.mcp.json", true) && !masked_in_project(a, "/nohome/u/proj/.vscode/tasks.json", true)
+        assert guarded_mount(a, "/.mcp.json").is_some()
+        test_home(mut a, "/nohome/u", "/nohome/u/.docker/foo", [])
+        for g in ["/AGENTS.md", "/.mcp.json", "/.gemini/settings.json"] { assert guarded_mount(a, g) is .Some(p) && !masked_in_project(a, p, true) }
         test_home(mut a, "/nohome/u", "/nohome/u/proj", ["BAWL_SANDBOX_WRITE=/nohome/u"])
         assert writable(a, "/nohome/u/notes.txt")
         assert !writable(a, "/nohome/u/.aws/credentials")
@@ -308,10 +326,12 @@ test "sandbox: /undo's git has no network, whatever the session's sandbox shares
         if !a.sandbox.on { return }
         a.sandbox.net = true // /network on, or BAWL_SANDBOX_NET=on
         let shadow = bawl.testing.join(d, "shadow")
+        let a_file_was_replaced = lock_sum(a).wrapping_add(1)
+        a.sandbox.lock_sum = a_file_was_replaced
         let why = git_ready(mut a, shadow)
         if why is .Some(w) { let _ = dbg(std.bytes.to_str(w) ?? "") }
         assert why.is_none()
-        assert a.sandbox.net && a.sandbox.pidfd == -1 // the session's own, untouched
+        assert a.sandbox.net && a.sandbox.pidfd == -1 && a.sandbox.lock_sum == a_file_was_replaced // the session's own, untouched
         test_run(mut a, sh_args(bawl.buf.format("({s}) >{s}/git", [.S(look), .S(shadow)])), true)
         let host = bawl.testing.read_file(bawl.testing.join(d, "host"))
         let in_git = bawl.testing.read_file(bawl.testing.join(shadow, "git"))

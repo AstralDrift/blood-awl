@@ -255,6 +255,7 @@ int bawl_hold_winsize(int fd, int on) {
 int bawl_pidfd_open(int pid, unsigned flags) { return (int)syscall(SYS_pidfd_open, pid, flags); }
 /* the default action again for a signal the Blood runtime put a handler on */
 int bawl_signal_default(int sig) { return signal(sig, SIG_DFL) == SIG_ERR ? -1 : 0; }
+int bawl_signal_ignore(int sig) { return signal(sig, SIG_IGN) == SIG_ERR ? -1 : 0; }
 int bawl_pidfd_send_signal(int pidfd, int sig) { return (int)syscall(SYS_pidfd_send_signal, pidfd, sig, NULL, 0); }
 /* seccomp(SECCOMP_SET_MODE_FILTER, 0, &prog): f is n sock_filter records of 8 bytes. */
 int bawl_seccomp(const void *f, size_t n) {

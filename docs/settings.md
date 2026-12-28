@@ -6,7 +6,8 @@ Environment variables only; `bawl -h` lists them too.
 
 bawl was called awl. A setting under its old name (`AWL_URL` for `BAWL_URL`) still counts, unless the new one is set
 too. At the first start bawl copies `~/.config/awl` to `~/.config/bawl` and awl's session files to
-`~/.local/state/bawl/sessions`, each only when bawl has none, and says so in one line. The copies are bawl's from then on:
+`~/.local/state/bawl/sessions`, each only when bawl has none, and says so in one line. What cannot be copied whole (a full disk, a file size
+limit, a file it may not read) is not copied at all, and bawl names the folder. The copies are bawl's from then on:
 a later change in one program's folder does not reach the other's. `/undo` does not reach back into copied sessions.
 
 | Variable | Default | Meaning |

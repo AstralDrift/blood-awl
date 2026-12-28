@@ -668,7 +668,7 @@ test "golden: what the user and the model are told about guarded files, the watc
                 dt_shown(mut a, mut w, "swept", mut o, d)
             }
         }
-        // a guarded path whose name beside it would be too long: it cannot be moved
+        // a guarded path whose name beside it would be too long: it is renamed in its folder, so it can be moved
         let top = bawl.testing.join(d, "p")
         let deep = top.clone()
         let most: u64 = if bawl.testing.on_mac() { 1004 } else { 4080 } // the longest path: 1024 there, 4096 on Linux
@@ -683,8 +683,16 @@ test "golden: what the user and the model are told about guarded files, the watc
         bawl.testing.write_file(bawl.testing.join(deep, "AGENTS.md"), "")
         a.sandbox.quiet = false
         for i in 0..bawl.sandbox.guarded_n { a.sandbox.links[i] = Vec.new() }
+        let long_one = bawl.sandbox.sweep_guarded(mut a, false)
+        assert long_one.moved.len() == 1 && long_one.stuck.len() == 0
+        // one in a folder that a link took the place of: it cannot be moved
+        a.sandbox.root = bawl.testing.join(d, "turned")
+        assert bawl.os.L.symlinkat(bawl.sys.zs("p"), bawl.os.AT_FDCWD, bawl.sys.zs(a.sandbox.root)) == 0
+        bawl.testing.write_file("AGENTS.md", "")
+        a.sandbox.quiet = false
         dt_line(mut w, sweep_guarded(mut a, mut o, true, false))
         dt_shown(mut a, mut w, "stuck", mut o, d)
+        assert bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs("AGENTS.md"), 0) == 0
         a.sandbox.root = top.clone()
         a.sandbox.missing = true
         for docker in [false, true] {
@@ -758,6 +766,14 @@ test "golden: calls through run in a real sandbox: guarded files, plan mode, the
             dt_shown(mut a, mut w, end_names[i], mut o, d)
         }
         a.tools.jobs[31].pid = 0
+        a.sandbox.ended = .died
+        assert sandbox_ready(mut a, mut o)
+        assert bawl.bytes.index_of(o.items(), "[bawl restarted the sandbox: its first process ended; background jobs ended, start those you need again]\n") is .Some(_)
+        assert a.sandbox.ended == .no
+        o.reset()
+        a.tools.notes.truncate(0)
+        a.ui.capture.reset()
+        a.tools.verdict = Verdict {}
         kill_jobs(mut a)
         drop_logs(a)
         bawl.sandbox.stop(mut a)

@@ -148,8 +148,8 @@ awl's settings and sessions, when there are any and it has none ([settings.md](s
 
 With `BAWL_SUMMARY=/path/file.json`, a `-p` run writes one JSON object there as it ends, whatever
 the exit status (also on a bad setting, exit 2). It is written to a temporary file next to it and
-renamed into place, so a reader never sees half of it. A path that cannot be written is ignored:
-the run's own exit status stands. Without the variable nothing is written. Fields:
+renamed into place, so a reader never sees half of it. When it cannot be written whole (a full disk, a file size limit),
+no file is left there, also not an earlier run's; the run's own exit status stands. Without the variable nothing is written. Fields:
 
 | Field | Meaning |
 |---|---|

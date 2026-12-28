@@ -16,6 +16,16 @@ priv const no_start: str = "the sandbox did not start"
 priv const too_many: str = "the sandbox did not start: too many paths to hide or pin (sockets, linked worktrees?); BAWL_SANDBOX_SOCKETS names ones to keep, or clean /tmp"
 priv const no_watcher: str = "the sandbox did not start: bawl could not start the process that watches its read-only and hidden files"
 
+priv const immune_to_signals_from_inside: str = "--as-pid-1"
+priv const setpriv: str = "/usr/bin/setpriv"
+priv const die_with_parent_though_apparmor_clears_it: str = "--pdeathsig"
+priv const hold: str = "reap_orphans='/usr/bin/env --ignore-signal=CHLD'; $$reap_orphans /bin/sh -c : 2>/dev/null || reap_orphans=; echo ready || exit; exec $$reap_orphans /usr/bin/sleep infinity"
+
+priv fn has_ended(pidfd: i32) -> bool needs { bawl.os.Os } {
+    let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(pidfd)]
+    pidfd >= 0 && bawl.os.L.poll(mut pf, 0) == 1
+}
+
 priv fn refuse(s: str) -> Option<Vec<u8>> { .Some(std.bytes.of_str(s)) }
 
 /// A field of the shared memory: its address.
@@ -39,7 +49,7 @@ priv fn filter_bytes(f: [bawl.os.SockFilter]) -> Vec<u8> {
 
 // Start the session sandbox unless it is running. .None: ready; else why it failed.
 pub fn ready(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
-    let again = false
+    let failed: u64 = 0
     let moved: u64 = 0
     loop {
         a.sandbox.unstarted = false
@@ -49,10 +59,19 @@ pub fn ready(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
             moved += 1
             continue
         }
-        // A socket or file to mask that went away after bawl listed it needs no mask: listed again, once.
-        if !a.sandbox.unstarted || again { return .Some(why) }
-        again = true
+        if !a.sandbox.unstarted { return .Some(why) }
+        if bawl.bytes.index_of(why, "setpriv: ") != .None { a.sandbox.setpriv_refused = true } // BusyBox's, or an old one
+        failed += 1
+        if gives_up(failed, why) { return .Some(why) }
     }
+}
+
+priv fn gives_up(failed: u64, why: [u8]) -> bool { failed >= starts_for(why) }
+
+priv const a_listed_path_went_away: [str; 5] = ["bwrap: Can't create file ", "bwrap: Can't mkdir ", "bwrap: Can't find source path ", ": Read-only file system", ": No such file or directory"]
+priv fn starts_for(why: [u8]) -> u64 {
+    for x in a_listed_path_went_away { if bawl.bytes.index_of(why, x) != .None { return 6 } }
+    2
 }
 
 // The printed refusals are limited to 512 bytes.
@@ -65,6 +84,11 @@ priv fn build(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
                 let n = guarded_at(a, mut ab, guarded[i]) ?? continue
                 a.sandbox.away[i] = !made(a, guarded[i], ab[0..n])
             }
+        }
+        let died = a.sandbox.holder != 0 && has_ended(a.sandbox.pidfd) && watcher_verdict(mut a) == 0
+        if died {
+            a.sandbox.ended = .died
+            stop(mut a)
         }
         let gone_mount = lost(mut a)
         let new_term = false
@@ -100,7 +124,7 @@ priv fn build(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let git_fd = a_.git_fd
     defer { if git_fd > 0 { bawl.sys.close(git_fd) } }
     if a.sandbox.backend == .seatbelt { return mac_build(mut a, a_) }
-    if a.sandbox.backend == .docker { return docker_start(mut a, mut a_, sum, files) }
+    if a.sandbox.backend == .docker { return docker_start(mut a, mut a_, sum, files, locks_are) }
     // The holder gets the keyring filter too: where ptrace is open to the same user
     // (yama ptrace_scope 0), a command could otherwise make it call keyctl.
     let sfd = above_stdio(bawl.os.L.memfd_create(bawl.sys.zs("seccomp"), bawl.os.MFD_CLOEXEC)) ?? {
@@ -121,7 +145,11 @@ priv fn build(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     }
     // "ready" comes from inside, so every mount is in place before the first command joins.
     let info_s = a_.zs.z(bawl.buf.format("{d}", [.I(info.to_i64())]))
-    a_.add_all(["--info-fd", info_s, "--", "/bin/sh", "-c", "echo ready; exec /usr/bin/sleep infinity"])
+    a_.add_all(["--info-fd", info_s])
+    if bawl.sys.exists(setpriv) && !a.sandbox.setpriv_refused {
+        a_.add_all([immune_to_signals_from_inside, "--", setpriv, die_with_parent_though_apparmor_clears_it, "KILL"])
+    } else { a_.add_all(["--"]) }
+    a_.add_all(["/bin/sh", "-c", hold])
     if a_.overflow {
         bawl.sys.close(p.r)
         bawl.sys.close(info)
@@ -238,7 +266,7 @@ priv fn unready_text(msg: [u8], hint: [u8]) -> Vec<u8> {
 }
 
 /// ready() for BAWL_SANDBOX=docker: the container of the mounts `a_` gives bubblewrap.
-priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
+priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64, locks_are: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let sessions = a.sandbox.sessions.clone()
     if bawl.docker.prepare(mut a, sessions) is .Some(why) { return .Some(why) }
     if a_.overflow { return refuse(too_many) }
@@ -282,7 +310,7 @@ priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64) ->
         stop(mut a)
         return .Some(docker_text(b[0..n], waited_ms))
     }
-    // the container's init, as the host sees it (it runs as the user): killing it (the watcher,
+    // the container's first process, as the host sees it (it runs as the user): killing it (the watcher,
     // stop) ends the container at once. Else the docker client, whose end the daemon notices.
     let init = bawl.docker.init_pidfd(a, a.sandbox.cname.s())
     let pfd = if init >= 0 { init } else { bawl.os.L.pidfd_open(a.sandbox.holder, 0) }
@@ -294,8 +322,13 @@ priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64) ->
     if a.sandbox.extra_rw.len() == 0 && init >= 0 {
         if settle(mut a, a_, files) is .Some(why) { return .Some(why) }
     }
+    if a.sandbox.extra_rw.len() == 0 && init < 0 && (files != bound_sum(a_) || locks_are != lock_sum(a)) {
+        stop(mut a)
+        a.sandbox.unsettled = true
+        return refuse("the sandbox did not start: a file that bawl keeps read-only changed each time the container started")
+    }
     a.sandbox.gen = a.sandbox.gen.wrapping_add(1)
-    a.sandbox.lock_sum = lock_sum(a)
+    a.sandbox.lock_sum = locks_are
     a.sandbox.hide_sum = sum
     if a.sandbox.extra_rw.len() == 0 && !watch_hidden(mut a, sum) {
         stop(mut a)
@@ -634,7 +667,11 @@ priv fn watched_change(a: bawl.app.App, b: [u8], wds: [i32], dirs: [u64]) -> boo
 
 // In the watcher.
 priv fn look_all(mut a: bawl.app.App, ino: i32) needs { bawl.os.Os } {
-    if lost(mut a) { watch_kill(if term_covered(a, lost_at(a), false) { 5 } else { 4 }) }
+    if lost(mut a) {
+        let mounts_went_with_the_sandbox = has_ended(3)
+        if mounts_went_with_the_sandbox { bawl.os.L.exit_now(0) }
+        watch_kill(if term_covered(a, lost_at(a), false) { 5 } else { 4 })
+    }
     if came_back(mut a, ino) { watch_kill(6) }
     let none = Args.init()
     if terms(mut a, mut none, false, ino) { watch_kill(5) }
@@ -743,6 +780,13 @@ priv fn watch_reap(mut a: bawl.app.App, flags: i32) needs { bawl.os.Os } {
 /// A command ended by a signal: whether the watcher ended the sandbox under it (a hidden path
 /// changed: 3, a terminal's new socket: 5, a guarded file: 4, or 6 when it came back; 0: it did not). `note`: true once, for the user's note.
 pub fn watch_stopped(mut a: bawl.app.App, mut note: bool) -> u8 needs { bawl.os.Os } {
+    let fired = watcher_verdict(mut a)
+    note = fired != 0 && !a.sandbox.watch_noted
+    if fired != 0 { a.sandbox.watch_noted = true }
+    fired
+}
+
+priv fn watcher_verdict(mut a: bawl.app.App) -> u8 needs { bawl.os.Os } {
     let tries: u64 = 0
     while a.sandbox.watch_pid != 0 && tries < 20 { // it exits right after the kill
         watch_reap(mut a, bawl.os.WNOHANG)
@@ -750,8 +794,6 @@ pub fn watch_stopped(mut a: bawl.app.App, mut note: bool) -> u8 needs { bawl.os.
         bawl.sys.sleep_ns(5 * bawl.sys.ns_per_ms)
         tries += 1
     }
-    note = a.sandbox.watch_fired != 0 && !a.sandbox.watch_noted
-    if a.sandbox.watch_fired != 0 { a.sandbox.watch_noted = true }
     a.sandbox.watch_fired
 }
 

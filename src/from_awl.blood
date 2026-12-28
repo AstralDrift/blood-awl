@@ -36,15 +36,18 @@ pub fn bring(a: bawl.app.App) needs { bawl.os.Os } {
 /// The files of `from` to `to`, when there is no `to`; how many. `sessions`: only its *.jsonl.
 priv fn bring_folder(from: [u8], to: [u8], sessions: bool) -> u64 needs { bawl.os.Os } {
     if from.len() == 0 || to.len() == 0 || to.len() > 480 || bawl.sys.exists(to) || !bawl.sys.exists(from) { return 0 }
+    let _ = bawl.os.L.signal_ignore(bawl.os.SIGXFSZ) // past `ulimit -f` a write fails; blocked, the signal would wait and end bawl later
+    defer bawl.os.L.signal_default(bawl.os.SIGXFSZ)
     let c = Copy { made: [] }
     let tmp = bawl.buf.format("{s}.new-{d}", [.S(to), .I(bawl.os.L.getpid().to_i64())])
     bawl.session.mkdirs(bawl.bytes.dirname(to) ?? return 0)
-    let ok = c.folder(from, tmp, sessions, 0) && c.files > 0
-    if ok && bawl.os.L.renameat(bawl.os.AT_FDCWD, bawl.sys.zs(tmp), bawl.os.AT_FDCWD, bawl.sys.zs(to)) == 0 { return c.files }
+    let whole = c.folder(from, tmp, sessions, 0)
+    if whole && c.files > 0 && bawl.os.L.renameat(bawl.os.AT_FDCWD, bawl.sys.zs(tmp), bawl.os.AT_FDCWD, bawl.sys.zs(to)) == 0 { return c.files }
     for i in 0..c.made.len() {
         let p: [u8] = c.made[c.made.len() - 1 - i]
         if bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), 0) != 0 { let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, bawl.sys.zs(p), bawl.os.AT_REMOVEDIR) }
     }
+    if !whole { bawl.sys.show(.err, bawl.buf.format("bawl: could not copy all of {s}, so none of it: copy what you need to {s}\n", [.S(from), .S(to)])) }
     0
 }
 

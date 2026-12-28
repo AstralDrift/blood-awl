@@ -267,8 +267,6 @@ priv fn start_sub(mut a: bawl.app.App, args: [u8], prompt: [u8], sess: Option<[u
         let e = bawl.os.L.memfd_create(bawl.sys.zs("bawl-advisor-err"), bawl.os.MFD_CLOEXEC)
         if e >= 0 { s.err = e }
     }
-    let _ = try bawl.sys.write_all(m, prompt)
-    let _ = bawl.os.L.lseek(m, 0, bawl.os.SEEK_SET)
     if !has_cmd { s.share = bawl.agent.sub_share(a, k) } // a command's tokens are not known
     // What the child execs.
     let av = bawl.sys.Args.new()
@@ -278,7 +276,7 @@ priv fn start_sub(mut a: bawl.app.App, args: [u8], prompt: [u8], sess: Option<[u
         // without bawl's settings, outside the sandbox. The model's text reaches it on stdin only.
         av = bawl.sys.Args.of(["/bin/sh", "-c"])
         av.add(cmd)
-        env = .Some(bawl.sys.child_envp(a.sys.envp, 1024))
+        env = .Some(bawl.sys.child_envp(a.sys.envp))
     } else {
         // trusted as this bawl is: it gets the project's AGENTS.md and skills only when this one did
         av = bawl.sys.Args.of(["/proc/self/exe", "--sub", "-r"])
@@ -295,6 +293,18 @@ priv fn start_sub(mut a: bawl.app.App, args: [u8], prompt: [u8], sess: Option<[u
         }
         a.agent.budget_tokens = budget
     }
+    let written = try bawl.sys.write_all(m, prompt)
+    let why = if written.is_err() {
+        "the subagent's prompt could not be passed on whole"
+    } else if has_cmd && bawl.os.L.faccessat(bawl.os.AT_FDCWD, bawl.sys.zs("/bin/sh"), bawl.os.X_OK, 0) != 0 {
+        "BAWL_ADVISOR_CMD could not start: /bin/sh is missing"
+    } else if env.is_none() { "the subagent could not start (its environment or the model name is too large)" } else { "" }
+    if why.len() > 0 {
+        for f in [p.r, p.w, s.err] { if f >= 0 { bawl.sys.close(f) } }
+        out.print("not run: {s}", [.S(why)])
+        return .None
+    }
+    let _ = bawl.os.L.lseek(m, 0, bawl.os.SEEK_SET)
     let me = bawl.os.L.getpid()
     let pid = bawl.os.L.fork()
     if bawl.os.e32(pid) != 0 {

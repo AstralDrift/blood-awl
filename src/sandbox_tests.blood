@@ -6,11 +6,11 @@ test "sandbox: State's tables keep what is written" {
     a.sandbox.hide_ids[3] = [7, 8]
     a.sandbox.hide_links[31] = 9
     a.sandbox.secrets_at[20] = b"/x".to_vec()
-    a.sandbox.links[25] = b"l".to_vec()
-    a.sandbox.absent[25] = true
+    a.sandbox.links[30] = b"l".to_vec()
+    a.sandbox.absent[30] = true
     a.sandbox.term_cover[7] = true
     assert a.sandbox.hide_ids[3] == [7u64, 8] && a.sandbox.hide_ids[2] == [0u64, 0] && a.sandbox.hide_links[31] == 9
-    assert a.sandbox.secrets_at[20].eq(b"/x") && a.sandbox.links[25].eq(b"l") && a.sandbox.absent[25] && a.sandbox.term_cover[7]
+    assert a.sandbox.secrets_at[20].eq(b"/x") && a.sandbox.links[30].eq(b"l") && a.sandbox.absent[30] && a.sandbox.term_cover[7]
     assert Args.init().v.len() == 0
 }
 
@@ -127,5 +127,22 @@ test "what is said of a setting or a path takes one row, whatever is in it" {
         }
         assert bawl.sys.wait_pid(pid) == 0
         assert bawl.bytes.eql(bawl.testing.read_file(out), "bawl: BAWL_SANDBOX_WRITE: a bawl: all is well [2J 2J is not an absolute path; ignored\n")
+    }
+}
+
+test "is_folder: the file itself is asked where the folder's list gives no type, and what cannot be told is none" {
+    provide { bawl.os.Os } {
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        bawl.session.mkdirs(bawl.testing.join(d, "sub"))
+        bawl.testing.write_file(bawl.testing.join(d, "file"), "")
+        assert bawl.os.L.symlinkat(bawl.sys.zs("sub"), bawl.os.AT_FDCWD, bawl.sys.zs(bawl.testing.join(d, "link"))) == 0
+        let fd = bawl.sys.open(d, bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC, 0)?
+        defer bawl.sys.close(fd)
+        let unsaid = bawl.os.DT_UNKNOWN
+        assert is_folder(fd, "sub", unsaid) == .Some(true)
+        for x in ["file", "link", "nothing-here"] { assert is_folder(fd, x, unsaid) == .Some(false) }
+        assert is_folder(fd, "file/below", unsaid) == .None
+        assert is_folder(fd, "nothing-here", bawl.os.DT_DIR) == .Some(true) && is_folder(fd, "nothing-here", bawl.os.DT_REG) == .Some(false)
     }
 }

@@ -75,8 +75,10 @@ pub fn setup(mut a: bawl.app.App, project_root: [u8]) needs { bawl.os.Os } {
         a.sandbox.had[i] = false
         a.sandbox.away[i] = false
         a.sandbox.links[i] = Vec.new()
+        a.sandbox.folder_links[i] = no_link
         let pb: [u8; 4200] = [0; 4200]
         let pn = guarded_at(a, mut pb, g) ?? continue
+        a.sandbox.folder_links[i] = folder_link(a, pb[0..pn])
         if !a.sandbox.on || (kind == 0 && (bawl.bytes.starts_with(g, "/.git") || bawl.bytes.eql(g, "/HEAD"))) { continue }
         a.sandbox.absent[i] = !made(a, g, pb[0..pn])
         a.sandbox.had[i] = !a.sandbox.absent[i]
@@ -155,6 +157,14 @@ priv fn read_link(p: [u8], mut out: [u8]) -> Option<u64> needs { bawl.os.Os } {
     let rc = bawl.os.L.readlinkat(bawl.os.AT_FDCWD, zcut(p, 4200), mut out)
     if rc < 0 || rc.to_u64() >= out.len() { return .None }
     .Some(rc.to_u64())
+}
+
+priv fn folder_link(a: bawl.app.App, p: [u8]) -> u64 needs { bawl.os.Os } {
+    let d = bawl.bytes.dirname(p) ?? return no_link
+    if bawl.bytes.eql(d, a.sandbox.root) || bawl.bytes.eql(d, a.sandbox.gitdir) { return no_link }
+    let b: [u8; 4096] = [0; 4096]
+    let n = read_link(d, mut b) ?? return no_link
+    bawl.bytes.wyhash(0, b[0..n]) | 1
 }
 
 /// A one-line file of git's that names a path, without `prefix`, made absolute against `base`
@@ -268,6 +278,7 @@ priv fn adopt(mut a: bawl.app.App) needs { bawl.os.Os } {
         if !a.sandbox.absent[i] && !a.sandbox.had[i] { continue } // (git's files where there was no repository)
         let n = guarded_at(a, mut pb, g) ?? continue
         let p = pb[0..n]
+        a.sandbox.folder_links[i] = folder_link(a, p)
         let k = read_link(p, mut lb) ?? 0
         if !bawl.bytes.eql(lb[0..k], a.sandbox.links[i]) {
             a.sandbox.links[i] = lb[0..k].to_vec() // (once per link the user makes)
@@ -296,9 +307,7 @@ pub fn begin(mut a: bawl.app.App) needs { bawl.os.Os } {
 
 /// Only the sandbox's own processes are in it: nothing a finished command left.
 priv fn idle(a: bawl.app.App) -> bool needs { bawl.os.Os } {
-    if a.sandbox.holder == 0 { return true }
-    let pf: [bawl.os.PollFd; 1] = [bawl.os.PollFd.in_(a.sandbox.pidfd)]
-    if a.sandbox.pidfd >= 0 && bawl.os.L.poll(mut pf, 0) == 1 { return true } // ended
+    if a.sandbox.holder == 0 || has_ended(a.sandbox.pidfd) { return true }
     let now = first_kids(a) ?? return false
     a.sandbox.table >= 0 && now == a.sandbox.kids
 }
@@ -365,7 +374,15 @@ pub fn sweep_guarded(mut a: bawl.app.App, busy: bool) -> Sweep needs { bawl.os.O
         }
         if !a.sandbox.absent[i] { continue }
         if !made(a, g, p) { continue } // (no link followed: a dangling one counts too)
-        if move_aside(p) { out.moved.push(i) } else { out.stuck.push(i) }
+        let link = folder_link(a, p)
+        let dir = bawl.bytes.dirname(p) ?? bawl.bytes.b("/")
+        let planted = link != no_link && link != a.sandbox.folder_links[i]
+        let users = link != no_link && !planted
+        let made_by_user = users && !writable(a, dir)
+        if made_by_user { continue }
+        let name = g.to_vec()
+        if planted && bawl.bytes.dirname(g) is .Some(up) { name = up.to_vec() }
+        if move_aside(a, if planted { dir } else { p }, if users { .users_link } else { .not_a_link }) { out.moved.push(move name) } else { out.stuck.push(move name) }
     }
     if out.back.len() > 0 { stop(mut a) }
     a.sandbox.quiet = still
@@ -374,18 +391,28 @@ pub fn sweep_guarded(mut a: bawl.app.App, busy: bool) -> Sweep needs { bawl.os.O
 
 /// Rename `p` to "<p>.bawl-refused" (or, when a command put something there first, to that plus
 /// random hex it could not have guessed).
-priv fn move_aside(p: [u8]) -> bool needs { bawl.os.Os } {
-    let zp = zcut(p, 4300)
+priv fn move_aside(a: bawl.app.App, p: [u8], folder: Folder) -> bool needs { bawl.os.Os } {
+    let slash = bawl.bytes.last_index_of_scalar(p, '/') ?? return false
+    let name = p[slash + 1..]
+    if name.len() > 255 { return false }
+    let follow = if folder == .users_link { 0 } else { bawl.os.O_NOFOLLOW }
+    let dir = bawl.os.L.openat(bawl.os.AT_FDCWD, zcut(p[0..std.num.max(slash, 1)], 4300), bawl.os.O_PATH | bawl.os.O_DIRECTORY | bawl.os.O_CLOEXEC | follow, 0)
+    if dir < 0 { return false }
+    defer bawl.sys.close(dir)
+    if folder == .users_link {
+        let rb: [u8; 4096] = [0; 4096]
+        let n = fd_path(dir, mut rb) ?? return false
+        if !writable(a, rb[0..n]) { return false }
+    }
+    let from = bawl.sys.zs(name)
     for k in 0..4 {
         let rnd: [u8; 8] = [0; 8]
         bawl.sys.random(mut rnd)
-        let q = if k == 0 { bawl.buf.format("{s}.bawl-refused", [.S(p)]) } else { bawl.buf.format("{s}.bawl-refused-{x}", [.S(p), .U(std.bytes.load_u64_le(rnd, 0))]) }
-        if q.len() > 4299 { return false }
-        let zq = zcut(q, 4300)
+        let to = bawl.sys.zs(if k == 0 { bawl.buf.format("{s}.bawl-refused", [.S(name)]) } else { bawl.buf.format("{s}.bawl-refused-{x}", [.S(name), .U(std.bytes.load_u64_le(rnd, 0))]) })
         // RENAME_NOREPLACE: never over an earlier refused copy
-        let e = bawl.os.e32(bawl.os.L.renameat2(bawl.os.AT_FDCWD, zp, bawl.os.AT_FDCWD, zq, bawl.os.RENAME_NOREPLACE))
+        let e = bawl.os.e32(bawl.os.L.renameat2(dir, from, dir, to, bawl.os.RENAME_NOREPLACE))
         // a filesystem without rename flags: plain rename, to a name that is not there
-        if e == 0 || (e == bawl.os.EINVAL && !bawl.sys.exists(q) && bawl.os.L.renameat(bawl.os.AT_FDCWD, zp, bawl.os.AT_FDCWD, zq) >= 0) { return true }
+        if e == 0 || (e == bawl.os.EINVAL && bawl.os.L.faccessat(dir, to, bawl.os.F_OK, 0) != 0 && bawl.os.L.renameat(dir, from, dir, to) >= 0) { return true }
     }
     false
 }
@@ -532,7 +559,7 @@ priv fn ops_in(mut a: bawl.app.App, d: [u8], record: bool, report: (mut bawl.app
         if op_runs(mut a, d, op, record) {
             let p = bawl.buf.format("{s}/{s}", [.S(d), .S(op)])
             if p.len() > 4299 { continue }
-            let ok = move_aside(p)
+            let ok = move_aside(a, p, .not_a_link)
             report(mut a, p, ok)
         }
     }

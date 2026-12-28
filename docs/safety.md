@@ -22,8 +22,12 @@
   since git runs hooks and fsmonitor outside the sandbox, the next session reads those instructions, and mise
   runs a trusted config's hooks and `[env]` in your shell at every prompt.
   So are the files in which other tools name programs to start: Claude Code's `.claude/settings.json` and `.claude/settings.local.json`
-  (hooks), `.mcp.json`, VS Code's `.vscode/tasks.json`, direnv's `.envrc`, and Cursor's `.cursor/mcp.json` and `.cursor/hooks.json`; what
-  lies beside them, and the scripts they name, is not guarded.
+  (hooks), `.mcp.json`, VS Code's `.vscode/tasks.json`, direnv's `.envrc`, Cursor's `.cursor/mcp.json` and `.cursor/hooks.json`,
+  Gemini CLI's `.gemini/settings.json`, Codex's `.codex/config.toml` and `.codex/hooks.json`, and Dev Containers'
+  `.devcontainer/devcontainer.json` and `.devcontainer.json` (`initializeCommand` runs on your machine, not in the container); what
+  lies beside them, and the scripts they name, is not guarded. Nor is `.vscode/settings.json`, a file people
+  often change: in a folder VS Code trusts it can name the program that a terminal or an extension starts, so look at it
+  before you open the project there.
   `AGENTS.md` or `.git/hooks` may be a symbolic link: then the file it names is read-only.
 - **Your home folder** is empty to the model, commands and `read` alike, except for the project and what
   is listed under [Your home folder](#your-home-folder). `BAWL_SANDBOX_HOME=path:path` shows more.
@@ -40,7 +44,8 @@
   A guarded path that does not exist yet cannot be made read-only, so if one that was not there appears while a command
   or background job runs, bawl moves it to `<name>.bawl-refused` after that tool call and says so; if you made it just then, move it
   back. One you make while nothing of the model's runs is yours, and stays (`.git/commondir`, which normally does not exist;
-  and `HEAD` at the top of a project that has a `.git`, when the files beside it make the folder a repository of its own). No command can replace or
+  and `HEAD` at the top of a project that has a `.git`, when the files beside it make the folder a repository of its own).
+  Where a command puts a link in the place of the folder (`ln -s ~/.claude .claude`), bawl moves the link, not the file it leads to. No command can replace or
   remove a guarded symbolic link. With `BAWL_SANDBOX=docker`, or a kernel that cannot mount on a link, one can: bawl cannot tell then
   whether you or a command did, keeps what is there, says so, and the next command has it read-only. A git command that stops on one of these (a reset, checkout or
   pull that changes `AGENTS.md` or adds a skill) tells the model to ask you to run it yourself, as
@@ -55,6 +60,8 @@
   belongs to the model: a rebase of its own that stops on a conflict goes on in its next tool call.
   A rebase with none of them, and one you started, stay; one the model leaves stopped with `-X` options
   is moved too.
+- **git that bawl runs itself.** No git that bawl runs outside the sandbox writes a log (`trace2`), wherever a config file says to: your
+  config can include a file that commands can write.
 - **What git can still be made to run.** These stay open, because closing them would stop commands from
   using git in the project at all:
   - *A repository inside the project.* A command can create one in any subfolder, or change the config of a
@@ -69,7 +76,10 @@
     is in place for your git in another terminal, and stays if bawl is killed. If `git status` reports a
     rebase you did not start, read `.git/rebase-merge/git-rebase-todo` or use `git rebase --abort`.
   - *Files your own config points at inside the project* (`core.hooksPath = .husky`, an `include`) are
-    ordinary project files, like a Makefile.
+    ordinary project files, like a Makefile. So are the files of the git hook managers, which are often edited on purpose:
+    `.pre-commit-config.yaml`, lefthook's (`lefthook.yml` and its other names) and the scripts in `.husky`. A command can
+    change them without a question, and if you installed that tool's hook, your next `git commit` runs what they say. Look
+    at them in `git diff` before you commit.
   - A linked worktree you add while bawl is running is guarded from the next start of bawl. In a folder with no `.git`, a repository the model
     creates with `git init` is its own, hooks and config included.
 - **tmux's and Herdr's control sockets.** Whoever connects to one runs programs in your terminals, outside the
@@ -619,18 +629,21 @@ Unlike bubblewrap's sandbox, `/proc/key-users` (how many kernel keys each user i
 Docker lets no mount be put there.
 
 One container serves the session, as one bubblewrap sandbox does: each command joins it (`docker exec`),
-so a server a background job starts is reachable from the next command. bawl itself, read-only at
+so a server a background job starts is reachable from the next command. As there, a signal from inside
+(`kill -9 -1`) ends the processes in it, not the sandbox (bubblewrap's needs `/usr/bin/setpriv`, of util-linux 2.33 or later, for that; without
+it such a signal ends the sandbox, and the next command says so). bawl itself, read-only at
 `/.bawl/bawl`, is its first process and runs each command, with the same seccomp filter and its own
 process group; when bawl's side of a command is killed (a timeout, Ctrl-C, bawl exiting) that group gets
 TERM, then KILL half a second later. What runs there is a copy of bawl made when it starts, in
 `.bawl-docker` in its state folder (removed by the next bawl once this one has ended), so rebuilding or
 upgrading bawl's file while it runs does not stop the sandbox. `read`'s PDF tools (poppler) run in the
 container too: the image needs `poppler-utils` for `read` to open a PDF; their input goes in on the
-same pipe, kept in the container until they read it, so they too end when bawl's side goes. When a
+same pipe, kept in the container until they read it (at most 256 MB unread: a tool that leaves more is ended, and
+`read` says that it could not read the PDF), so they too end when bawl's side goes. When a
 hidden path changes, bawl kills the container's first process, so the container ends at once, as the
 bubblewrap sandbox does (where the daemon's process IDs are not the host's, as with Docker Desktop,
 bawl kills its `docker run` instead and the daemon ends the container). The container ends when bawl does: its first process waits on a pipe
-only bawl holds. A command the user lets use the network, and a plan-mode command, get a container of
+only bawl holds, which no command can open. A command the user lets use the network, and a plan-mode command, get a container of
 their own, as with bubblewrap, and so does `/undo`'s git.
 
 Berry's settings and bawl's:
@@ -639,7 +652,8 @@ Berry's settings and bawl's:
 |---|---|
 | `--pull=never`, image by immutable ID or digest | `--pull=never`; `BAWL_SANDBOX_IMAGE` by name or digest, resolved to its ID at start and run by that ID |
 | `--network=none` | `--network=none`; `bridge` when the network is allowed (Berry has no network option) |
-| `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--init` | the same |
+| `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges` | the same |
+| `--init` | none: bawl is the first process and reaps what commands leave behind; Docker's init ends when a command kills its child |
 | `--memory` = `--memory-swap` (512 MiB) | the same, 4096 MiB (`BAWL_SANDBOX_MEMORY`) |
 | `--cpus` (1) | `BAWL_SANDBOX_CPUS`, no limit by default |
 | `--pids-limit` (64) | 1024 (`BAWL_SANDBOX_PIDS`) |
@@ -724,7 +738,10 @@ A file, a command's output, a server or the model can hold control codes that mo
 change the window's title. What prints a line for you takes them out itself, so no caller can forget to: of all escape
 sequences only color and weight are left, and only where bawl chose them. Credentials are withheld before a text is
 cut to fit, so no half of a key shows.
-A key that a server or a key command quotes in its error is withheld whatever its shape, also cut or with JSON escapes.
+A key that a server or a key command quotes in its error is withheld whatever its shape, also cut, with JSON escapes or percent-encoded.
+When `BAWL_KEY_CMD` or `token_cmd` fails, bawl shows its error text without the words that may be a new key: 16 bytes or more with
+a digit in it, or 32 letters or more and nothing else. A path under `/home`, `/Users`, `/usr` and the like and the host of a URL show,
+not its user or password; a relative path or a bare host name is a word as any other. Any other word shows, so a short password does.
 
 ## The connection to the model
 

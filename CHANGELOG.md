@@ -6,6 +6,23 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- Commands, MCP servers, subagents, background agents and the programs bawl starts get every environment variable meant for them, also where
+  there are over 1,000; the ones after that were left out, `BAWL_URL` for a subagent too.
+- bawl no longer hangs at the first command when `~/.gitconfig` has very many `safe.directory` or `filter` lines, and settings
+  after the first 16 KB of them, such as your name, reach the sandbox.
+- git that bawl runs outside the sandbox no longer writes a log where a git config says (`trace2`): when yours includes a file that
+  commands can write, a command could have text added to a file of yours.
+- When a command puts a link in the place of a guarded file's folder (`ln -s ~/.claude .claude`), bawl moves the link aside. It renamed
+  the file the link leads to: your own `~/.claude/settings.json`.
+- On a file system that does not report file types, bawl finds a second name (hard link) in a subfolder for a settings
+  file that it protects, and does not start. A command could write the settings through that name.
+- More files in which other tools name programs to start are guarded: Gemini CLI's `.gemini/settings.json`, Codex's
+  `.codex/config.toml` and `.codex/hooks.json`, and Dev Containers' `.devcontainer/devcontainer.json` and
+  `.devcontainer.json`. The model's commands cannot create or change them, and `write` or `edit` asks you first, in Full
+  access too. The files of pre-commit, lefthook and husky and `.vscode/settings.json` are not guarded; [docs/safety.md](docs/safety.md)
+  says what they can do.
+- A `BAWL_MCP` that names the project's own `.mcp.json` is hidden from the model's commands, as the documentation says of every
+  `BAWL_MCP` file. They could read it, tokens included.
 - bawl builds for Macs with an M-series chip, and there runs commands under `sandbox-exec` ([docs/safety.md](docs/safety.md)). New, and not in a release yet.
 - On a Mac `/undo` no longer gives up on small projects as "too big": git is run directly, not through the slow `/usr/bin/git`.
 - Stopping a job or an agent, and sending an agent a message, wait no longer than they say on a busy Mac, which stretches short sleeps
@@ -18,6 +35,27 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   pasted `@file` was attached; now you type the `/`, `!` or `@` yourself. After ↑, a rewind or a restart it is still text.
 - A command that runs with the network can no longer connect to the host's abstract Unix sockets (an X server's, a D-Bus on an
   abstract address). It takes Linux 6.12 with Landlock; on an older kernel they stay reachable, and bawl says so once.
+- Under a file size limit (`ulimit -f`) bawl goes on and only what does not fit of its own files is lost; the first write past it
+  ended bawl. A command started with `background: true` writes its log itself, so the limit still ends that command. Started
+  by a program that ignores SIGCHLD, bawl shows the exit codes of commands again, and what it starts ends at Ctrl-C also
+  when bawl was started with that ignored.
+- The first start after awl, `bawl log` and `bawl quota` too, goes on when awl's settings or sessions cannot be copied whole, and says
+  which folder to copy by hand. Under a file size limit bawl ended there without a word, each time leaving a half copy behind.
+- A run whose `BAWL_SUMMARY` cannot be written whole leaves no file there; it left an empty or cut one, or an earlier run's.
+- A command that was quiet for over a second and printed as it ended is no longer said to have left a process in the background
+  now and then.
+- `pkill sleep` or `kill -9 -1` in a command no longer ends the sandbox, with every job and server in it (with `BAWL_SANDBOX=docker`
+  too). When something else ends the sandbox, the next command says so.
+- With `BAWL_SANDBOX=docker` a command left running can no longer keep the container alive after bawl was killed.
+- A command is no longer refused with "the sandbox did not start: … Can't create file at …" when a socket goes away twice in a row
+  while the sandbox starts: bawl looks again and starts it anew, up to six times.
+- With `BAWL_SANDBOX=docker` where bawl cannot see the container's processes (bawl in a dev container with the host's Docker
+  socket, Docker Desktop): when a settings file of bawl's, like `mcp.json`, is replaced while the container starts, bawl starts another
+  one before any command runs. Commands could write to the new file for the rest of the session. The sandbox for
+  `/undo` no longer makes bawl forget such a change either.
+- With `BAWL_SANDBOX=docker`, a program that gets its input from bawl (`read`'s PDF tools) could lose what came after about
+  256 MB and end as if all had arrived. All of it now arrives, and one that leaves more than 256 MB unread is ended, so that `read`
+  says that it could not read the file.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the
@@ -82,6 +120,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   whose text is not in the file goes back to the model without a question.
 - A key that a model server, Google, agy or a key command quotes in its error no longer shows, in whole or in part:
   also when the text was cut inside it or writes it with JSON escapes.
+- The key in use is withheld from a server's error messages when it is percent-encoded too ([docs/safety.md](docs/safety.md)).
+- When `BAWL_KEY_CMD` or an account's `token_cmd` fails, a word of its error text that may be a key (16 bytes or more with a digit in it, or
+  32 letters or more and nothing else) is withheld, whatever its shape. A path under `/home`, `/Users`, `/usr`, `/etc` and the like and
+  the host of a URL stay; a relative path or a bare host name can look like a key, and then goes too.
 - Files in which other tools name programs to start are guarded as git hooks are: `.claude/settings.json`,
   `.claude/settings.local.json`, `.mcp.json`, `.vscode/tasks.json`, `.envrc`, `.cursor/mcp.json` and `.cursor/hooks.json`.
   Commands cannot change or make them, and write and edit ask in every mode.
@@ -91,6 +133,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Ctrl-C and the time limits also end a key command that has only just started, and a key command, clipboard or PDF tool
   that closed its output and goes on.
 - A command or subagent that cannot start, as too many processes run, leaves no open file and no empty session behind.
+- A subagent or advisor whose prompt could not be written whole, as on a full disk, is not started; it got the part that fitted. A model
+  name too long to pass on, or a missing `/bin/sh`, is said before anything starts.
+- An advisor call that ran is no longer recorded as refused when a file attached to it is hidden, and one that could not start does
+  not use up one of the prompt's calls.
 - A certificate bundle that holds only expired roots is reported as "no CA bundle found".
 - The size limit on what an MCP server returns covers its error messages and the addresses it names too, and a server that
   has only just started is asked to end (SIGTERM) before it is killed.
@@ -100,6 +146,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `/undo` and `/rewind` give a file or folder that a command deleted its permissions back. If they are not known, only you can read the file, and `/undo` says so.
 - In the agents view, `y` within half a second of a question appearing does not allow it. A message or task that could not
   be delivered stays in the input line, and a full line says so.
+- The agents view deletes the session its question was about. When the list changed while it waited, `y` deleted the one selected
+  then, also the conversation at the prompt; and a session that another bawl had started on meanwhile is now kept.
+- In the preview of the agents view a line of the model that starts with `›` shows `>` there: `›` is the mark of what you wrote. Accents before the `›` do not hide it from this.
 - The first command of a session starts sooner in a large folder: the list of files that `/undo` keeps is taken over from the session before.
 - `/undo`'s list gives each file one row, whatever its name holds.
 - `/resume` and the agents view show the start of what you typed: a title lost its end when the prompt began with spaces, and
@@ -107,6 +156,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Sessions in a folder whose path is over 300 bytes are found. A session's first line is whole JSON for any folder and model name.
 - A message for a background agent whose inbox is full (64 MB) is refused; before, the rest was lost. With more than 256 agents
   each one's end is told once. Token counts no model can have, in a subagent's session file, no longer end bawl.
+- When more than eight background agents end or ask at the same time, each is told; the ninth and later ones were not.
 - `bawl log --approvals` puts approvals of calls that name nothing in one row.
 - `/bg` and the agents view start an agent on a task of any length; over 128 KB it said "started" and nothing ran.
 - Skills are read and listed in the order of their folder names, the same on every machine: in `/`, on Tab and in the system
