@@ -5,12 +5,12 @@
 # are neither read nor written); the cache is kept between runs so the provider package installs once.
 oc=$STATE/opencode
 mkdir -p "$oc/config" "$oc/data" "$oc/state" "$oc/cache"
-cfg=$(jq -nc --arg u "$BASE/v1" --arg m "$MODEL" --argjson ctx "$CTX" '
+cfg=$(jq -nc --arg u "$BASE/v1" --arg m "$MODEL" --argjson ctx "$CTX" --argjson most "${ARENA_MAX_TOKENS:-65536}" '
   {"$schema": "https://opencode.ai/config.json", model: ("arena/" + $m), small_model: ("arena/" + $m),
    autoupdate: false, share: "disabled",
    provider: {arena: {npm: "@ai-sdk/openai-compatible", name: "Arena",
      options: {baseURL: $u, apiKey: "{env:ARENA_KEY}"},
-     models: {($m): {name: $m, limit: {context: $ctx, output: 65536}}}}}}')
+     models: {($m): {name: $m, limit: {context: $ctx, output: $most}}}}}}')
 ARENA_KEY=$KEY OPENCODE_CONFIG_CONTENT=$cfg XDG_CONFIG_HOME=$oc/config XDG_DATA_HOME=$oc/data \
   XDG_STATE_HOME=$oc/state XDG_CACHE_HOME=$oc/cache \
   exec opencode run --standalone --auto --archived --title arena --model "arena/$MODEL" "$PROMPT"

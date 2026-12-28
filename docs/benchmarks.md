@@ -95,6 +95,56 @@ Two more scripts run bawl on its own repository, in a throwaway clone with no gi
 `arena/bawl-or.sh` starts an interactive bawl on an OpenRouter model through the same proxy, so its
 tokens and cost are logged.
 
+## On a Mac
+
+    arena/mac.sh --check                 # what is missing, and the command that installs it
+    arena/mac.sh --tasks needle,rename   # a first short try
+    arena/mac.sh                         # the ten t2 tasks with bawl and with Pi, then the report
+    arena/mac.sh --resume                # go on after Ctrl-C; finished runs are kept
+
+For a Mac with an M-series chip and 32 GB, with Muse Glimmer 1.5 30B (IQ3_S, 13.4 GB) on llama.cpp. The script installs
+nothing and starts or stops no server. `arena/mac.sh --download-model` fetches the model file; nothing else downloads it.
+Start the server in another terminal with the command the script prints:
+
+    llama-server -m FILE --alias muse-glimmer-1.5-30b --host 127.0.0.1 --port 8080 \
+      -ngl 99 -c 65536 -np 1 --cache-ram 2048 --ctx-checkpoints 8
+
+- `-c 65536`: these tasks need less, and at about 100 tokens read per second a full window would already take 11 minutes to read.
+  The window itself costs about 1 GB (52 layers with 2 key-value heads, 39 of them with a window of 2,048 tokens). `-np 1`: one
+  slot, as runs go one at a time. `--cache-ram 2048 --ctx-checkpoints 8`: llama.cpp keeps up to 8 GB of old prompts by default,
+  too much here. By this count the server takes up to 18 GB; nobody has measured it on a Mac yet.
+- The model is new. If llama-server does not know it, `brew upgrade llama.cpp`, or start one that you built yourself.
+- Another file of the model does as well, such as Unsloth's UD-Q4_K_XL (15.7 GB): the runner only talks to the server.
+- Another Pi or Blood stays as it is. Pi can be in a folder of its own: `npm install --prefix ~/pi-1.11.0
+  @earendil-works/pi-coding-agent@1.11.0`, then `PATH=~/pi-1.11.0/node_modules/.bin:$PATH arena/mac.sh`.
+- Another model or server: `--server URL`, any OpenAI-compatible one on this machine. Its context window is read from it.
+- The proxy sets the same reasoning effort (`--reasoning`, default `medium`) and, for Muse Glimmer, the sampling its makers
+  name (temperature 1.0, top-p 0.95, top-k 64) on every request of both. A reply may have 32,768 tokens in both, less where
+  the window has less room (`arena/run.py --max-tokens`; without it Pi's adapter allows 8,192 and bawl 65,536).
+- The one that starts changes from task to task, so that a warm laptop favours neither. Keep it plugged in, its lid open
+  and other programs closed.
+- A run ends after `--timeout` seconds (default 3600), or when the model has sent nothing for `--stall` seconds (default 1800).
+  When a run is stopped so, its request is closed, and the next run's clock starts once the server answers again.
+  Expect hours for the whole set: 10 tasks with 2 harnesses, and a model that wrote 6 to 44 tokens per second on an M1 Max.
+  The report gives the speed at the server for every run: it can change by more than half within a day.
+- `--repeat 3` runs each task three times. Ten tasks show only large differences, and the report says how large.
+- Pi has no sandbox. The runner starts it under `sandbox-exec`: it writes only in its task folder, its own state folder and the
+  temporary folders, cannot read `~/.ssh`, `~/.aws`, `~/.config/gh`, the keychains and other such places (`arena/macos.py`), and
+  reaches only the model proxy. Other files of yours it can read.
+- bawl runs with its own sandbox, which shuts your home folder to the model except for toolchains and the folders on your `PATH`. For that
+  its `HOME` is the folder above yours (`/Users`), so it reads none of your settings or skills either.
+- One difference is left as it is: `mktemp` without a template fails in bawl's sandbox on a Mac ([safety.md](safety.md)) and works
+  for Pi, whose profile opens the user's own temporary folder. A model that uses it needs another step with bawl.
+- Neither can read the tasks' answers or the runs before it: the clone has to be in your home folder, and each finished run's
+  folders move to `arena/results/RUN/work/`.
+- The check after a run executes files the model wrote. It runs under `sandbox-exec` too: no network, and it writes only in the run's
+  folders and the temporary ones.
+- Only the tasks of t1 and t2 run on a Mac.
+- Memory is each process's resident size from macOS's libproc, so do not compare it with numbers from Linux.
+
+`arena/run.py t2 --upstream http://127.0.0.1:8080 --detail --max-tokens 32768` is the same comparison on Linux, and `--resume` goes on there too.
+`arena/verify_tasks.sh t1 t2` checks the tasks without a model. CI runs it on a Mac, and `arena/mac.sh` with a scripted model.
+
 ## Terminal-Bench 2.0 (Harbor)
 
 Needs [Harbor](https://github.com/harbor-framework/harbor) and Docker.

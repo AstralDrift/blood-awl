@@ -1,2 +1,2 @@
 #!/bin/sh
-sed -i 's/calc_total/order_total/g' app/*.py
+sed -i.orig 's/calc_total/order_total/g' app/*.py && rm app/*.orig

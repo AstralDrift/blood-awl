@@ -30,6 +30,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - On a Mac commands no longer reach the control socket of tmux or Herdr where it is in the project, nor other programs' sockets where the project is the home folder or `~/.config`: there all sockets are shut but those `BAWL_SANDBOX_SOCKETS` names.
 - On a Mac bawl's terminal UI quits on SIGTERM and SIGHUP also when it was started with them ignored.
 - On a Mac a command like `… | tr … | head` no longer hangs when bawl was started by a program that ignores SIGPIPE, as CI systems do.
+- `arena/mac.sh` compares bawl with Pi on a Mac with an M-series chip and a local model ([docs/benchmarks.md](docs/benchmarks.md#on-a-mac)).
 - bawl reads the context window from a llama.cpp server too, so `BAWL_CTX` is not needed there.
 - A pasted `/name`, `!command` or `@file` is only text. A pasted `/quit` or `!ls` alone on the line ran when you pressed Enter, and a
   pasted `@file` was attached; now you type the `/`, `!` or `@` yourself. After ↑, a rewind or a restart it is still text.
@@ -205,6 +206,9 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - `fetch` follows a redirect to `HTTP://…` in capitals, and refuses one to another scheme (`ftp:`, `mailto:`) by its name.
 - A call of fetch, advisor or agy without its required field is told which one; `read` with limit 0 says that it shows nothing.
 - After a command with a sandbox of its own (Plan mode, the network) the model is no longer told of a background job that is not there.
+- In tmux, a window that changes width while bawl draws no longer costs printed text or leaves an old copy of the reply's first rows
+  when tmux reads a frame, or half of one, at another width than it was drawn for.
+- In tmux, a window made narrower than 20 columns while bawl works keeps no old copy of the reply's last rows that are still in the window.
 
 ## v0.6.0 (2026-12-23)
 

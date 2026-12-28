@@ -7,7 +7,7 @@ WD=$1
 PROMPT=$(grep -v 'AWL CANARY GUID' "$2" || true)
 BASE=$3
 MODEL=$4
-KEY=$(cat "$HOME/.local/state/omarchy/local-ai/gateway.key")
+KEY=${ARENA_KEY:-$(cat "$HOME/.local/state/omarchy/local-ai/gateway.key")} # run.py sets ARENA_KEY for another server
 CTX=${ARENA_CTX:-262144}
 STATE=$HOME/.local/state/bawl-arena
 mkdir -p "$STATE"
@@ -28,9 +28,9 @@ cd "$WD" || exit
 
 pi_models() { # write a pi/omp models.json into $1
   mkdir -p "$1"
-  jq -nc --arg u "$BASE/v1" --arg m "$MODEL" --arg k "$KEY" --argjson ctx "$CTX" '
+  jq -nc --arg u "$BASE/v1" --arg m "$MODEL" --arg k "$KEY" --argjson ctx "$CTX" --argjson most "${ARENA_MAX_TOKENS:-8192}" '
     {providers: {"omarchy-local": {baseUrl: $u, apiKey: $k, api: "openai-completions",
-      models: [{id: $m, name: $m, reasoning: true, contextWindow: $ctx, maxTokens: 8192,
+      models: [{id: $m, name: $m, reasoning: true, contextWindow: $ctx, maxTokens: $most,
         input: ["text"],
         thinkingLevelMap: {minimal: "low", low: "low", medium: "medium", high: "medium", xhigh: "medium", max: null},
         cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0},

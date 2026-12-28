@@ -40,7 +40,8 @@ if [ "$uid" -eq 0 ]; then
   exec unshare -m --propagation private "$0" --inside "$uid" "$gid" -- "$@"
 fi
 if sudo -n -E true >/dev/null 2>&1; then
-  exec sudo -n -E unshare -m --propagation private "$0" --inside "$uid" "$gid" -- "$@"
+  # sudo sets a PATH of its own, also with -E
+  exec sudo -n -E unshare -m --propagation private "$0" --inside "$uid" "$gid" -- env "PATH=$PATH" "$@"
 fi
 echo "host-egress: cannot map GitHub and Hugging Face to 127.0.0.1 for this host trial (need a mount namespace)" >&2
 exit 2

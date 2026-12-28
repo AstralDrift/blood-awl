@@ -34,24 +34,78 @@ test "clipCells: a status row cut to the width, escapes kept whole, wide charact
     assert bawl.bytes.eql(row[0..clip_cells(row, 8)], "\x1b[2m⋯ 3s · ")
 }
 
-test "live_top: in tmux a step over a row's second half is one that tmux takes only when it wrapped that row" {
+test "live_top: in tmux every step over a row's second half is one that tmux takes only when it wrapped that row, at any width" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
         a.ui.rewraps = .Some(true)
-        a.ui.live_size = [24, 100]
-        a.ui.live_col = 70
-        a.ui.live_over.add(bawl.bytes.concat([bawl.golden.rep("x", 99), "\nshort\n"]))
-        let cases: [(str, u64, u64, str); 3] = [
-            ("TERM=tmux-256color", 5, 60, "\r\x08\r\x1b[A\x1b[A\x08\r"),
-            ("TERM=tmux-256color", 2, 100, "\x1b[2A\r"),
-            ("TERM=xterm-256color", 5, 60, "\x1b[5A\r"),
+        a.ui.busy = true
+        a.ui.live_size = [bawl.sys.term_rows().to_u64(), 100]
+        a.ui.live_col = 45
+        a.ui.live_over.add(bawl.bytes.concat([bawl.golden.rep("x", 60), "\nshort\n"]))
+        let cases: [(str, bool, u64, u64, str); 4] = [
+            ("TERM=tmux-256color", true, 2, 100, "\r\x08\r\x08\r\x1b[A\x1b[A\x08\r\x08\r\x08\r"),
+            ("TERM=tmux-256color", true, 5, 60, "\r\x08\r\x08\r\x1b[6n\x1b[A\x1b[6n\x1b[A\x08\r\x08\r\x08\r\x1b[6n"),
+            ("TERM=tmux-256color", false, 0, 100, "\r"),
+            ("TERM=xterm-256color", true, 5, 60, "\x1b[5A\r"),
         ]
         for c in cases {
             a.sys.envp = [std.bytes.of_str(c.0)]
+            a.ui.live = c.1
             let b = bawl.buf.Buf.init(256)
-            live_top(mut a, mut b, c.1, c.2)
-            assert bawl.bytes.eql(b.items(), c.3)
+            live_top(mut a, mut b, c.2, c.3)
+            assert bawl.bytes.eql(b.items(), c.4)
         }
+        assert a.look.cursor_asks == 3 && a.look.climb.unanswered == 3 && a.look.asked_at > 0
+    }
+}
+
+test "over_wraps: a step for every row that tmux makes of one, below 20 columns too, and where a wide character leaves a column empty" {
+    for text in ["x", "漢"] {
+        for n in 1..60 {
+            let row = bawl.golden.rep(text, n)
+            for cols in 2..120 {
+                let b = bawl.buf.Buf.init(256)
+                over_wraps(mut b, cells_of(row), cols)
+                assert bawl.bytes.count(b.items(), "\x08\r") + 1 >= rows_of(true, row, cols)
+            }
+        }
+    }
+}
+
+test "drop_doubtful: in tmux only rows that a step up proved to be above the window count as scrolled off" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        a.sys.envp = [b"TERM=tmux-256color".to_vec()]
+        a.ui.live_size = [bawl.sys.term_rows().to_u64(), 50]
+        let cases: [(u64, u64, bool, str); 7] = [
+            (0, 0, false, "here\n"),
+            (1, 0, false, "here\n"),
+            (2, 0, false, "one\nhere\n"),
+            (3, 0, false, "one\ntwo\nhere\n"),
+            (3, 1, false, "here\n"),
+            (3, 0, true, "one\nhere\n"),
+            (1, 0, true, "here\n"),
+        ]
+        for c in cases {
+            a.ui.live_over.truncate(0)
+            a.ui.live_over.add("one\ntwo\nhere\n")
+            a.ui.scrolled_off = 8
+            a.ui.off_cut = c.2
+            a.look.climb = bawl.look.Climb { at_top: c.0, unanswered: c.1 }
+            drop_doubtful(mut a)
+            assert bawl.bytes.eql(a.ui.live_over.items(), c.3)
+            assert a.ui.scrolled_off == c.3.len() - 5
+        }
+    }
+}
+
+test "add_printed: in tmux a line end is one sequence, so no resize can come between its two halves" {
+    let a = bawl.app.App.new()
+    for c in [("TERM=tmux-256color", "one\x1bE\x1bEtwo\x1bE"), ("TERM=xterm-256color", "one\n\ntwo\n")] {
+        a.sys.envp = [std.bytes.of_str(c.0)]
+        let b = bawl.buf.Buf.init(64)
+        add_printed(a, mut b, "one\n\ntwo\n")
+        assert bawl.bytes.eql(b.items(), c.1)
     }
 }
 
@@ -68,7 +122,7 @@ test "a frame at the size of the last one makes the rows under the cursor again 
             assert a.ui.live_cur == 1 && bawl.bytes.count(o.items(), "\r\n") == 3
             o.truncate(0)
             compose(mut a, mut o, "one\nTWO\nthree\nfour", zone, "", 0, [1, 2], 24, 79)
-            assert bawl.bytes.starts_with(o.items(), if tmux { "\x1b[1A\r\x1b[0m" } else { "\n\n\x1b[2A\x1b[1A\r\x1b[0m" })
+            assert bawl.bytes.starts_with(o.items(), if tmux { "\r\x1b[A\x1b[0m" } else { "\n\n\x1b[2A\x1b[1A\r\x1b[0m" })
             assert bawl.bytes.count(o.items(), "\r\n") == (if tmux { 3 } else { 0 }) && bawl.bytes.count(o.items(), "\r\x1b[B") == (if tmux { 0 } else { 3 })
             redraw_all(mut a)
             assert a.ui.zone_size == [0, 0]
