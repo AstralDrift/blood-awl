@@ -629,7 +629,9 @@ Unlike bubblewrap's sandbox, `/proc/key-users` (how many kernel keys each user i
 Docker lets no mount be put there.
 
 One container serves the session, as one bubblewrap sandbox does: each command joins it (`docker exec`),
-so a server a background job starts is reachable from the next command. bawl itself, read-only at
+so a server a background job starts is reachable from the next command. In bubblewrap's sandbox a signal from inside
+(`kill -9 -1`) ends the processes in it, not the sandbox (that needs `/usr/bin/setpriv`, of util-linux; without
+it such a signal ends the sandbox, and the next command says so). bawl itself, read-only at
 `/.bawl/bawl`, is its first process and runs each command, with the same seccomp filter and its own
 process group; when bawl's side of a command is killed (a timeout, Ctrl-C, bawl exiting) that group gets
 TERM, then KILL half a second later. What runs there is a copy of bawl made when it starts, in

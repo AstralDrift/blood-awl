@@ -24,6 +24,9 @@ stop() {
 # keep: the server just started stays up beside later ones (the script's EXIT trap ends it).
 keep() { SPID=; }
 
+# asked N: waits until bawl has sent its Nth request, so that the command before it has returned (the answer has a delay)
+asked() { for _ in $(seq 400); do [ "$(wc -l <"$LOG")" -ge "$1" ] && break; sleep 0.05; done; }
+
 # No test sends a real desktop notification: bawl finds notify-send in $BAWL_TOOL_DIR first (never on
 # PATH), and here that is a fake that logs its arguments, one call per line, to $NOTIFY_LOG.
 if [ -z "${NOTIFY_LOG:-}" ]; then

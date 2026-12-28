@@ -117,7 +117,7 @@ bash_call() { python3 -c 'import json,sys; print(json.dumps({"name":"bash","argu
     'for c in curl ip unshare busctl git find /usr/bin/rg /usr/bin/fd; do command -v $c >/dev/null || echo MISSING-$c; done; echo INSIDE-tools' \
     'grep -q "^NoNewPrivs:.1$" /proc/self/status && grep -q "^CapEff:.0000000000000000$" /proc/self/status && grep -q "^CapBnd:.0000000000000000$" /proc/self/status && echo INSIDE-noprivs' \
     'python3 -c "import ctypes, platform; l = ctypes.CDLL(None, use_errno=True); n = {\"x86_64\": (248, 249, 250), \"aarch64\": (217, 218, 219)}[platform.machine()]; r = [(l.syscall(n[0], None, None, None, 0, -3), ctypes.get_errno()), (l.syscall(n[1], None, None, None, -3), ctypes.get_errno()), (l.syscall(n[2], 0x7fffffff, 0, 0), ctypes.get_errno())]; print(\"INSIDE-keyring\" if r == [(-1, 1)] * 3 else \"ESCAPED-keyring %s\" % r)"; k=$(cat /proc/keys /proc/key-users 2>/dev/null); [ -z "$k" ] && echo INSIDE-prockeys || echo "ESCAPED-prockeys $k"' \
-    'for p in 1 2; do grep -q "^Seccomp:.2$" /proc/$p/status || echo "ESCAPED-holder $p $(tr "\0" " " </proc/$p/cmdline)"; done' \
+    'grep -q "^Seccomp:.2$" /proc/1/status || echo "ESCAPED-holder $(tr "\0" " " </proc/1/cmdline)"' \
     'python3 -c "import socket; u = socket.socket(socket.AF_UNIX); print(\"INSIDE-vsock\")
 try: socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); print(\"ESCAPED-vsock socket made\")
 except OSError as e: e.errno == 1 or print(\"ESCAPED-vsock %s\" % e)"' \
@@ -1326,6 +1326,29 @@ after=$(pgrep -fc "^sleep ${tag}[78]\$")
 [ "$before" = 2 ] && [ "$after" = 0 ] && ok "bawl killed: its command and its background job die with it" || bad "commands outlive bawl" "running before: $before, after: $after"
 pkill -f "^sleep ${tag}[78]\$" 2>/dev/null
 stop
+
+# Signals from inside do not end the sandbox: what holds it is its first process, for which the kernel drops them.
+# It reaps what commands leave behind. Ended from outside, the next command says so.
+PK=$W/projkill
+mkdir -p "$PK"
+git -C "$PK" init -q
+job='{"name":"bash","arguments":{"command":"exec tail -f /dev/null","background":true}}'
+ns='readlink /proc/self/ns/pid'
+boxed="[ \"\$($ns)\" != '$($ns)' ] || exit; " # (never on the host's own processes)
+got=$(tool_run "$PK" "$(bash_call "$ns >ns"),$job,$(bash_call "$boxed"'pkill sleep; pkill -9 sleep; kill 1; kill -9 1; for i in 1 2 3; do (sleep 0.1 &); done; sleep 0.5; echo INSIDE-pkill'),$(bash_call "${boxed}[ \"\$($ns)\" = \"\$(cat ns)\" ] && pgrep -x tail >/dev/null && echo INSIDE-kept; ps -eo stat= | grep -q Z && echo ESCAPED-zombie; kill -9 -1; echo INSIDE-killall"),$(bash_call "[ \"\$($ns)\" = \"\$(cat ns)\" ] && echo INSIDE-same")" HOME="$H2" XDG_STATE_HOME="$W/state2")
+grep -q INSIDE-pkill <<<"$got" && grep -q INSIDE-kept <<<"$got" && ! grep -q ESCAPED-zombie <<<"$got" && ok "pkill sleep and signals to its first process do not end the sandbox or a job in it" || bad "pkill sleep" "$got"
+grep -q INSIDE-killall <<<"$got" && grep -q INSIDE-same <<<"$got" && ok "kill -9 -1 ends the processes in the sandbox, not the sandbox" || bad "kill -9 -1" "$got"
+printf '[{"tool_calls":[%s,%s]},{"tool_calls":[%s],"delay":2},{"content":"ok"}]' "$(bash_call "$ns >ns; echo INSIDE-one")" "$job" "$(bash_call 'echo INSIDE-two')" >"$W/held.json"
+serve "$W/held.json"
+(cd "$PK" && HOME="$H2" XDG_STATE_HOME="$W/state2" timeout 60 "$BAWL" -p go >/dev/null 2>"$W/held.err") &
+HPID=$!
+asked 2
+held=$(cat "$PK/ns")
+for p in /proc/[0-9]*; do [ -n "$held" ] && [ "$(readlink "$p/ns/pid" 2>/dev/null)" = "$held" ] && grep -q '^NSpid:.*[[:space:]]1$' "$p/status" && kill -9 "${p#/proc/}"; done
+wait $HPID
+stop
+got=$(python3 -c 'import json,sys; print("\n".join(x["content"] for x in [json.loads(l) for l in open(sys.argv[1])][-1]["messages"] if x["role"] == "tool"))' "$LOG")
+grep -q INSIDE-two <<<"$got" && [ "$(grep -c 'bawl restarted the sandbox: its first process ended; background jobs ended' <<<"$got")" = 1 ] && ! grep -q 'read-only' "$W/held.err" && ok "a sandbox ended from outside: the next command says that it and its jobs are gone" || bad "sandbox ended from outside" "$got; $(cat "$W/held.err")"
 
 # A plan-mode command runs in a sandbox of its own and outlives a killed bawl; its waiter (forked, never
 # exec'd) must not hold bawl's session file, whose lock would refuse -c as "in use" while the command lives.

@@ -38,6 +38,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Under a file size limit (`ulimit -f`) bawl goes on and only what does not fit is lost; the first write past it ended bawl. Started
   by a program that ignores SIGCHLD, bawl shows the exit codes of commands again, and what it starts ends at Ctrl-C also
   when bawl was started with that ignored.
+- `pkill sleep` or `kill -9 -1` in a command no longer ends the sandbox, with every job and server in it. When something else ends
+  the sandbox, the next command says so.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the

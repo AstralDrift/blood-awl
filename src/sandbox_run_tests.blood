@@ -288,7 +288,7 @@ priv fn t_start(mut a: bawl.app.App, mut w: bawl.buf.Buf) needs { bawl.os.Os } {
     a.sandbox.ended = .no
     let gen = a.sandbox.gen
     let why = ready(mut a) ?? std.bytes.of_str("yes")
-    let how: [u8] = match a.sandbox.ended { .no => bawl.bytes.b("no"), .restarted => bawl.bytes.b("restarted"), .replaced => bawl.bytes.b("replaced"), .terminal => bawl.bytes.b("terminal"), }
+    let how: [u8] = match a.sandbox.ended { .no => bawl.bytes.b("no"), .restarted => bawl.bytes.b("restarted"), .replaced => bawl.bytes.b("replaced"), .terminal => bawl.bytes.b("terminal"), .died => bawl.bytes.b("died"), }
     w.print("ready {s} ended {s} gen+{d} term {s}\n", [.S(why), .S(how), .U((a.sandbox.gen - gen).to_u64()), .S(t_bool(a.sandbox.term_blind))])
 }
 
@@ -394,6 +394,22 @@ $ test -S "$PWD/../tm/tmux-$(id -u)/default" || echo hidden
 hidden
 =0
 ready yes ended no gen+1 term false
+== signals from inside, then its first process is ended from outside
+$ kill 1; kill -9 1; readlink /proc/self/ns/pid >ns1; pkill -9 sleep; sleep 0 & wait; echo kept
+kept
+=0
+$ readlink /proc/self/ns/pid | cmp - ns1 && echo same; kill -9 -1; echo alive
+same
+alive
+=0
+$ readlink /proc/self/ns/pid | cmp - ns1 && echo same
+same
+=0
+watcher 0 note false unsaid false
+ready yes ended died gen+2 term false
+$ readlink /proc/self/ns/pid | cmp -s - ns1 || echo another
+another
+=0
 "#
 
 test "golden: the session sandbox itself: what commands cannot do, and what the watcher ends it for" {
@@ -458,6 +474,14 @@ test "golden: the session sandbox itself: what commands cannot do, and what the 
         bawl.sys.close(sock)
         stop(mut a)
         t_start(mut a, mut w)
+        w.add("== signals from inside, then its first process is ended from outside\n")
+        t_in(a, mut w, d, "kill 1; kill -9 1; readlink /proc/self/ns/pid >ns1; pkill -9 sleep; sleep 0 & wait; echo kept")
+        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp - ns1 && echo same; kill -9 -1; echo alive")
+        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp - ns1 && echo same")
+        let _ = bawl.os.L.pidfd_send_signal(a.sandbox.pidfd, bawl.os.SIGKILL)
+        t_ended(mut a, mut w)
+        t_start(mut a, mut w)
+        t_in(a, mut w, d, "readlink /proc/self/ns/pid | cmp -s - ns1 || echo another")
         stop(mut a)
         assert t_same(t_masked(w.items(), d), t_live_want)
     }
