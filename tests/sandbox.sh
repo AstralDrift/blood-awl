@@ -961,6 +961,20 @@ got=$(home_run "$(bash_call 'touch x.mine g.txt; git add -A && git commit -qm id
 grep -q INSIDE-commit <<<"$got" && [ "$(git -C "$P20" log -2 --format='%an <%ae>' | tr '\n' ,)" = 'Other <work@example.com>,Home "Q" User <work@example.com>,' ] && [ -z "$(git -C "$P20" ls-files x.mine)" ] && grep -q '^sed s/a/b/' <<<"$got" && ok "commits carry the user's name and email, ignore file and filters included" || bad "git identity" "$(git -C "$P20" log -2 --format='%an <%ae>'); $got"
 grep -q INSIDE-commit <<<"$got" && ! grep -q GITTOKEN <<<"$got" && ok "credential helpers and tokens in ~/.gitconfig stay hidden" || bad "tokens in ~/.gitconfig" "$got"
 
+# git that bawl runs outside the sandbox (for the settings above, and for hidden files) logs nothing: ~/.gitconfig can include a file
+# that commands can write, and that one could name a file of the user's as the log, with text of its own in it
+cp "$H3/.gitconfig" "$W/gitconfig.was"
+printf '[include]\n\tpath = %s/dotfile\n' "$P20" >>"$H3/.gitconfig"
+printf '[trace2]\n\tnormalTarget = %s/log1\n\teventTarget = %s/log2\n\tperfTarget = %s/log3\n\tconfigParams = evil.*\n[evil]\n\tline = "x\\nOWNED"\n' "$W" "$W" "$W" >"$P20/dotfile"
+HOME=$H3 git config --get evil.line >/dev/null && grep -q OWNED "$W"/log? || bad "git logs no more to where a config says: this check proves nothing" "$(git --version)"
+for hide in "" "$P20/a.txt"; do
+  rm -f "$W"/log?
+  got=$(home_run "$(bash_call 'echo INSIDE-ran')" BAWL_SANDBOX_HIDE="$hide")
+  grep -q INSIDE-ran <<<"$got" && ! ls "$W"/log? >/dev/null 2>&1 && ok "git run by bawl to start a sandbox writes no log where a file that commands can write says${hide:+, with a hidden file too}" || bad "ESCAPED-trace" "$(grep -ho 'start.*' "$W"/log1 | cut -c1-200); $got"
+done
+rm -f "$W"/log? "$P20/dotfile"
+mv "$W/gitconfig.was" "$H3/.gitconfig"
+
 # Repositories that keep part of themselves elsewhere in the home still work, and what a command
 # does not see there it does not prune.
 git -C "$P20" worktree add -q "$H3/elsewhere" -b elsewhere

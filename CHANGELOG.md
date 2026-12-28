@@ -6,6 +6,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- git that bawl runs outside the sandbox no longer writes a log where a git config says (`trace2`): when yours includes a file that
+  commands can write, a command could have text added to a file of yours.
 - When a command puts a link in the place of a guarded file's folder (`ln -s ~/.claude .claude`), bawl moves the link aside. It renamed
   the file the link leads to: your own `~/.claude/settings.json`.
 - On a file system that does not report file types, bawl finds a second name (hard link) in a subfolder for a settings

@@ -60,6 +60,8 @@
   belongs to the model: a rebase of its own that stops on a conflict goes on in its next tool call.
   A rebase with none of them, and one you started, stay; one the model leaves stopped with `-X` options
   is moved too.
+- **git that bawl runs itself.** No git that bawl runs outside the sandbox writes a log (`trace2`), wherever a config file says to: your
+  config can include a file that commands can write.
 - **What git can still be made to run.** These stay open, because closing them would stop commands from
   using git in the project at all:
   - *A repository inside the project.* A command can create one in any subfolder, or change the config of a
