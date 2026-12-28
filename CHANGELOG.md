@@ -40,6 +40,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   when bawl was started with that ignored.
 - `pkill sleep` or `kill -9 -1` in a command no longer ends the sandbox, with every job and server in it. When something else ends
   the sandbox, the next command says so.
+- A command is no longer refused with "the sandbox did not start: … Can't create file at …" when a socket goes away twice in a row
+  while the sandbox starts: bawl looks again and starts it anew, up to six times.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the

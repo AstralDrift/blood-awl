@@ -267,6 +267,27 @@ test "what a sandbox that did not start is said to have said" {
     }
 }
 
+test "a start that failed on a path that went away is tried six times, any other twice" {
+    for x in ["Can't create file at /srv/x/s: Read-only file system", "Can't create file /srv/x/s: Read-only file system", "Words of another version /srv/x/s: Read-only file system", "Can't mkdir /srv/x/d: Read-only file system", "Can't find source path /srv/x/f: No such file or directory"] {
+        assert starts_for(bawl.buf.format("the sandbox did not start: bwrap: {s}", [.S(x)])) == 6
+    }
+    assert starts_for("the sandbox did not start: bwrap: setting up uid map: Permission denied") == 2
+    assert starts_for("the sandbox did not start: bwrap exited") == 2
+}
+
+test "starts that fail in different ways end at the limit too, whatever failed last" {
+    let gone = "the sandbox did not start: bwrap: Can't create file at /srv/x/s: Read-only file system"
+    let other = "the sandbox did not start: bwrap: Creating new namespace failed: No space left on device"
+    for went_away in 0u64..8 {
+        let failed: u64 = 1
+        while !gives_up(failed, if failed <= went_away { gone } else { other }) {
+            assert failed < 6
+            failed += 1
+        }
+        assert failed == std.num.clamp(went_away + 1, 2, 6)
+    }
+}
+
 /// A command in the session's sandbox: what it prints and its wait status.
 priv fn t_in(a: bawl.app.App, mut w: bawl.buf.Buf, d: [u8], cmd: [u8]) needs { bawl.os.Os } {
     let out = bawl.testing.join(d, "home/said")
