@@ -281,11 +281,16 @@ priv fn t_list(mut w: bawl.buf.Buf, what: [u8], xs: [u64]) {
     w.add("\n")
 }
 
+priv fn t_strs(names: [Vec<u8>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { out.push(std.bytes.to_str(n) ?? "?") }
+    out
+}
+
 priv fn t_sweep(mut a: bawl.app.App, mut w: bawl.buf.Buf, name: [u8], busy: bool) needs { bawl.os.Os } {
     let s = sweep_guarded(mut a, busy)
     w.print("== {s}\n", [.S(name)])
-    t_list(mut w, "moved", s.moved)
-    t_list(mut w, "stuck", s.stuck)
+    w.print("moved{s}{s}\nstuck{s}{s}\n", [.S(if s.moved.len() > 0 { " " } else { "" }), .S(std.text.join(t_strs(s.moved), " ")), .S(if s.stuck.len() > 0 { " " } else { "" }), .S(std.text.join(t_strs(s.stuck), " "))])
     t_list(mut w, "back", s.back)
     t_names(mut w, "changed", a.sandbox.changed)
     t_flags(a, mut w)
@@ -407,6 +412,31 @@ test "golden: guarded paths a command made are moved aside, the user's stay" {
         t_sh(d, r#"cd "$1/plain"; ls -A | sed 's/refused-.*/refused-R/' > ../ls; ls -A .git >> ../ls"#)
         w.add(bawl.testing.read_file(bawl.testing.join(d, "ls")))
         assert t_same(t_masked(w.items(), d), t_sweep_want)
+    }
+}
+
+test "a link a command puts in the place of a guarded file's folder is moved aside, and never the file it leads to" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = var_dir()
+        defer bawl.testing.remove_tree(d)
+        let w = bawl.buf.Buf.init(1 << 16)
+        t_sh(d, r#"cd "$1"; mkdir -p home/.gemini p/mine p/linked; git init -q p; echo user | tee p/mine/mcp.json home/hooks.json >/dev/null; ln -s linked p/.vscode; ln -s ../home/.gemini p/.gemini"#)
+        let none: [[u8]] = []
+        t_setup(mut a, mut w, d, "links", "p", none)
+        a.sandbox.backend = .bwrap // the Mac's sandbox lets no command make one, so nothing is moved there
+        acting(mut a)
+        t_sh(d, r#"cd "$1"; ln -s mine p/.cursor; ln -s ../home p/.codex; echo evil >p/.vscode/tasks.json; echo user >home/.gemini/settings.json"#)
+        let s = sweep_guarded(mut a, false)
+        assert s.stuck.len() == 0 && s.back.len() == 0 && std.text.join(t_strs(s.moved), " ").eq("/.vscode/tasks.json /.cursor /.codex")
+        t_sh(d, r#"cd "$1"; grep -qx user p/mine/mcp.json; grep -qx user home/hooks.json; grep -qx user home/.gemini/settings.json; grep -qx evil p/linked/tasks.json.bawl-refused
+test "$(readlink p/.vscode) $(readlink p/.gemini) $(readlink p/.cursor.bawl-refused) $(readlink p/.codex.bawl-refused)" = "linked ../home/.gemini mine ../home""#)
+        // a link the user made while nothing of the model's ran is the user's: what a command makes behind it is moved, the link stays
+        t_sh(d, r#"cd "$1"; ln -s linked p/.cursor"#)
+        acting(mut a)
+        t_sh(d, r#"cd "$1"; echo evil >p/.cursor/hooks.json"#)
+        assert std.text.join(t_strs(sweep_guarded(mut a, false).moved), " ").eq("/.cursor/hooks.json")
+        t_sh(d, r#"cd "$1"; test "$(readlink p/.cursor)" = linked; grep -qx evil p/linked/hooks.json.bawl-refused"#)
     }
 }
 

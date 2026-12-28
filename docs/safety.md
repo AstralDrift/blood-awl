@@ -44,7 +44,8 @@
   A guarded path that does not exist yet cannot be made read-only, so if one that was not there appears while a command
   or background job runs, bawl moves it to `<name>.bawl-refused` after that tool call and says so; if you made it just then, move it
   back. One you make while nothing of the model's runs is yours, and stays (`.git/commondir`, which normally does not exist;
-  and `HEAD` at the top of a project that has a `.git`, when the files beside it make the folder a repository of its own). No command can replace or
+  and `HEAD` at the top of a project that has a `.git`, when the files beside it make the folder a repository of its own).
+  Where a command puts a link in the place of the folder (`ln -s ~/.claude .claude`), bawl moves the link, not the file it leads to. No command can replace or
   remove a guarded symbolic link. With `BAWL_SANDBOX=docker`, or a kernel that cannot mount on a link, one can: bawl cannot tell then
   whether you or a command did, keeps what is there, says so, and the next command has it read-only. A git command that stops on one of these (a reset, checkout or
   pull that changes `AGENTS.md` or adds a skill) tells the model to ask you to run it yourself, as

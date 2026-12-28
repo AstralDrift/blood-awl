@@ -166,5 +166,11 @@ serve "$W/link.json"
 stop
 grep -q INSIDE-two "$LOG" && [ "$(cat "$PL/AGENTS.md")" = new ] && grep -q 'AGENTS.md was a link and was replaced or removed' "$W/link.err" && ok "a guarded link a command replaced: kept, read-only to the next command, and the user is told" || bad "a guarded link a command replaced" "$(ls -l "$PL"; cat "$PL/AGENTS.md" "$W/link.err")"
 
+# A link a command puts in the place of a guarded file's folder is moved aside, not the file it leads to
+mkdir -p "$HOME/.claude" && echo user >"$HOME/.claude/settings.json"
+CALLS=$(bash_call 'ln -s "$HOME/.claude" .claude; echo INSIDE-linked')
+got=$(tool_run)
+grep -q INSIDE-linked <<<"$got" && [ "$(cat "$HOME/.claude/settings.json")" = user ] && [ -L "$W/proj/.claude.bawl-refused" ] && [ ! -L "$W/proj/.claude" ] && ok "a link a command puts in the place of a guarded file's folder is moved aside, not the file in the home folder" || bad "guarded folder replaced by a link" "$(ls -lA "$W/proj" "$HOME/.claude"); $got"
+
 echo "docker: $pass passed, $fail failed"
 [ $fail -eq 0 ]

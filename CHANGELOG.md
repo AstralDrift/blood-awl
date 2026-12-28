@@ -6,6 +6,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- When a command puts a link in the place of a guarded file's folder (`ln -s ~/.claude .claude`), bawl moves the link aside. It renamed
+  the file the link leads to: your own `~/.claude/settings.json`.
 - On a file system that does not report file types, bawl finds a second name (hard link) in a subfolder for a settings
   file that it protects, and does not start. A command could write the settings through that name.
 - More files in which other tools name programs to start are guarded: Gemini CLI's `.gemini/settings.json`, Codex's

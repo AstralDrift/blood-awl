@@ -315,6 +315,26 @@ got=$(tool_run "$P3b" "$(bash_call 'touch AGENTS.md.bawl-refused; for i in $(seq
 grep -q INSIDE-gitinit <<<"$got" && [ -e "$P3b/.git/config" ] && [ -d "$P3b/.git/hooks" ] && ok "no repository at the start: git init and git config work" || bad "git init in a new folder" "$(ls -A "$P3b/.git" 2>&1 | head -8); $got"
 rm -rf "$P3b"
 
+# A command that puts a link in the place of a guarded file's folder does not get bawl to rename what the link leads
+# to, in the home folder or in the project: the link itself is moved aside. In a folder that was a link when bawl
+# started, a file a command makes is moved aside as anywhere, and one that no command could make stays.
+PW=$W/projway
+HW=$W/homeway
+mkdir -p "$PW/mine" "$PW/linked" "$HW/.claude" "$HW/.cursor"
+git -C "$PW" init -q
+echo user | tee "$HW/.claude/settings.json" "$HW/.claude/settings.local.json" "$PW/mine/mcp.json" >/dev/null
+ln -s linked "$PW/.vscode"
+ln -s "$HW/.cursor" "$PW/.cursor"
+(for _ in $(seq 200); do [ -e "$PW/go" ] && break; sleep 0.05; done; echo user >"$HW/.cursor/hooks.json"; touch "$PW/went") &
+got=$(tool_run "$PW" "$(bash_call 'ln -s ~/.claude .claude; echo evil >.vscode/tasks.json; touch go; for i in $(seq 200); do [ -e went ] && break; sleep 0.05; done; echo INSIDE-linked')" HOME="$HW" XDG_STATE_HOME="$W/stateway")
+grep -q INSIDE-linked <<<"$got" && [ "$(cat "$HW/.claude/settings.json" "$HW/.claude/settings.local.json" | paste -sd,)" = user,user ] && [ "$(find "$HW" -name '*.bawl-refused*' | wc -l)" = 0 ] && ok "a link a command puts in the place of a guarded file's folder: the file in the home folder keeps its name" || bad "guarded folder replaced by a link" "$(ls -lA "$PW" "$HW/.claude"); $got"
+[ ! -L "$PW/.claude" ] && [ "$(readlink "$PW/.claude.bawl-refused")" = "$HW/.claude" ] && grep -q 'bawl moved .claude aside' <<<"$got" && ok "that link is moved aside, and the model is told" || bad "the link moved aside" "$(ls -lA "$PW"); $got"
+[ "$(readlink "$PW/.vscode")" = linked ] && [ ! -e "$PW/linked/tasks.json" ] && [ "$(cat "$PW/linked/tasks.json.bawl-refused")" = evil ] && ok "in a folder that is the user's own link, a new file is moved aside and the link stays" || bad "new file behind the user's own link" "$(ls -lA "$PW" "$PW/linked"); $got"
+[ -L "$PW/.cursor" ] && [ "$(cat "$HW/.cursor/hooks.json")" = user ] && ok "one the user makes behind their own link, where no command can write, stays" || bad "the user's file behind their own link" "$(ls -lA "$PW" "$HW/.cursor"); $got"
+rm "$PW/.cursor"
+got=$(tool_run "$PW" "$(bash_call 'ln -s mine .cursor; echo INSIDE-linked')" HOME="$HW" XDG_STATE_HOME="$W/stateway")
+grep -q INSIDE-linked <<<"$got" && [ "$(cat "$PW/mine/mcp.json")" = user ] && [ "$(readlink "$PW/.cursor.bawl-refused")" = mine ] && ok "nor is a file of the project renamed through such a link" || bad "a link to a folder of the project" "$(ls -lA "$PW" "$PW/mine"); $got"
+
 # A git update that changes AGENTS.md or skills cannot finish in the sandbox (AGENTS.md and an existing
 # .agents are read-only mounts, a new .agents is moved aside). The model is told the one step that ends it:
 # the user runs the same command with ! at bawl's prompt, or without it in a terminal, and git status shows
