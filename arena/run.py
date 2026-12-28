@@ -231,6 +231,23 @@ def version(h):
         return "unknown"
 
 
+def harness_pid(root):
+    """The harness's process: root, or below it where sudo started it (sudo stays its parent). None: not there yet."""
+    pid = root
+    while True:
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                comm = f.read().strip()
+            if not (comm.endswith(".sh") or comm in ("sudo", "unshare", "setpriv", "env")):
+                return pid
+            if comm != "sudo":
+                return None
+            with open(f"/proc/{pid}/task/{pid}/children") as f:
+                pid = int(f.read().split()[0])
+        except (OSError, IndexError):
+            return None
+
+
 def tree_rss(root):
     """(total RSS of root and all descendants, RSS of root) in KB."""
     kids = {}
@@ -312,12 +329,9 @@ def watch(p, tree, t0, timeout, stall, outdir, rid):
             t, m, comm = tree.look()
             wrapper = macos.is_wrapper(comm)
         else:
-            try:
-                comm = open(f"/proc/{p.pid}/comm").read().strip()
-                wrapper = comm.endswith(".sh") or comm in ("sudo", "unshare", "setpriv")
-            except OSError:
-                wrapper = True
-            t, m = (0, 0) if wrapper else tree_rss(p.pid)
+            pid = harness_pid(p.pid)
+            wrapper = pid is None
+            t, m = (0, 0) if wrapper else tree_rss(pid)
         if not wrapper:
             peak_tree, peak_main = max(peak_tree, t), max(peak_main, m)
         # stall watchdog: no first request in 120 s, or none for 300 s -> stop now, not at the timeout
