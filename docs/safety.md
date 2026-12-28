@@ -186,7 +186,8 @@
   to the project, `/tmp` and caches, the home folder is hidden but for toolchains, and the guarded files are read-only however their
   names are spelled. What differs from Linux:
   - With no network, `localhost` is shut too: a test that starts a server and connects to it needs `network: true`.
-  - A command cannot make a guarded file at all, nor the folders `.claude`, `.cursor`, `.vscode`, `.config` where the project has none.
+  - A command cannot make a guarded file at all, nor the folders `.claude`, `.cursor`, `.vscode`, `.gemini`, `.codex`, `.devcontainer`
+    and `.config` where the project has none.
   - Commands cannot start or drive other programs (`open`, `osascript`, `launchctl`), nor reach the keychain, the clipboard,
     `defaults`, other terminals or other programs' Unix sockets, with the network too. Sockets in the project stay open to them, except
     those you hide. Where the project holds your home folder, `~/.config` or a terminal's control socket (or the path in `TMUX`,
