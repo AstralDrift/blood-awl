@@ -46,6 +46,22 @@ out=$(cd "$W" && "$BAWL" -p hi 2>&1)
 [ "$out" = "héllo ✓ there" ] && ok "stream with SSE comment lines" || bad "stream with SSE comment lines" "$out"
 stop
 
+# 1a. what bawl inherits: a file size limit, and SIGCHLD ignored by the program that started it
+serve "$W/hi.json"
+out=$( (ulimit -S -f 0; "$BAWL" -p go 2>"$W/capped.err" | cat) )
+[ "$out" = "héllo ✓ there" ] && ok "a file size limit (ulimit -f): bawl goes on" || bad "bawl under ulimit -f 0" "$out $(cat "$W/capped.err")"
+stop
+echo '[{"tool_calls":[{"name":"bash","arguments":{"command":"seq 9000 | tail -n 3000; exit 4"}},{"name":"bash","arguments":{"command":"exec >/dev/null 2>&1; exit 5"}}]},{"tool_calls":[{"name":"agent","arguments":{"prompt":"look"}}]},{"content":"sub"},{"content":"ends done"}]' >"$W/ends.json"
+serve "$W/ends.json"
+out=$(cd "$W" && BAWL_SANDBOX=off timeout 30 python3 -c 'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], [sys.argv[1], "-p", "go"])' "$BAWL" 2>"$W/ends.err")
+python3 - "$LOG" "$out" <<'EOF2' && ok "started with SIGCHLD ignored: commands and agents end with their output and exit code" || bad "started with SIGCHLD ignored" "$out $(tail -3 "$W/ends.err")"
+import json, sys
+t = [m["content"] for m in json.loads(open(sys.argv[1]).read().splitlines()[-1])["messages"] if m["role"] == "tool"]
+assert sys.argv[2] == "ends done" and len(t) == 3, (sys.argv[2], t)
+assert "\n9000\n" in t[0] and "[exit 4]" in t[0] and "[exit 5]" in t[1] and t[2].startswith("sub"), [x[-100:] for x in t]
+EOF2
+stop
+
 # 1b. https against a self-signed CA, and a host name from /etc/hosts
 if command -v openssl >/dev/null; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$W/k.pem" -out "$W/c.pem" \

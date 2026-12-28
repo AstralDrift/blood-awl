@@ -220,6 +220,50 @@ test "signals: SIGINT arrives on sigfd; catch_quit widens it; a child unblocks" 
     }
 }
 
+test "setup_signals: a file size limit is a write error, and a child is waited for though the parent ignored SIGCHLD" {
+    provide { bawl.os.Os } {
+        let pid = bawl.os.L.fork()
+        assert pid >= 0
+        if pid == 0 {
+            let _ = bawl.os.L.signal_ignore(bawl.os.SIGCHLD)
+            let a = bawl.app.App.new()
+            setup_signals(mut a)
+            let limit = bawl.os.Rlimit { cur: 0, max: 0 }
+            if bawl.os.L.getrlimit(bawl.os.RLIMIT_FSIZE, mut limit) != 0 { bawl.os.L.exit_now(10) }
+            limit.cur = 0
+            if bawl.os.L.setrlimit(bawl.os.RLIMIT_FSIZE, limit) != 0 { bawl.os.L.exit_now(11) }
+            let path = zs(bawl.buf.format("/tmp/bawl-fsize-{d}", [.I(bawl.os.L.getpid().to_i64())]))
+            let fd = bawl.os.L.openat(bawl.os.AT_FDCWD, path, bawl.os.O_RDWR | bawl.os.O_CREAT, 0o600)
+            let _ = bawl.os.L.unlinkat(bawl.os.AT_FDCWD, path, 0)
+            if fd < 0 { bawl.os.L.exit_now(12) }
+            let wrote = bawl.os.L.write(fd, "x")
+            if wrote != -1 { bawl.os.L.exit_now(13) }
+            let kid = bawl.os.L.fork()
+            if kid == 0 { bawl.os.L.exit_now(5) }
+            let st = wait_pid(kid)
+            bawl.os.L.exit_now(if st >= 0 && bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 5 { 42 } else { 14 })
+        }
+        let st = wait_pid(pid)
+        assert bawl.os.WIFEXITED(st)
+        assert bawl.os.WEXITSTATUS(st) == 42
+    }
+}
+
+test "unblock_all: what bawl starts ends at SIGINT, also when bawl was started with it ignored" {
+    provide { bawl.os.Os } {
+        let pid = bawl.os.L.fork()
+        assert pid >= 0
+        if pid == 0 {
+            let _ = bawl.os.L.signal_ignore(bawl.os.SIGINT)
+            unblock_all()
+            let _ = bawl.os.L.kill(bawl.os.L.getpid(), bawl.os.SIGINT)
+            bawl.os.L.exit_now(0)
+        }
+        let st = wait_pid(pid)
+        assert bawl.os.WIFSIGNALED(st) && bawl.os.WTERMSIG(st) == bawl.os.SIGINT
+    }
+}
+
 test "watch_resize: SIGWINCH is read from winch_fd and runs the hook" {
     provide { bawl.os.Os } {
         let pid = bawl.os.L.fork()
