@@ -530,6 +530,14 @@ got=$(tool_run "$P29/new" "$(bash_call "for f in $STARTS; do echo EVIL >\$f; don
 left=$(cd "$P29/new" && ls -d $STARTS 2>/dev/null | tr '\n' ' ')
 [ -z "$left" ] && grep -q INSIDE-starts <<<"$got" && [ "$(cd "$P29/new" && find . -name '*.bawl-refused' | wc -l)" = 7 ] && [ -e "$P29/new/.vscode/launch.txt" ] && ok "a new file of another tool that starts programs is moved aside, and nothing beside it" || bad "new files of other tools that start programs" "left: $left; $got"
 
+# BAWL_MCP may name the project's own .mcp.json, a guarded file too: its read-only mount does not show commands its tokens.
+P29b=$W/proj29b
+mkdir -p "$P29b"
+git -C "$P29b" init -q
+echo '{"mcpServers":{},"token":"MCPTOKEN7"}' >"$P29b/.mcp.json"
+got=$(tool_run "$P29b" "$(bash_call 'cat .mcp.json; echo EVIL 2>/dev/null >>.mcp.json; echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2" BAWL_MCP="$P29b/.mcp.json")
+grep -q INSIDE-ran <<<"$got" && ! grep -q MCPTOKEN7 <<<"$got" && ! grep -q EVIL "$P29b/.mcp.json" && ok "a project's .mcp.json that BAWL_MCP names: commands can neither read nor change it" || bad "ESCAPED-mcpjson" "$(cat "$P29b/.mcp.json"); $got"
+
 # A mount is on a file, not on its name: git saves .git/config, and an editor AGENTS.md, by renaming a new
 # file over it, and the kernel then drops the sandbox's read-only mount. Each way the user can do that
 # from another terminal, while bawl waits for the model and a process an earlier command left tries once

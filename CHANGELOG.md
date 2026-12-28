@@ -6,6 +6,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- A `BAWL_MCP` that names the project's own `.mcp.json` is hidden from the model's commands, as the documentation says of every
+  `BAWL_MCP` file. They could read it, tokens included.
 - bawl builds for Macs with an M-series chip, and there runs commands under `sandbox-exec` ([docs/safety.md](docs/safety.md)). New, and not in a release yet.
 - On a Mac `/undo` no longer gives up on small projects as "too big": git is run directly, not through the slow `/usr/bin/git`.
 - Stopping a job or an agent, and sending an agent a message, wait no longer than they say on a busy Mac, which stretches short sleeps
