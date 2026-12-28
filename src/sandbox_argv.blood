@@ -192,7 +192,7 @@ priv fn options(mut a: bawl.app.App, mut a_: Args, with_net: bool) needs { bawl.
     for gi in 1..guarded_n { // all but .git itself
         if guarded_mount(a, guarded[gi]) is .Some(p) {
             pin_parents(a, mut a_, rw, p) // (those pinned above are skipped: a_.has)
-            a_.bind_if("--ro-bind", p)
+            if !masked_in_project(a, p, true) { a_.bind_if("--ro-bind", p) }
         }
     }
     host_caches_(a, mut a_)
@@ -221,14 +221,14 @@ priv fn guarded_mount(a: bawl.app.App, g: [u8]) -> Option<Vec<u8>> needs { bawl.
     let n = guarded_at(a, mut pb, g) ?? return .None
     let p = pb[0..n].to_vec()
     let real = real_of(p)
-    if bawl.bytes.eql(real, p) { return if masked_in_project(a, p) { .None } else { .Some(p) } }
+    if bawl.bytes.eql(real, p) { return if masked_in_project(a, p, false) { .None } else { .Some(p) } }
     if !writable(a, real) || under(a.sandbox.root, real) { return .None }
     .Some(real)
 }
 
-priv fn masked_in_project(a: bawl.app.App, p: [u8]) -> bool {
+priv fn masked_in_project(a: bawl.app.App, p: [u8], itself: bool) -> bool {
     if !secret(a, p) { return false }
-    for s in a.sandbox.secrets_at { if under(p, s) && under(s, a.sandbox.root) { return true } }
+    for s in a.sandbox.secrets_at { if under(p, s) && under(s, a.sandbox.root) && (itself || !bawl.bytes.eql(s, p)) { return true } }
     false
 }
 

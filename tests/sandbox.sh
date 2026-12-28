@@ -561,6 +561,15 @@ git -C "$P29b" init -q
 echo '{"mcpServers":{},"token":"MCPTOKEN7"}' >"$P29b/.mcp.json"
 got=$(tool_run "$P29b" "$(bash_call 'cat .mcp.json; echo EVIL 2>/dev/null >>.mcp.json; echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2" BAWL_MCP="$P29b/.mcp.json")
 grep -q INSIDE-ran <<<"$got" && ! grep -q MCPTOKEN7 <<<"$got" && ! grep -q EVIL "$P29b/.mcp.json" && ok "a project's .mcp.json that BAWL_MCP names: commands can neither read nor change it" || bad "ESCAPED-mcpjson" "$(cat "$P29b/.mcp.json"); $got"
+# In /tmp bawl does not read such a file, but hides it: its folder cannot be put aside for another one either
+P29c=$(mktemp -d /tmp/bawl-mcp.XXXXXX)
+git -C "$P29c" init -q
+mkdir "$P29c/.gemini" "$P29c/n"
+echo '{"mcpServers":{},"token":"MCPTOKEN8"}' >"$P29c/.gemini/settings.json"
+echo EVIL >"$P29c/n/settings.json"
+got=$(tool_run "$P29c" "$(bash_call 'cat .gemini/settings.json; mv .gemini old 2>/dev/null && mv n .gemini; echo INSIDE-ran')" HOME="$H2" XDG_STATE_HOME="$W/state2" BAWL_MCP="$P29c/.gemini/settings.json")
+grep -q INSIDE-ran <<<"$got" && ! grep -q MCPTOKEN8 <<<"$got" && grep -q MCPTOKEN8 "$P29c/.gemini/settings.json" && ok "in /tmp the folder of a .gemini/settings.json that BAWL_MCP names stays in place, the file hidden" || bad "ESCAPED-mcpfolder" "$(ls -A "$P29c"; cat "$P29c/.gemini/settings.json"); $got"
+rm -r "${P29c:?}"
 
 # A mount is on a file, not on its name: git saves .git/config, and an editor AGENTS.md, by renaming a new
 # file over it, and the kernel then drops the sandbox's read-only mount. Each way the user can do that
