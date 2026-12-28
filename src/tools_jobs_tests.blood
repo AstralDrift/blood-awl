@@ -450,6 +450,27 @@ test "stop_job: held output, by the command's group" {
     }
 }
 
+test "drain: a log that hits a file size limit does not end the process that reads the command's output" {
+    provide { bawl.os.Os } {
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
+        let log = bawl.sys.open(bawl.testing.join(dir, "log"), log_flags, 384)?
+        let p = bawl.sys.pipe(bawl.os.O_CLOEXEC)?
+        bawl.sys.write_all(p.w, "a line past the limit\n")?
+        bawl.sys.close(p.w)
+        let pid = bawl.os.L.fork()
+        assert pid >= 0
+        if pid == 0 {
+            bawl.testing.limit_files(0)
+            drain(p.r, log, 0)
+        }
+        bawl.sys.close(p.r)
+        bawl.sys.close(log)
+        let st = bawl.sys.wait_pid(pid)
+        assert bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 0
+    }
+}
+
 test "op_moved: both notes" {
     provide { bawl.os.Os } {
         let a = bawl.app.App.new()
