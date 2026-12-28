@@ -59,6 +59,7 @@ priv fn keep_scrolled_off(mut a: bawl.app.App, h: u64, cols: u64) needs { bawl.o
             off += 1
         }
         a.ui.scrolled_off = off
+        a.ui.off_cut = inside
     }
     a.ui.live_over.truncate(a.ui.scrolled_off)
 }
@@ -122,21 +123,65 @@ priv fn in_tmux(a: bawl.app.App) -> bool { env_is(a, "TERM_PROGRAM", "tmux") || 
 
 /// Up to the live region's first row. tmux may read this before it changes its width or after it. A step back at a
 /// row's first column (BS, CR) goes to the row before only where tmux wrapped one row into two.
-priv fn live_top(mut a: bawl.app.App, mut b: bawl.buf.Buf, up: u64, cols: u64) {
-    if up == 0 || a.ui.live_size[1] == cols || !in_tmux(a) {
+priv fn live_top(mut a: bawl.app.App, mut b: bawl.buf.Buf, up: u64, cols: u64) needs { bawl.os.Os } {
+    if !a.ui.live || !in_tmux(a) {
         up_by(mut b, up)
         return
     }
-    let rw = terminal_rewraps(mut a)
-    let rows: Vec<u64> = []
-    let it = bawl.bytes.split_scalar('\n')
-    let over = a.ui.live_over.items()
-    while it.next(over) is .Some(r) { rows.push(rows_of(rw, over[r.a..r.b], cols)) }
     b.byte('\r')
-    b.times("\x08\r", bawl.num.cols(a.ui.live_col / std.num.max(cols, 1)))
-    for i in 1..rows.len() {
+    over_wraps(mut b, a.ui.live_col)
+    let same = a.ui.live_size == [bawl.sys.term_rows().to_u64(), cols]
+    let rows: Vec<u8> = a.ui.live_over.items()[if same { a.ui.scrolled_off } else { 0 }..].to_vec()
+    if same || !a.ui.busy {
+        steps_up(mut b, rows, "")
+        return
+    }
+    bawl.look.climb_start(mut a)
+    a.look.asked_at = bawl.sys.now_ns()
+    let ask = ""
+    for _ in 0..bawl.bytes.count(rows, "\n") + 1 { ask = bawl.look.climb_question(mut a) }
+    steps_up(mut b, rows, ask)
+}
+
+priv const narrowest: u64 = 20
+
+priv fn over_wraps(mut b: bawl.buf.Buf, cells: u64) { b.times("\x08\r", bawl.num.cols(cells / narrowest)) }
+
+priv fn steps_up(mut b: bawl.buf.Buf, rows: [u8], ask: str) {
+    let ends: Vec<bawl.bytes.Span> = []
+    let it = bawl.bytes.split_scalar('\n')
+    while it.next(rows) is .Some(r) { ends.push(r) }
+    b.add(ask)
+    for i in 1..ends.len() {
+        let r = ends[ends.len() - 1 - i]
         b.add("\x1b[A")
-        b.times("\x08\r", bawl.num.cols(rows[rows.len() - 1 - i].saturating_sub(1)))
+        over_wraps(mut b, cells_of(rows[r.a..r.b]))
+        b.add(ask)
+    }
+}
+
+priv fn drop_doubtful(mut a: bawl.app.App) needs { bawl.os.Os } {
+    if !in_tmux(a) || a.ui.scrolled_off == 0 || a.ui.live_size == window_size() { return }
+    let text: Vec<u8> = a.ui.live_over.items().to_vec()
+    let off = a.ui.scrolled_off
+    let whole = bawl.bytes.count(text[0..off], "\n") - (if a.ui.off_cut { 1 } else { 0 })
+    let keep: u64 = 0
+    for _ in 0..std.num.min(whole, a.look.climb.stuck()) { keep = (bawl.bytes.index_of_scalar_pos(text, keep, '\n') ?? break) + 1 }
+    a.ui.live_over.truncate(keep)
+    a.ui.live_over.add(text[off..])
+    a.ui.scrolled_off = keep
+    a.ui.off_cut = false
+}
+
+priv fn add_printed(a: bawl.app.App, mut b: bawl.buf.Buf, text: [u8]) {
+    if !in_tmux(a) {
+        b.add(text)
+        return
+    }
+    let it = bawl.bytes.split_scalar('\n')
+    while it.next(text) is .Some(r) {
+        b.add(text[r.a..r.b])
+        if it.peek(text).is_some() { b.add("\x1bE") }
     }
 }
 
@@ -144,6 +189,7 @@ pub fn take_down_in(mut a: bawl.app.App, mut b: bawl.buf.Buf) needs { bawl.os.Os
     if !a.ui.live { return }
     let mine = bawl.sys.hold_size()
     let cols = bawl.sys.term_cols().to_u64()
+    drop_doubtful(mut a)
     let up = live_up(mut a, cols)
     live_top(mut a, mut b, up, cols)
     clear_down(mut b, up)
@@ -261,6 +307,7 @@ priv fn frame_now(mut a: bawl.app.App) needs { bawl.os.Os } {
     let p: Vec<u8> = a.ui.pending.items().to_vec()
     let done = if bawl.bytes.last_index_of_scalar(p, '\n') is .Some(i) { i + 1 } else { 0 }
     scene_end(mut a)
+    drop_doubtful(mut a)
     if a.ui.live && a.ui.live_size[1] != w + 1 {
         let off = cut_off(mut a)
         a.ui.room_above = a.ui.room_above || off
@@ -329,7 +376,7 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
     live_top(mut a, mut o, up, w + 1)
     if done > 0 || !a.ui.busy {
         if a.ui.live { clear_down(mut o, up) }
-        o.add(p[0..done])
+        add_printed(a, mut o, p[0..done])
     }
     if a.ui.live && done == 0 { keep_scrolled_off(mut a, h, w + 1) } else {
         a.ui.scrolled_off = 0
@@ -350,7 +397,7 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
                 continue
             }
             let r = zone[at.a..at.b]
-            let old: Option<bawl.bytes.Span> = if same { was.next(was_) } else { .None }
+            let old: Option<bawl.bytes.Span> = if same && !in_tmux(a) { was.next(was_) } else { .None }
             if rows > 0 { o.add(if whole && old.is_some() { "\r\x1b[B" } else { "\r\n" }) }
             let ends = bawl.bytes.ends_with(r, "0m")
             let own = ends || bawl.bytes.index_of_scalar(r, 0x1b).is_none()
@@ -378,8 +425,13 @@ priv fn compose(mut a: bawl.app.App, mut o: bawl.buf.Buf, zone: [u8], was_: [u8]
             a.ui.live_over.byte('\n')
         }
         o.add("\x1b[J\x1b[?7h")
-        if below > a.ui.live_cur { o.print("\x1b[{d}A", [.U(below - a.ui.live_cur)]) }
-        o.byte('\r')
+        if in_tmux(a) {
+            let foot = zone[again.index ?? zone.len()..]
+            let last: u64 = if bawl.bytes.last_index_of_scalar(foot, '\n') is .Some(k) { k + 1 } else { 0 }
+            o.byte('\r')
+            over_wraps(mut o, cells_of(foot[last..]))
+            steps_up(mut o, foot[0..last], "")
+        } else { up_by(mut o, below - a.ui.live_cur) }
         if cur[1] > 0 { o.print("\x1b[{d}C", [.U(std.num.min(cur[1], w))]) }
         a.ui.floor = rows
     } else { o.add(zone) }
