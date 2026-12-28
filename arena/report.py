@@ -184,12 +184,16 @@ for t in tasks:
         cells.append(f"{sum(r['success'] for r in rs)}/{len(rs)}")
     print(f"{t:12}" + "".join(f"{c:>{w}}" for c in cells))
 if detail:
+    def per_s(tokens, seconds):
+        return f"{tokens / seconds:.1f}" if seconds else "-"
     print("\nevery run (tokens read include cached ones: the model server had those from the request before)")
-    print(f"{'task':12} {'harness':10} {'rep':>3} {'solved':>7} {'time':>8} {'requests':>9} {'read':>9} {'cached':>9} {'written':>8} {'cpu s':>7}")
+    print(f"{'task':12} {'harness':10} {'rep':>3} {'solved':>7} {'time':>8} {'requests':>9} {'read':>9} {'cached':>9} {'written':>8} {'read/s':>7} {'write/s':>7} {'cpu s':>7}")
     for r in sorted(rows, key=lambda r: (tasks.index(r["task"]), r["rep"], harnesses.index(r["harness"]))):
         t = f"{r['wall_s'] // 60:.0f}:{r['wall_s'] % 60:04.1f}"
         print(f"{r['task']:12} {r['harness']:10} {r['rep'] + 1:>3} {'yes' if r['success'] else 'no':>7} {t:>8} {r['turns']:>9} "
-              f"{r['prompt_tokens']:>9} {r['cached_tokens']:>9} {r['completion_tokens']:>8} {r.get('cpu_s', 0):>7.1f}")
+              f"{r['prompt_tokens']:>9} {r['cached_tokens']:>9} {r['completion_tokens']:>8} "
+              f"{per_s(r['prompt_tokens'] - r['cached_tokens'], r.get('read_s')):>7} {per_s(r['completion_tokens'], r.get('write_s')):>7} {r.get('cpu_s', 0):>7.1f}")
+    print("  read/s, write/s: tokens per second at the model server. Where they differ much between runs, the times say less about the harness.")
     print("  cpu s: the harness and its commands, without the model server; what ran past a time limit is not all in it")
     for h in harnesses:
         rs = [r for r in rows if r["harness"] == h]

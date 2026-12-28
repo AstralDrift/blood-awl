@@ -7,9 +7,9 @@
 #   arena/mac.sh --resume             go on with a run that was stopped (Ctrl-C, a closed terminal)
 #   arena/mac.sh --download-model     first fetch the model file (13.4 GB); no other option downloads anything
 #
-#   --repeat N        each task N times (1)          --timeout SECONDS   the time limit of one run (1800)
+#   --repeat N        each task N times (1)          --timeout SECONDS   the time limit of one run (3600)
 #   --server URL      the model server (http://127.0.0.1:8080)   --model ID   its model (the first it lists)
-#   --reasoning L     low, medium, high (medium)     --stall SECONDS     no data from the model for so long: stop (900)
+#   --reasoning L     low, medium, high (medium)     --stall SECONDS     no data from the model for so long: stop (1800)
 #   --h "bawl pi"     the harnesses
 #
 # It installs nothing and starts or stops no server: it says what is missing and the command for it.
@@ -25,7 +25,7 @@ FILE_SHA=646f88d3fc5837a5d1c2a5e698c26669c800ca3a693ad069301708849ea984a5
 MODELS=${ARENA_MODELS:-$HOME/.local/share/bawl-arena}
 CTX=65536
 
-check='' resume='' download='' tasks='' repeat=1 timeout=1800 stall=900 server=http://127.0.0.1:8080 model='' reasoning=medium harnesses="bawl pi"
+check='' resume='' download='' tasks='' repeat=1 timeout=3600 stall=1800 server=http://127.0.0.1:8080 model='' reasoning=medium harnesses="bawl pi"
 usage() { sed -n '/^#!/d; /^#/!q; s/^# \{0,1\}//p' "$0"; }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -105,9 +105,12 @@ esac
 
 # --- bawl ---
 PATH=$PATH:$HOME/.blood/bin
+pin=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
+[ ! -x "$HOME/.blood/toolchains/v$pin/blood" ] || export BLOOD_TOOLCHAIN="$pin" PATH="$HOME/.blood/toolchains/v$pin:$PATH" # beside another default
+have_blood=$(blood --version 2>/dev/null | awk '{ print $2; exit }')
 if [ -x blood-out/bawl ]; then
   ok "$(blood-out/bawl --version 2>&1 | sed -n 1p) (blood-out/bawl; remove it to have it built anew)"
-elif have blood; then
+elif [ "$have_blood" = "$pin" ]; then
   if [ -n "$check" ]; then
     note "bawl is not built; arena/mac.sh does it before the run"
   elif xcode-select -p >/dev/null 2>&1; then
@@ -115,8 +118,7 @@ elif have blood; then
     if scripts/build.sh --gen && mkdir -p blood-out && blood build -o blood-out/bawl; then ok "$(blood-out/bawl --version 2>&1 | sed -n 1p)"; else need "a build of bawl: see above"; fi
   fi
 else
-  v=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' package.blood)
-  need "Blood $v, the compiler for bawl" "curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v$v/tools/install/install.sh | sh -s -- --version $v"
+  need "Blood $pin, the compiler for bawl${have_blood:+ (your $have_blood stays the default)}" "curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v$pin/tools/install/install.sh | sh -s -- --version $pin${have_blood:+ --no-default}"
 fi
 
 # --- the model file ---

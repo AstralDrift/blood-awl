@@ -113,16 +113,20 @@ Start the server in another terminal with the command the script prints:
   The window itself costs about 1 GB (52 layers with 2 key-value heads, 39 of them with a window of 2,048 tokens). `-np 1`: one
   slot, as runs go one at a time. `--cache-ram 2048 --ctx-checkpoints 8`: llama.cpp keeps up to 8 GB of old prompts by default,
   too much here. By this count the server takes up to 18 GB; nobody has measured it on a Mac yet.
-- The model is new. If llama-server does not know it, `brew upgrade llama.cpp`.
+- The model is new. If llama-server does not know it, `brew upgrade llama.cpp`, or start one that you built yourself.
+- Another file of the model does as well, such as Unsloth's UD-Q4_K_XL (15.7 GB): the runner only talks to the server.
+- Another Pi or Blood stays as it is. Pi can be in a folder of its own: `npm install --prefix ~/pi-1.11.0
+  @earendil-works/pi-coding-agent@1.11.0`, then `PATH=~/pi-1.11.0/node_modules/.bin:$PATH arena/mac.sh`.
 - Another model or server: `--server URL`, any OpenAI-compatible one on this machine. Its context window is read from it.
 - The proxy sets the same reasoning effort (`--reasoning`, default `medium`) and, for Muse Glimmer, the sampling its makers
   name (temperature 1.0, top-p 0.95, top-k 64) on every request of both. A reply may have 32,768 tokens in both, less where
   the window has less room (`arena/run.py --max-tokens`; without it Pi's adapter allows 8,192 and bawl 65,536).
 - The one that starts changes from task to task, so that a warm laptop favours neither. Keep it plugged in, its lid open
   and other programs closed.
-- A run ends after `--timeout` seconds (default 1800), or when the model has sent nothing for `--stall` seconds (default 900).
+- A run ends after `--timeout` seconds (default 3600), or when the model has sent nothing for `--stall` seconds (default 1800).
   When a run is stopped so, its request is closed, and the next run's clock starts once the server answers again.
-  Expect hours for the whole set: 10 tasks with 2 harnesses, and a model that writes 11 to 20 tokens per second.
+  Expect hours for the whole set: 10 tasks with 2 harnesses, and a model that wrote 6 to 44 tokens per second on an M1 Max.
+  The report gives the speed at the server for every run: it can change by more than half within a day.
 - `--repeat 3` runs each task three times. Ten tasks show only large differences, and the report says how large.
 - Pi has no sandbox. The runner starts it under `sandbox-exec`: it writes only in its task folder, its own state folder and the
   temporary folders, cannot read `~/.ssh`, `~/.aws`, `~/.config/gh`, the keychains and other such places (`arena/macos.py`), and

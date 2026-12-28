@@ -429,6 +429,8 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
         "turns": len(reqs), "tool_calls": sum(r["tool_calls"] for r in reqs),
         "prompt_tokens": sum(r["prompt_tokens"] for r in reqs),
         "completion_tokens": sum(r["completion_tokens"] for r in reqs),
+        "read_s": round(sum(r.get("ttfb_s") or 0 for r in reqs), 1),
+        "write_s": round(sum(r.get("model_s", 0) - r["ttfb_s"] for r in reqs if r.get("ttfb_s") is not None), 1),
         "cached_tokens": sum(r["cached_tokens"] for r in reqs),
         "bytes_sent": sum(r["bytes_sent"] for r in reqs),
         "first_prompt_bytes": reqs[0]["bytes_sent"] if reqs else 0,

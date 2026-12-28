@@ -381,6 +381,17 @@ if not MAC:
     check("no node and no Pi: the commands that install them", rc == 1 and "brew install node" in out
           and "npm install -g @earendil-works/pi-coding-agent@1.11.0" in out, out)
 
+    # bawl has to be built, and the Blood in PATH is another version
+    built, kept = os.path.join(repo, "blood-out/bawl"), os.path.join(repo, "blood-out/bawl.kept")
+    program("blood", "#!/bin/sh\necho 'blood 0.0.1 (store vintage #1)'\n")
+    os.rename(built, kept)
+    try:
+        rc, out = mac("--check", "--server", URL, more={"HOME": os.path.join(W, "bare")})
+    finally:
+        os.rename(kept, built)
+        os.unlink(os.path.join(bins, "blood"))
+    check("an old Blood is not used, and stays the default", rc == 1 and "your 0.0.1 stays the default" in out and "--no-default" in out, out)
+
 # a run that is stopped half-way, and goes on
 Model.hang = "Rename the function"
 Model.asked.clear()
@@ -432,6 +443,7 @@ def cap(r):
 check("both harnesses may write equally long replies", {cap(r) for r in runs_asked} == {32768}, [cap(r) for r in runs_asked])
 check("the report: each run, the totals, and what so few tasks can show", "every run" in out and "bawl       solved 3 of 3" in out and "pi         solved 3 of 3" in out
       and "3 tasks, 1 time each: so few show only large differences" in out and "results: " + f[0] in out, out)
+check("the report has the server's speed in every run", "write/s" in out, out)
 check("no flags against another machine's baseline", "!" not in out.split("(medians; pass = rate)")[-1].split("pass rate (95%")[0], out)
 if MAC:
     check("the report says how Pi was held and how memory was measured", "under sandbox-exec" in out and "libproc" in out, out)
