@@ -86,6 +86,29 @@ test "a run's calls and the summary written for them" {
     }
 }
 
+test "a summary that cannot be written whole leaves none, also not another run's" {
+    provide { bawl.os.Os } {
+        let dir = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(dir)
+        let p = bawl.testing.join(dir, "sum.json")
+        bawl.testing.write_file(p, "old")
+        let pid = bawl.os.L.fork()
+        assert pid >= 0
+        if pid == 0 {
+            let a = bawl.app.App.new()
+            a.summary.path = .Some(p.clone())
+            bawl.sys.setup_signals(mut a)
+            bawl.testing.limit_files(8)
+            write(a, .done, 0, "s", [], "bawl")
+            let tmp = bawl.buf.format("{s}.tmp{d}", [.S(p), .I(bawl.os.L.getpid().to_i64())])
+            bawl.os.L.exit_now(if bawl.sys.exists(tmp) { 1 } else { 42 })
+        }
+        let st = bawl.sys.wait_pid(pid)
+        assert bawl.os.WIFEXITED(st) && bawl.os.WEXITSTATUS(st) == 42
+        assert !bawl.sys.exists(p)
+    }
+}
+
 test "note_error: a long message is cut at 1024 bytes" {
     let a = bawl.app.App.new()
     assert last_error(a).eq(b"")

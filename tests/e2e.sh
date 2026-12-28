@@ -48,8 +48,9 @@ stop
 
 # 1a. what bawl inherits: a file size limit, and SIGCHLD ignored by the program that started it
 serve "$W/hi.json"
-out=$( (ulimit -S -f 0; "$BAWL" -p go 2>"$W/capped.err" | cat) )
-[ "$out" = "héllo ✓ there" ] && ok "a file size limit (ulimit -f): bawl goes on" || bad "bawl under ulimit -f 0" "$out $(cat "$W/capped.err")"
+echo old >"$W/capped.sum"
+out=$( (ulimit -S -f 0; BAWL_SUMMARY=$W/capped.sum "$BAWL" -p go 2>"$W/capped.err" | cat) )
+[ "$out" = "héllo ✓ there" ] && [ "$(echo "$W"/capped.sum*)" = "$W/capped.sum*" ] && ok "a file size limit (ulimit -f): bawl goes on, and a summary that does not fit does not leave another run's in its place" || bad "bawl under ulimit -f 0" "$out $(cat "$W/capped.err") $(cat "$W"/capped.sum*)"
 mkdir -p "$W/capped/awl/sessions"
 head -c 100000 /dev/zero | tr '\0' x >"$W/capped/awl/sessions/20260101-000000-1.jsonl"
 for how in log quota "-p go"; do
