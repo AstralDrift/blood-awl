@@ -144,6 +144,7 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Sessions in a folder whose path is over 300 bytes are found. A session's first line is whole JSON for any folder and model name.
 - A message for a background agent whose inbox is full (64 MB) is refused; before, the rest was lost. With more than 256 agents
   each one's end is told once. Token counts no model can have, in a subagent's session file, no longer end bawl.
+- When more than eight background agents end or ask at the same time, each is told; the ninth and later ones were not.
 - `bawl log --approvals` puts approvals of calls that name nothing in one row.
 - `/bg` and the agents view start an agent on a task of any length; over 128 KB it said "started" and nothing ran.
 - Skills are read and listed in the order of their folder names, the same on every machine: in `/`, on Tab and in the system

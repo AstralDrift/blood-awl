@@ -4482,6 +4482,28 @@ def tui_part(proj, base, quick_url, slow_url, sess, bg, session_of, live, wait_s
 agents_view()
 
 
+def many_agents_end():
+    """Twelve background agents that end during one turn: each is told once."""
+    t = Tui([{"delay": 1.5, "content": "DONE"}, {"content": "NEXT"}])
+    t.send("go\r", 0.4)
+    for i in range(12):
+        b = os.path.join(t.sess, "2026-01-01T00-00-%02d" % i)
+        open(b + ".jsonl", "w").write('{"awl":"0","model":"m","cwd":"/"}\n{"role":"user","content":"task %02d"}\n' % i)
+        open(b + ".live", "w").write('{"pid":1,"kind":"bg","state":"done","doing":""}\n')
+    t.until("DONE")
+    t.until("\u203a ")
+    time.sleep(0.5)
+    t.send("more\r")
+    t.until("NEXT")
+    time.sleep(0.5)
+    told = re.findall(r"agent “task (\d\d)” finished", t.plain())
+    check("twelve background agents end in one turn: each is told once", sorted(told) == ["%02d" % i for i in range(12)], told)
+    t.close()
+
+
+many_agents_end()
+
+
 def bg_answer_latency():
     """A background agent waiting for approval wakes when `.answer` lands, not on a 300 ms poll.
     The dashboard writes that file by rename (`putSidecar`); a plain write is the other path."""
