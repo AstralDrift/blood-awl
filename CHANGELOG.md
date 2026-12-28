@@ -130,6 +130,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - Ctrl-C and the time limits also end a key command that has only just started, and a key command, clipboard or PDF tool
   that closed its output and goes on.
 - A command or subagent that cannot start, as too many processes run, leaves no open file and no empty session behind.
+- A subagent or advisor whose prompt could not be written whole, as on a full disk, is not started; it got the part that fitted. A model
+  name too long to pass on, or a missing `/bin/sh`, is said before anything starts.
+- An advisor call that ran is no longer recorded as refused when a file attached to it is hidden, and one that could not start does
+  not use up one of the prompt's calls.
 - A certificate bundle that holds only expired roots is reported as "no CA bundle found".
 - The size limit on what an MCP server returns covers its error messages and the addresses it names too, and a server that
   has only just started is asked to end (SIGTERM) before it is killed.
