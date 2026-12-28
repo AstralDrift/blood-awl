@@ -584,6 +584,44 @@ test "golden: BAWL_SANDBOX=docker: the container is started, waited for and remo
     }
 }
 
+const t_unseen_made: str = r#"cd "$1"; mkdir -p home p/.git/objects p/.git/refs; echo x > p/.git/HEAD; echo x > p/.git/config; echo hi > p/AGENTS.md
+cat > docker <<'END'
+#!/bin/sh
+cd "${0%/*}"; echo "$1" >> log
+test "$1" = run && { echo ready; exec cat; }
+test "$1" = inspect && read -r f n < replace && test $n != 0 && { echo "$f $((n - 1))" > replace; cp -r "$f" new; rm -r "$f"; mv new "$f"; }
+test "$1" = rm
+END
+chmod +x docker"#
+
+test "BAWL_SANDBOX=docker, the container's processes unseen: a file bawl keeps read-only, replaced while it starts, means another one" {
+    provide { bawl.os.Os } {
+        let a = bawl.app.App.new()
+        let d = bawl.testing.tmp_dir()
+        defer bawl.testing.remove_tree(d)
+        t_sh(d, t_unseen_made)
+        t_setup(mut a, mut bawl.buf.Buf.init(1 << 20), d, "unseen", "p", ["BAWL_SANDBOX=on"])
+        a.sandbox.on = true
+        a.sandbox.backend = .docker
+        a.docker.cli = bawl.testing.join(d, "docker")
+        a.docker.self_copy = bawl.testing.join(d, "docker")
+        a.docker.prepared = true
+        a.docker.endpoint = b"unix:///nonexistent-bawl".to_vec()
+        a.docker.image_id = b"sha256:1".to_vec()
+        a.docker.config.image = b"i".to_vec()
+        let starts: [u64; 5] = [1, 2, 2, 4, 4]
+        let replaced: [str; 5] = ["p/AGENTS.md 0", "p/AGENTS.md 1", "home/.config/bawl 1", "home/.config/bawl 3", "p/AGENTS.md 9"]
+        for i in 0..5 {
+            bawl.testing.write_file(bawl.testing.join(d, "replace"), bawl.buf.format("{s}\n", [.S(replaced[i])]))
+            bawl.testing.write_file(bawl.testing.join(d, "log"), "")
+            let why = ready(mut a)
+            assert bawl.bytes.count(bawl.testing.read_file(bawl.testing.join(d, "log")), "run\n") == starts[i]
+            if i < 4 { assert why is .None && a.sandbox.lock_sum == lock_sum(a) } else { assert bawl.bytes.eql(why ?? Vec.new(), "the sandbox did not start: a file that bawl keeps read-only changed each time the container started") }
+            stop(mut a)
+        }
+    }
+}
+
 priv fn t_children(pid: i32) -> Vec<u8> needs { bawl.os.Os } {
     let p = pid.to_i64()
     bawl.testing.read_file(bawl.buf.format("/proc/{d}/task/{d}/children", [.I(p), .I(p)]))

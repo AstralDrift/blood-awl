@@ -43,6 +43,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - With `BAWL_SANDBOX=docker` a command left running can no longer keep the container alive after bawl was killed.
 - A command is no longer refused with "the sandbox did not start: … Can't create file at …" when a socket goes away twice in a row
   while the sandbox starts: bawl looks again and starts it anew, up to six times.
+- With `BAWL_SANDBOX=docker` where bawl cannot see the container's processes (bawl in a dev container with the host's Docker
+  socket, Docker Desktop): when a settings file of bawl's, like `mcp.json`, is replaced while the container starts, bawl starts another
+  one before any command runs. Commands could write to the new file for the rest of the session. The sandbox for
+  `/undo` no longer makes bawl forget such a change either.
 - A new owl, drawn as a picture with red eyes in terminals that say they can show one (Ghostty, Kitty), above a prompt that is
   ready before it, for dark and for light backgrounds. The next picture goes out only after the terminal answered the
   last, so a slow or stopped terminal never holds up a key. Other terminals get the text alone; `BAWL_WELCOME=ascii` keeps the

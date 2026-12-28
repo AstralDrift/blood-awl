@@ -123,7 +123,7 @@ priv fn build(mut a: bawl.app.App) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let git_fd = a_.git_fd
     defer { if git_fd > 0 { bawl.sys.close(git_fd) } }
     if a.sandbox.backend == .seatbelt { return mac_build(mut a, a_) }
-    if a.sandbox.backend == .docker { return docker_start(mut a, mut a_, sum, files) }
+    if a.sandbox.backend == .docker { return docker_start(mut a, mut a_, sum, files, locks_are) }
     // The holder gets the keyring filter too: where ptrace is open to the same user
     // (yama ptrace_scope 0), a command could otherwise make it call keyctl.
     let sfd = above_stdio(bawl.os.L.memfd_create(bawl.sys.zs("seccomp"), bawl.os.MFD_CLOEXEC)) ?? {
@@ -265,7 +265,7 @@ priv fn unready_text(msg: [u8], hint: [u8]) -> Vec<u8> {
 }
 
 /// ready() for BAWL_SANDBOX=docker: the container of the mounts `a_` gives bubblewrap.
-priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
+priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64, locks_are: u64) -> Option<Vec<u8>> needs { bawl.os.Os } {
     let sessions = a.sandbox.sessions.clone()
     if bawl.docker.prepare(mut a, sessions) is .Some(why) { return .Some(why) }
     if a_.overflow { return refuse(too_many) }
@@ -321,8 +321,13 @@ priv fn docker_start(mut a: bawl.app.App, mut a_: Args, sum: u64, files: u64) ->
     if a.sandbox.extra_rw.len() == 0 && init >= 0 {
         if settle(mut a, a_, files) is .Some(why) { return .Some(why) }
     }
+    if a.sandbox.extra_rw.len() == 0 && init < 0 && (files != bound_sum(a_) || locks_are != lock_sum(a)) {
+        stop(mut a)
+        a.sandbox.unsettled = true
+        return refuse("the sandbox did not start: a file that bawl keeps read-only changed each time the container started")
+    }
     a.sandbox.gen = a.sandbox.gen.wrapping_add(1)
-    a.sandbox.lock_sum = lock_sum(a)
+    a.sandbox.lock_sum = locks_are
     a.sandbox.hide_sum = sum
     if a.sandbox.extra_rw.len() == 0 && !watch_hidden(mut a, sum) {
         stop(mut a)
