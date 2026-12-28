@@ -961,6 +961,16 @@ got=$(home_run "$(bash_call 'touch x.mine g.txt; git add -A && git commit -qm id
 grep -q INSIDE-commit <<<"$got" && [ "$(git -C "$P20" log -2 --format='%an <%ae>' | tr '\n' ,)" = 'Other <work@example.com>,Home "Q" User <work@example.com>,' ] && [ -z "$(git -C "$P20" ls-files x.mine)" ] && grep -q '^sed s/a/b/' <<<"$got" && ok "commits carry the user's name and email, ignore file and filters included" || bad "git identity" "$(git -C "$P20" log -2 --format='%an <%ae>'); $got"
 grep -q INSIDE-commit <<<"$got" && ! grep -q GITTOKEN <<<"$got" && ok "credential helpers and tokens in ~/.gitconfig stay hidden" || bad "tokens in ~/.gitconfig" "$got"
 
+# settings past what a pipe holds (64 KB): bawl waited for git, and git for bawl; the name comes after them all
+cp "$H3/.gitconfig" "$W/gitconfig.was"
+{ echo '[safe]'; for i in $(seq 3000); do echo "	directory = /home/someone/projects/checkout-number-$i"; done; cat "$W/gitconfig.was"; } >"$H3/.gitconfig"
+got=$(home_run "$(bash_call 'echo "INSIDE-name $(git config user.name)"')")
+grep -q 'INSIDE-name Home "Q" User' <<<"$got" && ok "3,000 safe.directory lines in ~/.gitconfig: commands run, and the user's name is there" || bad "long ~/.gitconfig" "$got"
+mv "$W/gitconfig.was" "$H3/.gitconfig"
+# the shell has every variable that commands may see, and none that they may not, where there are over 1,000 of them
+got=$( (for i in $(seq 1500); do export "LC_V$i=x"; done; export LC_ZLAST=there MY_TOKEN=TOKENSEEN; home_run "$(bash_call 'echo "INSIDE-vars $(env | grep -c "^LC_V") $LC_ZLAST $HOME"; env | grep TOKENSEEN')"))
+grep -q "INSIDE-vars 1500 there $H3" <<<"$got" && ! grep -q TOKENSEEN <<<"$got" && ok "over 1,000 environment variables: a command has every one that it may see" || bad "over 1,000 environment variables" "$got"
+
 # git that bawl runs outside the sandbox (for the settings above, and for hidden files) logs nothing: ~/.gitconfig can include a file
 # that commands can write, and that one could name a file of the user's as the log, with text of its own in it
 cp "$H3/.gitconfig" "$W/gitconfig.was"

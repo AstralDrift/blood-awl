@@ -333,6 +333,8 @@ priv fn above_stdio(rc: i32) -> Option<i32> needs { bawl.os.Os } {
     .Some(up)
 }
 
+const git_config_cap: u64 = 4194304
+
 // Forks `git config` (the child changes no state); adds the ignore
 // files to `mounts` (mount).
 // The user's git settings that a commit needs: who they are, what they ignore, line endings and
@@ -346,7 +348,7 @@ priv fn git_identity(mut a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     if bawl.os.L.pipe2(mut p, bawl.os.O_CLOEXEC) != 0 { return }
     let argv = bawl.sys.Args.of(["/usr/bin/git", "config", "--includes", "--show-scope", "--null", "--get-regexp",
         "^(user\\.(name|email)|init\\.defaultbranch|core\\.(excludesfile|attributesfile|autocrlf|eol)|safe\\.directory|filter\\..*)$"])
-    let env = bawl.sys.git_envp(a.sys.envp, 1024)
+    let env = bawl.sys.git_envp(a.sys.envp)
     let pid = bawl.os.L.fork()
     if pid == 0 {
         let devnull = bawl.os.L.openat(bawl.os.AT_FDCWD, bawl.sys.zs("/dev/null"), bawl.os.O_RDWR, 0)
@@ -360,17 +362,17 @@ priv fn git_identity(mut a: bawl.app.App, mut a_: Args) needs { bawl.os.Os } {
     bawl.sys.close(p.w)
     defer bawl.sys.close(p.r)
     if pid < 0 { return }
-    let ob: Vec<u8> = Vec.filled(16384, 0)
-    let n: u64 = 0
-    while n < ob.len() {
-        let got = bawl.sys.read(p.r, mut ob[n..]) ?? break
+    let ob: Vec<u8> = Vec.new()
+    let part: Vec<u8> = Vec.filled(65536, 0)
+    loop { // to the end, though more than this is not kept: git must not wait on the pipe
+        let got = bawl.sys.read(p.r, mut part) ?? break
         if got == 0 { break }
-        n += got
+        bawl.bytes.append(mut ob, part[0..std.num.min(got, git_config_cap - ob.len())])
     }
     let status: i32 = 0
     while bawl.os.e32(bawl.os.L.wait4(pid, mut status, 0, 0)) == bawl.os.EINTR {}
     a_.git_fd = above_stdio(bawl.os.L.memfd_create(bawl.sys.zs("gitconfig"), bawl.os.MFD_CLOEXEC)) ?? return
-    let text = ob[0..n]
+    let text = ob[0..]
     let it = bawl.bytes.split_scalar(0) // scope, then "key\nvalue", of each setting
     while it.next(text) is .Some(scope) {
         let ks = it.next(text) ?? break

@@ -28,20 +28,28 @@ test "systemTool: fixed folders, never PATH" {
 test "childEnvp drops BAWL_* but keeps the rest" {
     let a = bawl.app.App.new()
     set_envp(mut a, ["BAWL_KEY=secret", "PATH=/bin", "BAWL_URL=http://x", "HOME=/home/u", "X=BAWL_Y"])
-    let env = child_envp(a.sys.envp, 8)
+    let env = child_envp(a.sys.envp)
     assert env.n == 3
     assert env.get(0).eq(b"PATH=/bin")
     assert env.get(1).eq(b"HOME=/home/u")
     assert env.get(2).eq(b"X=BAWL_Y")
     assert env.blob.eq(b"PATH=/bin\x00HOME=/home/u\x00X=BAWL_Y\x00")
-    // entries that do not fit the caller's count are dropped
-    assert child_envp(a.sys.envp, 3).n == 2
+}
+
+test "child_envp and git_envp: every variable goes along, however many there are" {
+    let src: Vec<Vec<u8>> = [b"BAWL_KEY=k".to_vec()]
+    for _ in 0..3000 { src.push(b"X=1".to_vec()) }
+    src.push(b"LAST=1".to_vec())
+    let c = child_envp(src)
+    let g = git_envp(src)
+    assert c.n == 3001 && c.get(3000).eq(b"LAST=1")
+    assert g.n == 3004 && g.get(3003).eq(b"LAST=1")
 }
 
 test "git_envp: git logs nowhere, whatever the environment says, and bawl's settings stay out" {
     let a = bawl.app.App.new()
     set_envp(mut a, ["HOME=/h", "GIT_TRACE2=/x", "GIT_TRACE=1", "BAWL_KEY=k", "PATH=/p"])
-    assert git_envp(a.sys.envp, 16).blob.eq(b"GIT_TRACE2=0\x00GIT_TRACE2_EVENT=0\x00GIT_TRACE2_PERF=0\x00HOME=/h\x00PATH=/p\x00")
+    assert git_envp(a.sys.envp).blob.eq(b"GIT_TRACE2=0\x00GIT_TRACE2_EVENT=0\x00GIT_TRACE2_PERF=0\x00HOME=/h\x00PATH=/p\x00")
 }
 
 test "getenv: first match, empty value, no prefix match" {
@@ -237,7 +245,7 @@ test "fork, execve with an argv and a filtered environment, wait" {
         set_envp(mut a, ["BAWL_KEY=secret", "KEEP=yes", "PATH=/usr/bin:/bin"])
         let p = pipe(bawl.os.O_CLOEXEC)?
         let argv = Args.of(["sh", "-c", "echo \"$$KEEP|$$BAWL_KEY|$$0\"; exit 3"])
-        let envp = child_envp(a.sys.envp, 64)
+        let envp = child_envp(a.sys.envp)
         let pid = bawl.os.L.fork()
         assert pid >= 0
         if pid == 0 {

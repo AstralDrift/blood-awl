@@ -6,6 +6,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- Commands, MCP servers, subagents, background agents and the programs bawl starts get every environment variable meant for them, also where
+  there are over 1,000; the ones after that were left out, `BAWL_URL` for a subagent too.
+- bawl no longer hangs at the first command when `~/.gitconfig` has very many `safe.directory` or `filter` lines, and settings
+  after the first 16 KB of them, such as your name, reach the sandbox.
 - git that bawl runs outside the sandbox no longer writes a log where a git config says (`trace2`): when yours includes a file that
   commands can write, a command could have text added to a file of yours.
 - When a command puts a link in the place of a guarded file's folder (`ln -s ~/.claude .claude`), bawl moves the link aside. It renamed

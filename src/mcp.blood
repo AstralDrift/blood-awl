@@ -663,7 +663,7 @@ priv fn open_log(mut a: bawl.app.App, si: u64) -> i32 needs { bawl.os.Os } {
     fd
 }
 
-// Fork; the child: setsid, PDEATHSIG, dup2, chdir, execve with env_for(a, env, 1024)
+// Fork; the child: setsid, PDEATHSIG, dup2, chdir, execve with env_for(a, env)
 priv fn spawn(mut a: bawl.app.App, si: u64) -> bool needs { bawl.os.Os } {
     let in_ = bawl.os.Pipe.none()
     let out = bawl.os.Pipe.none()
@@ -690,7 +690,7 @@ priv fn spawn(mut a: bawl.app.App, si: u64) -> bool needs { bawl.os.Os } {
         let cwd: Vec<u8> = a.mcp.servers[si].cwd.clone()
         cwd.push(0)
         if bawl.os.e32(bawl.os.L.chdir(cwd)) != 0 { bawl.os.L.exit_now(126) }
-        let _ = bawl.sys.execve(a.mcp.servers[si].path, a.mcp.servers[si].argv, env_for(a, a.mcp.servers[si].env, 1024))
+        let _ = bawl.sys.execve(a.mcp.servers[si].path, a.mcp.servers[si].argv, env_for(a, a.mcp.servers[si].env))
         bawl.os.L.exit_now(127)
     }
     bawl.sys.close(in_.r)
@@ -760,21 +760,16 @@ pub const loaders: [[u8]; 36] = [
 ]
 
 /// bawl's environment (a.sys.envp) without `loaders` and without a variable that names a place
-/// the model's commands can write, with the server's own `env` over it; at most `max` - 1
-/// entries. Runs in the child, before exec.
-priv fn env_for(a: bawl.app.App, env: [Vec<u8>], max: u64) -> bawl.sys.Args needs { bawl.os.Os } {
+/// the model's commands can write, with the server's own `env` over it. Runs in the child.
+priv fn env_for(a: bawl.app.App, env: [Vec<u8>]) -> bawl.sys.Args needs { bawl.os.Os } {
     let out = bawl.sys.Args.new()
     for es in a.sys.envp {
-        if out.n + env.len() + 1 >= max { break }
         let eq = bawl.bytes.index_of_scalar(es, '=') ?? es.len()
         let k = es[0..eq]
         if loads(k) || own(env, k).is_some() { continue }
         if a.sandbox.enforce && !bawl.bytes.eql(k, "HOME") && eq < es.len() && names_writable(a, es[eq + 1..]) { continue }
         out.add(es)
     }
-    for o in env {
-        if out.n + 1 >= max { break }
-        out.add(o)
-    }
+    for o in env { out.add(o) }
     out
 }

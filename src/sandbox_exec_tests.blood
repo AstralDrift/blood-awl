@@ -172,12 +172,21 @@ test "sandbox: ZStrings counts the bytes held; past its end nothing is told apar
     assert zs.z("").eq(b"/nonexistent") && zs.overflow && zs.n == zstrings_cap
 }
 
-test "sandbox: envp: only allowlisted variables, one less than the room" {
+test "sandbox: envp: every allowed variable goes along however many there are, and no other" {
+    let a = bawl.app.App.new()
+    let src: Vec<Vec<u8>> = []
+    for i in 0..3000 { src.push(if i % 2 == 0 { b"LC_X=1".to_vec() } else { b"MY_TOKEN=x".to_vec() }) }
+    src.push(b"LC_LAST=1".to_vec())
+    let got = envp(a, src)
+    assert got.n == 1501 && got.get(1500).eq(b"LC_LAST=1")
+    for i in 0..got.n { assert bawl.bytes.starts_with(got.get(i), "LC_") }
+}
+
+test "sandbox: envp: only allowlisted variables" {
     let a = bawl.app.App.new()
     let src: Vec<Vec<u8>> = [b"PATH=/bin".to_vec(), b"noequals".to_vec(), b"BAWL_X=1".to_vec(), b"HOME=/h=x".to_vec(), b"LANG=".to_vec()]
-    let e = envp(a, src, 1024)
+    let e = envp(a, src)
     assert e.n == 3 && e.get(0).eq(b"PATH=/bin") && e.get(1).eq(b"HOME=/h=x") && e.get(2).eq(b"LANG=")
-    assert envp(a, src, 3).n == 2
 }
 
 test "sandbox: this kernel is not WSL1" {
