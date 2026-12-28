@@ -41,6 +41,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 - The first start after awl, `bawl log` and `bawl quota` too, goes on when awl's settings or sessions cannot be copied whole, and says
   which folder to copy by hand. Under a file size limit bawl ended there without a word, each time leaving a half copy behind.
 - A run whose `BAWL_SUMMARY` cannot be written whole leaves no file there; it left an empty or cut one, or an earlier run's.
+- A command that was quiet for over a second and printed as it ended is no longer said to have left a process in the background
+  now and then.
 - `pkill sleep` or `kill -9 -1` in a command no longer ends the sandbox, with every job and server in it (with `BAWL_SANDBOX=docker`
   too). When something else ends the sandbox, the next command says so.
 - With `BAWL_SANDBOX=docker` a command left running can no longer keep the container alive after bawl was killed.
