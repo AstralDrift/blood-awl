@@ -117,6 +117,10 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
   whose text is not in the file goes back to the model without a question.
 - A key that a model server, Google, agy or a key command quotes in its error no longer shows, in whole or in part:
   also when the text was cut inside it or writes it with JSON escapes.
+- The key in use is withheld from a server's error messages when it is percent-encoded too ([docs/safety.md](docs/safety.md)).
+- When `BAWL_KEY_CMD` or an account's `token_cmd` fails, a word of its error text that may be a key (16 bytes or more with a digit in it, or
+  32 letters or more and nothing else) is withheld, whatever its shape. A path under `/home`, `/Users`, `/usr`, `/etc` and the like and
+  the host of a URL stay; a relative path or a bare host name can look like a key, and then goes too.
 - Files in which other tools name programs to start are guarded as git hooks are: `.claude/settings.json`,
   `.claude/settings.local.json`, `.mcp.json`, `.vscode/tasks.json`, `.envrc`, `.cursor/mcp.json` and `.cursor/hooks.json`.
   Commands cannot change or make them, and write and edit ask in every mode.

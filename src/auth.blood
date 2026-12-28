@@ -25,14 +25,21 @@ pub struct State {
 }
 pub fn new_state() -> State { State { tok: [], detail: [] } }
 
+priv fn without(on: bool, s: [u8], secret: [u8], cut: bool) -> Vec<u8> {
+    let b = bawl.buf.Buf.init(s.len() * 2 + 16)
+    bawl.redact.add_withheld(on, mut b, s, secret, cut)
+    b.items().to_vec()
+}
+
 /// Formats `detail`, returns false. `printed`: a key the command gave before it failed. `cut`: stderr went on.
-priv fn fail_(mut a: bawl.app.App, cut: bool, printed: [u8], f: [u8], args: [bawl.buf.Arg]) -> bool {
-    let said = bawl.buf.format(f, args)
-    let shown = bawl.buf.Buf.init(said.len() * 2)
-    bawl.redact.add_withheld(a.redact.on, mut shown, said, a.auth.tok, false)
-    let b = bawl.buf.Buf.init(shown.len() * 2)
-    bawl.redact.add_withheld(a.redact.on, mut b, shown.items(), printed, cut)
-    a.auth.detail = bawl.redact.whole_markers(b.items(), 600).to_vec()
+priv fn fail_(mut a: bawl.app.App, cut: bool, printed: [u8], cmd: [u8], why: [u8], err: [u8]) -> bool {
+    let on = a.redact.on
+    let known = without(on, without(on, bawl.bytes.trim(err, " \r\n"), a.auth.tok, false), printed, cut)
+    let said = bawl.buf.Buf.init(known.len() * 2 + cmd.len() + why.len() + 16)
+    said.print("`{s}` {s}: ", [.S(cmd), .S(why)])
+    bawl.redact.add_said(mut said, known)
+    let shown = without(on, without(on, said.items(), a.auth.tok, false), printed, false)
+    a.auth.detail = bawl.redact.whole_markers(shown, 600).to_vec()
     false
 }
 
@@ -99,12 +106,11 @@ priv fn from_cmd(mut a: bawl.app.App, cmd: [u8]) -> bool needs { bawl.os.Os } {
     let err_out: [u8; 400] = [0; 400]
     let err_n: u64 = 0
     let r = run(mut a, cmd, mut out, mut err_out, mut err_n)
-    let said = bawl.bytes.trim(err_out[0..err_n], " \r\n")
     let cut = err_n == err_out.len()
-    let n = r ?? return fail_(mut a, cut, first_text(out), "`{s}` failed: {s}", [.S(cmd), .S(said)])
+    let n = r ?? return fail_(mut a, cut, first_text(out), cmd, "failed", err_out[0..err_n])
     let end = bawl.bytes.index_of_scalar(out[0..n], '\n') ?? n
     let line = bawl.bytes.trim(out[0..end], " \r\t")
-    if line.len() == 0 { return fail_(mut a, cut, first_text(out), "`{s}` printed no token: {s}", [.S(cmd), .S(said)]) }
+    if line.len() == 0 { return fail_(mut a, cut, first_text(out), cmd, "printed no token", err_out[0..err_n]) }
     a.auth.tok = line.to_vec()
     a.auth.expires = bawl.sys.wall_sec() + 30 * 60
     true

@@ -675,6 +675,49 @@ test "a secret that JSON escapes: whole and cut, also escaped twice" {
     assert bawl.bytes.eql(withheld(same, own, false), same)
 }
 
+test "a secret that is percent-encoded: whole and cut, also encoded twice" {
+    let own: [u8] = "ab/cd+pl%in~key=77"
+    let cases: [[str; 2]; 4] = [
+        ["ab%2Fcd%2Bpl%25in~key%3D77", "ab/cd+pl%in~key=77"], ["ab%2fcd%2bpl%25in%7ekey%3d77", "ab/cd+pl%in~key=77"],
+        ["ab%252Fcd%252Bplain~key%253D77", "ab/cd+plain~key=77"], ["%61b/cd+pl%in%7Ekey=77", "ab/cd+pl%in~key=77"],
+    ]
+    for c in cases {
+        let t = c[0]
+        assert bawl.bytes.eql(withheld(bawl.bytes.concat(["GET /x?key=", t, "&a=1, or ", t, "."]), c[1], false), "GET /x?key=[REDACTED]&a=1, or [REDACTED].")
+        let one = bawl.bytes.concat(["bad key ", t])
+        for n in 20..one.len() + 1 { assert bawl.bytes.eql(withheld(one[0..n], c[1], false), "bad key [REDACTED]") }
+    }
+    let raw: [u8] = "ab%25cd%2525ef=77" // a key that looks encoded itself
+    let one = bawl.bytes.concat(["bad key ", raw])
+    for n in 12..one.len() + 1 { assert bawl.bytes.eql(withheld(one[0..n], raw, false), "bad key [REDACTED]") }
+    assert bawl.bytes.eql(withheld("abcd%2Fef7\\abcd\\/ef7\\ refused", "abcd/ef7\\", false), "[REDACTED][REDACTED] refused")
+    assert bawl.bytes.eql(withheld("100% of a%2Fb, ab%2Fce, 5%", own, false), "100% of a%2Fb, ab%2Fce, 5%")
+}
+
+test "add_said: a word of a program's error that may be a key is withheld, whatever its shape; words, paths and sites stay" {
+    let cases: [[str; 2]; 14] = [
+        ["new key: q8Zt4Lw0Pn6Rv2Xs!", "new key: [REDACTED]!"],
+        ["a=9f86d081884c7d659a2feaa0c55ad015&b", "[REDACTED]&b"],
+        ["x nw52\\/ab%2Fcdefgh~ij, 1234567890123456", "x [REDACTED], [REDACTED]"],
+        ["zQpLmNbVcXzAsDfGhJkLqWeRtYuIoPaSdFg", "[REDACTED]"],
+        ["https://u:q8Zt4Lw0Pn6Rv2Xs@h/q8Zt4Lw0Pn6Rv2Xs", "https://u:[REDACTED]@[REDACTED]"],
+        ["https://q8Zt4Lw0Pn6Rv2Xs@h/x 'https://q8Zt4Lw0Pn6Rv2Xs:x-oauth-basic@h/x'", "https://[REDACTED]@h/x 'https://[REDACTED]:x-oauth-basic@h/x'"],
+        ["https://q8Zt4Lw0Pn6Rv2Xs@h", "https://[REDACTED]@h"],
+        ["https://oauth2.googleapis.com/token: 403", "https://oauth2.googleapis.com/token: 403"],
+        ["/home/u1/.config/gcloud/key.json: No such file", "/home/u1/.config/gcloud/key.json: No such file"],
+        ["/Users/u1/Library/gcloud/key.json /private/tmp/q8Zt4Lw0Pn6Rv2Xs", "/Users/u1/Library/gcloud/key.json /private/tmp/q8Zt4Lw0Pn6Rv2Xs"],
+        ["/opt/q8Zt4Lw0/x, ./scripts/get-token-v2.sh, ec2-203-0-113-25.compute-1.amazonaws.com", "/opt/q8Zt4Lw0/x, [REDACTED], [REDACTED]"],
+        ["https://ec2-203-0-113-25.compute-1.amazonaws.com/get-token-v2.sh", "https://ec2-203-0-113-25.compute-1.amazonaws.com[REDACTED]"],
+        ["gcloud.auth.print-access-token: invalid_grant (exit 1)\n", "gcloud.auth.print-access-token: invalid_grant (exit 1)\n"],
+        ["", ""],
+    ]
+    for c in cases {
+        let out = bawl.buf.Buf.init(4096)
+        add_said(mut out, c[0])
+        assert bawl.bytes.eql(out.items(), c[1])
+    }
+}
+
 test "whole_markers: a cut never goes through a marker or a character" {
     let s: [u8] = "abcde[REDACTED]fg"
     for n in 0..s.len() + 2 {
