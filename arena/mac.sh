@@ -63,7 +63,7 @@ at_least() { # at_least HAVE WANT: versions, by their numbers
 }
 
 # --- this Mac ---
-[ "$(uname -s)" = Darwin ] || { echo "mac.sh: this is not a Mac. On Linux: arena/run.py t2 --upstream URL --detail (docs/benchmarks.md)" >&2; exit 2; }
+[ "$(uname -s)" = Darwin ] || { echo "mac.sh: this is not a Mac. On Linux: arena/run.py t2 --upstream URL --detail --max-tokens 32768 (docs/benchmarks.md)" >&2; exit 2; }
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
   echo "mac.sh: this Mac has no M-series chip; bawl is built for those only" >&2
   exit 2
@@ -195,7 +195,7 @@ if env | grep '^BAWL_' >/dev/null; then note "settings in your environment that 
 if [ -n "$resume" ]; then
   set -- --resume
 else
-  set -- t2 --h "$harnesses" --upstream "$server" --model "$model" --detail --repeat "$repeat" --timeout "$timeout" --stall "$stall" --reasoning "$reasoning"
+  set -- t2 --h "$harnesses" --upstream "$server" --model "$model" --detail --repeat "$repeat" --timeout "$timeout" --stall "$stall" --reasoning "$reasoning" --max-tokens 32768
   [ -z "$tasks" ] || set -- "$@" --tasks "$tasks"
   # the sampling its makers name, on every request of both, whatever a harness would send
   case $model in *[Gg]limmer*) set -- "$@" --set temperature=1.0,top_p=0.95,top_k=64 ;; esac

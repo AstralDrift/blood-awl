@@ -37,9 +37,11 @@ mac = meta.get("os") == "darwin"
 detail = bool(meta.get("detail"))  # run.py --detail, and every run on a Mac
 if mac:
     print("on a Mac. bawl runs its commands in its own sandbox, as shipped; with no terminal (-p) it refuses them the network, and its own")
-    print("  fetch too. Pi has no sandbox, so the runner starts it (and any harness but bawl) under sandbox-exec: it writes only in its task")
-    print("  folder, its own state folder and the temporary folders, cannot read ~/.ssh, ~/.aws, ~/.config/gh, the keychains and the like, nor")
-    print("  the tasks' answers, and reaches only the model proxy on this machine. arena/macos.py has the list.")
+    print("  fetch too, and they do not see your home folder. Pi has no sandbox, so the runner starts it (and any harness but bawl) under")
+    print("  sandbox-exec: it writes only in its task folder, its own state folder and the temporary folders, cannot read ~/.ssh, ~/.aws,")
+    print("  ~/.config/gh, the keychains and the like, nor the tasks' answers, and reaches only the model proxy on this machine. arena/macos.py has the list.")
+    print("  the check of a run, which executes what the model wrote, runs under sandbox-exec as well, with no network")
+    print(f"  a reply may have {meta.get('max_tokens')} tokens at most, for each harness alike")
     print(f"  memory is the resident size by {meta.get('memory_by')}, ten times a second (on Linux: /proc, fifty times): do not compare it with Linux numbers")
 else:
     print("arena egress: host harnesses map github.com, raw.githubusercontent.com, huggingface.co, hf.co (and related hosts) to 127.0.0.1; a raw IP is not blocked")

@@ -25,6 +25,8 @@ request fields (numbers where they parse) on every chat request the same way, e.
 --set temperature=1.0,top_p=0.95,top_k=20 for a server that decodes greedily by default. --host ADDR binds there
 instead of 127.0.0.1 (e.g. 0.0.0.0 inside a container on the gateway's network).
 --idle SECONDS (default 900): how long the upstream may send nothing.
+--follow-harness: when the harness closes its side, the request to the upstream is closed at once, also while the upstream
+still reads the prompt (otherwise at its next byte), so a server with one slot is free for the next run.
 --budget USD: once the reported cost of the requests so far reaches it, chat requests get
 HTTP 402 instead of going upstream, so a long run cannot overspend.
 
@@ -39,6 +41,8 @@ after the swap. Live A/B runs are issue #166, not this proxy's offline tests.
 import http.client
 import json
 import os
+import select
+import socket
 import sys
 import threading
 import time
@@ -50,7 +54,7 @@ opt = {"--upstream": "http://127.0.0.1:12434", "--out": "arena/results/proxy", "
        "--idle": "900", "--reasoning": "", "--set": "", "--host": "127.0.0.1", "--budget": "0",
        "--switch-after": "", "--switch-to": "", "--switch-upstream": "", "--switch-key-file": "",
        "--switch-reasoning": "keep"}
-FLAGS = {"--keep-reasoning-params"}
+FLAGS = {"--keep-reasoning-params", "--follow-harness"}
 a = sys.argv[1:]
 i = 0
 while i < len(a):
@@ -227,6 +231,22 @@ def target_for(run, switched):
     return UP, PREFIX, KEY, HOSTED
 
 
+def follow(harness, upstream, over, gone):
+    """Ends the upstream's connection (and sets `gone`) once the harness has closed its own, until `over` is set."""
+    while not over.wait(0.2):
+        try:
+            if not select.select([harness], [], [], 0)[0] or harness.recv(1, socket.MSG_PEEK):
+                continue
+        except (OSError, ValueError):
+            pass
+        gone.set()
+        try:
+            upstream.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -336,6 +356,7 @@ class H(BaseHTTPRequestHandler):
                 with open(beat_path, "a"):
                     os.utime(beat_path)
         beat()
+        over, gone = threading.Event(), threading.Event()
         try:
             while True:
                 if UP_NOW.scheme == "https":
@@ -343,6 +364,8 @@ class H(BaseHTTPRequestHandler):
                 else:
                     up = http.client.HTTPConnection(UP_NOW.hostname, UP_NOW.port or 80, timeout=IDLE)
                 up.request(self.command, PREFIX_NOW + path, body=body if self.command == "POST" else None, headers=hdrs)
+                if opt.get("--follow-harness"):
+                    threading.Thread(target=follow, args=(self.connection, up.sock, over, gone), daemon=True).start()
                 r = up.getresponse()
                 status = r.status
                 if status in RETRY and HOSTED_NOW and retries < 6:
@@ -371,10 +394,16 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
-        except (BrokenPipeError, ConnectionResetError, OSError):
+            if gone.is_set():
+                raise BrokenPipeError
+        except (OSError, http.client.HTTPException) as e:
+            if not isinstance(e, OSError) and not gone.is_set():
+                raise
             answered = status == 200  # the upstream's reply had begun (not a retried 429 or 5xx): its prompt was read
             status = status or 599
             cut = True
+        finally:
+            over.set()
         self.close_connection = True
         if path.endswith("/models"):
             return

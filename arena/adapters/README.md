@@ -13,7 +13,8 @@ Each one `exec`s the harness so the runner can measure its process tree.
 | grok | `grok -p --always-approve --disable-web-search --max-turns 200` | `GROK_HOME` with a generated config.toml. bawl's own cap is 10,000 (`BAWL_MAX_STEPS`). |
 
 On a Mac Pi, and every harness but bawl, runs under `sandbox-exec` with a profile from `arena/macos.py`
-([docs/benchmarks.md](../../docs/benchmarks.md#on-a-mac)).
+([docs/benchmarks.md](../../docs/benchmarks.md#on-a-mac)). bawl gets the folder of the user's home as `HOME` there
+(`ARENA_HIDE_HOME`), so that its own sandbox shuts the real one. `ARENA_MAX_TOKENS` (`run.py --max-tokens`) caps a reply.
 
 Versions are recorded per run by `run.py` into the results file.
 

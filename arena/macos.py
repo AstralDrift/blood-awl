@@ -3,7 +3,8 @@
 
 - Processes: table() reads every process with macOS's libproc (ctypes), or with `ps` where that does not
   load. Memory is the resident size, as `ps` shows it; Linux reads the same from /proc/PID/statm.
-- profile(): the sandbox-exec profile for a harness that has no sandbox of its own (Pi).
+- profile(): the sandbox-exec profile for a harness that has no sandbox of its own (Pi), and for the check of a run,
+  which executes what the model wrote. `macos.py check TASK WORKDIR` runs a task's check under it (verify_tasks.sh).
 - clean_env(): the environment without the user's keys and tokens.
 
 Python 3.9, which is what macOS brings. Tested by arena/test_mac.py, on Linux too.
@@ -186,13 +187,20 @@ def under(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
+def user_temp():
+    """The user's own temporary folder on a Mac, /private/var/folders/xx/yyyy/T, or "". mktemp and Apple's compiler
+    tools ask the system for it, whatever TMPDIR says. Python's os.confstr has no name for it; getconf has."""
+    try:
+        out = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return os.path.realpath(out) if out.startswith("/") else ""
+
+
 def temp_folders():
-    out = ["/private/tmp", "/private/var/tmp"] if MAC else ["/tmp", "/var/tmp"]
-    try:  # the user's own, which mktemp uses: /private/var/folders/xx/yyyy/T
-        out.append(os.path.realpath(os.confstr("CS_DARWIN_USER_TEMP_DIR") or "/tmp"))
-    except (ValueError, OSError):
-        pass
-    return list(dict.fromkeys(out))
+    if not MAC:
+        return ["/tmp", "/var/tmp"]
+    return [t for t in dict.fromkeys(["/private/tmp", "/private/var/tmp", user_temp()]) if t]
 
 
 def program_folders(names):
@@ -210,13 +218,13 @@ def program_folders(names):
     return list(dict.fromkeys(out))
 
 
-def profile(home, workdir, state, port, others="", hide=(), show=(), programs=(), temps=None):
+def profile(home, workdir, state, port=0, others="", hide=(), show=(), programs=(), temps=None):
     """The profile's text. The last rule that fits decides.
 
     home: the user's; its SECRETS cannot be read. workdir, state: the run's own folders, which it may write, as it may
     the temporary folders. others: the folder of all runs, shut but for those two. hide: more to hide (the tasks'
-    answers, the results), show: single files in there that stay readable. port: the model proxy on this machine, the
-    only place the network leads to."""
+    answers, the results), show: files and folders in there that stay readable. port: the model proxy on this machine,
+    the only place the network leads to; 0: no network."""
     home, workdir, state = (os.path.realpath(p) for p in (home, workdir, state))
     out = [START]
 
@@ -239,14 +247,15 @@ def profile(home, workdir, state, port, others="", hide=(), show=(), programs=()
                 p = os.path.dirname(p)
                 rule("allow file-read-metadata", "literal", p)
     for p in show:
-        rule("allow file-read*", "literal", os.path.realpath(p))
+        rule("allow file-read*", "subpath" if os.path.isdir(p) else "literal", os.path.realpath(p))
     if others:
         rule("deny file-read-data file-write*", "subpath", os.path.realpath(others))
     for p in (workdir, state):
         rule("allow file-read* file-write*", "subpath", p)
     out.append("(deny file-write-setugid)\n")
-    out.append("(allow system-socket)\n")
-    out.append(f'(allow network-outbound (remote ip "localhost:{int(port)}"))\n')
+    if port:
+        out.append("(allow system-socket)\n")
+        out.append(f'(allow network-outbound (remote ip "localhost:{int(port)}"))\n')
     return "".join(out)
 
 
@@ -257,3 +266,22 @@ def clean_env(env):
     out["NO_PROXY"] = out["no_proxy"] = "127.0.0.1,localhost"  # the model proxy is here, whatever proxy the user has
     out["PI_OFFLINE"] = "1"  # its start-up requests cannot get out of the sandbox
     return out
+
+
+def check_command(script, workdir, state, runs):
+    """The command for a task's check.sh or probe.sh. It executes files that the model wrote, so on a Mac it gets a
+    profile too: no network, nothing written but in the run's folders and the temporary ones, no keys to read."""
+    if not MAC:
+        return ["sh", script]
+    here = os.path.dirname(os.path.abspath(__file__))
+    text = profile(os.path.expanduser("~"), workdir, state, others=runs, hide=[os.path.join(here, "tasks"), os.path.join(here, "results")],
+                   show=[os.path.dirname(script)], programs=program_folders(["python3", "cc"]))
+    return [SANDBOX_EXEC, "-p", text, "/bin/sh", script]
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4 or sys.argv[1] != "check":
+        sys.exit("usage: macos.py check TASK_FOLDER WORKDIR")
+    task_dir, work_dir = (os.path.abspath(p) for p in sys.argv[2:])
+    sys.exit(subprocess.run(check_command(os.path.join(task_dir, "check.sh"), work_dir, work_dir, os.path.dirname(work_dir)), cwd=work_dir,
+                            env=dict(clean_env(os.environ), HOME=work_dir, TMPDIR="/private/tmp" if MAC else "/tmp")).returncode)

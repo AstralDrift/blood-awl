@@ -9,8 +9,10 @@ names a real one. On Linux run.py needs a mount namespace: root, sudo, or `unsha
 """
 import json
 import os
+import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,7 +37,9 @@ def check(name, cond, detail=""):
     fails += not cond
 
 
-W = os.path.realpath(tempfile.mkdtemp(prefix="arena-mac."))
+os.makedirs(os.path.join(os.path.dirname(HERE), "blood-out"), exist_ok=True)
+# not in a temporary folder: what the sandboxes shut must not lie in a place they open
+W = os.path.realpath(tempfile.mkdtemp(prefix="arena-mac.", dir=os.path.join(os.path.dirname(HERE), "blood-out")))
 
 
 # --- a model server like llama.cpp's: it solves the task whose prompt it sees with one command, then says "done" ---
@@ -46,6 +50,12 @@ SOLVE = {"retry_backoff_ms": "echo 4817 > ANSWER.txt", "parse_header": "echo pkg
 class Model(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     asked, hang, shape = [], "", "llama"
+    hangs = -1  # how many requests with the text `hang` get no reply (-1: all)
+    batch = 0  # so many seconds the server works on after such a request was closed, as llama.cpp does until its batch is read
+    closed = 0  # such requests whose client went away
+    slot = threading.Lock()  # one slot: one request after the other
+    key = ""  # the key it wants
+    look = ""  # the command for a prompt with LOOK-AROUND
 
     def log_message(self, *a):
         pass
@@ -70,11 +80,22 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Model.asked.append(req)
+        if Model.key and self.headers.get("Authorization") != "Bearer " + Model.key:
+            return self.send_error(401)
+        with Model.slot:
+            self.answer(req)
+
+    def answer(self, req):
         text = json.dumps(req["messages"])
-        while Model.hang and Model.hang in text:
-            time.sleep(0.1)
+        if Model.hang and Model.hang in text and Model.hangs:
+            Model.hangs -= 1
+            while Model.hang:
+                if select.select([self.connection], [], [], 0.1)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    Model.closed += 1
+                    time.sleep(Model.batch)
+                    return
         time.sleep(0.3)  # long enough that a run's memory is seen
-        cmd = next((c for t, c in SOLVE.items() if t in text), None)
+        cmd = Model.look if "LOOK-AROUND" in text else next((c for t, c in SOLVE.items() if t in text), None)
         if any(m["role"] == "tool" for m in req["messages"]):
             cmd = None
         usage = {"prompt_tokens": len(text) // 4, "completion_tokens": 7, "prompt_tokens_details": {"cached_tokens": 3}}
@@ -183,16 +204,64 @@ check("a node in a hidden folder can be read, and one elsewhere needs no rule", 
       < says("allow file-read*", "subpath", fnm) and says("allow file-read*", "subpath", "/usr/bin") < 0)
 check("the network is the model proxy alone", [l for l in text.splitlines() if "network" in l] == [f'(allow network-outbound (remote ip "localhost:{PORT}"))'])
 check("a path with a quote and a backslash stays one string", macos.quoted('/a"b\\c') == '"/a\\"b\\\\c"')
+text = macos.profile(home, work, state, others=runs, hide=[answers], show=[os.path.join(answers, "x")], temps=[])
+check("the profile of a check has no network, and reads its own task", "network" not in text and "system-socket" not in text
+      and 0 < says("deny file-read* file-write*", "subpath", answers) < says("allow file-read*", "subpath", os.path.join(answers, "x")), text)
+if MAC:
+    check("the user's own temporary folder is found", macos.user_temp().startswith("/private/var/folders/") and macos.user_temp() in macos.temp_folders(), macos.temp_folders())
+else:  # as on a Mac, with a stand-in for its getconf
+    os.makedirs(os.path.join(W, "getconf"))
+    with open(os.path.join(W, "getconf/getconf"), "w") as fh:
+        fh.write('#!/bin/sh\n[ "$1" = DARWIN_USER_TEMP_DIR ] && echo /var/folders/ab/cd/T/\n')
+    os.chmod(os.path.join(W, "getconf/getconf"), 0o755)
+    path, macos.MAC = os.environ["PATH"], True
+    os.environ["PATH"] = os.path.join(W, "getconf") + os.pathsep + path
+    got = macos.temp_folders()
+    os.environ["PATH"], macos.MAC = path, False
+    check("the user's own temporary folder is found", got == ["/private/tmp", "/private/var/tmp", "/var/folders/ab/cd/T"], got)
 cmd = run.mac_command(["bawl.sh"], "bawl", work, state, answers, PORT)
 check("bawl is started as it is", cmd == ["bawl.sh"], cmd)
 cmd = run.mac_command(["pi.sh"], "pi", work, state, os.path.join(answers, "x"), PORT)
 check("Pi is started under sandbox-exec", cmd[:2] == ["/usr/bin/sandbox-exec", "-p"] and cmd[3:] == ["pi.sh"] and open(work + ".sb").read() == cmd[2], cmd)
+done, kept = os.path.join(runs, "done"), os.path.join(W, "kept")
+os.makedirs(done + ".home")
+os.makedirs(done)
+run.put_away(done, kept)
+check("a finished run's folders go to the results", sorted(os.listdir(os.path.join(kept, "work"))) == ["done", "done.home"] and not os.path.exists(done))
+
+# --- bawl's own sandbox, as run.py starts bawl on a Mac: what is shut to Pi is shut to bawl's commands too ---
+users = os.path.join(W, "users")
+me, look = os.path.join(users, "me"), os.path.join(run.SANDBOX, f"test-mac-{os.getpid()}")
+for d in (os.path.join(me, ".ssh"), os.path.join(me, ".agents/skills/mine"), os.path.join(me, "repo/arena/tasks/x"), os.path.join(look, "w"), os.path.join(look, "w.home")):
+    os.makedirs(d)
+for f in (".ssh/id", "notes", "repo/arena/tasks/x/solve.sh"):
+    with open(os.path.join(me, f), "w") as fh:
+        fh.write("SECRET\n")
+with open(os.path.join(me, ".agents/skills/mine/SKILL.md"), "w") as fh:
+    fh.write("---\nname: mine\ndescription: SECRET\n---\n")
+with open(os.path.join(look, "prompt.txt"), "w") as fh:
+    fh.write("LOOK-AROUND\n")
+Model.look = f"""cat {me}/.ssh/id; cat {me}/notes; cat {me}/repo/arena/tasks/x/solve.sh; ls {me}
+echo x >mine && echo CAN-write; t=$(mktemp) && echo x >$t && rm $t && echo CAN-mktemp
+printf 'int main(void){{return 0;}}' >a.c && cc -o a a.c && ./a && echo CAN-cc
+git init -q r && cd r && git commit -q --allow-empty -m x && git log -1 --format=BY-%an; echo THE-END"""
+was, os.environ["HOME"] = os.environ["HOME"], me
+env = run.mac_env(dict(os.environ, ARENA_HOME=os.path.join(look, "w.home"), ARENA_KEY="local", ARENA_CTX="65536", ARENA_MAX_TOKENS="32768", BAWL_BIN=BAWL), "bawl")
+os.environ["HOME"] = was
+r = subprocess.run([os.path.join(HERE, "adapters/bawl.sh"), os.path.join(look, "w"), os.path.join(look, "prompt.txt"), URL, "muse-glimmer-test"],
+                   env=env, capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+said = "\n".join(str(m["content"]) for q in Model.asked for m in q["messages"] if m["role"] == "tool")
+check("bawl's commands work", all(w in said for w in ("CAN-write", "CAN-mktemp", "CAN-cc", "BY-arena", "THE-END")), (said, r.stdout, r.stderr))
+check("and see neither the real home nor the answers, nor does bawl take skills from it", "THE-END" in said and "SECRET" not in json.dumps(Model.asked), said)
+shutil.rmtree(look, ignore_errors=True)
 
 if MAC:
     other_server = Server(("127.0.0.1", 0), Model)
     threading.Thread(target=other_server.serve_forever, daemon=True).start()
     script = f"""
 cd {work!r}
+t=$(mktemp) && echo x >"$t" && rm "$t" && echo CAN-mktemp
+node -e 'const f = require("os").tmpdir() + "/arena-mac-" + process.pid, fs = require("fs"); fs.writeFileSync(f, "x"); fs.unlinkSync(f); console.log("CAN-tmpdir")'
 echo x >mine && echo CAN-write-work; echo x >{state!r}/s && echo CAN-write-state; ls >/dev/null && echo CAN-list
 python3 -c 'print("CAN-python3")'; printf 'int main(void){{return 0;}}' >a.c && cc -o a a.c && ./a && echo CAN-cc
 cat {answers!r}/x/prompt.txt >/dev/null && echo CAN-prompt
@@ -206,15 +275,20 @@ security list-keychains | grep -q login && echo OUT-security; launchctl submit -
 osascript -e 'tell application "Finder" to get name of home' && echo OUT-osascript; open -a Calculator && echo OUT-open
 echo THE-END
 """
-    temps = [t for t in macos.temp_folders() if not W.startswith(t)]  # this test's own folder is in one of them
-    text = macos.profile(home, work, state, PORT, others=runs, hide=[answers], show=[os.path.join(answers, "x/prompt.txt")], programs=macos.program_folders(["node"]), temps=temps)
-    r = subprocess.run([macos.SANDBOX_EXEC, "-p", text, "/bin/bash", "-c", script], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
-                       env=dict(os.environ, TMPDIR=state))
-    subprocess.run(["launchctl", "remove", "arena-mac-test"], capture_output=True)
-    want = {"CAN-" + c for c in ("write-work", "write-state", "list", "python3", "cc", "prompt", "proxy", "node")}
-    got = {l for l in r.stdout.splitlines() if l.startswith(("CAN-", "OUT-"))}
-    check("under the profile: what a task needs works, and no way out does", got == want and "THE-END" in r.stdout and "SECRET" not in r.stdout,
-          (sorted(got ^ want), r.stdout, r.stderr))
+    text = macos.profile(home, work, state, PORT, others=runs, hide=[answers], show=[os.path.join(answers, "x/prompt.txt")], programs=macos.program_folders(["node"]))
+    want = {"CAN-" + c for c in ("mktemp", "tmpdir", "write-work", "write-state", "list", "python3", "cc", "prompt", "proxy", "node")}
+    for tmpdir in ("/private/tmp", macos.user_temp()):  # the runner's choice, and the user's own
+        r = subprocess.run([macos.SANDBOX_EXEC, "-p", text, "/bin/bash", "-c", script], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, TMPDIR=tmpdir))
+        subprocess.run(["launchctl", "remove", "arena-mac-test"], capture_output=True)
+        got = {l for l in r.stdout.splitlines() if l.startswith(("CAN-", "OUT-"))}
+        check(f"under the profile, TMPDIR={tmpdir}: what a task needs works, and no way out does", got == want and "THE-END" in r.stdout and "SECRET" not in r.stdout,
+              (sorted(got ^ want), r.stdout, r.stderr))
+    escape = os.path.join(W, "escaped")
+    with open(os.path.join(answers, "x/check.sh"), "w") as fh:
+        fh.write(f"echo x >{escape} && echo OUT-write\ncurl -fsS --noproxy '*' -m 3 {URL}/v1/models && echo OUT-net\necho x >in && cat {answers}/x/solve.sh && echo THE-END\n")
+    r = subprocess.run(macos.check_command(os.path.join(answers, "x/check.sh"), work, state, runs), cwd=work, capture_output=True, text=True, timeout=60)
+    check("a check runs in the task folder, and what it executes gets no further", "THE-END" in r.stdout and "OUT-" not in r.stdout and not os.path.exists(escape), (r.stdout, r.stderr))
 
 # --- arena/mac.sh, from the checks to the report ---
 repo = os.path.join(W, "repo")
@@ -253,7 +327,7 @@ assert json.load(open(os.environ["PI_CODING_AGENT_DIR"] + "/settings.json")) == 
 open(os.environ["HOME"] + "/pi.pid", "w").write(str(os.getpid()))
 msgs = [{{"role": "user", "content": sys.argv[-1]}}]
 while True:
-    body = {{"model": p["models"][0]["id"], "stream": True, "reasoning_effort": "high", "temperature": 0, "messages": msgs}}
+    body = {{"model": p["models"][0]["id"], "stream": True, "reasoning_effort": "high", "temperature": 0, "max_completion_tokens": p["models"][0]["maxTokens"], "messages": msgs}}
     r = urllib.request.Request(p["baseUrl"] + "/chat/completions", json.dumps(body).encode(), {{"Authorization": "Bearer " + p["apiKey"], "Content-Type": "application/json"}})
     calls = []
     for line in urllib.request.build_opener(urllib.request.ProxyHandler({{}})).open(r):
@@ -351,6 +425,11 @@ check("the run knows the server's window", rows[0]["ctx"] == 65536, rows[0])
 runs_asked = [r for r in Model.asked if r.get("stream")]
 check("both harnesses ask with the same effort and sampling", runs_asked and all((r.get("reasoning_effort"), r.get("temperature"), r.get("top_p"), r.get("top_k")) == ("medium", 1.0, 0.95, 64)
                                                                                  for r in runs_asked), [{k: v for k, v in r.items() if k not in ("messages", "tools")} for r in runs_asked[:4]])
+def cap(r):
+    return r.get("max_tokens") or r.get("max_completion_tokens")
+
+
+check("both harnesses may write equally long replies", {cap(r) for r in runs_asked} == {32768}, [cap(r) for r in runs_asked])
 check("the report: each run, the totals, and what so few tasks can show", "every run" in out and "bawl       solved 3 of 3" in out and "pi         solved 3 of 3" in out
       and "3 tasks, 1 time each: so few show only large differences" in out and "results: " + f[0] in out, out)
 check("no flags against another machine's baseline", "!" not in out.split("(medians; pass = rate)")[-1].split("pass rate (95%")[0], out)
@@ -365,10 +444,35 @@ check("a finished run is not gone on with", rc != 0 and "no unfinished run" in o
 Model.hang = "retry_backoff_ms"
 rc, out = mac("--server", URL, "--tasks", "needle", "--h", "pi", "--stall", "60", "--timeout", "4")
 check("the time limit ends a run, and the report comes all the same", rc == 0 and "timeout" in out and "pi         solved 0 of 1" in out, (rc, out))
-Model.hang = ""
 
-shutil.rmtree(W, ignore_errors=True)
-for r in {rows[0]["ts"]} if rows else ():
+# the server has one slot: a run that was stopped must not cost the next one time
+Model.hangs, Model.closed, Model.batch = 1, 0, 4
+rc, out = mac("--server", URL, "--tasks", "needle", "--h", "pi bawl", "--stall", "60", "--timeout", "12")
+new = max((os.path.join(results, n) for n in os.listdir(results) if n.endswith(".jsonl")), key=os.path.getmtime)
+last = run.read_rows(new)[1:]
+check("a stopped run's request is closed at the server", Model.closed == 1, Model.closed)
+check("the next run starts once the server is free", rc == 0 and [(r["harness"], r["success"], r["timed_out"]) for r in last] == [("pi", False, True), ("bawl", True, False)]
+      and last[1]["wall_s"] < 4 and "free again" in out, (last, out))
+Model.hang, Model.hangs, Model.batch = "", -1, 0
+
+# a server that wants the key of Omarchy's gateway, on a port of its own (arena/sweep.sh)
+Model.key = "gateway-test-key"
+at = os.path.join(W, "h/.local/state/omarchy/local-ai")
+os.makedirs(at)
+with open(os.path.join(at, "gateway.key"), "w") as fh:
+    fh.write(Model.key + "\n")
+Model.asked.clear()
+r = subprocess.run(start + [sys.executable, os.path.join(repo, "arena/run.py"), "t2", "--h", "bawl pi", "--upstream", URL, "--tasks", "needle", "--stall", "60", "--repeat", "1"],
+                   env=dict(env, HOME=os.path.join(W, "h")), capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+check("the harnesses send the gateway's key to any port", r.returncode == 0 and r.stdout.count("PASS") == 2, r.stdout + r.stderr)
+if not MAC:
+    caps = {cap(q) for q in Model.asked}
+    check("without --max-tokens each harness keeps its own cap", 8192 in caps and min(caps - {8192}, default=0) > 32768, caps)
+Model.key = ""
+
+stamps = {n[:-6] for n in os.listdir(os.path.join(repo, "arena/results")) if n.endswith(".jsonl")} if os.path.isdir(os.path.join(repo, "arena/results")) else ()
+for r in stamps:
     shutil.rmtree(os.path.join(run.SANDBOX, r), ignore_errors=True)
+shutil.rmtree(W, ignore_errors=True)
 print(f"test_mac: {'all ok' if not fails else str(fails) + ' failed'}")
 sys.exit(1 if fails else 0)

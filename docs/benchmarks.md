@@ -116,18 +116,27 @@ Start the server in another terminal with the command the script prints:
 - The model is new. If llama-server does not know it, `brew upgrade llama.cpp`.
 - Another model or server: `--server URL`, any OpenAI-compatible one on this machine. Its context window is read from it.
 - The proxy sets the same reasoning effort (`--reasoning`, default `medium`) and, for Muse Glimmer, the sampling its makers
-  name (temperature 1.0, top-p 0.95, top-k 64) on every request of both.
+  name (temperature 1.0, top-p 0.95, top-k 64) on every request of both. A reply may have 32,768 tokens in both, less where
+  the window has less room (`arena/run.py --max-tokens`; without it Pi's adapter allows 8,192 and bawl 65,536).
 - The one that starts changes from task to task, so that a warm laptop favours neither. Keep it plugged in, its lid open
   and other programs closed.
 - A run ends after `--timeout` seconds (default 1800), or when the model has sent nothing for `--stall` seconds (default 900).
+  When a run is stopped so, its request is closed, and the next run's clock starts once the server answers again.
   Expect hours for the whole set: 10 tasks with 2 harnesses, and a model that writes 11 to 20 tokens per second.
 - `--repeat 3` runs each task three times. Ten tasks show only large differences, and the report says how large.
 - Pi has no sandbox. The runner starts it under `sandbox-exec`: it writes only in its task folder, its own state folder and the
   temporary folders, cannot read `~/.ssh`, `~/.aws`, `~/.config/gh`, the keychains and other such places (`arena/macos.py`), and
-  reaches only the model proxy. Other files of yours it can read. bawl runs with its own sandbox, as shipped.
+  reaches only the model proxy. Other files of yours it can read.
+- bawl runs with its own sandbox, which shuts your home folder to the model except for toolchains and the folders on your `PATH`. For that
+  its `HOME` is the folder above yours (`/Users`), so it reads none of your settings or skills either.
+- Neither can read the tasks' answers or the runs before it: the clone has to be in your home folder, and each finished run's
+  folders move to `arena/results/RUN/work/`.
+- The check after a run executes files the model wrote. It runs under `sandbox-exec` too: no network, and it writes only in the run's
+  folders and the temporary ones.
+- Only the tasks of t1 and t2 run on a Mac.
 - Memory is each process's resident size from macOS's libproc, so do not compare it with numbers from Linux.
 
-`arena/run.py t2 --upstream http://127.0.0.1:8080 --detail` is the same comparison on Linux, and `--resume` goes on there too.
+`arena/run.py t2 --upstream http://127.0.0.1:8080 --detail --max-tokens 32768` is the same comparison on Linux, and `--resume` goes on there too.
 `arena/verify_tasks.sh t1 t2` checks the tasks without a model. CI runs it on a Mac, and `arena/mac.sh` with a scripted model.
 
 ## Terminal-Bench 2.0 (Harbor)

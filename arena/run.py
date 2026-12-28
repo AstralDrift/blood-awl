@@ -20,6 +20,8 @@ deadline runs the same tier with and without it.
 --upstream URL: the server's first model unless --model names one, and the context window the server gives (its
 model list, or llama.cpp's /props) unless ARENA_CTX is set. A server that wants a key gets ARENA_KEY. --stall N stops a
 run that has had no data from the model for N seconds (default 300), and gives the harnesses the same patience.
+--max-tokens N: the most tokens one reply may have, for bawl, Pi, omp and opencode alike (on a Mac 32768; elsewhere each
+adapter's own: 8192 for Pi and omp, bawl's default for bawl).
 --detail prints every run's time, requests and tokens and compares with no stored baseline; on a Mac it is always on.
 On a Mac (arena/mac.sh checks one and starts this) a harness other than bawl runs under sandbox-exec: arena/macos.py.
 
@@ -120,15 +122,19 @@ def server_window(upstream, model):
         return 0
 
 
-def warm_up(upstream, model, timeout):
+def warm_up(upstream, model, timeout, after=False):
     """One short reply before the first run: the first request after a load pays for it, not a harness; and a server
-    that cannot answer is found out here."""
+    that cannot answer is found out here. After a run that was stopped at its limit: the server may still work on its
+    last prompt, and the next run's clock starts once it is free."""
     t0 = time.time()
     try:
         ask(upstream + "/v1/chat/completions", {"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "Say ok."}]}, timeout)
     except Exception as e:  # noqa: BLE001
         sys.exit(f"ARENA: the model at {upstream} does not answer ({e})")
-    print(f"  the model answers ({time.time() - t0:.1f} s for a first short reply)", flush=True)
+    if after:
+        print(f"  the model server is free again ({time.time() - t0:.1f} s, in no run's time)", flush=True)
+    else:
+        print(f"  the model answers ({time.time() - t0:.1f} s for a first short reply)", flush=True)
 
 
 def order(n_tasks, i, rep, harnesses):
@@ -181,6 +187,28 @@ def mac_command(cmd, h, wd, home, tdir, port):
     with open(wd + ".sb", "w") as f:  # to read what was allowed
         f.write(text)
     return [macos.SANDBOX_EXEC, "-p", text] + cmd
+
+
+def mac_env(env, h):
+    """The environment of a run on a Mac: no keys, and the temporary folder that bawl gives its commands, for all."""
+    env = dict(macos.clean_env(env), TMPDIR="/private/tmp" if MAC else "/tmp")
+    if h.startswith("bawl"):  # its sandbox empties the home folder: that has to be the real one, not the run's (adapters/bawl.sh)
+        env["ARENA_HIDE_HOME"] = above_home()
+    return env
+
+
+def above_home():
+    """The folder of all homes, /Users: with it for a home bawl shuts the real one, and finds no settings or skills."""
+    return os.path.dirname(os.path.realpath(os.path.expanduser("~")))
+
+
+def put_away(wd, outdir):
+    """Moves a finished run's folders to the results, which no harness on a Mac can read: they hold its solution."""
+    to = os.path.join(outdir, "work")
+    os.makedirs(to, exist_ok=True)
+    for p in (wd, wd + ".home", wd + ".sb"):
+        if os.path.lexists(p):
+            shutil.move(p, os.path.join(to, os.path.basename(p)))
 
 
 def check_openrouter_model(model):
@@ -352,7 +380,7 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
     adapter = [os.path.join(ROOT, "adapters", h + ".sh"), wd, prompt, f"{base}/run/{rid}", model]
     if MAC:
         os.makedirs(env["ARENA_HOME"], mode=0o700)
-        env = macos.clean_env(env)
+        env = mac_env(env, h)
         cmd = mac_command(adapter, h, wd, env["ARENA_HOME"], tdir, base.rsplit(":", 1)[1])
     else:
         cmd = [os.path.join(ROOT, "harbor", "host-egress.sh")] + adapter
@@ -367,11 +395,12 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
     wall = time.time() - t0
     stop(p, tree)
     cpu = cpu_children() - cpu0
+    judge = dict(cwd=wd, env=dict(env, HOME=env["ARENA_HOME"]) if MAC else env, capture_output=True)  # for what check.sh and probe.sh execute
     ok, why = False, "stalled (no model request)" if stalled else "timeout"
     if not timed_out:
         try:
-            c = subprocess.run(["sh", os.path.join(tdir, "check.sh")], cwd=wd, env=env, capture_output=True,
-                               text=True, errors="replace", timeout=120)
+            c = subprocess.run(macos.check_command(os.path.join(tdir, "check.sh"), wd, env["ARENA_HOME"], SANDBOX),
+                               text=True, errors="replace", timeout=120, **judge)
             ok = c.returncode == 0
             why = "" if ok else ((c.stdout + c.stderr).strip().splitlines() or ["check failed"])[-1][:200]
         except subprocess.TimeoutExpired:
@@ -379,7 +408,7 @@ def run_one(h, task, rep, base, model, timeout, outdir, wd_root, env0, stall=0):
     probe = None  # a task's probe.sh checks one thing apart from the pass (recall: the exact detail was used)
     if os.path.exists(os.path.join(tdir, "probe.sh")):
         try:
-            probe = subprocess.run(["sh", os.path.join(tdir, "probe.sh")], cwd=wd, env=env, capture_output=True, timeout=60).returncode == 0
+            probe = subprocess.run(macos.check_command(os.path.join(tdir, "probe.sh"), wd, env["ARENA_HOME"], SANDBOX), timeout=60, **judge).returncode == 0
         except subprocess.TimeoutExpired:
             probe = False
     reqs = []
@@ -493,6 +522,12 @@ def main():
     for t in tasks:
         if not os.path.exists(os.path.join(ROOT, "tasks", t, "prompt.txt")):
             sys.exit(f"ARENA: no task {t!r} in arena/tasks")
+    if MAC:
+        short = set(tier_tasks("t1") + tier_tasks("t2"))
+        if not set(tasks) <= short:
+            sys.exit(f"ARENA: on a Mac only the tasks of t1 and t2 run ({' '.join(sorted(short))}): others need a network of their own or GNU tools")
+        if not macos.under(os.path.realpath(ROOT), above_home()):
+            sys.exit(f"ARENA: {REPO} is not in your home folder, so bawl could read the tasks' answers in it: move the clone there")
     upstream = arg("--upstream", OMARCHY)
     detail = MAC or "--detail" in sys.argv
     stall = int(arg("--stall", "0"))
@@ -519,7 +554,7 @@ def main():
         upstream = upstream[:-3] if upstream.endswith("/v1") else upstream
         model = arg("--model", None) or first_model(upstream)
         if upstream != OMARCHY:
-            env0.setdefault("ARENA_KEY", os.environ.get("ARENA_KEY") or "local")
+            env0["ARENA_KEY"] = gateway_key() or "local"  # a server that Local AI started wants its key on any port (sweep.sh)
             if not os.environ.get("ARENA_CTX"):
                 window = server_window(upstream, model)
                 if window:
@@ -527,6 +562,12 @@ def main():
                 else:
                     print(f"ARENA: the server does not say its context window; {env0['ARENA_CTX']} is assumed (ARENA_CTX=N sets it)", file=sys.stderr)
         budget = float(arg("--budget", "0"))
+    max_tokens = int(arg("--max-tokens", "32768" if MAC else "0"))
+    if max_tokens:
+        env0["ARENA_MAX_TOKENS"] = str(max_tokens)
+    own_server = detail and upstream.startswith("http://")
+    if own_server:
+        pargs += ["--follow-harness"]
     if stall:  # the proxy and the harnesses wait as long as this runner does
         pargs += ["--idle", str(max(stall, 900))]
         env0["ARENA_STALL"] = str(stall)
@@ -583,7 +624,7 @@ def main():
             "ctx": int(env0["ARENA_CTX"]), "budget": budget, "keep_reasoning": "--keep-reasoning" in sys.argv,
             "reasoning": reasoning, "set": sets, "deadline": env0.get("BAWL_DEADLINE", ""), "recipe": arg("--recipe", ""),
             "bawl_reasoning": os.environ.get("BAWL_REASONING", ""), "total": repeat * len(tasks) * len(harnesses), "versions": versions, "argv": argv, "env_ctx": os.environ.get("ARENA_CTX", ""),
-            "detail": detail, "timeout": timeout, "stall": stall, "repeat": repeat, "tasks": tasks, "os": sys.platform, "memory_by": macos.HOW if MAC else "/proc",
+            "detail": detail, "timeout": timeout, "stall": stall, "max_tokens": max_tokens, "repeat": repeat, "tasks": tasks, "os": sys.platform, "memory_by": macos.HOW if MAC else "/proc",
             "switch_after": arg("--switch-after", ""), "switch_to": arg("--switch-to", ""),
             "switch_upstream": arg("--switch-upstream", ""),
             "switch_reasoning": arg("--switch-reasoning", os.environ.get("BAWL_SWITCH_REASONING", "keep")) if "--switch-to" in sys.argv else ""}
@@ -599,7 +640,8 @@ def main():
         print(f"  going on with {os.path.basename(results)}: {len(done)} of {meta['total']} runs are done")
     stopped = interrupted = False
     try:
-        if detail and len(done) < meta["total"] and upstream.startswith("http://"):
+        left = meta["total"] - len(done)
+        if own_server and left:
             warm_up(upstream, model, stall or 300)
         for rep in range(repeat):
             for i, task in enumerate(tasks):
@@ -616,6 +658,11 @@ def main():
                           f"turns {r['turns']:2}  prompt {r['prompt_tokens']:7}  tree {r['peak_tree_kb'] / 1024:6.1f} MB"
                           + (f"  ({r['why']})" if r["why"] else ""),
                           flush=True)
+                    left -= 1
+                    if MAC:
+                        put_away(os.path.join(wd_root, f"{h}-{task}-{rep}"), outdir)
+                    if own_server and r["timed_out"] and left:
+                        warm_up(upstream, model, stall or 900, after=True)
                 if stopped:
                     break
             if stopped:
@@ -632,7 +679,7 @@ def main():
         print(f"spent ${spent(outdir):.3f} of ${budget:.2f} budget" + ("  (STOPPED: budget reached)" if stopped else ""))
     subprocess.run([sys.executable, os.path.join(ROOT, "report.py"), results])
     if detail:
-        print(f"\nresults: {results}\nlogs, requests and tokens of each run: {outdir}\nthe work folders: {wd_root}")
+        print(f"\nresults: {results}\nlogs, requests and tokens of each run: {outdir}\nthe work folders: {os.path.join(outdir, 'work') if MAC else wd_root}")
 
 
 if __name__ == "__main__":
