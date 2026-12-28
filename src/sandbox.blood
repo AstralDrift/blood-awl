@@ -780,7 +780,7 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
             let sub = bawl.os.dirent_name(b, rec)
             off += bawl.os.dirent_reclen(b, rec)
             if bawl.bytes.eql(sub, ".") || bawl.bytes.eql(sub, "..") { continue }
-            if bawl.os.dirent_type(b, rec) == bawl.os.DT_DIR {
+            if is_folder(fd, sub, bawl.os.dirent_type(b, rec)) ?? return true {
                 if named_in(fd, sub, id, but, depth + 1) { return true }
             } else if bawl.os.dirent_ino(b, rec) == id[1] {
                 let fb: [u8; 4200] = [0; 4200]
@@ -793,6 +793,15 @@ priv fn named_in(dir: i32, name: [u8], id: [u64; 2], but: [u8], depth: u64) -> b
             }
         }
     }
+}
+
+priv fn is_folder(dir: i32, name: [u8], listed_as: u8) -> Option<bool> needs { bawl.os.Os } {
+    if listed_as != bawl.os.DT_UNKNOWN { return .Some(listed_as == bawl.os.DT_DIR) }
+    let zb: [u8; 4200] = [0; 4200]
+    let _ = bawl.sys.z(mut zb, name)
+    let st = bawl.os.Statx.zero()
+    let e = bawl.os.e32(bawl.os.L.statx(dir, zb, bawl.os.AT_SYMLINK_NOFOLLOW, bawl.os.STATX_TYPE, mut st))
+    if e == 0 { .Some(bawl.os.S_ISDIR(st.mode)) } else if e == bawl.os.ENOENT { .Some(false) } else { .None }
 }
 
 priv fn owned_by(dir: i32, name: [u8]) -> bool needs { bawl.os.Os } {

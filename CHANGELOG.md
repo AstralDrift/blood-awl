@@ -6,6 +6,8 @@ Releases are tags `vX.Y.Z` on `main`; each attaches `awl-linux-x86_64` (up to v0
 
 ## Unreleased
 
+- On a file system that does not report file types, bawl finds a second name (hard link) in a subfolder for a settings
+  file that it protects, and does not start. A command could write the settings through that name.
 - More files in which other tools name programs to start are guarded: Gemini CLI's `.gemini/settings.json`, Codex's
   `.codex/config.toml` and `.codex/hooks.json`, and Dev Containers' `.devcontainer/devcontainer.json` and
   `.devcontainer.json`. The model's commands cannot create or change them, and `write` or `edit` asks you first, in Full
